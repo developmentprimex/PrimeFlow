@@ -1,0 +1,114 @@
+"""Exercise authorization and the service boundary for Knowledge PX review."""
+
+import os
+from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import patch
+from uuid import uuid4
+
+import httpx
+from pydantic import SecretStr
+
+os.environ.setdefault("JWT_SECRET", "test-only-secret")
+os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://u:p@localhost/test")
+
+from app.api.deps import get_current_user  # noqa: E402
+from app.config import settings  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models.enums import UserRole  # noqa: E402
+
+
+class KnowledgeProposalReviewTests(IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.user = SimpleNamespace(id=uuid4(), role=UserRole.MANAGER)
+        app.dependency_overrides[get_current_user] = lambda: self.user
+        self.addCleanup(app.dependency_overrides.pop, get_current_user, None)
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+        self.addAsyncCleanup(self.client.aclose)
+        self.path = "/api/knowledge/proposals"
+        self.proposal_id = uuid4()
+        self.decision_path = f"{self.path}/{self.proposal_id}/decision"
+        self.service_url = "http://127.0.0.1:8771/internal/knowledge-proposals"
+        self.service_secret = "test-service-secret"
+
+    def mock_service(self, handle):
+        upstream = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+        self.enterContext(patch.object(settings, "KNOWLEDGE_PROPOSALS_INTERNAL_URL", self.service_url))
+        self.enterContext(patch.object(settings, "KNOWLEDGE_PROPOSALS_INTERNAL_SECRET", SecretStr(self.service_secret)))
+        return self.enterContext(patch("app.api.routers.knowledge_proposals.httpx.AsyncClient", return_value=upstream))
+
+    async def test_staff_cannot_list_or_decide(self):
+        self.user.role = UserRole.STAFF
+        self.assertEqual((await self.client.get(self.path)).status_code, 403)
+        response = await self.client.post(self.decision_path, json={"decision": "APPROVE", "revision": 1})
+        self.assertEqual(response.status_code, 403)
+
+    async def test_disabled_or_non_loopback_returns_unavailable(self):
+        self.assertEqual((await self.client.get(self.path)).status_code, 503)
+        with (
+            patch.object(settings, "KNOWLEDGE_PROPOSALS_INTERNAL_URL", "http://192.0.2.1/internal/knowledge-proposals"),
+            patch.object(settings, "KNOWLEDGE_PROPOSALS_INTERNAL_SECRET", SecretStr("test-service-secret")),
+        ):
+            self.assertEqual((await self.client.get(self.path)).status_code, 503)
+
+    async def test_invalid_rejection_and_spoofed_reviewer_are_rejected(self):
+        for payload in (
+            {"decision": "REJECT", "comment": "  ", "revision": 2},
+            {"decision": "APPROVE", "revision": 2, "reviewer_id": str(uuid4())},
+            {"decision": "APPROVE"},
+        ):
+            response = await self.client.post(self.decision_path, json=payload)
+            self.assertEqual(response.status_code, 422, response.text)
+
+    async def test_filter_and_pagination_are_forwarded_to_loopback_service(self):
+        def handle(request):
+            self.assertEqual(request.method, "GET")
+            self.assertEqual(str(request.url), f"{self.service_url}?offset=25&status=REJECTED")
+            self.assertEqual(request.headers["X-Knowledge-Proposals-Secret"], self.service_secret)
+            return httpx.Response(200, json={"proposals": [], "next_offset": None})
+
+        client_factory = self.mock_service(handle)
+        response = await self.client.get(self.path, params={"offset": 25, "status": "REJECTED"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.json(), {"proposals": [], "next_offset": None})
+        client_factory.assert_called_once_with(timeout=6, trust_env=False, follow_redirects=False)
+
+    async def test_manager_decision_is_signed_with_current_user_and_reviewed_revision(self):
+        def handle(request):
+            self.assertEqual(request.method, "POST")
+            self.assertEqual(str(request.url), f"{self.service_url}/{self.proposal_id.hex}/decision")
+            self.assertEqual(request.headers["X-Knowledge-Proposals-Secret"], self.service_secret)
+            self.assertEqual(
+                request.content,
+                httpx.Request("POST", self.service_url, json={
+                    "decision": "REJECT", "revision": 2, "comment": "Duhen burimet.",
+                    "reviewer_id": str(self.user.id),
+                }).content,
+            )
+            return httpx.Response(200, json={"id": self.proposal_id.hex, "status": "REJECTED"})
+
+        self.mock_service(handle)
+        response = await self.client.post(self.decision_path, json={
+            "decision": "REJECT", "revision": 2, "comment": "  Duhen burimet.  ",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "REJECTED")
+
+    async def test_conflicts_preserve_status_with_safe_detail(self):
+        self.mock_service(lambda request: httpx.Response(409, json={"detail": self.service_secret}))
+        response = await self.client.post(self.decision_path, json={"decision": "APPROVE", "revision": 1})
+        self.assertEqual(response.status_code, 409)
+        self.assertNotIn(self.service_secret, response.text)
+
+    async def test_detail_url_uses_canonical_hex_id_and_keeps_history(self):
+        self.user.role = UserRole.ADMIN
+
+        def handle(request):
+            self.assertEqual(str(request.url), f"{self.service_url}/{self.proposal_id.hex}")
+            return httpx.Response(200, json={"revision": 2, "history": [{"revision": 1}]})
+
+        self.mock_service(handle)
+        response = await self.client.get(f"{self.path}/{self.proposal_id}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["history"], [{"revision": 1}])

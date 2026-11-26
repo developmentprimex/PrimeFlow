@@ -147,6 +147,7 @@ const navGroups: NavGroup[] = [
       { href: "/knowledge/definime", label: "Definime", icon: BookA },
       { href: "/knowledge/rregullore", label: "Rregullore", icon: Scale },
       { href: "/knowledge/trajnime", label: "Trajnime", icon: GraduationCap },
+      { href: "/knowledge/propozimet", label: "Propozimet", icon: ClipboardCheck, roles: ["ADMIN", "MANAGER"] },
     ],
   },
   {
