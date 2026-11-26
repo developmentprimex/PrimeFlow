@@ -691,6 +691,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   dokumenteve të Claude. Ky proces përdor një shërbim të brendshëm në të njëjtin
   host. Kategoritë Prompts, Definime, Rregullore dhe Trajnime ndajnë navigimin me
   Propozimet. Raportet dhe eksportet e PrimeFlow nuk lexojnë propozimet.
+- Knowledge PX → Struktura u shfaq menaxherëve dhe administratorëve emrat
+  e folderëve nga rrënja e konfiguruar e Knowledge PX. Kontrollo menunë,
+  zgjerimin e pemës dhe kufizimin e API-së. Pamja lexon vetëm folderët.
 - Asistentja e GA-së (MCP, `docs/mcp-assistant.md`): `app/services/ga_assistant.py` përsërit
   në Python rregullat e tabelës së parë të **Admin Tasks** (GA TASKS / BZ ME GA TASKS,
   `koha_bz`, dita e planifikuar), të **GA Time Table** për takimet (externe + interne manuale,

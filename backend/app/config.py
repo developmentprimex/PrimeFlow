@@ -71,6 +71,7 @@ class Settings(BaseSettings):
     MCP_KNOWLEDGE_INTROSPECTION_SECRET: SecretStr | None = None
     KNOWLEDGE_PROPOSALS_INTERNAL_URL: str = ""
     KNOWLEDGE_PROPOSALS_INTERNAL_SECRET: SecretStr = SecretStr("")
+    KNOWLEDGE_STRUCTURE_ROOT: str = ""
     OAUTH_ISSUER_URL: str = "https://api-flow.primexeu.com"
     OAUTH_ALLOWED_REDIRECT_URIS: str = "https://claude.ai/api/mcp/auth_callback"
     OAUTH_ACCESS_TOKEN_MINUTES: int = 60

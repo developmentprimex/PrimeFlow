@@ -25,6 +25,7 @@ import {
   Briefcase,
   DollarSign,
   FolderLock,
+  FolderTree,
   Clock3,
   MailCheck,
   Shield,
@@ -148,6 +149,7 @@ const navGroups: NavGroup[] = [
       { href: "/knowledge/rregullore", label: "Rregullore", icon: Scale },
       { href: "/knowledge/trajnime", label: "Trajnime", icon: GraduationCap },
       { href: "/knowledge/propozimet", label: "Propozimet", icon: ClipboardCheck, roles: ["ADMIN", "MANAGER"] },
+      { href: "/knowledge/struktura", label: "Struktura", icon: FolderTree, roles: ["ADMIN", "MANAGER"] },
     ],
   },
   {

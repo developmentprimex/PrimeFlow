@@ -13,6 +13,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/knowledge/rregullore": "Rregullore · Knowledge PX",
   "/knowledge/trajnime": "Trajnime · Knowledge PX",
   "/knowledge/propozimet": "Propozimet · Knowledge PX",
+  "/knowledge/struktura": "Struktura · Knowledge PX",
   "/primeflow-classifications": "Classifications",
   "/primeflow-pyetje": "Questions",
   "/primeflow-notes": "PrimeFlow Notes",

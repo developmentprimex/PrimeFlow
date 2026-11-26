@@ -67,6 +67,7 @@ from app.api.routers.external_tickets import router as external_tickets_router
 from app.api.routers.skills import router as skills_router
 from app.api.routers.knowledge import router as knowledge_router
 from app.api.routers.knowledge_proposals import router as knowledge_proposals_router
+from app.api.routers.knowledge_structure import router as knowledge_structure_router
 
 
 from app.api.routers.discord_voice_meetings import router as discord_voice_meetings_router
@@ -148,6 +149,7 @@ api_router.include_router(realization_router, prefix="/realization", tags=["real
 api_router.include_router(skills_router, prefix="/skills", tags=["skills"])
 api_router.include_router(knowledge_router, prefix="/knowledge", tags=["knowledge"])
 api_router.include_router(knowledge_proposals_router, prefix="/knowledge/proposals", tags=["knowledge"])
+api_router.include_router(knowledge_structure_router, prefix="/knowledge", tags=["knowledge"])
 api_router.include_router(
     weekly_planning_audit_router,
     prefix="/reports/weekly-planning-audit",
