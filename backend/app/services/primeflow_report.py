@@ -12,7 +12,7 @@ import ssl
 import html
 import io
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, tzinfo
 from email.message import EmailMessage
 from email.utils import make_msgid
 from typing import Any, Awaitable, Callable
@@ -48,6 +48,7 @@ BOARD_REMINDER_SECTION_TITLE = "PYETJET PER 1H - BORD"
 REMINDER_SECTION_TITLE = "STAFF - HAPAT PER 1H"
 UNDISCUSSED_NOTES_SECTION_TITLE = "NOTA PA DISKUTUARA"
 DAILY_STRIKES_SECTION_TITLE = "STRIKES TË DITËS"
+OTHER_SLOT_ACTIVITY_TITLE = "AKTIVITET NGA SLOTET E TJERA"
 TECHNICAL_TAGS = re.compile(
     r"\[\[\s*/?\s*(?:added|done(?:\s*:\s*(?:grey|gray|blue|green))?)\s*\]\]",
     re.IGNORECASE,
@@ -249,8 +250,8 @@ FRIDAY_QUESTION_REPORT_CODES = {
     "BZ PERSONALISHT ME GA: DET GA TEK PER/NGA STAFI PER GA TEAMS": "M1",
 
     "BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK": "M1",
-    "BARAZIMI I REALIZIMIT JAVOR - THIS WEEK": "M1",
-    "EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER": "M1",
+    "BARAZIMI I REALIZIMIT JAVOR - THIS WEEK": "M2",
+    "EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER": "M2",
 }
 
 
@@ -290,6 +291,8 @@ class ReportDocument(BaseModel):
     ga_task_summary: list[GaTaskCounts] = Field(default_factory=list)
     truncated: bool = False
     strike_interval: str | None = None
+    done_total: int | None = None
+    cumulative_strike_total: int | None = None
     notes_only: bool = False
 
     @field_validator("undiscussed_notes")
@@ -307,6 +310,8 @@ class ReportDocument(BaseModel):
 
     @property
     def strike_total(self) -> int | None:
+        if self.cumulative_strike_total is not None:
+            return self.cumulative_strike_total
         counts: dict[str, int] = {}
         for section in self.sections:
             for employee in section.employees:
@@ -327,7 +332,8 @@ def notes_only_document(document: ReportDocument) -> ReportDocument:
     """Create a preview/download copy; never mutate the full email document."""
     return document.model_copy(update={
         "sections": [], "board_reminders": [], "reminders": [],
-        "ga_task_summary": [], "strike_interval": None, "notes_only": True,
+        "ga_task_summary": [], "strike_interval": None, "done_total": None,
+        "cumulative_strike_total": None, "notes_only": True,
     })
 
 
@@ -433,6 +439,17 @@ def _slot(item: dict[str, Any]) -> str | None:
     return item.get("one_h_report_slot") or item.get("slot") or item.get("time_slot")
 
 
+def _task_completion_time(item: dict[str, Any], timezone: tzinfo | None) -> datetime | None:
+    raw = item.get("completed_at") or item.get("completedAt")
+    if not raw:
+        return None
+    try:
+        completed_at = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return completed_at if completed_at.tzinfo else completed_at.replace(tzinfo=timezone)
+
+
 def _completed_in_report_window(
     item: dict[str, Any],
     *,
@@ -444,17 +461,11 @@ def _completed_in_report_window(
     status = str(item.get("status") or "").upper()
     if status not in {"DONE", "COMPLETED"} or window_start is None or window_end is None:
         return True
-    raw_completed_at = item.get("completed_at") or item.get("completedAt")
-    if not raw_completed_at:
+    completed_at = _task_completion_time(item, window_end.tzinfo)
+    if completed_at is None:
         # Legacy rows can be DONE without a completion timestamp. Retaining
         # them is safer than silently dropping work whose interval is unknown.
         return True
-    try:
-        completed_at = datetime.fromisoformat(str(raw_completed_at).replace("Z", "+00:00"))
-    except ValueError:
-        return True
-    if completed_at.tzinfo is None:
-        completed_at = completed_at.replace(tzinfo=window_end.tzinfo)
     return window_start < completed_at <= window_end
 
 
@@ -698,6 +709,7 @@ def build_report_document(
     morning_follow_up_task_ids: set[str] | None = None,
     *,
     meeting_follow_ups_only: bool = False,
+    slot_activity_task_ids: set[str] | None = None,
 ) -> ReportDocument:
     guardrails = data.get("guardrails") or {}
     truncated = any((guardrails.get("truncated") or {}).values())
@@ -733,13 +745,27 @@ def build_report_document(
         )
     ]
     one_h = items.get("oneH") or fallback_tasks
+    report_candidates = [
+        *(source_items.get("oneH") or data.get("tasks") or []),
+        *(source_items.get("personal") or []),
+        *(source_items.get("r1") or []),
+        *(source_items.get("blocked") or []),
+    ]
+    def task_identifier(item):
+        return str(item.get("task_id") or item.get("id") or "")
+
+    def completed_between(task, start, end):
+        return (str(task.get("status") or "").upper() == "DONE"
+                and (stamp := _task_completion_time(task, end.tzinfo)) is not None
+                and start < stamp <= end)
+
     done_this_window = [
         task for task in filter_tasks(one_h, report_day)
         if str(task.get("status") or "").upper() in {"DONE", "COMPLETED"}
         and bool(task.get("completed_at") or task.get("completedAt"))
     ]
     definitions: list[tuple[str, list[dict[str, Any]]]] = []
-    if slot in {"10:00", "14:20"}:
+    if slot_activity_task_ids is None and slot in {"10:00", "14:20"}:
         # The morning report is the full-day baseline. The new 14:20 report
         # repeats today's work completed or planned through 14:20 only.
         candidate_slots = ("10:00", "11:00", "11:50", "14:20", "16:00") if slot == "10:00" else (
@@ -767,7 +793,7 @@ def build_report_document(
             ("P: PERSONALE", filter_tasks(items.get("personal") or [], report_day)),
             ("R1 = 1H", filter_tasks(items.get("r1") or [], report_day)),
         ])
-    else:
+    elif slot_activity_task_ids is None:
         previous_slot = SLOTS[SLOTS.index(slot) - 1]
         source_slot = _source_slot_for_report_slot(slot)
         previous_source_slot = _source_slot_for_report_slot(previous_slot)
@@ -798,6 +824,7 @@ def build_report_document(
             ))
     primary = FOLLOW_UP_BY_SLOT.get(slot)
     follow_up_sections = []
+    unfiltered_follow_ups = []
     groups = report_follow_up_groups(slot) if meeting_follow_ups_only else FOLLOW_UP_BY_SLOT.values()
     for group in groups:
         tasks = morning_follow_up_rows(
@@ -806,6 +833,8 @@ def build_report_document(
             meeting_follow_ups_only=meeting_follow_ups_only,
         )
         if not meeting_follow_ups_only:
+            unfiltered_follow_ups.extend(tasks)
+        if slot_activity_task_ids is None and not meeting_follow_ups_only:
             tasks = [
                 task for task in tasks if _completed_in_report_window(
                     task, window_start=completion_window_start, window_end=completion_window_end,
@@ -813,6 +842,38 @@ def build_report_document(
             ]
         if not meeting_follow_ups_only or tasks or group == primary:
             follow_up_sections.append((f"DET {group} · PROGRESI", tasks))
+    candidate_rows = report_candidates + unfiltered_follow_ups
+    daily_candidates = filter_tasks(candidate_rows, report_day, include_waiting_confirmation=True)
+    if slot_activity_task_ids is not None:
+        current = filter_tasks(candidate_rows, report_day, _source_slot_for_report_slot(slot),
+                               include_waiting_confirmation=True)
+        if slot != "10:00":
+            current = _merge_unique_tasks(current)
+        definitions.append((f"{slot} SLOTI {report_day:%d.%m.%Y}", current))
+        activity_ids = slot_activity_task_ids | {
+            task_identifier(task) for task in daily_candidates
+            if completion_window_start and completion_window_end
+            and completed_between(task, completion_window_start, completion_window_end)
+        }
+        current_ids = {task_identifier(task) for task in current}
+        other_activity_ids = activity_ids - current_ids
+        other_tasks = _merge_unique_tasks([
+            task for task in daily_candidates
+            if task_identifier(task) in other_activity_ids
+        ])
+        if slot == "14:10":
+            blocked_ids = {task_identifier(task) for task in source_items.get("blocked") or []}
+            blocked_activity = [task for task in other_tasks if task_identifier(task) in blocked_ids]
+            other_tasks = [task for task in other_tasks if task_identifier(task) not in blocked_ids]
+            if blocked_activity:
+                definitions.append((f"{BLOCKED_SECTION_TITLE_PREFIX} {report_day:%d.%m.%Y}", blocked_activity))
+        if other_tasks:
+            definitions.append((OTHER_SLOT_ACTIVITY_TITLE, other_tasks))
+        visible_ids = current_ids | activity_ids
+        follow_up_sections = [
+            (title, visible) for title, rows in follow_up_sections
+            if (visible := [task for task in rows if task_identifier(task) in visible_ids])
+        ]
     strike_counts: dict[str, int] = {}
     if strike_window_start is not None:
         # Count from the daily window while the displayed marks follow the slot.
@@ -826,20 +887,20 @@ def build_report_document(
         strike_task_ids = {
             task_id for task_id, count in strike_counts.items() if count
         } - displayed_ids
-        if strike_task_ids:
-            candidates = [
-                *(source_items.get("oneH") or data.get("tasks") or []),
-                *(source_items.get("personal") or []),
-                *(source_items.get("r1") or []),
-                *(source_items.get("blocked") or []),
-            ]
+        if strike_task_ids and slot_activity_task_ids is None:
             carried_strikes = _merge_unique_tasks([
-                task for task in filter_tasks(candidates, report_day)
-                if str(task.get("task_id") or task.get("id") or "") in strike_task_ids
+                task for task in filter_tasks(report_candidates, report_day)
+                if task_identifier(task) in strike_task_ids
             ])
             if carried_strikes:
                 definitions.append((DAILY_STRIKES_SECTION_TITLE, carried_strikes))
     strike_start = strike_window_start or completion_window_start
+    done_total = None
+    if strike_start and completion_window_end and not meeting_follow_ups_only:
+        done_total = len(_merge_unique_tasks([
+            task for task in daily_candidates
+            if completed_between(task, strike_start, completion_window_end)
+        ]))
     generated_value = data.get("generated_at") or datetime.now(report_timezone()).isoformat()
     source_generated = datetime.fromisoformat(str(generated_value).replace("Z", "+00:00"))
     return ReportDocument(
@@ -851,6 +912,9 @@ def build_report_document(
         recipients=recipients or {"to": [], "cc": [], "bcc": []},
         strike_interval=(f"{strike_start:%H:%M}–{completion_window_end:%H:%M}"
                          if strike_start and completion_window_end else None),
+        done_total=done_total,
+        cumulative_strike_total=(sum(strike_counts.get(key, 0) for key in {task_identifier(task) for task in daily_candidates})
+                                if slot_activity_task_ids is not None and strike_window_start else None),
         sections=[
             _document_section(
                 title,
@@ -873,6 +937,7 @@ def build_report_document(
             (task, bucket == "personal")
             for bucket in ("oneH", "blocked", "important", "r1", "personal")
             for task in filter_tasks(one_h if bucket == "oneH" else items.get(bucket) or [], report_day)
+            if slot_activity_task_ids is None or task_identifier(task) in visible_ids
         ]),
     )
 

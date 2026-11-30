@@ -21,7 +21,7 @@ type Recipient = { id:string; email:string; recipient_type:"TO"|"CC"|"BCC"; is_a
 type Schedule = { id:string; name:string; report_slot:string; execution_time:string; timezone:string; weekdays:number[]; is_active:boolean; backfill_enabled:boolean; grace_period_minutes:number; retry_count:number; retry_delays_seconds:number[]; version:number; updated_at:string; next_runs:string[] }
 type Run = { id:string; report_date:string; report_slot:string; trigger_type:string; status:string; subject:string; recipients:string; attempt_count:number; gmail_message_id?:string|null; error_message?:string|null; created_at:string }
 type Audit = { id:string; action:string; entity_type:string; actor_user_id?:string|null; created_at:string; before?:unknown; after?:unknown }
-type Preview = { document:{subject:string;generated_at:string;source_generated_at:string;recipients:Record<string,string[]>;strike_interval?:string|null}; html:string; notes_html?:string; note_count?:number; note_attachments?:ReportNoteAttachments; note_emails?:NoteEmailPreviews; note_email_headings?: NoteEmailHeadings; plain_text:string; task_count:number; warning?:string|null }
+type Preview = { document:{subject:string;generated_at:string;source_generated_at:string;recipients:Record<string,string[]>;strike_interval?:string|null;done_total?:number|null;cumulative_strike_total?:number|null}; html:string; slot_strike_interval?:string; notes_html?:string; note_count?:number; note_attachments?:ReportNoteAttachments; note_emails?:NoteEmailPreviews; note_email_headings?: NoteEmailHeadings; plain_text:string; task_count:number; warning?:string|null }
 
 const API = "/admin/primeflow-1h-reports"
 const slots = ["10:00","11:00","11:50","14:10","14:20","16:00"]
@@ -140,7 +140,15 @@ export default function ReportManagementPage() {
       className={notesOnly ? "border-violet-600 bg-violet-200 font-semibold text-violet-900 hover:bg-violet-200" : "border-violet-400 bg-white font-semibold text-violet-800 hover:bg-violet-100"}>
       Vetëm Notes
     </Button>
-    {!notesOnly && <span data-testid="one-h-toolbar-strike-total" className="text-base font-bold text-blue-900">Total strikes: {previewStrikeTotal ?? "—"}{preview?.document.strike_interval ? ` · ${preview.document.strike_interval}` : ""}</span>}
+    {strikesOnly && <span className="text-sm font-semibold text-blue-800">Strikes blu{preview?.slot_strike_interval && ` · ${preview.slot_strike_interval}`}</span>}
+    {!notesOnly && <>
+      <span data-testid="one-h-toolbar-strike-total" className="inline-flex min-h-9 items-center whitespace-nowrap rounded-md border border-blue-300 bg-blue-100 px-3 text-sm font-bold tabular-nums text-blue-950">
+        Total strikes: {preview?.document.cumulative_strike_total ?? previewStrikeTotal ?? "—"}{preview?.document.strike_interval ? ` · ${preview.document.strike_interval}` : ""}
+      </span>
+      <span data-testid="one-h-toolbar-done-total" className="inline-flex min-h-9 items-center whitespace-nowrap rounded-md border border-green-300 bg-green-100 px-3 text-sm font-bold tabular-nums text-green-950">
+        Total done: {preview?.document.done_total ?? "—"}{preview?.document.strike_interval ? ` · ${preview.document.strike_interval}` : ""}
+      </span>
+    </>}
     <span role="status" className="text-sm text-muted-foreground">{notesOnly ? `Shfaqen ${preview?.note_count ?? 0} Notes` : `Shfaqen ${visibleTaskCount ?? preview?.task_count ?? 0} nga ${totalPreviewTaskCount ?? preview?.task_count ?? 0} detyra`}</span>
   </div>
   const emptyStrikeMessage = notesOnly && !preview?.note_count

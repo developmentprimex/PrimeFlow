@@ -42,6 +42,7 @@ from app.services.morning_report import (
     GA_PF_COMMENTS_TITLE,
     morning_has_absence_or_delay,
     morning_task_feedback_table,
+    historical_morning_task_feedback,
     MARKER_TASK_SECTIONS,
     SECTION_TITLES,
     TASK_FEEDBACK_OVERRIDES,
@@ -385,7 +386,7 @@ async def get_morning_task_feedback(
     draft = await db.scalar(select(MorningReportDraft).where(MorningReportDraft.report_date == report_date))
     if draft is None:
         return None
-    _, feedback = await morning_task_feedback_table(
+    _, feedback = historical_morning_task_feedback(draft, report_date) or await morning_task_feedback_table(
         db, report_date, (draft.generated_snapshot or {}).get(TASK_FEEDBACK_OVERRIDES),
     )
     attendance = await load_report_attendance(db, report_date)
@@ -393,18 +394,17 @@ async def get_morning_task_feedback(
     dept_filter = (department or "").strip().casefold()
     groups = []
     has_feedback = False
-    for plan in feedback["plan"]:
-        group = plan["owners"]
-        answer = {"PO": "YES", "JO": "NO"}.get(plan["continuation"])
+    plans = {plan["owners"]: plan for plan in feedback.get("plan", [])}
+    for group in ("HV", "DV", "GA"):
+        plan = plans.get(group, {})
+        answer = {"PO": "YES", "JO": "NO"}.get(plan.get("continuation"))
+        comment = plan.get("comment") or None
         plan_broken = {
-            "answer": answer, "comment": plan["comment"] or None,
-            "by": plan["updated_by"], "at": plan["updated_at"],
+            "answer": answer, "comment": comment, "by": plan.get("updated_by"), "at": plan.get("updated_at"),
         }
-        has_feedback |= bool(answer or plan["comment"])
+        has_feedback |= bool(answer or comment)
         rows = []
-        for item in feedback[f"{group} TASKS"]:
-            if dept_filter and item["dept"].casefold() != dept_filter:
-                continue
+        for item in feedback.get(f"{group} TASKS", []):
             owner = item["owners"]
             if apply_attendance and owner not in {"", "-", "—"}:
                 owner = attendance.owner_text(owner)
@@ -412,12 +412,14 @@ async def get_morning_task_feedback(
                     continue
             continues = {"PO": True, "JO": False}.get(item["continuation"])
             has_feedback |= continues is not None or bool(item["comment"])
+            if dept_filter and item["dept"].casefold() != dept_filter:
+                continue
             rows.append({
                 "task_id": item["task_id"], "nr": item["nr"], "owner": owner, "dept": item["dept"],
                 "am_pm": item["am_pm"], "kind": item["kind"], "status": item["status"], "type_yo": item["type_yo"],
                 "title": item["title"], "continues": continues, "comment": item["comment"] or None,
-                "updated_by": item["updated_by"], "updated_at": item["updated_at"],
-                **({"bz_me": item["bz_me"]} if group == "GA" else {}),
+                "updated_by": item.get("updated_by"), "updated_at": item.get("updated_at"),
+                **({"bz_me": item.get("bz_me")} if group == "GA" else {}),
             })
         groups.append({"group": group, "plan_broken": plan_broken, "rows": rows})
     return {"date": report_date.isoformat(), "groups": groups} if has_feedback else None
@@ -466,6 +468,7 @@ async def get_draft(
     sections = await refresh_morning_task_tables(
         db, sections, row.report_date,
         task_feedback_overrides=(row.generated_snapshot or {}).get(TASK_FEEDBACK_OVERRIDES),
+        saved_task_feedback=historical_morning_task_feedback(row, row.report_date),
     )
     sections = await refresh_m1_section(db, sections, row.report_date, refresh_current=row.status != "SENT",
                                         sent_at=row.sent_at, generated_snapshot=row.generated_snapshot)
@@ -631,6 +634,7 @@ async def preview_draft(
     sections = await refresh_morning_task_tables(
         db, sections, row.report_date,
         task_feedback_overrides=(row.generated_snapshot or {}).get(TASK_FEEDBACK_OVERRIDES),
+        saved_task_feedback=historical_morning_task_feedback(row, row.report_date),
     )
     sections = await refresh_m1_section(db, sections, row.report_date, refresh_current=row.status != "SENT",
                                         sent_at=row.sent_at, generated_snapshot=row.generated_snapshot)
@@ -666,6 +670,7 @@ async def send_draft(
     sections = await refresh_morning_task_tables(
         db, sections, row.report_date,
         task_feedback_overrides=(row.generated_snapshot or {}).get(TASK_FEEDBACK_OVERRIDES),
+        saved_task_feedback=historical_morning_task_feedback(row, row.report_date),
     )
     sections = await refresh_m1_section(db, sections, row.report_date, refresh_current=row.status != "SENT",
                                         sent_at=row.sent_at, generated_snapshot=row.generated_snapshot)

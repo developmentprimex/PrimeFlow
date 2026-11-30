@@ -16,6 +16,7 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
 
 from app.db import SessionLocal
+from app.models.audit_log import AuditLog
 from app.models.enums import GaNoteStatus
 from app.models.ga_note import GaNote
 from app.services.report_note_visibility import is_mira_note, mira_note_expression
@@ -391,6 +392,27 @@ async def load_common_view(day: date, *, db: AsyncSession | None = None) -> dict
         return await load_report_common_view_with_previous_week(session, day)
 
 
+async def _slot_status_changes(
+    db: AsyncSession, task_ids: set[uuid.UUID], start: datetime, end: datetime,
+) -> set[str]:
+    if not task_ids:
+        return set()
+    rows = (await db.execute(select(AuditLog.entity_id, AuditLog.action, AuditLog.before, AuditLog.after).where(
+        AuditLog.entity_type == "task",
+        AuditLog.entity_id.in_(task_ids),
+        AuditLog.action.in_(("task.status_changed", "task.reopened", "updated")),
+        AuditLog.created_at > start,
+        AuditLog.created_at <= end,
+    ))).all()
+    changed = set()
+    for task_id, action, before, after in rows:
+        field = "status" if action == "updated" else "value"
+        previous, current = (before or {}).get(field), (after or {}).get(field)
+        if previous and current and str(previous).strip().upper() != str(current).strip().upper():
+            changed.add(str(task_id))
+    return changed
+
+
 async def generate_fresh(
     day: date,
     slot: str,
@@ -423,6 +445,14 @@ async def generate_fresh(
     slot_start = strike_interval_start(day, slot)
     window_end = strike_interval_end(day, slot)
     snapshot = await _report_snapshot_with_fallback(data, interval_end=window_end)
+    async with SessionLocal() as db:
+        activity_ids = await _slot_status_changes(
+            db, set(snapshot["titles"]) | set(snapshot["descriptions"]), slot_start, window_end,
+        )
+    activity_ids.update(
+        str(task_id) for task_id, events in snapshot["events"].items()
+        if any(event.action == "STRUCK" and slot_start < event.occurred_at <= window_end for event in events)
+    )
     title_overrides, description_overrides = report_text_overrides(
         snapshot, interval_start=slot_start, interval_end=window_end,
     )
@@ -444,6 +474,7 @@ async def generate_fresh(
         morning_follow_up_comments=follow_up_comments,
         morning_follow_up_task_ids=frozen_ids,
         daily_strike_overrides=daily_overrides,
+        slot_activity_task_ids=activity_ids,
     )
 
 
@@ -473,6 +504,10 @@ async def render_ga_recipient_email_html(
 
     today_print_html = await render_embedded_print_strikes(
         db, today_print_html, day, document.report_slot,
+        **({"allowed_task_ids": {
+            task.task_id for section in document.sections
+            for employee in section.employees for task in employee.tasks if task.task_id
+        }} if document.cumulative_strike_total is not None else {}),
     )
     return render_html(
         document,

@@ -19,6 +19,7 @@ from app.models.after_break_report_settings import AfterBreakReportSettings
 from app.models.enums import UserRole
 from app.models.user import User
 from app.services.after_break_report import (
+    M2_PRIORITY_PROGRESS_TITLE,
     SECTION_TITLES,
     UNFINISHED_EXPLANATION_OVERRIDES,
     apply_1h_confirmation_questions,
@@ -266,6 +267,40 @@ async def get_delivery_history(
         )
     ).scalars().all()
     return [_delivery_history(row) for row in rows]
+
+
+@router.get("/task-explanations")
+async def get_task_explanations(
+    report_date: date,
+    department: str | None = None,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_after_break_report_user),
+) -> dict | None:
+    draft = await db.scalar(select(AfterBreakReportDraft).where(AfterBreakReportDraft.report_date == report_date))
+    if draft is None:
+        return None
+    explanations = []
+    table = await build_unfinished_priority_task_rows(
+        db, report_date, include_morning_progress=True, explanation_rows=explanations,
+        explanation_overrides=(draft.generated_snapshot or {}).get(UNFINISHED_EXPLANATION_OVERRIDES),
+    )
+    dept = (department or "").strip().casefold()
+    rows = []
+    for cells, explanation in zip(table, explanations, strict=True):
+        number, owner, code, am_pm, status, priority, kind, title, due, progress, _, _, discord = cells
+        if dept and code.casefold() != dept:
+            continue
+        rows.append({
+            "task_id": explanation["task_id"], "nr": int(number), "owner": owner, "department": code,
+            "am_pm": am_pm or None, "status": status, "priority": priority, "kind": kind, "title": title,
+            "due_label": due, "progress": progress, "discord_1h": None if discord == "-" else discord.replace("¦", "|"),
+            "reason": None if explanation["reason"] == "-" else explanation["reason"],
+            "comment": None if explanation["comment"] == "-" else explanation["comment"],
+            "continued_only": explanation["continued_only"],
+        })
+    return {"date": report_date.isoformat(), "sections": [
+        {"section": "unfinished_priority", "title": M2_PRIORITY_PROGRESS_TITLE, "rows": rows},
+    ]}
 
 
 @router.get("")

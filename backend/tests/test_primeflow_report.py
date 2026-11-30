@@ -439,14 +439,14 @@ class PrimeFlowReportTests(unittest.TestCase):
         self.assertEqual(rendered_html.count('data-day-specific-question-label="true"'), 1)
         self.assertIn("E PREMTE", rendered_html)
         self.assertIn('M1 - 3. BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK', rendered_html)
-        self.assertIn('M1 - 4. BARAZIMI I REALIZIMIT JAVOR - THIS WEEK', rendered_html)
-        self.assertIn('M1 - 5. EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER', rendered_html)
+        self.assertIn('M2 - 4. BARAZIMI I REALIZIMIT JAVOR - THIS WEEK', rendered_html)
+        self.assertIn('M2 - 5. EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER', rendered_html)
         self.assertLess(rendered_html.index("BZ PERSONALISHT ME GA: KOMENTET TEK OPEN TASKS EXCEL"), rendered_html.index("BZ PERSONALISHT ME GA: DET GA TEK PER/NGA STAFI PER GA TEAMS"))
         self.assertLess(rendered_html.index("BZ PERSONALISHT ME GA: DET GA TEK PER/NGA STAFI PER GA TEAMS"), rendered_html.index("BARAZIMI I PLANIFIKIMIT"))
         plain = render_plain_text(document)
         self.assertIn("M1 - 3. BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK", plain)
-        self.assertIn("M1 - 4. BARAZIMI I REALIZIMIT JAVOR - THIS WEEK", plain)
-        self.assertIn("M1 - 5. EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER", plain)
+        self.assertIn("M2 - 4. BARAZIMI I REALIZIMIT JAVOR - THIS WEEK", plain)
+        self.assertIn("M2 - 5. EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER", plain)
         self.assertLess(
             rendered_html.index("BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK"),
             rendered_html.index("Hap doc dhe det"),
@@ -958,6 +958,7 @@ class PrimeFlowReportTests(unittest.TestCase):
             load_1h_reminder_questions=AsyncMock(return_value=[]),
             load_undiscussed_notes=AsyncMock(return_value=[]),
             _report_snapshot_with_fallback=AsyncMock(return_value={"titles": {}, "descriptions": {}, "events": {}}),
+            _slot_status_changes=AsyncMock(return_value={task_id, early["task_id"]}),
         ), patch.object(follow_up, "load_morning_task_rows", AsyncMock(return_value=[task, early])):
             for slot, expected in (
                 ("10:00", ""),

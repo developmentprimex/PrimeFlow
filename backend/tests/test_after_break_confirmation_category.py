@@ -393,6 +393,7 @@ class UnfinishedPriorityTaskRowsTests(unittest.TestCase):
             self._task("08:00 Done", 9, start_date=start, status="DONE", completed_at=cutoff),
             self._task("08:00 Later", 9, start_date=due, due_date=due),
             self._task("Ordinary due today", 9),
+            self._task("Tracked system task", 9, system_task_slot_id="slot", is_deadline_important=True),
         ]
         rows = _unfinished_priority_task_rows(tasks, {}, {}, day, cutoff, timezone, include_morning_progress=True)
         by_title = {row[7]: row for row in rows}
@@ -429,7 +430,7 @@ class UnfinishedPriorityTaskRowsTests(unittest.TestCase):
         by_title = {row[7]: row for row in rows}
 
         self.assertEqual({title: row[6] for title, row in by_title.items()}, {
-            "System": "SYS", "One hour": "1H", "Blocked": "BLL",
+            "One hour": "1H", "Blocked": "BLL",
             "Personal": "P", "Project": "PRJK", "Regular fast": "FT",
         })
         self.assertTrue(all(row[5] == "DUE SOT" for row in rows))

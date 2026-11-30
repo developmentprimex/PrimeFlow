@@ -33,6 +33,7 @@ from app.services.meetings_report import (
 from app.services.meetings_report_scheduler import normalize_recipients
 from app.services.morning_report import (
     GA_HV_DV_TASKS_TITLE, GA_TASK_COLUMNS, TASK_FEEDBACK_OVERRIDES, morning_task_feedback_table,
+    historical_morning_task_feedback,
     REORGANIZATION_CAUSE_LABEL, REORGANIZATION_PLAN_LABEL, REORGANIZATION_TITLE,
     REORGANIZATION_WORKLOAD_LABELS, normalize_morning_reorganization_body,
 )
@@ -411,11 +412,14 @@ def report_payload(row: M1ReportingPointsReport, *, excluded_note_ids: set[str] 
 async def with_morning_task_feedback(db: AsyncSession, report: dict) -> dict:
     day = date.fromisoformat(report["report_date"])
     draft = await db.scalar(select(MorningReportDraft).options(
-        load_only(MorningReportDraft.id, MorningReportDraft.generated_snapshot),
+        load_only(MorningReportDraft.id, MorningReportDraft.generated_snapshot, MorningReportDraft.status,
+                  MorningReportDraft.sections),
     ).where(MorningReportDraft.report_date == day))
     if draft is None:
         return report
-    body, rows = await morning_task_feedback_table(db, day, (draft.generated_snapshot or {}).get(TASK_FEEDBACK_OVERRIDES))
+    body, rows = historical_morning_task_feedback(draft, day) or await morning_task_feedback_table(
+        db, day, (draft.generated_snapshot or {}).get(TASK_FEEDBACK_OVERRIDES),
+    )
     [section] = await filter_report_sections(db, [{"title": GA_HV_DV_TASKS_TITLE, "body": body}], day)
     return {**report, "data": {**report["data"], "morning_task_body": section["body"],
                                "morning_task_draft_id": str(draft.id), "morning_task_rows": rows}}

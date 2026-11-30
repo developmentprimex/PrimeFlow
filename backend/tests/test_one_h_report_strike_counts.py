@@ -10,7 +10,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from app.services.primeflow_report import (
-    ReportDocument, SLOTS, build_report_document, render_docx, render_html, render_plain_text, render_png,
+    BLOCKED_SECTION_TITLE_PREFIX, ReportDocument, ReportSection, SLOTS, build_report_document, render_docx,
+    render_html, render_plain_text, render_png,
 )
 from app.services.primeflow_report_delivery import generate_fresh, strike_interval_start, strike_interval_end
 from app.services.task_strike_events import point_key
@@ -19,7 +20,25 @@ from app.services.task_strike_events import point_key
 DAY = date(2026, 10, 23)
 
 
-def fresh_document(slot="11:00", *, include_earlier_task=False):
+def test_slot_status_activity_uses_status_history_and_ignores_other_edits():
+    from app.services.primeflow_report_delivery import _slot_status_changes
+
+    started, reopened, ordinary_edit, legacy_done = [uuid.uuid4() for _ in range(4)]
+    start, end = strike_interval_start(DAY, "11:50"), strike_interval_end(DAY, "11:50")
+    db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [
+        (started, "task.status_changed", {"value": "TODO"}, {"value": "IN_PROGRESS"}),
+        (reopened, "task.reopened", {"value": "DONE"}, {"value": "TODO"}),
+        (ordinary_edit, "updated", {"status": "TODO"}, {"status": "TODO"}),
+        (legacy_done, "updated", {"status": "IN_PROGRESS"}, {"status": "DONE"}),
+    ])))
+    result = asyncio.run(_slot_status_changes(db, {started, reopened, ordinary_edit, legacy_done}, start, end))
+    assert result == {str(started), str(reopened), str(legacy_done)}
+    query = db.execute.await_args.args[0].compile()
+    assert "audit_logs.created_at >" in str(query) and "audit_logs.created_at <=" in str(query)
+    assert start in query.params.values() and end in query.params.values()
+
+
+def fresh_document(slot="11:00", *, include_earlier_task=False, planned_slot=None):
     start, end = strike_interval_start(DAY, slot), strike_interval_end(DAY, slot)
     task_id, empty_id = uuid.uuid4(), uuid.uuid4()
     title = "Hourly task\n[[done]]1. Earlier title[[/done]]\n[[done]]2. Current title[[/done]]"
@@ -38,7 +57,7 @@ def fresh_document(slot="11:00", *, include_earlier_task=False):
         event("3. Later interval", "DESCRIPTION", end + timedelta(minutes=1)),
     ]
     source_slot = "14:20" if slot == "14:10" else slot
-    shared = {"task_id": str(task_id), "date": DAY.isoformat(), "slot": source_slot,
+    shared = {"task_id": str(task_id), "date": DAY.isoformat(), "slot": planned_slot or source_slot,
               "title": "Stale Common View title", "description": "Stale description", "status": "TODO"}
     data = {"items": {"oneH": [
         {**shared, "id": "display-alice", "person": "Alice Person"},
@@ -71,6 +90,7 @@ def fresh_document(slot="11:00", *, include_earlier_task=False):
             return SimpleNamespace(all=lambda: rows)
 
     with patch("app.services.primeflow_report_delivery.SessionLocal", return_value=Session()), \
+         patch("app.services.primeflow_report_delivery._slot_status_changes", new=AsyncMock(return_value=set())), \
          patch("app.services.primeflow_report_delivery.load_1h_reminder_questions", new=AsyncMock(return_value=[])), \
          patch("app.services.primeflow_report_delivery.load_undiscussed_notes", new=AsyncMock(return_value=[])), \
          patch("app.services.morning_task_follow_up.load_follow_up_comments", new=AsyncMock(return_value={})), \
@@ -78,6 +98,14 @@ def fresh_document(slot="11:00", *, include_earlier_task=False):
         document = asyncio.run(generate_fresh(DAY, slot, {"to": ["preview@example.com"]}, data=data))
     expected = 2 if slot == "10:00" else 3
     return document, task_id, expected
+
+
+def test_generator_includes_other_slot_when_a_strike_is_recorded_in_the_window():
+    document, shared_id, _ = fresh_document("10:00", planned_slot="11:50")
+    activity = next(section for section in document.sections if section.title == "AKTIVITET NGA SLOTET E TJERA")
+    assert document.task_count == 1
+    assert [task.task_id for employee in activity.employees for task in employee.tasks] == [str(shared_id)]
+    assert "Open task" not in render_plain_text(document)
 
 
 @pytest.mark.parametrize("slot", SLOTS)
@@ -96,6 +124,42 @@ def test_every_report_counts_from_morning_and_deduplicates_shared_tasks(slot):
     assert shared_card.slot_strike_count == 2
     assert "[[done:green]]1. Earlier title[[/done]]" in shared_card.marked_title
     assert "[[done:blue]]2. Current title[[/done]]" in shared_card.marked_title
+
+
+def test_done_total_uses_the_daily_window_and_counts_each_task_once():
+    day_start = strike_interval_start(DAY, "10:00")
+    slot_start = strike_interval_start(DAY, "14:10")
+    end = strike_interval_end(DAY, "14:10")
+
+    def task(task_id, completion, *, status="DONE", display_id=None):
+        return {
+            "task_id": task_id, "id": display_id or task_id, "date": DAY.isoformat(),
+            "slot": "10:00", "title": task_id, "person": "Alice Person",
+            "status": status, "completed_at": completion,
+        }
+
+    earlier = task("earlier", (day_start + timedelta(minutes=1)).isoformat())
+    at_end = task("at-end", end.isoformat())
+    data = {"items": {
+        "oneH": [
+            earlier, {**earlier, "id": "second-copy", "person": "Bob Person"},
+            task("at-start", day_start.isoformat()),
+            task("after", (end + timedelta(seconds=1)).isoformat()),
+            task("no-timestamp", None), task("bad-timestamp", "invalid"),
+            task("open", end.isoformat(), status="TODO"),
+        ],
+        "blocked": [at_end],
+        "personal": [{**at_end, "id": "personal-copy"}],
+    }}
+    document = build_report_document(
+        data, DAY, "14:10", completion_window_start=slot_start,
+        completion_window_end=end, strike_window_start=day_start,
+    )
+    assert document.done_total == 2
+    assert document.strike_interval == "08:00–14:20"
+    assert all(card.task_id != "earlier" for section in document.sections
+               for employee in section.employees for card in employee.tasks)
+    assert ReportDocument.model_validate(document.model_dump(mode="json")).done_total == 2
 
 
 def test_counts_are_visible_in_preview_email_text_word_and_png():
@@ -138,8 +202,9 @@ def test_counts_are_visible_in_preview_email_text_word_and_png():
 
 def test_bll_table_also_displays_its_strike_count():
     document, _, _ = fresh_document("14:10")
-    section = document.sections[-1]
-    section.employees = document.sections[0].employees
+    document.sections.append(ReportSection(
+        title=BLOCKED_SECTION_TITLE_PREFIX, employees=document.sections[0].employees,
+    ))
     output = render_html(document).split('data-bll-task-table="true"', 1)[1]
     assert 'data-task-strike-count="true"' in output
     assert "Strikes: 3 · 08:00–14:20" in output
@@ -176,22 +241,41 @@ def test_a_counted_strike_keeps_its_colour_after_display_text_is_cleaned():
 
 
 @pytest.mark.parametrize("slot", ("11:00", "16:00"))
-def test_earlier_strike_survives_the_done_window_and_slot_selection(slot):
+def test_earlier_strike_counts_toward_the_total_without_showing_the_task(slot):
     document, _, expected = fresh_document(slot, include_earlier_task=True)
-    section = next(section for section in document.sections if section.title == "STRIKES TË DITËS")
-    assert 'data-report-daily-strikes="true"' in render_html(document)
-    assert document.task_count == 3
+    assert 'data-report-daily-strikes="true"' not in render_html(document)
+    assert document.task_count == 2
     assert document.strike_total == expected + 1
-    tasks = [task for employee in section.employees for task in employee.tasks]
-    assert [(task.title, task.strike_count) for task in tasks] == [("Morning task", 1)]
-    assert tasks[0].slot_strike_count == 0
-    assert "[[done:green]]1. Morning point[[/done]]" in tasks[0].marked_description
+
+
+def test_report_keeps_only_current_slot_and_tasks_with_current_activity():
+    def task(task_id, slot, status="TODO", **values):
+        return {"task_id": task_id, "id": task_id, "date": DAY.isoformat(), "slot": slot,
+                "title": task_id, "person": "Alice Person", "status": status, **values}
+
+    start = strike_interval_start(DAY, "10:00")
+    end = strike_interval_end(DAY, "10:00")
+    data = {"items": {"oneH": [
+        task("current", "10:00"), task("inactive-future-slot", "11:50"),
+        task("struck", "11:50"), task("started", "16:00", "IN_PROGRESS"),
+        task("closed", "14:20", "DONE", completed_at=end.isoformat()),
+        task("unchanged", "11:00", "IN_PROGRESS"), task("unscheduled", None),
+    ]}}
+    document = build_report_document(
+        data, DAY, "10:00", completion_window_start=start, completion_window_end=end,
+        slot_activity_task_ids={"struck", "started"},
+    )
+    assert [[card.task_id for employee in section.employees for card in employee.tasks]
+            for section in document.sections if section.employees] == [
+                ["current"], ["started", "struck", "closed"],
+            ]
 
 
 def test_old_saved_reports_keep_unknown_counts_hidden():
     document, _, _ = fresh_document()
     saved = document.model_dump(mode="json")
     saved.pop("strike_interval")
+    saved.pop("cumulative_strike_total")
     for section in saved["sections"]:
         for employee in section["employees"]:
             for task in employee["tasks"]:
@@ -225,6 +309,7 @@ def test_preview_provides_filterable_cards_without_embedded_controls():
     assert 'id="one-h-strikes-filter"' not in export.body.decode()
     assert 'id="one-h-strikes-filter"' not in render_html(document)
     assert result["task_count"] == document.task_count
+    assert result["slot_strike_interval"] == "10:00–11:00"
     assert 'data-strike-count="3"' in result["html"]
     assert 'data-strike-count="0"' in result["html"]
     assert 'font:700 14px/1.5 Arial,sans-serif' in result["html"]

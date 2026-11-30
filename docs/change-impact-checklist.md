@@ -98,7 +98,11 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
 
 - **M1 / DET 08:00/DL AM/DUE SOT** përdor përzgjedhjen e M2 Post-Break:
   detyrat 08:00 dhe Deadline Important AM nga fillimi deri te afati, si
-  dhe detyrat e hapura AM/AM-PM me afat sot. Kontrollo tabelën automatike,
+  dhe detyrat e hapura AM/AM-PM me afat sot. Përzgjedhja e përbashkët
+  përjashton detyrat SYS nga kjo tabelë në M1, M2 Post-Break dhe
+  M2 PIKAT PËR RAP. Raportet e ruajtura M2 PIKAT filtrojnë rreshtat SYS gjatë
+  leximit. Rrjedha e pyetjeve Discord M2 përfshin detyrat SYS si më parë.
+  Kontrollo tabelën automatike,
   statusin, afatin dhe komentet në ekran, preview, email dhe eksport.
   Filtri DUE DATE ofron Të gjitha, Sot dhe Datat e tjera. Rreshtat 08:00
   marrin ngjyrën e statusit dhe ruajnë kornizën e kuqe. Në ekran, preview,
@@ -114,13 +118,14 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   Në M1 dhe M2 Post-Break rreshtat me të dyja etiketat marrin ngjyrën e
   DEADLINE në ekran, preview, email, Word dhe PNG. Pauza ruan ngjyrën gri.
   M1 ruan përgjigjen manuale te **A KA RIORGANIZIM?** gjatë rigjenerimit.
-  Në 1H Reports, të dyja tabelat 08:00 dhe Deadline Important AM shfaqen në
-  çdo slot, duke filluar në 10:00. Secila përfshin detyrat e grupit nga data
-  e fillimit deri në afat, edhe pa slot ose kartë në Discord. Detyrat DONE
-  me orë të regjistruar shfaqen vetëm në intervalin kur u kryen, sipas
-  të njëjtit filtër si seksionet e tjera të 1H Reports. Në slotet e raportimit
-  përfshihen edhe detyrat e raportuara që më pas u zhvendosën. Kontrollo
-  preview, email dhe eksportet.
+  Në 1H Reports shfaqen detyrat e slotit të zgjedhur dhe detyrat e tjera
+  me strike, kalim statusi ose përfundim brenda intervalit të atij sloti.
+  Kalimet e statusit lexohen nga `audit_logs` dhe strike-t nga
+  `task_strike_events`. Tabelat 08:00 dhe Deadline Important AM përdorin
+  të njëjtën përzgjedhje. Numëruesit e ditës vazhdojnë nga 08:00 deri në
+  fundin e intervalit. Kontrollo preview, email dhe eksportet, përfshirë
+  tabelën SHTYPI të integruar në raportin 1H të GA-së. SHTYPI Sot/Nesër
+  më vete, Common View dhe Mira Host kanë përzgjedhjen e tyre.
   Discord pyet çdo ditë pune nga data
   e fillimit deri te afati, për 08:00 në 11:00 dhe për DL AM në 11:50.
   Pyet pse nuk është punuar kur statusi është TODO dhe pse nuk është kryer
@@ -764,8 +769,10 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   përgjigjet e ruajtura në draft. Të dyja faqet përdorin të njëjtat fusha dhe
   ruajnë te drafti M1 i datës përmes të njëjtës API. Komenti ruhet kur fusha
   humb fokusin. Preview, emaili dhe eksportet lexojnë përgjigjet e ruajtura.
-  MCP `get_morning_report` lexon të njëjtin gjenerues përmes
+  MCP `get_morning_report` lexon të njëjtat tabela përmes
   `GET /api/morning-report/task-feedback?report_date=YYYY-MM-DD`.
+  Për M1 historik të dërguar përdoren rreshtat e ruajtur në draft. Për draftet
+  e vjetra, numri dhe kolonat shtesë lexohen nga trupi i tabelës së ruajtur.
   `PATCH` në të njëjtën rrugë ruan të njëjtat fusha për llogarinë GA.
   Drafti ruan autorin dhe kohën e redaktimeve manuale të reja për secilin
   rresht. Kur mungon ky informacion për një redaktim të vjetër, API-ja kthen `null`.
@@ -992,7 +999,9 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
 
 - Totali i strikes te 1H Reports llogaritet nga 08:00 deri në fund të slotit.
   Filtri shfaq vetëm detyrat me strike të reja në intervalin e slotit të
-  zgjedhur. Të dyja zbatohen edhe në SHTYPI të integruar në raportin e GA. Ngjyra e
+  zgjedhur. Kur është aktiv, etiketa “Strikes blu” tregon intervalin e slotit
+  në 1H Reports dhe intervalin e fundit të përfunduar në SHTYPI Today. Totali
+  dhe filtri zbatohen edhe në SHTYPI të integruar në raportin e GA. Ngjyra e
   pikave në 1H Reports (përfshirë BLL) ndjek intervalin e slotit: kaltër për
   pikën e kryer në interval, gjelbër për pikën e kryer më herët po atë ditë,
   gri për ditët e mëparshme ose pa datë. Pikat e ditës nga
@@ -1220,6 +1229,12 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   Në ekran, Arsyeja ruhet nga lista brenda qelizës dhe Komenti kur fusha
   humb fokusin. Numri i rreshtit lidhet me ID-në e detyrës pas filtrit të
   mungesave. Preview-ja dhe dërgimi përdorin tekstin e ruajtur.
+  MCP `get_report_task_explanations` lexon M2 Post-Break, M2 PIKAT dhe M3 PIKAT
+  përmes `GET /task-explanations` te API-ja përkatëse e secilit raport.
+  M2 Post-Break përdor gjeneruesin e tabelës së seksionit 8. M2 dhe M3 PIKAT
+  përdorin rreshtat e raporteve përkatëse dhe zgjidhin arsyet e komentet me
+  të njëjtat rregulla si eksportet. Kontrollo po ashtu «A vazhdojnë detyrat në PM?»
+  te M2 PIKAT, komentet manuale bosh, datat historike dhe filtrin e departamentit.
 - M2 në Discord lidh kartën AM të pambyllur me përgjigjen PM për të njëjtën
   detyrë/person/ditë. Vazhdimi AM→PM nuk ndryshon periudhën apo datat e taskut;
   ruhet në pyetjen PM dhe shfaqet edhe në M2 PIKAT/email/eksport. Mbyllja kalon
@@ -1250,8 +1265,8 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   Vetëm tabela kërkon rendin e përgjegjësve nga Weekly Planner, si raportet
   M1/M2/M3. Rreshtat me koment shfaqen të parët në gjithë tabelën dhe secili
   grup ndjek rendin e përgjegjësve. Një detyrë e përbashkët renditet te
-  përgjegjësi i parë sipas këtij rendi. Kolonat “PARA” dhe “PAS” shfaqin
-  përkatësisht simbolin e mëparshëm dhe atë aktual. “PARA” lexon
+  përgjegjësi i parë sipas këtij rendi. Kolonat “AKTUALISHT” dhe “PARA”
+  shfaqin përkatësisht simbolin aktual dhe atë të mëparshëm. “PARA” lexon
   kalimin e fundit që ruhet në `task_marker_comment_inbox.previous_symbol`.
   Vlera bosh shfaqet si “Pa simbol”, ndërsa `NULL` si “Pa të dhëna”.
   Raportet dhe eksportet lexojnë simbolin dhe tekstin nga të dhënat e detyrës.
@@ -1725,6 +1740,15 @@ e kontrollit nuk zëvendëson verifikimin e deployment-it real në server.
   Common View dhe printimin e saj, në 1H Reports dhe në 1H SHTYPI Today/Tomorrow.
   Kontrollo preview, email dhe eksportet e raporteve të reja, përfshirë Excel-in
   e SHTYPI. Shkarkimet historike të 1H Reports ruajnë tekstin dhe numrat e snapshot-it.
+
+- 1H Reports: prefikset M1/M2/M3 të pyetjeve shtesë përdoren nga i njëjti
+  gjenerues në preview, email dhe eksporte Word, PNG e Text. Common View
+  dhe 1H SHTYPI Sot/Nesër i përcaktojnë këto prefikse veçmas.
+
+- Te shiriti i 1H Reports, “Total done” numëron ID-të unike të detyrave
+  DONE me orë përfundimi në intervalin e “Total strikes”, edhe kur sloti
+  aktual nuk shfaq detyrat e kryera më herët. Filtrat e pamjes nuk e
+  rillogarisin totalin. Pamja “Vetëm Notes” i fsheh të dy numëruesit.
 
 - 1H Reports: filtri “Vetëm Notes” përdor `notes_html` për preview dhe
   `notes_only=true` te `/admin/primeflow-1h-reports/preview` për Word/PNG/Text.

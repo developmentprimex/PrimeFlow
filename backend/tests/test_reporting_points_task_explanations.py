@@ -165,3 +165,59 @@ def test_today_reads_latest_day_evidence_without_mutating_snapshot_or_manual_com
     db.reset_mock()
     assert asyncio.run(m3.with_current_task_explanations(db, historical, section)) is historical
     db.execute.assert_not_awaited()
+
+
+def test_readable_report_explanations_use_display_values_and_preserve_row_numbers():
+    from app.services.report_task_explanations import points_task_explanations
+
+    payload = {"report_date": "2026-11-27", "data": {"unfinished_priority": [
+        {"task_id": "one", "department": "DEV", "title": "First"},
+        {"task_id": "two", "department": "FIN", "title": "Second", "comment": "Daily", "reason": "Saved"},
+    ]}, "manual_answers": {"unfinished_comment:two": "Manual"}}
+    result = points_task_explanations(payload, "M2", "fin")
+    [section] = result["sections"]
+    [row] = section["rows"]
+    assert section["section"] == "unfinished_priority"
+    assert (row["nr"], row["task_id"], row["reason"], row["comment"]) == (2, "two", "Saved", "Manual")
+
+
+@pytest.mark.parametrize("api, section, answer_key", [
+    (m2_api, "ga_progress", "progress_comment"),
+    (m3_api, "untouched", "untouched_comment"),
+])
+def test_points_explanations_read_saved_report_and_manual_clear(api, section, answer_key):
+    db = AsyncMock()
+    db.scalar.return_value = draft = object()
+    payload = {"report_date": DAY.isoformat(), "data": {section: [
+        {"task_id": "task", "department": "FIN", "title": "Task", "reason": "Saved", "comment": "Daily"},
+    ]}, "manual_answers": {f"{answer_key}:task": ""}}
+    with patch.object(api, "current_report_payload", AsyncMock(return_value=payload)) as read:
+        result = asyncio.run(api.get_task_explanations(DAY, "FIN", db))
+    read.assert_awaited_once_with(db, draft)
+    [row] = result["sections"][0]["rows"]
+    assert row["reason"] == "Saved" and row["comment"] is None
+    db.scalar.return_value = None
+    assert asyncio.run(api.get_task_explanations(DAY, db=db)) is None
+    db.commit.assert_not_awaited()
+
+
+def test_post_break_explanations_use_same_rows_as_the_report():
+    from app.api.routers import after_break_report as api
+
+    db = AsyncMock()
+    overrides = {"task": {"comment": "A | B"}}
+    db.scalar.return_value = SimpleNamespace(generated_snapshot={api.UNFINISHED_EXPLANATION_OVERRIDES: overrides})
+
+    async def build(db, day, **kwargs):
+        assert day == DAY and kwargs["include_morning_progress"]
+        assert kwargs["explanation_overrides"] == overrides
+        kwargs["explanation_rows"].append({"task_id": "task", "reason": "-", "comment": "A | B", "continued_only": False})
+        return [["3", "HS", "FIN", "AM", "TODO", "08:00", "SYS", "Task", "SOT", "TODO", "-", "A ¦ B", "-"]]
+
+    with patch.object(api, "build_unfinished_priority_task_rows", build):
+        result = asyncio.run(api.get_task_explanations(DAY, "fin", db))
+    [row] = result["sections"][0]["rows"]
+    assert (row["nr"], row["kind"], row["reason"], row["comment"], row["discord_1h"]) == (3, "SYS", None, "A | B", None)
+    db.scalar.return_value = None
+    assert asyncio.run(api.get_task_explanations(DAY, db=db)) is None
+    db.commit.assert_not_awaited()

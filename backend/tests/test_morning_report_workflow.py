@@ -102,14 +102,19 @@ class GaHvDvTodayTaskRowsTests(unittest.TestCase):
         today = self._task("Ordinary due today")
         completed = self._task("08:00 Completed priority", status="DONE")
         unrelated = self._task("Ordinary future", due_date=due)
+        system_today = self._task("System due today", system_template_origin_id=uuid.uuid4())
+        system_tracked = self._task("Tracked system task", system_task_slot_id=uuid.uuid4(), is_deadline_important=True)
         body, count = _morning_follow_up_tables(
-            [early, deadline, today, unrelated, early_today, deadline_today, completed], {}, {}, {}, day,
-            {"11:00": {early.id: "EF: Started today"}},
+            [early, deadline, today, unrelated, early_today, deadline_today, completed, system_today, system_tracked],
+            {}, {}, {}, day,
+            {"11:00": {early.id: "EF: Started today", system_tracked.id: "System feedback"}},
         )
         self.assertEqual(count, 6)
         for text in ("03.09.2026", "DUE SOT", "IN PROGRESS", "Important AM", "11:00: EF: Started today"):
             self.assertIn(text, body)
         self.assertNotIn(unrelated.title, body)
+        self.assertNotIn(system_today.title, body)
+        self.assertNotIn(system_tracked.title, body)
         sections = normalize_morning_report_sections([{
             "section_key": "manual:old-key", "title": MORNING_FOLLOW_UP_TITLE, "body": body,
         }])
@@ -778,6 +783,36 @@ class MorningReportWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hv["rows"][6]["kind"], "BZ")
         self.assertEqual(filtered["groups"][0]["rows"], [])
         db.commit.assert_not_awaited()
+
+    async def test_structured_feedback_reads_legacy_sent_snapshot(self) -> None:
+        day = date(2026, 11, 27)
+        task_id = str(uuid.uuid4())
+        plan = {"key": "plan:HV", "title": "A prishet plani për sot?", "owners": "HV",
+                "continuation": "JO", "comment": "Jo nuk prishet"}
+        row = {"key": f"HV TASKS:{task_id}", "title": "BZ TRANS BANKARE", "owners": "HS",
+               "continuation": "PO", "comment": "Kryhet"}
+        body = _ga_hv_dv_tables_body({"HV TASKS": [["1", "HS", "FIN", "AM", "SYS", "DONE", "T",
+                                                  row["title"], "✓", row["comment"]]]}, [plan])
+        db = AsyncMock()
+        db.scalar.return_value = SimpleNamespace(status="SENT", generated_snapshot={TASK_FEEDBACK_ROWS: {
+            "plan": [plan], "HV TASKS": [row], "GA TASKS": [], "DV TASKS": [],
+        }}, sections=[{"section_key": GA_HV_DV_TASKS_TITLE, "body": body}])
+        with (
+            patch.object(morning_api, "morning_task_feedback_table", new=AsyncMock()) as live,
+            patch.object(morning_api, "load_report_attendance", new=AsyncMock(
+                return_value=SimpleNamespace(all_users=False, user_ids=set()),
+            )),
+        ):
+            result = await morning_api.get_morning_task_feedback(day, "FIN", db)
+        live.assert_not_awaited()
+        hv, dv, ga = result["groups"]
+        self.assertEqual(hv["plan_broken"], {"answer": "NO", "comment": "Jo nuk prishet", "by": None, "at": None})
+        self.assertEqual(hv["rows"], [{
+            "task_id": task_id, "nr": 1, "owner": "HS", "dept": "FIN", "am_pm": "AM", "kind": "SYS",
+            "status": "DONE", "type_yo": "T", "title": "BZ TRANS BANKARE", "continues": True,
+            "comment": "Kryhet", "updated_by": None, "updated_at": None,
+        }])
+        self.assertEqual([dv["group"], ga["group"]], ["DV", "GA"])
 
     async def test_structured_feedback_returns_null_without_a_draft_or_answers(self) -> None:
         day = date(2026, 11, 28)

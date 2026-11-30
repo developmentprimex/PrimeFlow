@@ -982,14 +982,14 @@ function report(slot = "11:00", empty = false, embedded = false, shared = false,
   const python = process.env.ONE_H_FILTER_PYTHON || path.join(backend, process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python")
   return execFileSync(python, ["-c", `
 from tests.test_one_h_report_strike_counts import fresh_document
-from app.services.primeflow_report import render_html
+from app.services.primeflow_report import BLOCKED_SECTION_TITLE_PREFIX, ReportSection, render_html
 import asyncio, uuid
 from unittest.mock import AsyncMock, patch
 from app.services.tomorrow_print_report import _html_table
 from app.services.today_print_strikes import render_embedded_print_strikes
 d,shared_id,_=fresh_document('${slot}',include_earlier_task=${slot === "11:50" ? "True" : "False"})
 d.board_reminders=[]
-${slot === "14:10" ? "d.sections[-1].employees=d.sections[0].employees" : ""}
+${slot === "14:10" ? "d.sections.append(ReportSection(title=BLOCKED_SECTION_TITLE_PREFIX,employees=d.sections[0].employees))" : ""}
 ${empty ? "for s in d.sections:\n for e in s.employees:\n  for t in e.tasks:t.strike_count=t.slot_strike_count=0" : ""}
 ${done ? "d.sections[0].employees[0].tasks[0].status='DONE'" : ""}
 supplement='<p>Supplement</p>'
@@ -1020,8 +1020,11 @@ async function openReport(page: Page, role: "ADMIN" | "STAFF", slot = "11:00", e
     if (pathname.includes("marker-comments")) return route.fulfill({ json: { items: [], unread_count: 0 } })
     if (pathname.endsWith("/primeflow-1h-reports/preview")) return route.fulfill({ json: {
       document: { subject: `Report ${slot}`, generated_at: "2026-10-23T11:00:00Z", recipients: { to: ["preview@example.com"] },
-        strike_interval: `08:00–${slot === "14:10" ? "14:20" : slot}` },
-      html, task_count: slot === "10:00" || slot === "11:50" ? 3 : slot === "14:10" ? 4 : 2,
+        strike_interval: `08:00–${slot === "14:10" ? "14:20" : slot}`, done_total: done ? 1 : 0,
+        cumulative_strike_total: slot === "11:50" ? 4 : undefined },
+      html, task_count: slot === "10:00" ? 3 : slot === "14:10" ? 4 : 2,
+      slot_strike_interval: ({ "10:00": "08:00–10:00", "11:00": "10:00–11:00", "11:50": "11:00–11:50",
+        "14:10": "11:50–14:20", "14:20": "11:50–14:20", "16:00": "14:20–16:00" } as Record<string, string>)[slot],
       notes_html: `<html><body><h2>NOTA PA DISKUTUARA</h2><table data-undiscussed-notes-table="true"><tr><th>NOTE</th></tr>${Array.from({ length: notes }, (_, i) => `<tr><td>PX note ${i + 1}</td></tr>`).join("")}</table></body></html>`,
       note_count: notes,
     } })
@@ -1120,19 +1123,20 @@ test("no matches hides empty groups and shows the message above the report", asy
   await expect(frame.locator('[data-report-task-employee]:visible')).toHaveCount(0)
   await expect(frame.locator('[data-report-task-section]:visible')).toHaveCount(0)
   await expect(page.getByTestId("one-h-toolbar-strike-total")).toHaveText("Total strikes: 0 · 08:00–10:00")
+  await expect(page.getByTestId("one-h-toolbar-done-total")).toHaveText("Total done: 0 · 08:00–10:00")
   await expect(page.getByText("Nuk ka detyra me strikes > 0 në këtë interval.")).toBeVisible()
   await button.click()
   await expect(frame.locator('[data-report-task="true"]:visible')).toHaveCount(3)
   await expect(page.getByText("Nuk ka detyra me strikes > 0 në këtë interval.")).toHaveCount(0)
 })
 
-test("11:50 strikes filter keeps a blue strike and hides a strike from an earlier slot", async ({ page }) => {
+test("11:50 report omits earlier-only tasks while retaining their strikes in the total", async ({ page }) => {
   const frame = await openReport(page, "STAFF", "11:50")
   const toolbar = page.getByTestId("one-h-strikes-toolbar")
   const earlier = frame.locator('[data-report-daily-strikes] [data-strike-count="1"][data-slot-strike-count="0"]')
-  await expect(earlier).toBeVisible()
+  await expect(earlier).toHaveCount(0)
   await toolbar.getByRole("button", { name: "Vetëm me strikes > 0" }).click()
-  await expect(earlier).toBeHidden()
+  await expect(earlier).toHaveCount(0)
   const visible = frame.locator('[data-report-task="true"]:visible')
   await expect(visible).toHaveCount(1)
   await expect(visible).toHaveAttribute("data-slot-strike-count", "2")
@@ -1144,6 +1148,7 @@ test("the top filter also controls BLL table rows", async ({ page }) => {
   const frame = await openReport(page, "STAFF", "14:10")
   const button = page.getByTestId("one-h-strikes-toolbar").getByRole("button", { name: "Vet\u00ebm me strikes > 0" })
   await button.click()
+  await expect(page.getByText("Strikes blu · 11:50–14:20", { exact: true })).toBeVisible()
   await expect(frame.locator('[data-report-task="true"]:visible')).toHaveCount(2)
   const bll = frame.locator('[data-bll-task-table] tr[data-report-task="true"]:visible')
   await expect(bll).toHaveCount(1)
@@ -1222,7 +1227,9 @@ for (const role of ["ADMIN", "STAFF"] as const) {
     const done = toolbar.getByRole("button", { name: "Vetëm Done", exact: true })
     const strikes = toolbar.getByRole("button", { name: "Vetëm me strikes > 0" })
     await strikes.click()
+    await expect(toolbar.getByTestId("one-h-toolbar-done-total")).toHaveText("Total done: 1 · 08:00–14:20")
     await done.click()
+    await expect(toolbar.getByTestId("one-h-toolbar-done-total")).toHaveText("Total done: 1 · 08:00–14:20")
     await expect(done).toHaveAttribute("aria-pressed", "true")
     await expect(strikes).toHaveAttribute("aria-pressed", "false")
     const visible = frame.locator('[data-report-task="true"]:visible')
@@ -1262,6 +1269,7 @@ for (const legacy of [false, true]) {
     const done = page.getByRole("button", { name: "Vetëm Done", exact: true })
     const strikes = page.getByRole("button", { name: "Vetëm detyrat me strikes > 0", exact: true })
     await strikes.click()
+    await expect(page.getByText("Strikes blu · 10:00–11:00", { exact: true })).toBeVisible()
     await expect(frame.locator('td[data-task-id]:visible')).toHaveAttribute("data-task-id", fixture.strike_id)
     await done.click()
     await expect(strikes).toHaveAttribute("aria-pressed", "false")

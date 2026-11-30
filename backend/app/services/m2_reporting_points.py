@@ -123,6 +123,7 @@ async def build_task_data(db: AsyncSession, day: date, *, include_discord_mornin
         ).where(Task.is_active.is_(True), Task.is_personal.is_(True)))).all())
     rows = await build_unfinished_priority_task_rows(
         db, day, include_task_id=True, include_morning_progress=include_discord_morning,
+        include_system_tasks=include_discord_morning,
     )
     unfinished = [
         {"task_id": row[-1], "assignees": row[1], "department": row[2], "am_pm": row[3], "status": row[4],
@@ -197,6 +198,8 @@ async def refresh_report(db: AsyncSession, row: M2ReportingPointsReport, now: da
 
 def report_payload(row: M2ReportingPointsReport) -> dict:
     data = dict(row.data or {})
+    if "unfinished_priority" in data:
+        data["unfinished_priority"] = [item for item in data["unfinished_priority"] if item.get("task_type") != "SYS"]
     if "pm_due_today" in data:
         data["pm_due_today"] = sorted(data["pm_due_today"], key=lambda item: item.get("status") == "DONE")
     if "postponed_am" in data:
@@ -249,23 +252,23 @@ def table_value(report, row, column, index, movement, section=""):
         return m3.report_table_value(row, column, index, movement, report, section)
     if column == "reason" and section in {"unfinished_priority", "postponed", "postponed_am"}:
         prefix = "unfinished_reason" if section == "unfinished_priority" else "postponed_reason"
-        reason = report.get("manual_answers", {}).get(f"{prefix}:{row['task_id']}")
+        reason = report.get("manual_answers", {}).get(f"{prefix}:{row.get('task_id')}")
         return REASON_LABELS.get(reason, reason) if reason else row.get("reason") or "-"
     if section == "ga_progress" and column == "reason":
-        reason = report.get("manual_answers", {}).get(f"progress_reason:{row['task_id']}")
+        reason = report.get("manual_answers", {}).get(f"progress_reason:{row.get('task_id')}")
         return REASON_LABELS.get(reason, reason) if reason else row.get("reason") or "-"
     if section == "ga_progress" and column == "comment":
-        return report.get("manual_answers", {}).get(f"progress_comment:{row['task_id']}") or row.get("comment") or "-"
+        return m3.effective_task_comment(row, report, "progress_comment")
     if column == "comment" and section == "unfinished_priority":
         return m3.effective_task_comment(row, report, "unfinished_comment")
     if column == "manual_comment":
-        return report.get("manual_answers", {}).get(f"postponed_comment:{row['task_id']}") or "-"
+        return report.get("manual_answers", {}).get(f"postponed_comment:{row.get('task_id')}") or "-"
     if column == "choice":
         prefix = 'pm_choice' if section == 'pm_continuation' else 'delivery_choice'
-        return report.get("manual_answers", {}).get(f"{prefix}:{row['task_id']}") or "-"
+        return report.get("manual_answers", {}).get(f"{prefix}:{row.get('task_id')}") or "-"
     if column == "answer":
         prefix = 'pm_comment' if section == 'pm_continuation' else 'delivery'
-        return report.get("manual_answers", {}).get(f"{prefix}:{row['task_id']}") or "Pa pergjigje"
+        return report.get("manual_answers", {}).get(f"{prefix}:{row.get('task_id')}") or "Pa pergjigje"
     if not movement and column == "title":
         title = row.get("title") or "-"
         return f"{title} {TASK_PAUSE_LABEL}" if row.get("is_paused") else title

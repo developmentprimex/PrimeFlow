@@ -1006,7 +1006,11 @@ export function PrintReportPage({
   if (!authLoading && !user) return <div className="rounded-lg border bg-white p-8">Sign in to access {reportName}.</div>
 
   const markerFilterControl = () => <MarkerFilterControl selected={markerFilters} onChange={setMarkerFilters} />
-  const strikeTotal = today ? reportStrikeTotal(preview?.one_h_strikes) : null
+  const strikeSummary = today ? preview?.one_h_strikes : undefined
+  const strikeTotal = reportStrikeTotal(strikeSummary)
+  const strikeInterval = strikeSummary?.active_slot
+    ? strikeSummary.active_interval || strikeSummary.intervals[strikeSummary.active_slot]
+    : null
   const strikeTotalControl = strikeTotal ? <span role="status" aria-label="Totali i strikes në intervalin e fundit të përfunduar"
     title="Totali për të gjitha detyrat e raportit, pavarësisht filtrave. Çdo detyrë numërohet vetëm një herë."
     style={{ display: "inline-flex", alignItems: "center", minHeight: 34, padding: "0 10px", border: "1px solid #93C5FD", borderRadius: 6,
@@ -1025,7 +1029,9 @@ export function PrintReportPage({
     style={{ minHeight: 34, padding: "0 12px", border: `1px solid ${doneOnly ? "#16A34A" : "#CBD5E1"}`, borderRadius: 6,
       background: doneOnly ? "#BBF7D0" : "#F8FAFC", color: doneOnly ? "#14532D" : "#0F172A", fontSize: 13, fontWeight: 700, whiteSpace: "nowrap" }}>
     Vetëm Done
-  </button></> : null
+  </button>
+  {strikesOnly && <span className="text-sm font-semibold text-blue-800">Strikes blu{strikeInterval ? ` · ${strikeInterval.start}–${strikeInterval.end}` : " · Pa interval të përfunduar"}</span>}
+  </> : null
   const userFilterControl = <>
     <label className="flex items-center gap-2 rounded-md border border-slate-300 bg-slate-50 px-3 text-sm font-medium"
       style={{ display: "flex", alignItems: "center", gap: 8, border: "1px solid #CBD5E1", borderRadius: 6, background: "#F8FAFC", padding: "0 12px", fontSize: 14, color: "#0F172A" }}>

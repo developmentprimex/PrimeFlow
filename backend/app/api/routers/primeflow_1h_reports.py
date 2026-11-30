@@ -31,6 +31,8 @@ from app.services.primeflow_report_delivery import (
     generate_fresh,
     load_common_view,
     render_ga_recipient_email_html,
+    strike_interval_end,
+    strike_interval_start,
 )
 from app.services.daily_rlz_control_delivery import (
     SCHEDULE_TYPE as RLZ_SCHEDULE_TYPE, REPORT_TYPE as RLZ_REPORT_TYPE,
@@ -310,8 +312,11 @@ async def preview(
         email_html = render_html(document)
     if payload.format == "html":
         return HTMLResponse(email_html)
+    slot_start = strike_interval_start(payload.report_date, payload.report_slot)
+    slot_end = strike_interval_end(payload.report_date, payload.report_slot)
     return {
         "document": document.model_dump(mode="json"), "html": email_html,
+        "slot_strike_interval": f"{slot_start:%H:%M}–{slot_end:%H:%M}",
         "plain_text": render_plain_text(document), "task_count": document.task_count,
         "notes_html": render_html(notes_document), "note_count": len(document.undiscussed_notes),
         **(await note_controls_by_row(db, {

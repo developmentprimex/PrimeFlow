@@ -64,6 +64,18 @@ class TestMcpResolution(unittest.IsolatedAsyncioTestCase):
 
 
 class TestMcpMorningReport(unittest.IsolatedAsyncioTestCase):
+    async def test_task_explanations_route_each_report(self) -> None:
+        for report, route in (
+            ("M2_POST_BREAK", "after-break-report"),
+            ("M2_PIKAT", "m2-reporting-points"),
+            ("M3_PIKAT", "m3-reporting-points"),
+        ):
+            with self.subTest(report=report), patch.object(mcp_server, "_request", new_callable=AsyncMock) as request:
+                request.return_value = None
+                self.assertIsNone(await mcp_server.get_report_task_explanations("2026-11-27", report, "FIN"))
+                request.assert_awaited_once_with("GET", f"/api/{route}/task-explanations",
+                                                 params={"report_date": "2026-11-27", "department": "FIN"})
+
     async def test_read_forwards_date_and_department(self) -> None:
         with patch.object(mcp_server, "_request", new_callable=AsyncMock, return_value=None) as request:
             self.assertIsNone(await mcp_server.get_morning_report("2026-11-27", "FIN"))
@@ -551,8 +563,8 @@ class TestDeleteIsBlockedByDefault(unittest.IsolatedAsyncioTestCase):
     async def test_full_profile_does_not_expose_assistant_only_tools(self) -> None:
         tools = {tool.name for tool in await mcp_server.mcp.list_tools()}
         self.assertFalse(tools & mcp_server.ASSISTANT_ONLY_TOOLS)
-        self.assertTrue({"get_morning_report", "update_morning_report_feedback"} <= tools)
-        self.assertEqual(len(tools), 77)
+        self.assertTrue({"get_morning_report", "update_morning_report_feedback", "get_report_task_explanations"} <= tools)
+        self.assertEqual(len(tools), 78)
 
 
 if __name__ == "__main__":

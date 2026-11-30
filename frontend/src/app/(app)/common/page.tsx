@@ -253,13 +253,13 @@ const oneHExtraQuestionNumber = (reportDay: Date, question: string, index: numbe
     "Shikohen det qe mbesin vetem per neser (te premten)": "M3",
     "Planifikimi javor short": "M1",
   }
-  const fridayReportCodes: Record<string, "M1"> = {
+  const fridayReportCodes: Record<string, "M1" | "M2"> = {
     "BZ PERSONALISHT ME GA: KOMENTET TEK OPEN TASKS EXCEL": "M1",
     "BZ PERSONALISHT ME GA: DET GA TEK PER/NGA STAFI PER GA TEAMS": "M1",
 
     "BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK": "M1",
-    "BARAZIMI I REALIZIMIT JAVOR - THIS WEEK": "M1",
-    "EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER": "M1",
+    "BARAZIMI I REALIZIMIT JAVOR - THIS WEEK": "M2",
+    "EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER": "M2",
   }
   const reportCode = reportDay.getDay() === 4
     ? thursdayReportCodes[question]

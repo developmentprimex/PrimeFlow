@@ -155,11 +155,15 @@ def test_morning_postponements_require_original_plan_for_report_day(created, sta
 def test_saved_report_excludes_other_days_without_changing_other_sections():
     current = {"task_id": "current", "old_start_date": "2026-10-05", "old_due_date": "2026-10-09"}
     future = {"task_id": "future", "old_start_date": "2026-10-07", "old_due_date": "2026-10-09"}
-    data = {"postponed_am": [current, future], "postponed": [future], "delivery": [future]}
+    system = {"task_id": "system", "task_type": "SYS"}
+    data = {"postponed_am": [current, future], "postponed": [future], "delivery": [future, system],
+            "unfinished_priority": [current, system]}
     row = M2ReportingPointsReport(id=uuid.uuid4(), report_date=DAY, manual_answers={}, data=data, status="DRAFT")
     result = service.report_payload(row)
     assert result["data"]["postponed_am"] == [current]
-    assert result["data"]["postponed"] == result["data"]["delivery"] == [future]
+    assert result["data"]["postponed"] == [future]
+    assert result["data"]["delivery"] == [future, system]
+    assert result["data"]["unfinished_priority"] == [current]
     assert row.data == data
 
 
@@ -472,7 +476,8 @@ class ReportPersistenceTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(service.m3, "build_task_data", new=AsyncMock(side_effect=enriched_sections)), \
              patch.object(service, "build_unfinished_priority_task_rows", new=AsyncMock(return_value=rows)) as shared_rows:
             data = await service.build_task_data(db, DAY)
-        shared_rows.assert_awaited_once_with(db, DAY, include_task_id=True, include_morning_progress=False)
+        shared_rows.assert_awaited_once_with(db, DAY, include_task_id=True, include_morning_progress=False,
+                                           include_system_tasks=False)
         assert data["delivery"] == data["postponed"] == []
         assert [row["title"] for row in data["unfinished_priority"]] == [row[7] for row in rows]
         assert data["unfinished_priority"][0]["deadline_important"] is False
@@ -510,7 +515,8 @@ class ReportPersistenceTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(service.m3, "build_task_data", AsyncMock(side_effect=enriched_sections)), \
              patch.object(service, "build_unfinished_priority_task_rows", AsyncMock(return_value=rows)) as shared_rows:
             data = await service.build_task_data(db, DAY, include_discord_morning=True)
-        shared_rows.assert_awaited_once_with(db, DAY, include_task_id=True, include_morning_progress=True)
+        shared_rows.assert_awaited_once_with(db, DAY, include_task_id=True, include_morning_progress=True,
+                                           include_system_tasks=True)
         assert [row["task_id"] for row in data["unfinished_priority"]] == [today_id]
         assert [(row["task_id"], row["priority_follow_up"]) for row in data["discord_morning_priority"]] == [
             (today_id, False), (planned_id, True),

@@ -194,6 +194,31 @@ def test_embedded_badges_include_zero_and_deduplicate_total_across_repeated_card
     assert "Work &amp; details" in output
 
 
+def test_scoped_shtypi_keeps_only_report_tasks_and_their_paired_dates():
+    from bs4 import BeautifulSoup
+
+    omitted, kept = uuid.uuid4(), uuid.uuid4()
+    source = f"""
+    <table>
+      <tr data-task-card-row="content"><th rowspan="4">11:50</th><td data-task-id="{omitted}">Omitted</td></tr>
+      <tr data-task-card-row="dates"><td>Omitted date</td></tr>
+      <tr data-task-card-row="content"><td data-task-id="{kept}">Kept</td><td data-task-id="{omitted}">Omitted</td></tr>
+      <tr data-task-card-row="dates"><td>Kept date</td><td>Omitted date</td></tr>
+    </table>
+    """
+    summary = {"active_interval": {"start": "08:00", "end": "10:00"},
+               "tasks": {str(kept): {"10:00": 0}}, "slot_counts": {}}
+    with patch("app.services.today_print_strikes.task_strike_summary", new=AsyncMock(return_value=summary)):
+        output = asyncio.run(render_embedded_print_strikes(
+            AsyncMock(), source, DAY, "10:00", allowed_task_ids={str(kept)},
+        ))
+    soup = BeautifulSoup(output, "html.parser")
+    assert "Omitted" not in output
+    assert len(soup.select('td[data-report-task="true"]')) == 1
+    assert soup.select_one("th")["rowspan"] == "2"
+    assert "Kept date" in output
+
+
 def test_ga_preview_and_email_use_enriched_shtypi_html():
     from app.services.primeflow_report_delivery import render_ga_recipient_email_html
     from app.services.primeflow_report import build_report_document

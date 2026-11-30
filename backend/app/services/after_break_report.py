@@ -63,6 +63,7 @@ from app.services.meetings_report import (
     _effective_task_assignee_ids,
     _initials,
     _is_open,
+    _is_system_task,
     _local_date,
     _local_time,
     _meeting_group_title,
@@ -300,10 +301,14 @@ def _unfinished_priority_task_rows(
     department_codes: dict[Any, str] | None = None,
     *, include_task_id: bool = False, include_morning_progress: bool = False,
     follow_up_task_ids: set[str] | None = None,
+    include_system_tasks: bool = False,
 ) -> list[list[str]]:
     """Due-today morning work, with planned priority progress in M2 Post-Break."""
     selected: list[tuple[Task, date, str, str, str]] = []
     for task in tasks:
+        is_system_task = _is_system_task(task)
+        if is_system_task and not include_system_tasks:
+            continue
         due_at = _as_timezone(task.due_date, timezone)
         if due_at is None:
             continue
@@ -320,10 +325,7 @@ def _unfinished_priority_task_rows(
 
         # Match Common View: its 08:00 badge/filter is driven by the title marker,
         # while due_date only determines which calendar day the task belongs to.
-        is_eight_am = title_has_eight_am_indicator(
-            task.title,
-            is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)),
-        )
+        is_eight_am = title_has_eight_am_indicator(task.title, is_system_task=is_system_task)
         is_deadline = bool(task.is_deadline_important)
 
         created_at = _as_timezone(task.created_at, timezone)
@@ -505,6 +507,7 @@ def _waiting_client_task_rows(
 async def build_unfinished_priority_task_rows(
     db: AsyncSession, report_day: date, *, include_task_id: bool = False,
     include_morning_progress: bool = False,
+    include_system_tasks: bool = False,
     explanation_overrides: dict | None = None, explanation_rows: list | None = None,
 ) -> list[list[str]]:
     """Load unfinished morning work at the configured M2 send cutoff."""
@@ -528,6 +531,7 @@ async def build_unfinished_priority_task_rows(
         department_codes,
         include_task_id=True,
         include_morning_progress=include_morning_progress,
+        include_system_tasks=include_system_tasks,
     )
     if include_task_id:
         return rows

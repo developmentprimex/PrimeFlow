@@ -787,8 +787,8 @@ def test_friday_checklists_add_staff_questions_and_keep_board_unchanged() -> Non
     assert "BZ PERSONALISHT ME GA: KOMENTET TEK OPEN TASKS EXCEL" in weekday_row
     assert "EMAILS PER MISSING INFO" in weekday_row
     assert '<span data-extra-checklist-question="true" style="display:inline;"><strong>M1 - 3. BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK</strong></span>' in checklists_html
-    assert '<span data-extra-checklist-question="true" style="display:inline;"><strong>M1 - 4. BARAZIMI I REALIZIMIT JAVOR - THIS WEEK</strong></span>' in checklists_html
-    assert '<span data-extra-checklist-question="true" style="display:inline;"><strong>M1 - 5. EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER</strong></span>' in checklists_html
+    assert '<span data-extra-checklist-question="true" style="display:inline;"><strong>M2 - 4. BARAZIMI I REALIZIMIT JAVOR - THIS WEEK</strong></span>' in checklists_html
+    assert '<span data-extra-checklist-question="true" style="display:inline;"><strong>M2 - 5. EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER</strong></span>' in checklists_html
     assert checklists_html.index("E PREMTE") < checklists_html.index("BARAZIMI I PLANIFIKIMIT")
     assert checklists_html.index("EMAILS PER MISSING INFO") < checklists_html.index("STAFF - HAPAT PER 1H")
 
@@ -798,8 +798,8 @@ def test_friday_checklists_add_staff_questions_and_keep_board_unchanged() -> Non
     assert compact.startswith("E PREMTE  M1 - 1. BZ PERSONALISHT ME GA: KOMENTET TEK OPEN TASKS EXCEL")
     assert "M1 - 2. BZ PERSONALISHT ME GA: DET GA TEK PER/NGA STAFI PER GA TEAMS" in compact
     assert "M1 - 3. BARAZIMI I PLANIFIKIMIT" in compact
-    assert "M1 - 4. BARAZIMI I REALIZIMIT" in compact
-    assert "M1 - 5. EMAILS PER MISSING INFO" in compact
+    assert "M2 - 4. BARAZIMI I REALIZIMIT" in compact
+    assert "M2 - 5. EMAILS PER MISSING INFO" in compact
     assert sheet["A4"].value == "STAFF - HAPAT PER 1H"
     assert sheet["A5"].value.startswith("1. Hap doc dhe det")
 

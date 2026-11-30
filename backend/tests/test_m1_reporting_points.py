@@ -55,7 +55,7 @@ def test_morning_task_feedback_uses_the_m1_tables_for_the_report_date(monkeypatc
     monkeypatch.setattr(service, "morning_task_feedback_table", generate)
     attendance = AsyncMock(side_effect=lambda _db, sections, _day: sections)
     monkeypatch.setattr(service, "filter_report_sections", attendance)
-    draft = SimpleNamespace(id=uuid.uuid4(), generated_snapshot={service.TASK_FEEDBACK_OVERRIDES: overrides})
+    draft = SimpleNamespace(id=uuid.uuid4(), status="DRAFT", generated_snapshot={service.TASK_FEEDBACK_OVERRIDES: overrides})
     db = SimpleNamespace(scalar=AsyncMock(return_value=draft))
     report = {"report_date": DAY.isoformat(), "data": {}}
 

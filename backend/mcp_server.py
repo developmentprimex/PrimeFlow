@@ -98,6 +98,7 @@ Endpoint guidance:
 - Never invent UUIDs. Resolve names with list_users, resolve_user, list_projects, or relevant lookup endpoints.
 - For "what tasks does X have today / unfinished today", use get_user_tasks_for_day or get_user_unfinished_tasks_today. Do not manually filter by assignee name.
 - For M1 HV/DV/GA task continuation, comments, or whether the day's plan was disrupted, use get_morning_report.
+- For task reasons and comments in M2 Post-Break, M2 PIKAT, or M3 PIKAT, use get_report_task_explanations.
 - When the user supplies names instead of IDs, pass those names to the dedicated *_ref or *_name arguments. The MCP server resolves them. Do not call list_users/list_departments first unless resolution is ambiguous.
 - For meetings in a week, use get_common_view_meetings_for_week. Set week=current or week=next instead of calculating dates yourself.
 - For GA/KA note creation, use create_ga_note. note_type must be GA or KA. priority, when provided, must be NORMAL or HIGH.
@@ -142,7 +143,7 @@ ASSISTANT_TOOLS = frozenset({
     "get_project", "resolve_project", "list_tasks", "get_task", "get_task_people", "get_task_steps",
     "get_tasks_today", "get_overdue_tasks", "get_user_tasks_for_day", "get_user_unfinished_tasks_today",
     "list_meetings", "get_common_view_meetings_for_week", "get_daily_ga_table", "list_ga_notes",
-    "get_morning_report", "update_morning_report_feedback",
+    "get_morning_report", "update_morning_report_feedback", "get_report_task_explanations",
     "create_ga_note", "update_ga_note", "create_task", "update_task", "schedule_task", "add_task_step",
     "set_task_step_done", "search_primeflow", "search", "fetch",
     "ga_agenda", "ga_leftovers", "ga_untimed_today", "ga_item_done", "ga_item_postpone", "ga_item_set_time",
@@ -3172,8 +3173,31 @@ async def ga_agenda(start: str, end: str, include_untimed: bool = False,
 
 @_tool(read_only=True)
 async def get_morning_report(date: str, department: str | None = None) -> Any:
-    """Read the M1 GA/HV/DV task feedback for an ISO local date. Department filters task rows by code (e.g. FIN). Returns null if there is no feedback."""
+    """Read GA/HV/DV task feedback shared by M1 Start of Day and M1 PIKAT for an ISO local date.
+
+    For past sent reports, reads the saved rows when available. Department filters task rows by code (e.g. FIN).
+    Returns null if the report has no feedback.
+    """
     return await _request("GET", "/api/morning-report/task-feedback",
+                          params={"report_date": date, "department": department})
+
+
+@_tool(read_only=True)
+async def get_report_task_explanations(
+    date: str,
+    report: Literal["M2_POST_BREAK", "M2_PIKAT", "M3_PIKAT"],
+    department: str | None = None,
+) -> Any:
+    """Read task reasons and comments as shown in the selected report for an ISO local date.
+
+    Department optionally filters rows by code (e.g. FIN). Returns null when no report exists for the date.
+    """
+    paths = {
+        "M2_POST_BREAK": "after-break-report",
+        "M2_PIKAT": "m2-reporting-points",
+        "M3_PIKAT": "m3-reporting-points",
+    }
+    return await _request("GET", f"/api/{paths[report]}/task-explanations",
                           params={"report_date": date, "department": department})
 
 

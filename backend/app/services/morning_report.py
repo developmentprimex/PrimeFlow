@@ -1082,16 +1082,58 @@ async def morning_task_feedback_table(
     return await _ga_hv_dv_task_section(db, tasks, names, owners, report_day, department_codes, overrides or {})
 
 
+def historical_morning_task_feedback(draft, report_day: date) -> tuple[str, dict] | None:
+    if draft.status != "SENT" or report_day >= datetime.now(report_timezone()).date():
+        return None
+    snapshot = draft.generated_snapshot or {}
+    feedback = snapshot.get(TASK_FEEDBACK_ROWS)
+    if not feedback:
+        return None
+    body = next(section["body"] for section in normalize_morning_report_sections(draft.sections)
+                if section["section_key"] == GA_HV_DV_TASKS_TITLE)
+    titles = (HV_TASKS_TITLE, DV_TASKS_TITLE, GA_TASKS_TITLE)
+    if all("task_id" in row for title in titles for row in feedback.get(title, [])):
+        return body, feedback
+
+    # Older drafts stored task IDs and comments separately from the report columns.
+    lines = body.splitlines()
+    restored = {**feedback}
+    for title in titles:
+        saved_rows = feedback.get(title, [])
+        if not saved_rows:
+            continue
+        caption = next((index for index, line in enumerate(lines) if line.strip() == f"{title}:"), None)
+        block = _ascii_table_block(lines, caption + 1) if caption is not None else None
+        if block is None:
+            return None
+        header, rows = _section_report_table_rows(block[0])
+        restored[title] = []
+        for values in rows:
+            cells = dict(zip(header, values))
+            number = cells.get("NR", "")
+            if not number.isdecimal() or not 1 <= int(number) <= len(saved_rows):
+                continue
+            saved = saved_rows[int(number) - 1]
+            restored[title].append({
+                "task_id": saved["key"].split(":", 1)[1], "nr": int(number), "dept": cells.get("DEP", ""),
+                "am_pm": cells.get("AM/PM"), "kind": cells.get("LLOJI"), "status": cells.get("STATUS"),
+                "type_yo": cells.get("T/Y/O"), **({"bz_me": cells.get("BZ ME")} if title == GA_TASKS_TITLE else {}),
+                **saved,
+            })
+    return body, restored
+
+
 async def refresh_morning_task_tables(
     db: AsyncSession,
     sections: list[dict[str, str]],
     report_day: date,
     *,
     task_feedback_overrides: dict | None = None,
+    saved_task_feedback: tuple[str, dict] | None = None,
 ) -> list[dict[str, Any]]:
     """Refresh the auto-filled task tables in an existing M1 draft."""
     tasks, names, assignee_ids_by_task, department_codes = await _morning_task_context(db, report_day)
-    body, feedback_rows = await _ga_hv_dv_task_section(
+    body, feedback_rows = saved_task_feedback or await _ga_hv_dv_task_section(
         db, tasks, names, assignee_ids_by_task, report_day, department_codes, task_feedback_overrides or {},
     )
     bodies = {GA_HV_DV_TASKS_TITLE: body}

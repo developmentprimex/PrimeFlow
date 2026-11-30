@@ -113,18 +113,54 @@ async def with_report_strikes(db: AsyncSession, report: dict, day: date) -> dict
 
 
 async def render_embedded_print_strikes(
-    db: AsyncSession, content_html: str, day: date, slot: str,
+    db: AsyncSession, content_html: str, day: date, slot: str, *,
+    allowed_task_ids: set[str] | None = None,
 ) -> str:
     """Add interval badges to the SHTYPI table in GA previews and email bodies."""
     ids = report_task_ids({"html": content_html})
-    if not ids:
+    if not ids and allowed_task_ids is None:
         return content_html
+    soup = BeautifulSoup(content_html, "html.parser")
+    if allowed_task_ids is not None:
+        groups = []
+        for row in soup.select('tr[data-task-card-row="content"]'):
+            header = row.find("th", recursive=False)
+            if header or not groups:
+                groups.append((header, []))
+            dates = row.find_next_sibling("tr")
+            if dates and dates.get("data-task-card-row") != "dates":
+                dates = None
+            groups[-1][1].append((row, dates))
+        for header, rows in groups:
+            kept = []
+            removed = []
+            for row, dates in rows:
+                cells = row.find_all("td", recursive=False)
+                date_cells = dates.find_all("td", recursive=False) if dates else []
+                if not any(cell.get("data-task-id") in allowed_task_ids for cell in cells):
+                    removed.append((row, dates))
+                    continue
+                kept.append(row)
+                for index, cell in enumerate(cells):
+                    if cell.get("data-task-id") not in allowed_task_ids:
+                        cell.replace_with(soup.new_tag("td"))
+                        if index < len(date_cells):
+                            date_cells[index].replace_with(soup.new_tag("td"))
+            if header and kept:
+                header["rowspan"] = str(2 * len(kept))
+                kept[0].insert(0, header.extract())
+            for row, dates in removed:
+                row.decompose()
+                if dates:
+                    dates.decompose()
+        ids = {task_id for task_id in ids if str(task_id) in allowed_task_ids}
+        if not ids:
+            return ""
     summary = await task_strike_summary(db, day, ids, report_slot=slot)
     interval = summary["active_interval"]
     label = f'{interval["start"]}–{interval["end"]}'
     counts = {task_id: values[slot] for task_id, values in summary["tasks"].items()}
     valid_ids = {str(value) for value in ids}
-    soup = BeautifulSoup(content_html, "html.parser")
     for cell in soup.select("td[data-task-id]"):
         task_id = cell["data-task-id"]
         if task_id not in valid_ids:

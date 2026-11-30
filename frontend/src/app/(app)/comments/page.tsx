@@ -131,7 +131,7 @@ function CommentsInbox() {
             <col className="w-28" /><col className="w-28" /><col className="w-36" /><col className="w-40" /><col className="w-44" />
           </colgroup>
           <thead className="sticky top-0 z-10 bg-white">
-            <tr>{["NR", "PARA", "PAS", "DETYRA", "KOMENTI", "NGA", "PËR", "SHTUAR MË", "LEXIMI", "VEPRIMET"].map((label) =>
+            <tr>{["NR", "AKTUALISHT", "PARA", "DETYRA", "KOMENTI", "NGA", "PËR", "SHTUAR MË", "LEXIMI", "VEPRIMET"].map((label) =>
               <th key={label} scope="col" className="h-10 border border-slate-600 bg-white px-2 text-left align-bottom text-xs font-medium text-slate-950">
                 {label === "NGA" ? (
                   <label className="my-1 block">
@@ -152,12 +152,12 @@ function CommentsInbox() {
             </td></tr> : items.map((item, index) => <tr key={item.id} className={isUnread(item) ? "group bg-blue-100 text-blue-950 hover:bg-blue-200" : "group bg-white hover:bg-slate-50"}>
               <td className="border border-slate-600 px-2 py-2 align-top text-xs">{index + 1}</td>
               <td className="border border-slate-600 px-2 py-2 align-top">
-                <span className={item.previous_symbol ? "break-words text-xs font-black text-red-600" : "text-xs text-slate-700"}>{item.previous_symbol === "" ? "Pa simbol" : item.previous_symbol ?? "Pa të dhëna"}</span>
-              </td>
-              <td className="border border-slate-600 px-2 py-2 align-top">
                 <button type="button" onClick={() => comments.open(item)} className="inline-block max-w-full rounded-md border border-blue-300 bg-blue-50 px-1.5 py-1 text-left text-xs focus-visible:outline-2 focus-visible:outline-blue-700">
                   <span className={item.symbol ? "break-words font-black text-red-600" : "text-slate-700"}>{item.symbol || "Pa simbol"}</span>
                 </button>
+              </td>
+              <td className="border border-slate-600 px-2 py-2 align-top">
+                <span className={item.previous_symbol ? "break-words text-xs font-black text-red-600" : "text-xs text-slate-700"}>{item.previous_symbol === "" ? "Pa simbol" : item.previous_symbol ?? "Pa të dhëna"}</span>
               </td>
               <td className="border border-slate-600 px-2 py-2 align-top">
                 <button type="button" onClick={() => comments.open(item)} className="block w-full text-left text-[13px] font-medium leading-snug focus-visible:outline-2 focus-visible:outline-blue-700">
