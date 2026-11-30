@@ -87,6 +87,23 @@ const groupColors = {
   AI_AGENT: "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200",
   OTHER: "bg-violet-100 text-violet-900 dark:bg-violet-950 dark:text-violet-200",
 }
+const meetingProfiles = {
+  standard: {
+    avatar: "/mira-avatar.png",
+    border: "border-blue-400",
+    row: "bg-blue-50/70 hover:bg-blue-100/70 dark:bg-blue-950/25 dark:hover:bg-blue-900/40",
+  },
+  development: {
+    avatar: "/mira-ai-agent-avatar.png",
+    border: "border-emerald-400",
+    row: "bg-emerald-50/70 hover:bg-emerald-100/70 dark:bg-emerald-950/25 dark:hover:bg-emerald-900/40",
+  },
+  plannerShort: {
+    avatar: "/mira-javor-short-avatar.png",
+    border: "border-amber-500",
+    row: "bg-amber-50/75 hover:bg-amber-100/75 dark:bg-amber-950/30 dark:hover:bg-amber-900/45",
+  },
+} as const
 const sources = { discord: "Discord", host: "1H", desktop: "Mira Desktop" }
 const recordingStatuses: Record<string, string> = {
   ...STATUS_LABELS, READY: "Gati", SAVED: "Ruajtur", FAILED: "Përpunimi dështoi",
@@ -507,18 +524,17 @@ export function NotetakerTab({ meetingId, source, view, filter }: {
         <ul className="divide-y overflow-hidden rounded-lg border text-sm">
           {list.items.map((item) => {
             const aiAgent = item.recorder === "ai_agent" || item.group === "AI_AGENT"
+            const profile = item.recorder === "px_jav_short" ? meetingProfiles.plannerShort
+              : aiAgent ? meetingProfiles.development : meetingProfiles.standard
             const title = aiAgent && !item.has_custom_title ? developmentMeetingTitle(meetingDisplayTitle(item)) : meetingDisplayTitle(item)
             const tasks = item.created_task_count ?? 0
             const notes = item.created_note_count ?? 0
             return (
-            <li key={`${item.source}:${item.id}`} className={cn("flex items-center",
-                aiAgent ? "bg-emerald-50/70 hover:bg-emerald-100/70 dark:bg-emerald-950/25 dark:hover:bg-emerald-900/40"
-                  : "bg-blue-50/70 hover:bg-blue-100/70 dark:bg-blue-950/25 dark:hover:bg-blue-900/40"
-              )}>
+            <li key={`${item.source}:${item.id}`} className={cn("flex items-center", profile.row)}>
               <Link href={miraMeetingUrl(item.id, item.source)} className="group grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-3 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring lg:grid-cols-[minmax(0,22rem)_8.5rem_minmax(0,1fr)_auto]">
                 <span className="flex min-w-0 items-center gap-3 font-medium">
-                  <Image src={aiAgent ? "/mira-ai-agent-avatar.png" : "/mira-avatar.png"} alt="" width={34} height={34}
-                    className={cn("shrink-0 rounded-full border", aiAgent ? "border-emerald-400" : "border-blue-400")} />
+                  <Image src={profile.avatar} alt="" width={34} height={34}
+                    className={cn("shrink-0 rounded-full border", profile.border)} />
                   <span className="min-w-0">
                     <span className="block break-words">{title}</span>
                     {(tasks > 0 || notes > 0) && <span className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs">
