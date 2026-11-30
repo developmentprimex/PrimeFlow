@@ -1707,6 +1707,8 @@ së botëve, `backend/scripts/wait_for_mira_deploy.py` pret mbylljen e seancave
 e takimit Mira Host. Mira Zhvillim dhe Mira Javor Short ruajnë rezultatet e
 kontrollit të panelit dhe kanalit zanor kur ripublikojnë statusin periodik.
 Shkëputja i pastron rezultatet për të kërkuar verifikim pas rilidhjes.
+Verifikimi i publikimit riprovon brenda afatit kur Windows bllokon
+përkohësisht leximin e skedarit të statusit të një boti.
 
 `.github/workflows/deploy.yml` përdor `frontend/scripts/wait-for-readiness.ps1`
 për kandidatin, rikthimin e versionit të mëparshëm dhe kontrollin përfundimtar.
