@@ -159,7 +159,7 @@ test("team comments filter by recipient or author ID together with reading statu
   } finally { searchParams = ""; teamItems = [] }
 })
 
-test("team viewers can only view; blue rows show pending recipients and completion names", () => {
+test("team viewers cannot confirm others' reads; blue rows show pending recipients and completion names", () => {
   setContext([])
   searchParams = "scope=all&read=all"
   const read_at = "2026-10-19T09:00:00Z"
@@ -209,6 +209,7 @@ test("new symbols without comments show unread with recipient initials and full 
   ] }])
   const html = renderToStaticMarkup(React.createElement(CommentsPage))
   assert.match(html, /Pa koment/)
+  assert.doesNotMatch(html, />Diskutuar<\/button>/)
   assert.match(html, />Lexo simbolin<\/button>/)
   assert.match(html, /group bg-blue-100/)
   assert.match(html, />E RE<\/span>/)
@@ -216,13 +217,23 @@ test("new symbols without comments show unread with recipient initials and full 
   assert.match(html, /title="Rinesa Ahmedi"[^>]*>RA<\/span>/)
 })
 
+test("staff viewing another person's comment see the discussion button", () => {
+  setContext([])
+  searchParams = "scope=all&read=all"
+  teamItems = [{ ...item, can_discuss: true, can_mark_read: false, is_mine: false }]
+  try {
+    const html = renderToStaticMarkup(React.createElement(CommentsPage))
+    assert.match(html, /aria-pressed="false"[^>]*title="Shëno komentin si të diskutuar">Diskutuar<\/button>/)
+    assert.doesNotMatch(html, /Shëno si të lexuar/)
+  } finally { searchParams = ""; teamItems = [] }
+})
+
 test("discussed entries stay in My View and the discussion table, outside active alerts", () => {
   setContext([{ ...item, discussed_at: item.updated_at, can_discuss: true }])
   try {
     searchParams = "discussion=discussed"
     let html = renderToStaticMarkup(React.createElement(CommentsPage))
-    assert.match(html, />Diskutuar<\/span>/)
-    assert.match(html, />Rihap<\/button>/)
+    assert.match(html, /aria-pressed="true"[^>]*title="Rihap komentin[^"]*">Diskutuar<\/button>/)
     assert.match(html, /Review with KA/)
     assert.doesNotMatch(html, /group bg-blue-100/)
     searchParams = "discussion=active"

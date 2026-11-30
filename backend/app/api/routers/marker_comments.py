@@ -15,7 +15,6 @@ from app.api.deps import get_current_user
 from app.db import get_db
 from app.models.task import Task
 from app.models.task_assignee import TaskAssignee
-from app.models.enums import UserRole
 from app.models.notification import Notification
 from app.models.task_marker_comment_inbox import TaskMarkerCommentInbox as Inbox
 from app.models.task_symbol_comment_event import TaskSymbolCommentEvent
@@ -104,7 +103,7 @@ async def list_marker_comments(
     discussed_by = aliased(User)
     stmt = stmt.add_columns(
         Task.title, User.full_name, Task.one_h_marker_by_ga, mine.label("is_mine"),
-        Task.marker_discussed_at, discussed_by.full_name, task_membership(user.id).label("is_responsible"),
+        Task.marker_discussed_at, discussed_by.full_name,
     )
     stmt = stmt.outerjoin(User, User.id == Inbox.author_id).outerjoin(discussed_by, discussed_by.id == Task.marker_discussed_by)
     if scope == "all":
@@ -140,13 +139,9 @@ async def list_marker_comments(
         "updated_at": item.updated_at, "read_at": item.read_at if is_mine else None,
         "is_mine": bool(is_mine), "can_mark_read": bool(is_mine),
         "discussed_at": discussed_at, "discussed_by": discussed_name,
-        "can_discuss": bool(item.comment or discussed_at) and can_discuss(user, item, is_responsible),
+        "can_discuss": bool(item.comment or discussed_at),
         **progress[item.task_id],
-    } for item, title, author_name, marker_by_ga, is_mine, discussed_at, discussed_name, is_responsible in rows]}
-
-
-def can_discuss(user, item, is_responsible):
-    return bool(is_responsible or item.author_id == user.id or getattr(user, "role", None) in (UserRole.ADMIN, UserRole.MANAGER))
+    } for item, title, author_name, marker_by_ga, is_mine, discussed_at, discussed_name in rows]}
 
 
 class DiscussComment(BaseModel):
@@ -165,14 +160,9 @@ async def set_marker_discussion(
     ).with_for_update())).scalar_one_or_none()
     if task is None:
         raise HTTPException(status_code=404, detail="Comment not found")
-    row = (await db.execute(current_comments().where(Inbox.id == comment_id).add_columns(
-        task_membership(user.id).label("is_responsible"),
-    ))).one_or_none()
-    if row is None or row[0].revision != payload.revision:
+    item = await db.scalar(current_comments().where(Inbox.id == comment_id))
+    if item is None or item.revision != payload.revision:
         raise HTTPException(status_code=409, detail="Comment changed; open the latest version")
-    item, is_responsible = row
-    if not can_discuss(user, item, is_responsible):
-        raise HTTPException(status_code=403, detail="You cannot change the discussion status")
     if payload.discussed and not item.comment:
         raise HTTPException(status_code=422, detail="Only comments can be marked as discussed")
     if bool(task.marker_discussed_at) == payload.discussed:

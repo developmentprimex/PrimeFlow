@@ -1312,6 +1312,7 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   Vlera bosh shfaqet si “Pa simbol”, ndërsa `NULL` si “Pa të dhëna”.
   Raportet dhe eksportet lexojnë simbolin dhe tekstin nga të dhënat e detyrës.
 - Kolona DISK te Simbolet dhe komentet ruan diskutimin e komentit aktual.
+  Secili përdorues i kyçur mund ta shënojë ose ta rihapë komentin nga tabela.
   Simboli i detyrës dhe filtrat e tij mbeten aktivë edhe kur komenti është
   diskutuar. Leximi mbetet konfirmim i veçantë për përgjegjësit.
   Kontrollo My View në Development, Product Content, Graphic Design dhe Finance,

@@ -220,11 +220,13 @@ function CommentsInbox() {
                   : <span className="inline-block rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700" title={`Lexuar: ${commentDate(item.read_at)}`}>Lexuar</span>}
               </td>
               <td className="border border-slate-600 px-2 py-2 align-top">
-                <div className="flex flex-col items-start gap-1">
-                  {item.discussed_at && <span className="text-xs font-semibold text-emerald-800" title={[item.discussed_by, commentDate(item.discussed_at)].filter(Boolean).join(" · ")}>Diskutuar</span>}
-                  {item.can_discuss && <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={savingDiscussion !== null}
-                    onClick={() => void changeDiscussion(item)}>{item.discussed_at ? "Rihap" : "Shëno si diskutuar"}</Button>}
-                </div>
+                {item.can_discuss && <Button type="button" size="sm" variant="outline"
+                  className={`h-7 px-2 text-xs ${item.discussed_at ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100" : ""}`}
+                  aria-pressed={Boolean(item.discussed_at)} disabled={savingDiscussion !== null}
+                  title={item.discussed_at
+                    ? ["Rihap komentin", item.discussed_by, commentDate(item.discussed_at)].filter(Boolean).join(" · ")
+                    : "Shëno komentin si të diskutuar"}
+                  onClick={() => void changeDiscussion(item)}>Diskutuar</Button>}
               </td>
               <td className="border border-slate-600 px-2 py-2 align-top">
                 <div className="flex flex-col items-start gap-1">

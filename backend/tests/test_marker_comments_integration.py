@@ -473,16 +473,19 @@ async def _exercise_inbox():
                     )
                     db.add(event)
                     await db.flush()
-                    with pytest.raises(HTTPException) as denied:
-                        await set_discussed(added_symbol, True, second)
-                    assert denied.value.status_code == 403
+                    team_item = next(
+                        item for item in (await list_marker_comments(db, second, scope="all"))["items"]
+                        if item["task_id"] == str(task.id)
+                    )
+                    assert second.role == UserRole.STAFF and team_item["author_id"] != str(second.id)
+                    assert team_item["can_discuss"] and not team_item["can_mark_read"]
 
                     unread_before = (await unread_notification_count(db, outsider))["count"]
-                    discussed = await set_discussed(added_symbol, True, outsider)
+                    discussed = await set_discussed(team_item, True, second)
                     await db.refresh(event)
                     assert event.discussed_at == discussed["discussed_at"]
                     visible = next(item for item in (await list_marker_comments(db, outsider))["items"] if item["id"] == added_symbol["id"])
-                    assert visible["discussed_by"] == outsider.full_name and visible["read_at"] is None
+                    assert visible["discussed_by"] == second.full_name and visible["read_at"] is None
                     assert visible["symbol"] == "!!" and visible["comment"] == added_symbol["comment"]
                     assert "COM:" not in task.title
                     assert active_one_h_marker(task) == "DOUBLE_EXCLAM"
@@ -496,7 +499,7 @@ async def _exercise_inbox():
                     assert "Comment without a symbol" not in html
                     assert await _load_symbol_comments(db, event.created_at.date(), discussed["discussed_at"], [task], {}, {}, {}) == []
                     assert (await unread_notification_count(db, outsider))["count"] < unread_before
-                    await set_discussed(visible, False, actor)
+                    await set_discussed(team_item, False, second)
                     await db.refresh(event)
                     assert event.discussed_at is None
                     assert "COM: Comment without a symbol" in task.title
