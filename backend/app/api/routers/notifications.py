@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import String, cast, delete, exists, func, or_, select, update
+from sqlalchemy import String, and_, cast, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
@@ -22,7 +22,12 @@ def visible_marker_notifications():
     kind = Notification.data["kind"].astext
     return or_(
         func.coalesce(kind, "").not_in(("task_marker", "task_marker_comment")),
-        exists().where(cast(Task.id, String) == Notification.data["task_id"].astext, marker_alert_task(Task)),
+        and_(
+            ~Notification.data.has_key("marker_comment_discussed_at"),
+            exists().where(cast(Task.id, String) == Notification.data["task_id"].astext,
+                           marker_alert_task(Task),
+                           or_(kind == "task_marker", Task.marker_discussed_at.is_(None))),
+        ),
     )
 
 

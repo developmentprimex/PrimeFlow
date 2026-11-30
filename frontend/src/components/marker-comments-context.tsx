@@ -30,6 +30,9 @@ export type MarkerComment = {
   read_at: string | null
   is_mine?: boolean
   can_mark_read: boolean
+  discussed_at?: string | null
+  discussed_by?: string | null
+  can_discuss?: boolean
   recipients: { user_id: string; name: string; initials: string; read_at: string | null }[]
   recipient_count: number
   read_count: number
@@ -51,6 +54,8 @@ type CommentsContext = {
 
 const Context = React.createContext<CommentsContext | null>(null)
 export const useMarkerComments = () => React.useContext(Context)
+export const MyViewMarkerScope = React.createContext(false)
+export const useMyViewMarkerScope = () => React.useContext(MyViewMarkerScope)
 
 export function commentDate(value: string) {
   return new Intl.DateTimeFormat("sq-AL", { dateStyle: "short", timeStyle: "short" }).format(new Date(value))
@@ -134,7 +139,7 @@ export function MarkerCommentsProvider({ children }: { children: React.ReactNode
     for (const item of items) for (const id of item.task_ids) if (!map.has(id)) map.set(id, item)
     return map
   }, [items])
-  const unread = React.useMemo(() => items.filter((item) => !item.read_at), [items])
+  const unread = React.useMemo(() => items.filter((item) => !item.read_at && !item.discussed_at), [items])
   const open = React.useCallback((item: MarkerComment) => {
     setSelected(item)
     setReadError(null)

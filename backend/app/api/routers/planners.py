@@ -41,7 +41,7 @@ from app.models.weekly_planner_snapshot import WeeklyPlannerSnapshot
 from app.models.weekly_planner_legend_entry import WeeklyPlannerLegendEntry
 from app.models.department import Department
 from app.services.task_classification import is_fast_task as is_fast_task_model
-from app.services.task_marker import historical_marker_for_day
+from app.services.task_marker import active_one_h_marker_comment, historical_marker_for_day, visible_one_h_marker_comment
 from app.services.task_pause import pause_until_on_day
 from app.services.system_task_schedule import matches_template_date
 from app.services.project_display_title import build_project_display_title_map
@@ -2169,7 +2169,8 @@ async def weekly_table_planner(
             day_date,
         )
         if saved is not None:
-            return saved
+            marker, marker_by_ga, comment = saved
+            return marker, marker_by_ga, visible_one_h_marker_comment(task, comment)
         # Compatibility fallback for rows created before marker history was deployed.
         for identity in identities:
             for candidate in current_tasks_by_identity.get(identity, []):
@@ -2181,7 +2182,7 @@ async def weekly_table_planner(
                     return (
                         candidate.one_h_marker,
                         candidate.one_h_marker_by_ga,
-                        candidate.one_h_marker_comment,
+                        active_one_h_marker_comment(candidate),
                     )
         return None, False, None
     

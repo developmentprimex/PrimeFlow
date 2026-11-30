@@ -18,6 +18,7 @@ function mount({ today = false, api, strict = false, user = { id: "staff", role:
   let cursor, refCursor, callbackCursor, memoCursor, effectCursor, changed = true, tree, replayed = false
   const same = (left, right) => left && right && left.length === right.length && left.every((value, i) => Object.is(value, right[i]))
   const hooks = { ...React,
+    useSyncExternalStore(_subscribe, _getSnapshot, serverSnapshot) { return serverSnapshot() },
     useState(initial) {
       const index = cursor++
       if (!(index in state)) state[index] = typeof initial === "function" ? initial() : initial
@@ -75,6 +76,10 @@ function mount({ today = false, api, strict = false, user = { id: "staff", role:
     }
     return null
   }
+  function renderedText(node) {
+    if (typeof node === "string") return node
+    return React.Children.toArray(node?.props?.children).map(renderedText).join("")
+  }
   return {
     async flush() {
       for (let round = 0; round < 30; round++) {
@@ -89,7 +94,7 @@ function mount({ today = false, api, strict = false, user = { id: "staff", role:
     },
     html() { return find(tree, node => node.type === "iframe")?.props.srcDoc },
     selectHistory(day) { find(tree, node => node.props.id === "today-frozen-history").props.onChange({ target: { value: day } }) },
-    text() { return JSON.stringify(tree) },
+    text() { return renderedText(tree) },
     unmount() { for (const effect of effects) effect.cleanup?.() },
   }
 }

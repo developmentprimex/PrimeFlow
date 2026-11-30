@@ -12,6 +12,7 @@ let context
 let pathname = "/common"
 let searchParams = ""
 let teamItems = []
+let myView = false
 const item = {
   id: "receipt", task_id: "task", task_ids: ["task", "copy"], revision: "revision",
   title: "Task title", marker: "QUESTION", symbol: "?", comment: "Review with KA",
@@ -30,13 +31,15 @@ function load(relativePath, mockContextHook = false) {
     if (name === "next/navigation") return { usePathname: () => pathname, useSearchParams: () => new URLSearchParams(searchParams), useRouter: () => ({ replace: noop }) }
     if (name === "next/link") return { __esModule: true, default: ({ children, ...props }) => React.createElement("a", props, children) }
     if (name === "@/components/marker-comments-context") {
-      if (mockContextHook) return { useMarkerComments: () => context }
+      if (mockContextHook) return { useMarkerComments: () => context, useMyViewMarkerScope: () => myView }
       return load("../src/components/marker-comments-context.tsx")
     }
     if (name === "@/lib/auth") return { useAuth: () => ({ user: { id: "user" }, apiFetch: noop }) }
     if (name === "@/components/comment-task-edit-dialog") return { CommentTaskEditDialog: component() }
     if (name === "@/lib/note-markup") return load("../src/lib/note-markup.tsx")
     if (name === "@/lib/task-markers") return load("../src/lib/task-markers.ts")
+    if (name === "@/lib/task-marker-updates") return load("../src/lib/task-marker-updates.ts")
+    if (name === "@/lib/person-initials") return load("../src/lib/person-initials.ts")
     if (name === "@/components/task-marker-display") return load("../src/components/task-marker-display.tsx")
     if (name === "@/components/task-marker-select") return load("../src/components/task-marker-select.tsx")
     if (name === "@/lib/utils") return { cn: (...values) => values.filter(Boolean).join(" ") }
@@ -66,7 +69,7 @@ const { default: CommentsPage } = load("../src/app/(app)/comments/page.tsx")
 const { TeamMarkerCommentsButton } = load("../src/components/team-marker-comments-button.tsx")
 function setContext(values = [item]) {
   context = {
-    items: values, unread: values.filter(item => !item.read_at),
+    items: values, unread: values.filter(item => !item.read_at && !item.discussed_at),
     byTask: new Map(values.flatMap(item => item.task_ids.map(id => [id, item]))),
     loading: false, error: null, open: noop, openTask: noop, refresh: noop, markRead: noop,
   }
@@ -128,7 +131,7 @@ test("the dedicated inbox displays unread comments with authors and both filters
   assert.match(html, /<tr class="group bg-blue-100 text-blue-950 hover:bg-blue-200">/)
   assert.match(html, /Leximin e konfirmojnë vetëm personat përgjegjës të detyrës/)
   assert.match(html, /<table/)
-  for (const column of ["NR", "SIMBOLI", "DETYRA", "KOMENTI", "NGA", "PËR", "SHTUAR MË", "LEXIMI", "VEPRIMET"]) {
+  for (const column of ["NR", "AKTUALISHT", "PARA", "DETYRA", "KOMENTI", "PËR", "SHTUAR MË", "LEXIMI", "DISK", "VEPRIMET"]) {
     assert.match(html, new RegExp(`scope="col"[^>]*>${column}</th>`))
   }
   assert.match(html, /Already read/)
@@ -211,6 +214,34 @@ test("new symbols without comments show unread with recipient initials and full 
   assert.match(html, />E RE<\/span>/)
   assert.match(html, /title="Elsa Ferati"[^>]*>EF<\/span>/)
   assert.match(html, /title="Rinesa Ahmedi"[^>]*>RA<\/span>/)
+})
+
+test("discussed entries stay in My View and the discussion table, outside active alerts", () => {
+  setContext([{ ...item, discussed_at: item.updated_at, can_discuss: true }])
+  try {
+    searchParams = "discussion=discussed"
+    let html = renderToStaticMarkup(React.createElement(CommentsPage))
+    assert.match(html, />Diskutuar<\/span>/)
+    assert.match(html, />Rihap<\/button>/)
+    assert.match(html, /Review with KA/)
+    assert.doesNotMatch(html, /group bg-blue-100/)
+    searchParams = "discussion=active"
+    assert.doesNotMatch(renderToStaticMarkup(React.createElement(CommentsPage)), /Review with KA/)
+
+    pathname = "/common"
+    assert.equal(renderToStaticMarkup(React.createElement(MarkerCommentsPanel)), "")
+    const comment = React.createElement(TaskMarkerComment, { taskId: "task", comment: item.comment })
+    assert.equal(renderToStaticMarkup(comment), "")
+    myView = true
+    assert.match(renderToStaticMarkup(comment), /Diskutuar.*Review with KA/)
+    const markerEditor = React.createElement(TaskOneHMarkerEditor, { taskId: "task", marker: "QUESTION", markerComment: item.comment })
+    for (const mine of [true, false]) {
+      myView = mine
+      html = renderToStaticMarkup(markerEditor)
+      assert.match(html, /data-task-marker-print="task"[^>]*>\?<\/span>/)
+      assert.doesNotMatch(html, /Review with KA/)
+    }
+  } finally { searchParams = ""; myView = false }
 })
 
 test("PX Notes opens everyone's comments and its button reflects team unread state, not personal unread state", () => {

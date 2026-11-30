@@ -114,6 +114,11 @@ class Task(Base):
     one_h_marker_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
     one_h_marker_by_ga: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     one_h_marker_comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    marker_discussed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    marker_discussed_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", name="fk_tasks_marker_discussed_by", ondelete="SET NULL"),
+    )
+    marker_discussed_title: Mapped[bool | None] = mapped_column(Boolean)
     is_r1: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     is_personal: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     fast_task_order: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -176,3 +181,15 @@ def normalize_completed_task_dates(mapper, connection, task: Task) -> None:
         task.due_date = task.completed_at
     if task.start_date is not None and local_day(task.start_date) > completed_day:
         task.start_date = task.completed_at
+
+
+@event.listens_for(Task, "before_update")
+def hide_discussed_comment_in_updated_title(mapper, connection, task: Task) -> None:
+    if not task.marker_discussed_at or not task.one_h_marker_comment:
+        return
+    from app.services.task_marker_comment_title import update_comment_in_title
+
+    title = update_comment_in_title(task.title, task.one_h_marker_comment, None)
+    if title != task.title:
+        task.title = title
+        task.marker_discussed_title = True

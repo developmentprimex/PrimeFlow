@@ -6,6 +6,7 @@ import { isTaskPausedOnDay } from "@/lib/task-pause"
 import { CollapsibleTaskTitle } from "@/components/collapsible-task-title"
 import { TaskOneHMarkerEditor } from "@/components/task-one-h-marker-editor"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
+import { MyViewMarkerScope } from "@/components/marker-comments-context"
 import { miraDictationLabel } from "@/lib/mira"
 import { NextWorkdayTaskFeedback } from "@/components/next-workday-task-feedback"
 import { useVisibleRefresh } from "@/lib/use-visible-refresh"
@@ -268,7 +269,7 @@ function rowPriorityRank(row: RowView) {
   return 5
 }
 
-export default function DepartmentKanban() {
+export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
   const { apiFetch, user } = useAuth()
   const canConfirmTomorrow = user?.full_name?.trim().toLowerCase() === "haxhere spahiu"
   const [department, setDepartment] = React.useState<Department | null>(null)
@@ -710,6 +711,7 @@ export default function DepartmentKanban() {
   )
 
   return (
+    <MyViewMarkerScope.Provider value={mine}>
     <div className="space-y-6">
       <Card>
         <CardHeader className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
@@ -1096,5 +1098,6 @@ export default function DepartmentKanban() {
         </DialogContent>
       </Dialog>
     </div>
+    </MyViewMarkerScope.Provider>
   )
 }

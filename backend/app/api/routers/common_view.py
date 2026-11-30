@@ -46,7 +46,7 @@ from app.services.meeting_occurrence import meeting_display_dates, meeting_occur
 from app.services.microsoft_calendar_sync import is_common_view_visible_meeting
 from app.services.system_task_schedule import matches_template_date
 from app.services.task_title_rules import normalize_email_task_title, title_has_eight_am_indicator
-from app.services.task_marker import active_one_h_marker, active_one_h_marker_by_ga
+from app.services.task_marker import active_one_h_marker, active_one_h_marker_by_ga, active_one_h_marker_comment, visible_one_h_marker_comment
 from app.services.task_reporting_choices import personal_choices, shared_assignees
 from app.services.task_date_window import common_view_task_date_window_filter
 
@@ -955,7 +955,7 @@ async def _build_common_view(
                 own_slot = viewer_choices.get((t.id, viewer_id, "slot", one_h_slot_date.isoformat()))
                 marker = own_marker["value"] if own_marker is not None else active_one_h_marker(t, task_date, slot_effective_now)
                 marker_by_ga = own_marker.get("marker_by_ga", False) if own_marker is not None else active_one_h_marker_by_ga(t, task_date, slot_effective_now)
-                marker_comment = own_marker.get("marker_comment") if own_marker is not None else t.one_h_marker_comment
+                marker_comment = visible_one_h_marker_comment(t, own_marker.get("marker_comment")) if own_marker is not None else active_one_h_marker_comment(t)
                 slot = own_slot["value"] if own_slot is not None else one_h_slots_by_task_date.get((t.id, one_h_slot_date), t.one_h_report_slot)
                 if t.is_bllok:
                     items["blocked"].append(

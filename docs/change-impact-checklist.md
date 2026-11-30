@@ -1291,6 +1291,18 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   kalimin e fundit që ruhet në `task_marker_comment_inbox.previous_symbol`.
   Vlera bosh shfaqet si “Pa simbol”, ndërsa `NULL` si “Pa të dhëna”.
   Raportet dhe eksportet lexojnë simbolin dhe tekstin nga të dhënat e detyrës.
+- Kolona DISK te Simbolet dhe komentet ruan diskutimin e komentit aktual.
+  Simboli i detyrës dhe filtrat e tij mbeten aktivë edhe kur komenti është
+  diskutuar. Leximi mbetet konfirmim i veçantë për përgjegjësit.
+  Kontrollo My View në Development, Product Content, Graphic Design dhe Finance,
+  ku rreshti mbetet i dukshëm në ekran. Kontrollo Common View, Department Views,
+  kërkimin, njoftimet, Task Details, planifikuesit, PX Notes (simbolet e
+  detyrave të lidhura), eksportet, SHTYPI Sot/Nesër, 1H Reports, M1/M2/M3
+  dhe M1/M2/M3 PIKAT. M1 «A KA KOMENTE NE PF?» lexon ngjarjet e komenteve
+  dhe kërkon filtër të veçantë. Kontrollo edhe PrimeFlow MCP dhe Discord Task
+  Deliveries. Një tekst i ndryshuar riaktivizon komentin dhe leximi fillon
+  nga e para. Redaktimi vetëm i simbolit e ruan gjendjen e diskutimit.
+  Raportet historike të ngrira dhe email-et e dërguara ruajnë kopjen origjinale.
 - Ruajtja vetëm e komentit te SHTYPI Sot/Nesër dhe te redaktuesi i përbashkët
   i taskave përdor `/tasks/{id}/one-h-marker-comment`. Komenti ruhet për
   kopjet aktive që kanë simbol, edhe kur simbolet ndryshojnë. Kur asnjë

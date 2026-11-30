@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-from app.api.routers.marker_comments import ReadComment, list_marker_comments, read_marker_comment
+from app.api.routers.marker_comments import DiscussComment, ReadComment, list_marker_comments, read_marker_comment, set_marker_discussion
 from app.api.routers.notifications import delete_all_notifications_post, list_notifications, mark_all_read, unread_notification_count
 from app.config import settings
 from app.models.enums import NotificationType, UserRole
@@ -27,9 +27,14 @@ from app.models.plan_note import PlanNote
 from app.models.task import Task
 from app.models.task_assignee import TaskAssignee
 from app.models.task_marker_comment_inbox import TaskMarkerCommentInbox as Inbox
+from app.models.task_symbol_comment_event import TaskSymbolCommentEvent
 from app.models.user import User
 from app.services.marker_comments import record_initial_marker_comments
-from app.services.task_marker import sync_note_task_marker, sync_task_marker
+from app.services.morning_report import _load_symbol_comments
+from app.services.task_marker import active_one_h_marker, active_one_h_marker_comment, sync_note_task_marker, sync_task_marker
+from app.services.task_reporting_choices import lock_task_group, shared_task_assignee_ids
+from app.api.routers.tasks import TaskMarkerCommentUpdate, TaskOneHMarkerUpdate, update_task_marker_comment, update_task_one_h_marker
+from app.services.tomorrow_print_report import _html_table
 
 pytestmark = pytest.mark.skipif(os.environ.get("MARKER_COMMENTS_DATABASE_TESTS") != "1", reason="Explicit temporary-table PostgreSQL integration run")
 
@@ -44,11 +49,11 @@ async def _exercise_inbox():
         async with engine.connect() as connection:
             transaction = await connection.begin()
             try:
-                for table in ("users", "tasks", "task_assignees", "notifications", "ga_notes", "plan_notes"):
+                for table in ("users", "tasks", "task_assignees", "notifications", "ga_notes", "plan_notes", "task_symbol_comment_events"):
                     await connection.execute(text(f"CREATE TEMPORARY TABLE {table} (LIKE public.{table} INCLUDING ALL)"))
                 async with AsyncSession(bind=connection, expire_on_commit=False, join_transaction_mode="create_savepoint") as db:
                     actor, first, second, outsider = [User(
-                        id=uuid.uuid4(), email=f"marker-test-{uuid.uuid4()}@example.test", full_name=name,
+                        id=uuid.uuid4(), email=f"marker-test-{uuid.uuid4()}@example.org", full_name=name,
                         password_hash="test-only", role=UserRole.STAFF, is_active=True,
                     ) for name in ("Author", "First", "Second", "Outsider")]
                     actor.role = UserRole.ADMIN
@@ -82,6 +87,9 @@ async def _exercise_inbox():
                                     migration = importlib.util.module_from_spec(spec)
                                     spec.loader.exec_module(migration)
                                     migration.upgrade()
+                            # Apply the inbox column change from 0189. The other
+                            # tables already use the deployed column widths.
+                            ops.alter_column("task_marker_comment_inbox", "marker", type_=Inbox.marker.type)
                     await connection.run_sync(migrate)
 
                     # Backfill groups copies, includes both assignees and creator,
@@ -450,6 +458,102 @@ async def _exercise_inbox():
                     assert mixed["recipient_count"] == 1
                     second_items = (await list_marker_comments(db, second))["items"]
                     assert any(item["task_id"] == str(done_copy.id) and item["source_key"] != mixed["source_key"] for item in second_items)
+
+                    async def set_discussed(item, value, viewer):
+                        return await set_marker_discussion(
+                            uuid.UUID(item["id"]),
+                            DiscussComment(revision=uuid.UUID(item["revision"]), discussed=value),
+                            db, viewer,
+                        )
+
+                    task = status_tasks[0]
+                    event = TaskSymbolCommentEvent(
+                        task_id=task.id, marker="DOUBLE_EXCLAM", comment=added_symbol["comment"],
+                        created_at=added_symbol["updated_at"],
+                    )
+                    db.add(event)
+                    await db.flush()
+                    with pytest.raises(HTTPException) as denied:
+                        await set_discussed(added_symbol, True, second)
+                    assert denied.value.status_code == 403
+
+                    unread_before = (await unread_notification_count(db, outsider))["count"]
+                    discussed = await set_discussed(added_symbol, True, outsider)
+                    await db.refresh(event)
+                    assert event.discussed_at == discussed["discussed_at"]
+                    visible = next(item for item in (await list_marker_comments(db, outsider))["items"] if item["id"] == added_symbol["id"])
+                    assert visible["discussed_by"] == outsider.full_name and visible["read_at"] is None
+                    assert visible["symbol"] == "!!" and visible["comment"] == added_symbol["comment"]
+                    assert "COM:" not in task.title
+                    assert active_one_h_marker(task) == "DOUBLE_EXCLAM"
+                    assert active_one_h_marker_comment(task) is None
+                    html = _html_table([("1H 10:00", [{
+                        "task_id": str(task.id), "title": task.title,
+                        "one_h_marker": active_one_h_marker(task),
+                        "one_h_marker_comment": active_one_h_marker_comment(task),
+                    }], False)])
+                    assert 'data-task-marker="DOUBLE_EXCLAM"' in html
+                    assert "Comment without a symbol" not in html
+                    assert await _load_symbol_comments(db, event.created_at.date(), discussed["discussed_at"], [task], {}, {}, {}) == []
+                    assert (await unread_notification_count(db, outsider))["count"] < unread_before
+                    await set_discussed(visible, False, actor)
+                    await db.refresh(event)
+                    assert event.discussed_at is None
+                    assert "COM: Comment without a symbol" in task.title
+                    assert (await unread_notification_count(db, outsider))["count"] == unread_before
+
+                    await set_discussed(visible, True, actor)
+                    marker_update = await update_task_one_h_marker(task.id, TaskOneHMarkerUpdate(one_h_marker="FLAG"), db, actor)
+                    assert marker_update.one_h_marker == "FLAG" and marker_update.one_h_marker_comment is None
+                    updated_symbol = next(item for item in (await list_marker_comments(db, outsider))["items"] if item["id"] == visible["id"])
+                    assert updated_symbol["symbol"] == "GA" and updated_symbol["discussed_at"]
+                    assert updated_symbol["comment"] == visible["comment"]
+                    notifications = await list_notifications(db=db, user=outsider)
+                    assert any(row.data and row.data.get("kind") == "task_marker"
+                               and row.data.get("task_id") == str(task.id) and row.title.endswith("simboli GA")
+                               and "Comment without a symbol" not in row.body for row in notifications)
+                    same_comment = await update_task_marker_comment(
+                        task.id, TaskMarkerCommentUpdate(one_h_marker_comment=visible["comment"]), db, actor,
+                    )
+                    assert same_comment[0].one_h_marker_comment is None
+                    assert not same_comment[0].discussion_reopened
+                    await update_task_marker_comment(task.id, TaskMarkerCommentUpdate(one_h_marker_comment="Follow-up after discussion"), db, actor)
+                    follow_up = next(item for item in (await list_marker_comments(db, outsider))["items"] if item["id"] == visible["id"])
+                    assert follow_up["revision"] != visible["revision"]
+                    assert follow_up["discussed_at"] is None and follow_up["read_at"] is None
+                    assert follow_up["symbol"] == updated_symbol["symbol"] and follow_up["comment"] == "Follow-up after discussion"
+                    with pytest.raises(HTTPException) as stale_discussion:
+                        await set_discussed(visible, True, actor)
+                    assert stale_discussion.value.status_code == 409
+
+                    symbol_only = await save_comment("CLIENT_URGENT,FLAG", None)
+                    assert not symbol_only["can_discuss"]
+                    with pytest.raises(HTTPException) as no_comment:
+                        await set_discussed(symbol_only, True, actor)
+                    assert no_comment.value.status_code == 422
+                    responses = await update_task_marker_comment(
+                        task.id, TaskMarkerCommentUpdate(one_h_marker_comment="New detail"), db, outsider,
+                    )
+                    assert not responses[0].discussion_reopened
+                    new_detail = next(item for item in (await list_marker_comments(db, outsider))["items"] if item["id"] == symbol_only["id"])
+                    assert new_detail["symbol"] == symbol_only["symbol"]
+                    assert new_detail["comment"] == "New detail"
+                    assert new_detail["discussed_at"] is None and new_detail["read_at"] is None
+
+                    # Legacy project copies use the title as part of their group identity.
+                    project_id = uuid.uuid4()
+                    task.project_id = project_id
+                    sibling = Task(
+                        title=task.title, project_id=project_id, assigned_to=second.id,
+                        created_at=task.created_at, created_by=task.created_by, is_active=True,
+                    )
+                    db.add(sibling)
+                    await db.flush()
+                    await set_discussed(new_detail, True, outsider)
+                    _, locked_group = await lock_task_group(db, task.id)
+                    assert {copy.id for copy in locked_group} == {task.id, sibling.id}
+                    sibling_people = await shared_task_assignee_ids(db, [sibling])
+                    assert set(sibling_people[sibling.id]) == {outsider.id, second.id}
             finally:
                 await transaction.rollback()
     finally:

@@ -80,6 +80,7 @@ def _marker_comments(since: datetime | None = None):
         Inbox.task_id == Task.id,
         Inbox.marker == func.coalesce(Task.one_h_marker, ""),
         Inbox.comment == func.btrim(Task.one_h_marker_comment),
+        Task.marker_discussed_at.is_(None),
         Inbox.comment != "",
     ).order_by(Inbox.updated_at.desc(), Inbox.author_id.asc().nulls_last(), Inbox.id).limit(1).lateral()
     query = select(

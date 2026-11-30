@@ -12,6 +12,7 @@ import { ProjectActivityControl, ProjectActivityFilterControl, ProjectListEmptyS
 import { useBrowserTabTitle } from "@/components/browser-tab-title"
 import { TaskOneHMarkerEditor } from "@/components/task-one-h-marker-editor"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
+import { MyViewMarkerScope } from "@/components/marker-comments-context"
 import { miraDictationLabel } from "@/lib/mira"
 import { TaskOneHMarkerLegend } from "@/components/task-one-h-marker-legend"
 import { useVisibleRefresh } from "@/lib/use-visible-refresh"
@@ -6568,6 +6569,7 @@ export default function DepartmentKanban() {
   if (!department) return <div className="text-sm text-muted-foreground">Department not found.</div>
 
   return (
+    <MyViewMarkerScope.Provider value={viewMode === "mine"}>
     <div className="min-h-screen">
       <SourceNoteTaskEditDialog
         taskId={sourceNoteTaskId}
@@ -10612,6 +10614,7 @@ export default function DepartmentKanban() {
         }
       `}</style>
     </div>
+    </MyViewMarkerScope.Provider>
   )
 }
 
