@@ -7,7 +7,7 @@ from difflib import SequenceMatcher
 from app.services.note_markup import MarkedText, parse_marked_note_content
 
 
-def project_title_strikes(display: str, source: str | None) -> str:
+def project_title_strikes(display: str, source: str | None, *, first_line_only: bool = False) -> str:
     """Carry strike ranges through a report's title cleanup and prefixes."""
     if not source or "[done]]" not in source.lower():
         return display
@@ -15,7 +15,13 @@ def project_title_strikes(display: str, source: str | None) -> str:
     if not parsed.done_ranges:
         return display
     # Reports collapse whitespace and may replace a table delimiter.
-    positions = [match.start() for match in re.finditer(r"\s+|\S", parsed.text)]
+    text = parsed.text
+    offset = 0
+    if first_line_only:
+        stripped = text.lstrip()
+        offset = len(text) - len(stripped)
+        text = next(iter(stripped.splitlines()), "")
+    positions = [offset + match.start() for match in re.finditer(r"\s+|\S", text)]
     normalized = "".join(
         " " if parsed.text[index].isspace() else parsed.text[index].replace("|", "¦")
         for index in positions

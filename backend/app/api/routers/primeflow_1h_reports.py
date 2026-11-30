@@ -31,8 +31,10 @@ from app.services.primeflow_report_delivery import (
     generate_fresh,
     load_common_view,
     render_ga_recipient_email_html,
+    staff_discord_attachment_links,
     strike_interval_end,
     strike_interval_start,
+    with_staff_discord_messages,
 )
 from app.services.daily_rlz_control_delivery import (
     SCHEDULE_TYPE as RLZ_SCHEDULE_TYPE, REPORT_TYPE as RLZ_REPORT_TYPE,
@@ -292,6 +294,8 @@ async def preview(
     source_data = await load_common_view(payload.report_date, db=db)
     document = await generate_fresh(payload.report_date, payload.report_slot, recipients, data=source_data,
         show_full_mira_notes=payload.show_full_mira_notes)
+    if not payload.notes_only:
+        document = await with_staff_discord_messages(db, document)
     notes_document = notes_only_document(document)
     if payload.notes_only:
         document = notes_document
@@ -325,6 +329,22 @@ async def preview(
         }, include_manual_emails=True)),
         "warning": "No tasks found" if document.task_count == 0 and not payload.notes_only else None,
     }
+
+
+@router.get("/staff-discord/attachments")
+async def staff_discord_attachments(
+    report_date: date,
+    report_slot: str,
+    response: Response,
+    message_id: str = Query(pattern=r"^\d{1,32}$"),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    if report_slot not in SLOTS:
+        raise HTTPException(422, "Sloti i raportit nuk është i vlefshëm.")
+    files = await staff_discord_attachment_links(db, report_date, report_slot, message_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    return files
 
 
 @router.post("/send")

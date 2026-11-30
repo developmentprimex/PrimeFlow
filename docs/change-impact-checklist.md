@@ -120,6 +120,8 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   M1 ruan përgjigjen manuale te **A KA RIORGANIZIM?** gjatë rigjenerimit.
   Në 1H Reports shfaqen detyrat e slotit të zgjedhur dhe detyrat e tjera
   me strike, kalim statusi ose përfundim brenda intervalit të atij sloti.
+  Kartat te AKTIVITET NGA SLOTET E TJERA shfaqin slotin e planifikuar
+  sipas Common View ose Pa slot në preview, email dhe Word/PNG/Text.
   Kalimet e statusit lexohen nga `audit_logs` dhe strike-t nga
   `task_strike_events`. Tabelat 08:00 dhe Deadline Important AM shfaqin
   në çdo slot detyrat e hapura nga fillimi deri në DONE, edhe pas afatit,
@@ -153,6 +155,23 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   Simbolet shfaqet në kolonën TITULLI të preview-t.
   Mira Host lexon detyrat shtesë
   në slotin përkatës. Emaili ruan gjendjen e momentit të dërgimit.
+
+- Pas NOTA PA DISKUTUARA në 1H Reports, tabela Discord lexon komentet dhe përgjigjet nga
+  arkivi `ga_discord_channel_messages` për `#det-nga-stafi-per-ga` dhe temat
+  publike të kanalit. Instancat pa konfigurimin e serverit Discord lexojnë
+  arkivin sipas ID-së unike të kanalit. Përdor zonën dhe intervalet e raportit 1H. Raporti
+  10:00 përfshin 08:00 dhe 10:00, ndërsa slotet e tjera përjashtojnë kufirin
+  e fillimit dhe përfshijnë fundin. Kontrollo preview, emailin e GA-së dhe
+  të marrësve të tjerë, eksportet Word/PNG/Text dhe raportet e ruajtura.
+  Pamja Vetëm Notes dhe raportet M1/M2 përdorin seksionet e tyre.
+  Kolonat ORA, AUTORI dhe LLOJI kanë gjerësi të kufizuar në HTML/Word/PNG.
+  Autorët dhe personat të cilëve u përgjigjen shfaqen me iniciale, duke
+  përdorur emrin në PrimeFlow kur llogaria Discord është e lidhur.
+  Përmendjet brenda mesazheve shfaqen me iniciale ose si @përdorues Discord
+  kur llogaria nuk identifikohet.
+  Hap skedarin në preview përdor pamjen e bashkëngjitjeve të M1/M2.
+  API-ja 1H kontrollon kanalin, datën dhe slotin para se të rifreskojë
+  lidhjet nga Discord. Emaili HTML lidhet me mesazhin në Discord.
 
 - 1H SHTYPI Today/Tomorrow dhe 1H Reports lexojnë Common View nga databaza
   brenda procesit të autorizuar. Kontrollo preview, printimin nga Common
@@ -1013,15 +1032,15 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   SHTYPI Tomorrow nuk ka këta filtra. Filtrat veprojnë në preview; shkarkimet
   dhe email-et e gjeneruara në server ndjekin raportin e plotë, si për Strikes.
 
-- Totali i strikes te 1H Reports llogaritet nga 08:00 deri në fund të slotit.
-  Filtri shfaq vetëm detyrat me strike të reja në intervalin e slotit të
-  zgjedhur. Kur është aktiv, etiketa “Strikes blu” tregon intervalin e slotit
+- Totali i strikes te 1H Reports llogaritet nga fillimi deri në fund të
+  slotit. Filtri shfaq detyrat me strike të reja në të njëjtin interval.
+  Kur është aktiv, etiketa “Strikes blu” tregon intervalin e slotit
   në 1H Reports dhe intervalin e fundit të përfunduar në SHTYPI Today. Totali
   dhe filtri zbatohen edhe në SHTYPI të integruar në raportin e GA. Ngjyra e
   pikave në 1H Reports (përfshirë BLL) ndjek intervalin e slotit: kaltër për
   pikën e kryer në interval, gjelbër për pikën e kryer më herët po atë ditë,
-  gri për ditët e mëparshme ose pa datë. Pikat e ditës nga
-  detyrat që mungojnë në seksionet e slotit shfaqen te “STRIKES TË DITËS”.
+  gri për ditët e mëparshme ose pa datë. Raportet e arkivuara me seksionin
+  “STRIKES TË DITËS” ruajnë intervalin e tyre origjinal.
   Kontrollo preview, filtrin Strikes, email, Word/PNG/Text dhe raportet
   historike. SHTYPI Today më vete dhe Mira Host përdorin dritaret e slotit.
   Në preview, email dhe Word, përputhja për vijën e strike pastron hapësirat
@@ -1681,6 +1700,13 @@ e kontrollit nuk zëvendëson verifikimin e deployment-it real në server.
 
 ## Pikat kryesore në kod
 
+- Kartat e detyrave te 1H SHTYPI Sot/Nesër shfaqin rreshtin e parë të
+  titullit dhe ruajnë kryqëzimin brenda tij. Kontrollo pamjen nga snapshot-et,
+  printimin e 1H SHTYPI nga Common View, gjeneruesin në Admin Tasks, emailin
+  dhe eksportet Excel/PNG/DOCX. Tabela e integruar te 1H Reports dhe tabela e
+  simboleve të nesërme te M3 përdorin formatin e njëjtë. Snapshot-et e
+  mëparshme përshtaten në leximin e HTML-së së ruajtur.
+
 - Editimi i titullit dhe strike nga **Department / My View** (Development,
   Graphic Design, Product Content, Finance) dhe Task Details përdor formatin e
   PX Notes. Për detyrat me burim PX JAV ose PX Notes, dialogu hap shënimin
@@ -1784,10 +1810,21 @@ e kontrollit nuk zëvendëson verifikimin e deployment-it real në server.
   11:00 dhe 14:20. 1H Reports shfaq vetëm pikën e slotit të zgjedhur.
   Common View dhe 1H SHTYPI Sot/Nesër i paraqesin të tria sipas orës.
 
-- Te shiriti i 1H Reports, “Total done” numëron ID-të unike të detyrave
-  DONE me orë përfundimi në intervalin e “Total strikes”, edhe kur sloti
-  aktual nuk shfaq detyrat e kryera më herët. Filtrat e pamjes nuk e
-  rillogarisin totalin. Pamja “Vetëm Notes” i fsheh të dy numëruesit.
+- Te 1H Reports, “Total done” numëron ID-të unike të detyrave DONE me
+  orë përfundimi në intervalin e “Total strikes”. Të dy totalet përdorin
+  kufijtë e slotit, me fillim ekskluziv dhe fund inkluziv, në shirit,
+  email, Word/PNG/Text dhe tabelën SHTYPI të integruar. Filtrat e pamjes
+  nuk i rillogarisin. Pamja “Vetëm Notes” i fsheh të dy numëruesit.
+  Te 1H SHTYPI Today, të dy totalet shfaqen në shiritin kryesor dhe në atë
+  të tabelës. Totalet, filtri dhe etiketat e strikes në karta përdorin
+  intervalin e slotit të fundit të përfunduar. Snapshot-et e ngrira
+  lexojnë të dhënat e ruajtura në kufirin e ngrirjes. Për snapshot-et
+  e vjetra pa përfundime të ruajtura sipas slotit, “Total done” del me vizë.
+
+- Te “AKTIVITET NGA SLOTET E TJERA”, sloti i planifikuar shfaqet mbi
+  titullin, si etiketë më vete. Kontrollo “Pa slot”, preview-n Admin/Staff,
+  emailin dhe eksportet HTML, Word, PNG dhe TXT. Kjo etiketë lexohet nga
+  dokumenti i 1H Reports edhe kur hapet një eksport nga një snapshot.
 
 - 1H Reports: filtri “Vetëm Notes” përdor `notes_html` për preview dhe
   `notes_only=true` te `/admin/primeflow-1h-reports/preview` për Word/PNG/Text.

@@ -14,6 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useAuth } from "@/lib/auth"
 import { applyOneHReportFilter } from "@/lib/one-h-report-filter"
 import { ReportTaskMarkerControls } from "@/components/report-task-marker-controls"
+import { DiscordReplyFiles } from "@/components/discord-reply-files"
 import { installReportNoteControls, ReportNoteAttachmentDialog, type ReportNoteAttachment, type ReportNoteAttachments } from "@/components/report-note-attachments"
 import type { NoteEmailHeadings, NoteEmailPreviews } from "@/lib/types"
 
@@ -21,7 +22,7 @@ type Recipient = { id:string; email:string; recipient_type:"TO"|"CC"|"BCC"; is_a
 type Schedule = { id:string; name:string; report_slot:string; execution_time:string; timezone:string; weekdays:number[]; is_active:boolean; backfill_enabled:boolean; grace_period_minutes:number; retry_count:number; retry_delays_seconds:number[]; version:number; updated_at:string; next_runs:string[] }
 type Run = { id:string; report_date:string; report_slot:string; trigger_type:string; status:string; subject:string; recipients:string; attempt_count:number; gmail_message_id?:string|null; error_message?:string|null; created_at:string }
 type Audit = { id:string; action:string; entity_type:string; actor_user_id?:string|null; created_at:string; before?:unknown; after?:unknown }
-type Preview = { document:{subject:string;generated_at:string;source_generated_at:string;recipients:Record<string,string[]>;strike_interval?:string|null;done_total?:number|null;cumulative_strike_total?:number|null}; html:string; slot_strike_interval?:string; notes_html?:string; note_count?:number; note_attachments?:ReportNoteAttachments; note_emails?:NoteEmailPreviews; note_email_headings?: NoteEmailHeadings; plain_text:string; task_count:number; warning?:string|null }
+type Preview = { document:{subject:string;generated_at:string;source_generated_at:string;recipients:Record<string,string[]>;strike_interval?:string|null;done_total?:number|null;slot_strike_total?:number|null}; html:string; slot_strike_interval?:string; notes_html?:string; note_count?:number; note_attachments?:ReportNoteAttachments; note_emails?:NoteEmailPreviews; note_email_headings?: NoteEmailHeadings; plain_text:string; task_count:number; warning?:string|null }
 
 const API = "/admin/primeflow-1h-reports"
 const slots = ["10:00","11:00","11:50","14:10","14:20","16:00"]
@@ -38,6 +39,9 @@ export default function ReportManagementPage() {
   const [slot,setSlot] = React.useState("10:00")
   const [preview,setPreview] = React.useState<Preview|null>(null)
   const [noteFiles, setNoteFiles] = React.useState<ReportNoteAttachment[] | null>(null)
+  const [discordFiles, setDiscordFiles] = React.useState<{ value: string; date: string; slot: string } | null>(null)
+  const discordFileEvents = React.useRef<AbortController | null>(null)
+  React.useEffect(() => () => discordFileEvents.current?.abort(), [])
   const [strikesOnly,setStrikesOnly] = React.useState(false)
   const [doneOnly,setDoneOnly] = React.useState(false)
   const [notesOnly,setNotesOnly] = React.useState(false)
@@ -143,10 +147,10 @@ export default function ReportManagementPage() {
     {strikesOnly && <span className="text-sm font-semibold text-blue-800">Strikes blu{preview?.slot_strike_interval && ` · ${preview.slot_strike_interval}`}</span>}
     {!notesOnly && <>
       <span data-testid="one-h-toolbar-strike-total" className="inline-flex min-h-9 items-center whitespace-nowrap rounded-md border border-blue-300 bg-blue-100 px-3 text-sm font-bold tabular-nums text-blue-950">
-        Total strikes: {preview?.document.cumulative_strike_total ?? previewStrikeTotal ?? "—"}{preview?.document.strike_interval ? ` · ${preview.document.strike_interval}` : ""}
+        Total strikes: {preview?.document.slot_strike_total ?? previewStrikeTotal ?? "—"}{preview?.slot_strike_interval ? ` · ${preview.slot_strike_interval}` : ""}
       </span>
       <span data-testid="one-h-toolbar-done-total" className="inline-flex min-h-9 items-center whitespace-nowrap rounded-md border border-green-300 bg-green-100 px-3 text-sm font-bold tabular-nums text-green-950">
-        Total done: {preview?.document.done_total ?? "—"}{preview?.document.strike_interval ? ` · ${preview.document.strike_interval}` : ""}
+        Total done: {preview?.document.strike_interval === preview?.slot_strike_interval ? preview?.document.done_total ?? "—" : "—"}{preview?.slot_strike_interval ? ` · ${preview.slot_strike_interval}` : ""}
       </span>
     </>}
     <span role="status" className="text-sm text-muted-foreground">{notesOnly ? `Shfaqen ${preview?.note_count ?? 0} Notes` : `Shfaqen ${visibleTaskCount ?? preview?.task_count ?? 0} nga ${totalPreviewTaskCount ?? preview?.task_count ?? 0} detyra`}</span>
@@ -157,9 +161,30 @@ export default function ReportManagementPage() {
     ? <p className="rounded-md border bg-muted/30 p-3 text-sm">{doneOnly ? "Nuk ka detyra Done në këtë raport." : "Nuk ka detyra me strikes > 0 në këtë interval."}</p> : null
   const onPreviewLoad = () => {
     applyPreviewFilter()
-    installReportNoteControls(previewFrame.current?.contentDocument, preview?.note_attachments, setNoteFiles, preview?.note_emails, preview?.note_email_headings)
+    const frameDocument = previewFrame.current?.contentDocument
+    installReportNoteControls(frameDocument, preview?.note_attachments, setNoteFiles, preview?.note_emails, preview?.note_email_headings)
+    discordFileEvents.current?.abort()
+    const controller = new AbortController()
+    discordFileEvents.current = controller
+    frameDocument?.addEventListener("click", (event) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+      const link = (event.target as Element | null)?.closest?.<HTMLAnchorElement>("a[data-report-discord-files]")
+      const { reportDiscordFiles, reportDate, reportSlot } = link?.dataset ?? {}
+      if (!link || !reportDiscordFiles || !reportDate || !reportSlot) return
+      event.preventDefault()
+      setDiscordFiles({ value: `${reportDiscordFiles} ${link.href}`, date: reportDate, slot: reportSlot })
+    }, { signal: controller.signal })
   }
-  const noteAttachmentDialog = <ReportNoteAttachmentDialog files={noteFiles} onClose={() => setNoteFiles(null)} />
+  const attachmentDialogs = <>
+    <ReportNoteAttachmentDialog files={noteFiles} onClose={() => setNoteFiles(null)} />
+    <Dialog open={Boolean(discordFiles)} onOpenChange={(open) => { if (!open) setDiscordFiles(null) }}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto" aria-describedby={undefined}>
+        <DialogHeader><DialogTitle>Skedarët nga Discord</DialogTitle></DialogHeader>
+        {discordFiles && <DiscordReplyFiles key={discordFiles.value} value={discordFiles.value}
+          report={{ report: "1H", date: discordFiles.date, slot: discordFiles.slot }} expanded />}
+      </DialogContent>
+    </Dialog>
+  </>
   const reportDetails = preview && (
     <details className="group rounded-md border bg-background">
       <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md bg-muted/40 px-3 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 group-open:rounded-b-none [&::-webkit-details-marker]:hidden">
@@ -193,7 +218,7 @@ export default function ReportManagementPage() {
       </div>
       {preview ? <>{reportDetails}{strikeFilterControl}{emptyStrikeMessage}<ReportTaskMarkerControls frame={previewFrame} html={notesOnly ? preview.notes_html : preview.html} onSaved={()=>void previewReport()} /><iframe ref={previewFrame} onLoad={onPreviewLoad} title="Email preview" srcDoc={notesOnly && preview.notes_html ? preview.notes_html : preview.html} className="h-[620px] w-full rounded-lg border bg-white"/></> : null}
     </div>
-    {noteAttachmentDialog}
+    {attachmentDialogs}
   </div>
 
   const active=recipients.filter(r=>r.is_active)
@@ -209,7 +234,7 @@ export default function ReportManagementPage() {
       <TabsContent value="history"><div className="rounded-xl border"><Table><TableHeader><TableRow>{["Date","Slot","Trigger","Status","Subject","Attempts","Gmail","Error","Downloads"].map(x=><TableHead key={x}>{x}</TableHead>)}</TableRow></TableHeader><TableBody>{runs.map(r=><TableRow key={r.id}><TableCell>{r.report_date}</TableCell><TableCell>{r.report_slot}</TableCell><TableCell>{r.trigger_type}</TableCell><TableCell>{r.status}</TableCell><TableCell className="max-w-xs truncate">{r.subject}</TableCell><TableCell>{r.attempt_count}</TableCell><TableCell>{r.gmail_message_id||"—"}</TableCell><TableCell className="max-w-xs truncate">{r.error_message||"—"}</TableCell><TableCell><div className="flex gap-1">{(["docx","png","txt"] as const).map(f=><Button key={f} size="sm" variant="ghost" onClick={()=>void downloadRun(r,f)}>{f.toUpperCase()}</Button>)}</div></TableCell></TableRow>)}</TableBody></Table></div></TabsContent>
       <TabsContent value="settings"><div className="rounded-xl border p-5"><h2 className="font-semibold">Configuration audit</h2><div className="mt-4 space-y-2">{audit.map(a=><div className="rounded-lg border p-3 text-sm" key={a.id}><b>{a.action}</b> · {a.entity_type}<span className="float-right text-muted-foreground">{a.created_at}</span></div>)}</div></div></TabsContent>
     </Tabs>
-    {noteAttachmentDialog}
+    {attachmentDialogs}
     <Dialog open={sendOpen} onOpenChange={setSendOpen}><DialogContent><DialogHeader><DialogTitle>Send report immediately?</DialogTitle></DialogHeader>{preview&&<div className="space-y-3 text-sm"><p><b>{preview.document.subject}</b></p><p>{preview.task_count} tasks · Generated {preview.document.generated_at}</p><p>Recipients: {Object.values(preview.document.recipients).flat().join(", ")}</p><p className="rounded bg-amber-50 p-3 text-amber-800">This email will be sent immediately. Manual reports can be sent again whenever needed.</p><div><Label>Reason</Label><Input value={reason} onChange={e=>setReason(e.target.value)} placeholder="Operational reason for manual send"/></div><Button className="w-full" disabled={sending||reason.trim().length<3} onClick={()=>void sendNow()}>{sending?<RefreshCw className="animate-spin"/>:<Send/>}Confirm and send</Button></div>}</DialogContent></Dialog>
     <Dialog open={scheduleOpen} onOpenChange={setScheduleOpen}><DialogContent><DialogHeader><DialogTitle>{editingScheduleId?"Edit":"Add"} delivery schedule</DialogTitle></DialogHeader><div className="space-y-3"><div><Label>Name</Label><Input value={scheduleForm.name} onChange={e=>setScheduleForm({...scheduleForm,name:e.target.value})}/></div><div className="grid grid-cols-2 gap-3"><div><Label>Report slot</Label><Select value={scheduleForm.report_slot} onValueChange={v=>setScheduleForm({...scheduleForm,report_slot:v})}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent>{slots.map(v=><SelectItem key={v} value={v}>{v}</SelectItem>)}</SelectContent></Select></div><div><Label>Execution time</Label><Input type="time" value={scheduleForm.execution_time} onChange={e=>setScheduleForm({...scheduleForm,execution_time:e.target.value})}/></div></div><p className="text-xs text-muted-foreground">{editingScheduleId?"Saving increments the schedule version and hot-reloads the scheduler.":"New schedules start disabled so they can be reviewed before activation."}</p><Button className="w-full" onClick={()=>void addSchedule()}><Settings2/>Save schedule</Button></div></DialogContent></Dialog>
   </div>

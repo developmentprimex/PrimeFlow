@@ -1,0 +1,123 @@
+import asyncio
+import io
+import zipfile
+from datetime import date
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+import pytest
+from fastapi import HTTPException
+
+from PIL import ImageDraw
+
+from app.services import primeflow_report_delivery as delivery
+from app.services.primeflow_report import (
+    ReportDocument, ReportUndiscussedNote, build_report_document, notes_only_document, render_docx, render_html, render_plain_text,
+    render_png,
+)
+
+
+DAY = date(2026, 11, 30)
+TITLE = "DET NGA STAFI PËR GA — DISCORD"
+
+
+def test_discord_window_is_channel_scoped_and_does_not_duplicate_slot_boundary():
+    start = delivery.strike_interval_start(DAY, "11:00")
+    end = delivery.strike_interval_end(DAY, "11:00")
+    db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [
+        (start.replace(minute=20), "Laurent Hoxha", "Pyetje <test>", [], None, None, None, "42", "50", "51"),
+        (end, "GA", "Përgjigje", [], "12", "Laurent Hoxha", None, "42", "50", "52"),
+    ])))
+    with patch.object(delivery.settings, "DISCORD_GUILD_ID", "42"):
+        rows = asyncio.run(delivery._staff_discord_messages(db, DAY, "11:00"))
+        statement = db.execute.await_args.args[0].compile()
+        assert "ga_discord_channel_messages.created_at >" in str(statement)
+        assert "ga_discord_channel_messages.created_at <=" in str(statement)
+        assert "ga_discord_channel_messages.parent_channel_id =" in str(statement)
+        assert "discord_links" in str(statement)
+        assert start in statement.params.values() and end in statement.params.values()
+        asyncio.run(delivery._staff_discord_messages(db, DAY, "10:00"))
+        assert "ga_discord_channel_messages.created_at >=" in str(db.execute.await_args.args[0].compile())
+    assert rows == [
+        ("10:20", "LH", "Koment", "Pyetje <test>"),
+        ("11:00", "GA", "Përgjigje për LH", "Përgjigje"),
+    ]
+
+
+def test_discord_table_follows_notes_and_keeps_notes_filter_focused():
+    note = "Shënim për diskutim"
+    document = build_report_document(
+        {"items": {}}, DAY, "11:00", undiscussed_notes=[ReportUndiscussedNote(content=note)],
+    ).model_copy(update={
+        "staff_discord_interval": "10:00–11:00",
+        "staff_discord_messages": [("10:20", "Stafi", "Koment", "Pyetje <test>")],
+    })
+    html = render_html(document)
+    assert html.index("COLOR LEGEND") < html.index(note) < html.index(TITLE)
+    assert '<colgroup><col width="72"><col width="88"><col width="152"><col></colgroup>' in html
+    assert "Pyetje &lt;test&gt;" in html
+    plain_text = render_plain_text(document)
+    assert plain_text.index(note) < plain_text.index(TITLE)
+    assert "Pyetje <test>" in plain_text
+    assert TITLE not in render_html(notes_only_document(document))
+    assert TITLE in render_html(delivery._regular_recipient_document(document))
+    snapshot = ReportDocument.model_validate_json(document.model_dump_json())
+    assert snapshot.staff_discord_messages == document.staff_discord_messages
+    xml = zipfile.ZipFile(io.BytesIO(render_docx(document))).read("word/document.xml").decode()
+    assert xml.index("COLOR LEGEND") < xml.index(note) < xml.index(TITLE)
+    with patch.object(ImageDraw.ImageDraw, "text", autospec=True, side_effect=ImageDraw.ImageDraw.text) as draw:
+        render_png(document)
+    drawn = [call.args[2] for call in draw.call_args_list]
+    assert drawn.index("COLOR LEGEND") < drawn.index(note) < drawn.index(f"{TITLE} · 10:00–11:00")
+    assert "Pyetje <test>" in drawn
+
+
+def test_report_only_instance_loads_discord_archive_by_channel_without_guild_setting():
+    document = build_report_document({"items": {}}, DAY, "10:00")
+    opened = delivery.strike_interval_start(DAY, "10:00")
+    db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [
+        (opened, "Stafi", "Mesazh nga arkivi", [{"name": "Foto.png"}], None, None, None, "42", "50", "51"),
+    ])))
+    with patch.object(delivery.settings, "DISCORD_GUILD_ID", None):
+        report = asyncio.run(delivery.with_staff_discord_messages(db, document))
+    html = render_html(report)
+    assert "Mesazh nga arkivi" in html
+    assert 'href="https://discord.com/channels/42/50/51"' in html
+    assert 'data-report-discord-files="1" data-report-date="2026-11-30" data-report-slot="10:00"' in html
+    statement = db.execute.await_args.args[0].compile()
+    assert delivery.settings.DISCORD_GA_REPLIES_CHANNEL_ID in statement.params.values()
+    assert "ga_discord_channel_messages_1.guild_id = ga_discord_channel_messages.guild_id" in str(statement)
+
+
+def test_discord_report_renders_user_mentions_as_initials_without_raw_ids():
+    opened = delivery.strike_interval_start(DAY, "10:00")
+    db = SimpleNamespace(execute=AsyncMock(side_effect=[
+        SimpleNamespace(all=lambda: [
+            (opened, "Stafi", "Për <@123> dhe <@!456>, me <@789>.", [], None, None, None, "42", "50", "51"),
+        ]),
+        SimpleNamespace(all=lambda: [("42", "123", "Laurent Hoxha")]),
+    ]))
+    with patch.object(delivery.settings, "GA_DISCORD_USER_ID", "456"):
+        rows = asyncio.run(delivery._staff_discord_messages(db, DAY, "10:00"))
+    assert rows[0][3] == "Për @LH dhe @GA, me @përdorues Discord."
+    lookup = db.execute.await_args.args[0].compile()
+    assert [("42", "123"), ("42", "456"), ("42", "789")] in lookup.params.values()
+
+
+def test_staff_attachment_refresh_is_scoped_to_the_report_window_and_archived_author():
+    source = SimpleNamespace(channel_id="50", author_discord_id="60", attachments=[{"name": "Foto.png"}])
+    result = SimpleNamespace(one_or_none=lambda: source)
+    db = SimpleNamespace(execute=AsyncMock(return_value=result))
+    with patch("app.services.discord_ga_replies.fetch_discord_message_attachments", new_callable=AsyncMock) as fetch:
+        fetch.return_value = [{"filename": "Foto.png", "image": True}]
+        files = asyncio.run(delivery.staff_discord_attachment_links(db, DAY, "11:00", "51"))
+        assert files == fetch.return_value
+        fetch.assert_awaited_once_with("50", "51", "60", bot_token=delivery.settings.GA_DISCORD_MENTIONS_BOT_TOKEN)
+        query = db.execute.await_args.args[0].compile()
+        assert "ga_discord_channel_messages.parent_channel_id =" in str(query)
+        assert delivery.strike_interval_start(DAY, "11:00") in query.params.values()
+        assert delivery.strike_interval_end(DAY, "11:00") in query.params.values()
+        result.one_or_none = lambda: None
+        with pytest.raises(HTTPException) as failure:
+            asyncio.run(delivery.staff_discord_attachment_links(db, DAY, "10:00", "51"))
+        assert failure.value.status_code == 404
+        assert fetch.await_count == 1

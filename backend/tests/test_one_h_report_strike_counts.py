@@ -57,7 +57,8 @@ def fresh_document(slot="11:00", *, include_earlier_task=False, planned_slot=Non
         event("3. Later interval", "DESCRIPTION", end + timedelta(minutes=1)),
     ]
     source_slot = "14:20" if slot == "14:10" else slot
-    shared = {"task_id": str(task_id), "date": DAY.isoformat(), "slot": planned_slot or source_slot,
+    shared = {"task_id": str(task_id), "date": DAY.isoformat(),
+              "slot": source_slot if planned_slot is None else planned_slot,
               "title": "Stale Common View title", "description": "Stale description", "status": "TODO"}
     data = {"items": {"oneH": [
         {**shared, "id": "display-alice", "person": "Alice Person"},
@@ -96,20 +97,48 @@ def fresh_document(slot="11:00", *, include_earlier_task=False, planned_slot=Non
          patch("app.services.morning_task_follow_up.load_follow_up_comments", new=AsyncMock(return_value={})), \
          patch("app.services.morning_task_follow_up.load_morning_task_rows", new=AsyncMock(return_value=[])):
         document = asyncio.run(generate_fresh(DAY, slot, {"to": ["preview@example.com"]}, data=data))
-    expected = 2 if slot == "10:00" else 3
+    expected = 2
     return document, task_id, expected
 
 
-def test_generator_includes_other_slot_when_a_strike_is_recorded_in_the_window():
-    document, shared_id, _ = fresh_document("10:00", planned_slot="11:50")
+@pytest.mark.parametrize(("planned_slot", "label"), [("11:50", "Sloti i planifikuar: 11:50"), ("", "Pa slot")])
+def test_generator_includes_other_slot_when_a_strike_is_recorded_in_the_window(planned_slot, label):
+    document, shared_id, _ = fresh_document("10:00", planned_slot=planned_slot)
     activity = next(section for section in document.sections if section.title == "AKTIVITET NGA SLOTET E TJERA")
     assert document.task_count == 1
-    assert [task.task_id for employee in activity.employees for task in employee.tasks] == [str(shared_id)]
+    [task] = [task for employee in activity.employees for task in employee.tasks]
+    assert task.task_id == str(shared_id)
+    assert task.planned_slot == planned_slot
     assert "Open task" not in render_plain_text(document)
+    assert f"[{label}]\n{task.display_title()[0]}" in render_plain_text(document)
+    assert label not in task.display_title()[1]
+    html = render_html(document)
+    assert html.count('data-task-planned-slot="true"') == 1
+    assert f">{label}</span></div><div" in html
+    with zipfile.ZipFile(io.BytesIO(render_docx(document))) as docx:
+        xml = docx.read("word/document.xml")
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    slot_run = next(run for run in ElementTree.fromstring(xml).findall(".//w:r", ns)
+                    if run.findtext("w:t", namespaces=ns) == label)
+    assert slot_run.find("w:rPr/w:b", ns) is not None
+    assert slot_run.find("w:rPr/w:color", ns).get(f"{{{ns['w']}}}val") == "1E40AF"
+
+    from PIL import ImageDraw
+    original_text = ImageDraw.ImageDraw.text
+    slot_draws = []
+
+    def draw_text(draw, xy, content, *args, **kwargs):
+        if content == label:
+            slot_draws.append(kwargs["fill"])
+        return original_text(draw, xy, content, *args, **kwargs)
+
+    with patch.object(ImageDraw.ImageDraw, "text", new=draw_text):
+        assert render_png(document).startswith(b"\x89PNG")
+    assert slot_draws == ["#172554"]
 
 
 @pytest.mark.parametrize("slot", SLOTS)
-def test_every_report_counts_from_morning_and_deduplicates_shared_tasks(slot):
+def test_every_report_counts_the_slot_and_deduplicates_shared_tasks(slot):
     document, shared_id, expected = fresh_document(slot)
     cards = [task for section in document.sections for employee in section.employees for task in employee.tasks]
     # The morning baseline can repeat a shared task for both owners; other
@@ -118,7 +147,7 @@ def test_every_report_counts_from_morning_and_deduplicates_shared_tasks(slot):
     assert sorted(task.strike_count for task in cards) == [0] + [expected] * shared_cards
     assert sum(task.task_id == str(shared_id) for task in cards) == shared_cards
     assert document.strike_total == expected
-    assert document.strike_interval == f"08:00–{strike_interval_end(DAY, slot):%H:%M}"
+    assert document.strike_interval == f"{strike_interval_start(DAY, slot):%H:%M}–{strike_interval_end(DAY, slot):%H:%M}"
     assert ReportDocument.model_validate(document.model_dump(mode="json")).strike_total == expected
     shared_card = next(task for task in cards if task.task_id == str(shared_id))
     assert shared_card.slot_strike_count == 2
@@ -126,7 +155,7 @@ def test_every_report_counts_from_morning_and_deduplicates_shared_tasks(slot):
     assert "[[done:blue]]2. Current title[[/done]]" in shared_card.marked_title
 
 
-def test_done_total_uses_the_daily_window_and_counts_each_task_once():
+def test_done_total_uses_the_slot_window_and_counts_each_task_once():
     day_start = strike_interval_start(DAY, "10:00")
     slot_start = strike_interval_start(DAY, "14:10")
     end = strike_interval_end(DAY, "14:10")
@@ -153,23 +182,24 @@ def test_done_total_uses_the_daily_window_and_counts_each_task_once():
     }}
     document = build_report_document(
         data, DAY, "14:10", completion_window_start=slot_start,
-        completion_window_end=end, strike_window_start=day_start,
+        completion_window_end=end, strike_window_start=slot_start,
     )
-    assert document.done_total == 2
-    assert document.strike_interval == "08:00–14:20"
+    assert document.done_total == 1
+    assert document.strike_interval == "11:50–14:20"
     assert all(card.task_id != "earlier" for section in document.sections
                for employee in section.employees for card in employee.tasks)
-    assert ReportDocument.model_validate(document.model_dump(mode="json")).done_total == 2
+    assert ReportDocument.model_validate(document.model_dump(mode="json")).done_total == 1
 
 
 def test_counts_are_visible_in_preview_email_text_word_and_png():
     document, _, _ = fresh_document()
     output = render_html(document)
-    assert "Total strikes: 3 · 08:00–11:00" in output
+    assert "Total strikes: 2 · 10:00–11:00" in output
+    assert "Total done: 0 · 10:00–11:00" in output
     assert output.count('data-report-strike-total="true"') == 1
     assert output.count('data-task-strike-count="true"') == 2
-    assert output.count("Strikes: 3 · 08:00–11:00") == 1
-    assert "Strikes: 0 · 08:00–11:00" in output
+    assert output.count("Strikes: 2 · 10:00–11:00") == 1
+    assert "Strikes: 0 · 10:00–11:00" in output
     word_xml = zipfile.ZipFile(io.BytesIO(render_docx(document))).read("word/document.xml").decode()
     assert 'color:#16a34a;text-decoration:line-through;text-decoration-thickness:2px;">1. Earlier title</span>' in output
     word_ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -178,9 +208,10 @@ def test_counts_are_visible_in_preview_email_text_word_and_png():
     earlier_run = next(run for run in runs if run.findtext("w:t", namespaces=ns) == "1. Earlier title")
     assert earlier_run.find("w:rPr/w:color", ns).get(f"{{{word_ns}}}val") == "16A34A"
     for rendered in (render_plain_text(document), word_xml):
-        assert "Total strikes: 3 · 08:00–11:00" in rendered
-        assert "Strikes: 3 · 08:00–11:00" in rendered
-        assert "Strikes: 0 · 08:00–11:00" in rendered
+        assert "Total strikes: 2 · 10:00–11:00" in rendered
+        assert "Total done: 0 · 10:00–11:00" in rendered
+        assert "Strikes: 2 · 10:00–11:00" in rendered
+        assert "Strikes: 0 · 10:00–11:00" in rendered
     from PIL import ImageDraw
     original_text = ImageDraw.ImageDraw.text
     labels = []
@@ -193,8 +224,9 @@ def test_counts_are_visible_in_preview_email_text_word_and_png():
 
     with patch.object(ImageDraw.ImageDraw, "text", new=draw_text):
         assert render_png(document).startswith(b"\x89PNG")
-    assert "Total strikes: 3 · 08:00–11:00" in labels
-    assert labels.count("Strikes: 3 · 08:00–11:00") == 1
+    assert "Total strikes: 2 · 10:00–11:00" in labels
+    assert "Total done: 0 · 10:00–11:00" in labels
+    assert labels.count("Strikes: 2 · 10:00–11:00") == 1
     assert colours["1. Earlier title"] == "#16a34a"
     assert colours["1. At end"] == "#2563eb"
     assert colours["2. Reopened"] == "#64748b"
@@ -207,7 +239,7 @@ def test_bll_table_also_displays_its_strike_count():
     ))
     output = render_html(document).split('data-bll-task-table="true"', 1)[1]
     assert 'data-task-strike-count="true"' in output
-    assert "Strikes: 3 · 08:00–14:20" in output
+    assert "Strikes: 2 · 11:50–14:20" in output
     assert 'data-slot-strike-count="2"' in output
     assert 'color:#16a34a;text-decoration:line-through;text-decoration-thickness:2px;">1. Earlier title</span>' in output
 
@@ -241,11 +273,12 @@ def test_a_counted_strike_keeps_its_colour_after_display_text_is_cleaned():
 
 
 @pytest.mark.parametrize("slot", ("11:00", "16:00"))
-def test_earlier_strike_counts_toward_the_total_without_showing_the_task(slot):
+def test_earlier_activity_is_excluded_from_slot_totals(slot):
     document, _, expected = fresh_document(slot, include_earlier_task=True)
     assert 'data-report-daily-strikes="true"' not in render_html(document)
     assert document.task_count == 2
-    assert document.strike_total == expected + 1
+    assert document.strike_total == expected
+    assert document.done_total == 0
 
 
 def test_report_keeps_only_current_slot_and_tasks_with_current_activity():
@@ -276,6 +309,8 @@ def test_old_saved_reports_keep_unknown_counts_hidden():
     saved = document.model_dump(mode="json")
     saved.pop("strike_interval")
     saved.pop("cumulative_strike_total")
+    saved.pop("slot_strike_total")
+    saved.pop("done_total")
     for section in saved["sections"]:
         for employee in section["employees"]:
             for task in employee["tasks"]:
@@ -302,6 +337,7 @@ def test_preview_provides_filterable_cards_without_embedded_controls():
     with patch.object(router, "_recipient_map", new=AsyncMock(return_value=document.recipients)), \
          patch.object(router, "load_common_view", new=AsyncMock(return_value={})), \
          patch.object(router, "generate_fresh", new=AsyncMock(return_value=document)), \
+         patch.object(router, "with_staff_discord_messages", new=AsyncMock(return_value=document)), \
          patch.object(router, "render_ga_recipient_email_html", new=AsyncMock(return_value=email_html)):
         result = asyncio.run(router.preview(router.PreviewRequest(report_date=DAY, report_slot="11:00"), None, None))
         export = asyncio.run(router.preview(router.PreviewRequest(report_date=DAY, report_slot="11:00", format="html"), None, None))
@@ -310,6 +346,8 @@ def test_preview_provides_filterable_cards_without_embedded_controls():
     assert 'id="one-h-strikes-filter"' not in render_html(document)
     assert result["task_count"] == document.task_count
     assert result["slot_strike_interval"] == "10:00–11:00"
-    assert 'data-strike-count="3"' in result["html"]
+    assert result["document"]["slot_strike_total"] == 2
+    assert result["document"]["done_total"] == 0
+    assert 'data-strike-count="2"' in result["html"]
     assert 'data-strike-count="0"' in result["html"]
     assert 'font:700 14px/1.5 Arial,sans-serif' in result["html"]

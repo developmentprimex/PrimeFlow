@@ -123,9 +123,12 @@ async def _finish_frozen_report(db: AsyncSession, day: date) -> OneHPrintReportS
         if "one_h_strikes" in source["payload"]:
             summary = source["payload"]["one_h_strikes"]
             shown_ids = {str(task_id) for task_id in report_task_ids(report)}
-            report["one_h_strikes"] = {**summary, "tasks": {
+            filtered_summary = {**summary, "tasks": {
                 task_id: counts for task_id, counts in summary.get("tasks", {}).items() if task_id in shown_ids
             }}
+            if "done_task_ids" in summary:
+                filtered_summary["done_task_ids"] = [task_id for task_id in summary["done_task_ids"] if task_id in shown_ids]
+            report["one_h_strikes"] = filtered_summary
         row.report_payload = {**pack_report(report), "is_frozen": True,
                               "frozen_at": stored["frozen_at"],
                               "source_captured_at": stored["source_captured_at"],

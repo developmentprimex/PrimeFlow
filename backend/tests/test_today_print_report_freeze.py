@@ -154,7 +154,10 @@ class FreezeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_frozen_total_only_includes_tasks_in_rendered_report(self):
         shown_id, excluded_id = str(uuid.uuid4()), str(uuid.uuid4())
-        summary = {"active_slot": "16:00", "tasks": {shown_id: {"16:00": 3}, excluded_id: {"16:00": 7}}}
+        summary = {
+            "active_slot": "16:00", "tasks": {shown_id: {"16:00": 3}, excluded_id: {"16:00": 7}},
+            "done_task_ids": [shown_id, excluded_id],
+        }
         pending = row()
         pending.report_payload = {
             "frozen_at": clock().isoformat(), "source_captured_at": clock(15, 59, 59).isoformat(),
@@ -166,6 +169,7 @@ class FreezeTests(unittest.IsolatedAsyncioTestCase):
              patch.object(freeze, "task_strike_summary", AsyncMock()) as live_counts:
             result = await freeze._finish_frozen_report(AsyncMock(), DAY)
         self.assertEqual(result.report_payload["one_h_strikes"]["tasks"], {shown_id: {"16:00": 3}})
+        self.assertEqual(result.report_payload["one_h_strikes"]["done_task_ids"], [shown_id])
         self.assertEqual(summary["tasks"][excluded_id]["16:00"], 7)
         live_counts.assert_not_awaited()
 

@@ -328,8 +328,11 @@ async def attachment_links_for_report(db, day, report, cutoff, message_id):
     return await fetch_discord_message_attachments(channel_id, message_id, message["author_id"])
 
 
-async def fetch_discord_message_attachments(channel_id: str, message_id: str, author_id: str) -> list[dict]:
-    if not settings.DISCORD_BOT_TOKEN:
+async def fetch_discord_message_attachments(
+    channel_id: str, message_id: str, author_id: str, *, bot_token: str | None = None,
+) -> list[dict]:
+    token = bot_token or settings.DISCORD_BOT_TOKEN
+    if not token:
         raise HTTPException(424, {
             "code": "discord_preview_not_configured",
             "message": "Ky server nuk ka të konfiguruar botin e Discord për pamjen paraprake.",
@@ -338,7 +341,7 @@ async def fetch_discord_message_attachments(channel_id: str, message_id: str, au
         async with httpx.AsyncClient(timeout=8, follow_redirects=False) as client:
             response = await client.get(
                 f"https://discord.com/api/v10/channels/{channel_id}/messages/{message_id}",
-                headers={"Authorization": f"Bot {settings.DISCORD_BOT_TOKEN}"},
+                headers={"Authorization": f"Bot {token}"},
             )
             response.raise_for_status()
             source = response.json()

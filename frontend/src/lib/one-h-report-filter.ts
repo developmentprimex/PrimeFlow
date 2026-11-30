@@ -8,14 +8,14 @@ export function applyOneHReportFilter(document: Document, strikesOnly: boolean, 
   let visible = 0
   const strikesByTask = new Map<string, number>()
   tasks.forEach((task, index) => {
-    const count = Number(task.dataset.strikeCount)
+    const count = Number(task.dataset.slotStrikeCount)
     const hasSlotStrike = Number(task.dataset.slotStrikeCount) > 0 ||
       (task.dataset.slotStrikeCount === undefined &&
         task.querySelector('span[style*="color:#2563eb;text-decoration:line-through"]') !== null)
     task.hidden = (strikesOnly && !hasSlotStrike) ||
       (doneOnly && (task.closest("[data-report-daily-strikes]") !== null || !isReportTaskDone(task)))
     if (!task.hidden) visible += 1
-    if (task.dataset.strikeCount !== undefined && Number.isFinite(count) && count >= 0) {
+    if (task.dataset.slotStrikeCount !== undefined && Number.isFinite(count) && count >= 0) {
       // The same task can appear in SHTYPI, a slot, and BLL. Count it once.
       const key = task.dataset.taskId || `card-${index}`
       strikesByTask.set(key, Math.max(strikesByTask.get(key) ?? 0, count))

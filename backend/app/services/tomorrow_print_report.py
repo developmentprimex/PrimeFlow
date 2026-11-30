@@ -37,7 +37,7 @@ from app.services.primeflow_report import GmailService, PrimeFlowClient, REPORT_
 from app.services.personal_task_owner import personal_task_owner
 from app.services.one_h_ga_summary import build_ga_summary, ga_task_categories, summary_html, summary_text, TITLE as GA_SUMMARY_TITLE
 from app.services.note_markup import parse_marked_note_content
-from app.services.report_rich_text import following_struck_title_lines, mark_wrapped_title_lines, marked_note_runs, project_title_strikes
+from app.services.report_rich_text import mark_wrapped_title_lines, marked_note_runs, project_title_strikes
 from app.services.task_title_rules import normalize_email_task_title, title_has_eight_am_indicator
 from app.services.tomorrow_closing_sections import (
     ClosingSection,
@@ -687,15 +687,10 @@ def _task_title(item: dict[str, Any], *, personal: bool, marked: bool = False) -
     if not personal:
         title = re.sub(r"^[A-Z]{1,4}(?:/[A-Z]{1,4})*:\s*", "", title)
     title = normalize_email_task_title(title, is_system_task=_is_system_task_item(item))
-    extra_lines = []
     if marked and plain != source:
-        title = project_title_strikes(title, source)
-        first_title = _first_line(plain)
-        if first_title:
-            offset = plain.rfind("\n", 0, plain.find(first_title)) + 1
-            extra_lines = following_struck_title_lines(source, after=offset)
+        title = project_title_strikes(title, source, first_line_only=True)
     owners = _assignees(item) if not personal else []
-    return "\n".join([(f"{'/'.join(owners)}: {title}" if owners else title) + status_label, *extra_lines])
+    return (f"{'/'.join(owners)}: {title}" if owners else title) + status_label
 
 
 def _task_title_html(value: str, *, red_background: bool) -> str:
