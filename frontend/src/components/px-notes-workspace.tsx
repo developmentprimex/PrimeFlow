@@ -47,6 +47,7 @@ import { useCloudDictation } from "@/lib/useCloudDictation"
 import { useSpeechDictation } from "@/lib/useSpeechDictation"
 import { useVoiceAssistant } from "@/lib/useVoiceAssistant"
 import { createNotesVoiceController, reconcileSavedNoteDraft, type NotesVoiceAdapter, type NotesVoiceState } from "@/lib/px-notes-voice"
+import { applyNoteCommentTextEdit, projectNoteComments } from "@/lib/px-note-comment-text"
 import { PxNotesMiraControls } from "@/components/px-notes-mira-controls"
 import type { Department, GaNote, GaNoteAttachment, PlanNote, Project, SkillCategory, SkillCategoryInference, Task, TaskAssignee, TaskFinishPeriod, TaskPriority, UserLookup } from "@/lib/types"
 
@@ -1195,6 +1196,15 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   const [editTaskIsRepetitive, setEditTaskIsRepetitive] = React.useState<boolean | "indeterminate">(false)
   const [editTaskAssigneeIds, setEditTaskAssigneeIds] = React.useState<string[]>([])
   const [editTaskAssigneeStates, setEditTaskAssigneeStates] = React.useState<Record<string, GaAssigneeTaskState>>({})
+  const editCommentLines = React.useMemo(() => {
+    if (!editNoteId) return []
+    const lines = editTaskAssigneeIds.flatMap(id => {
+      const comment = editTaskAssigneeStates[id]?.oneHMarkerComment.trim().replace(/\s+/g, " ")
+      return comment ? [`COM: ${comment}`] : []
+    })
+    return [...new Set(lines)]
+  }, [editNoteId, editTaskAssigneeIds, editTaskAssigneeStates])
+  const editProjection = projectNoteComments(editContent, editCommentLines)
   const [savingEdit, setSavingEdit] = React.useState(false)
   const [markingDoneNoteId, setMarkingDoneNoteId] = React.useState<string | null>(null)
   const [markingSelectedNoteId, setMarkingSelectedNoteId] = React.useState<string | null>(null)
@@ -1219,13 +1229,26 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   const editNoteVersionRef = React.useRef<string | null>(null)
   const editContentLatestRef = React.useRef("")
   const editDictationSelectionRef = React.useRef({ start: 0, end: 0 })
+  const editCommentLinesRef = React.useRef(editCommentLines)
+  React.useLayoutEffect(() => {
+    editCommentLinesRef.current = editCommentLines
+  }, [editCommentLines])
+  const restoreEditSelection = React.useCallback((
+    textarea: HTMLTextAreaElement, start: number, end: number, direction?: HTMLTextAreaElement["selectionDirection"],
+  ) => {
+    const projection = projectNoteComments(editContentLatestRef.current, editCommentLinesRef.current)
+    textarea.setSelectionRange(projection.toDisplay(start), projection.toDisplay(end), direction)
+  }, [])
   const bindEditTextarea = React.useCallback((textarea: HTMLTextAreaElement | null) => {
     editTextareaRef.current = textarea
     if (textarea) {
-      const cursor = editDictationSelectionRef.current
-      textarea.setSelectionRange(cursor.start, cursor.end)
+      queueMicrotask(() => {
+        if (editTextareaRef.current !== textarea) return
+        const cursor = editDictationSelectionRef.current
+        restoreEditSelection(textarea, cursor.start, cursor.end)
+      })
     }
-  }, [])
+  }, [restoreEditSelection])
   const [attachmentsDialogOpen, setAttachmentsDialogOpen] = React.useState(false)
   const [attachmentsDialogNoteId, setAttachmentsDialogNoteId] = React.useState<string | null>(null)
   const [previewUrl, setPreviewUrl] = React.useState<string | null>(null)
@@ -1275,9 +1298,9 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
       const textarea = editTextareaRef.current
       if (!textarea) return
       textarea.focus()
-      textarea.setSelectionRange(nextCursor, nextCursor)
+      restoreEditSelection(textarea, nextCursor, nextCursor)
     }, 0)
-  }, [])
+  }, [restoreEditSelection])
 
   const {
     isSupported: isVoiceSupported,
@@ -1387,12 +1410,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   const handleEditVoiceToggle = () => {
     stopMira()
     const textarea = editTextareaRef.current
-    if (textarea) {
-      editDictationSelectionRef.current = {
-        start: textarea.selectionStart ?? editContentLatestRef.current.length,
-        end: textarea.selectionEnd ?? textarea.selectionStart ?? editContentLatestRef.current.length,
-      }
-    }
+    if (textarea) rememberEditDictationCursor(textarea)
     if (isVoiceListening) stopVoice()
     if (isCloudRecording) stopCloud()
     if (editVoiceMode === "browser") {
@@ -2067,7 +2085,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         toast.error("Failed to load the latest task changes. Please try again.")
         return false
       }
-      const parsedContent = parseMarkedNoteContentWithProgress(note.content)
+      const parsedContent = parseMarkedNoteContentWithProgress(note.content.replace(/\r\n?/g, "\n"))
       const normalizedText = capitalizeNoteFirstLetter(parsedContent.text)
       const doneRanges = adjustTextRangesForTextChange(parsedContent.text, normalizedText, parsedContent.doneRanges)
       const addedRanges = adjustTextRangesForTextChange(parsedContent.text, normalizedText, parsedContent.addedRanges)
@@ -2122,12 +2140,34 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     setEditContent(normalizedContent)
   }
 
-  const rememberEditDictationCursor = React.useCallback((textarea: HTMLTextAreaElement) => {
+  function rememberEditDictationCursor(textarea: HTMLTextAreaElement) {
+    const projection = projectNoteComments(editContentLatestRef.current, editCommentLinesRef.current)
     editDictationSelectionRef.current = {
-      start: textarea.selectionStart ?? textarea.value.length,
-      end: textarea.selectionEnd ?? textarea.selectionStart ?? textarea.value.length,
+      start: projection.toNote(textarea.selectionStart),
+      end: projection.toNote(textarea.selectionEnd),
     }
-  }, [])
+  }
+
+  const handleEditTextareaInput = (textarea: HTMLTextAreaElement) => {
+    const nextDisplay = normalizeNoteTextareaInput(textarea)
+    if (editProjection.text === editContent) {
+      handleEditContentChange(nextDisplay)
+      rememberEditDictationCursor(textarea)
+      return
+    }
+    const edit = applyNoteCommentTextEdit(editContent, editCommentLines, nextDisplay, textarea.selectionStart)
+    const projection = projectNoteComments(edit.text, editCommentLines)
+    if (projection.text !== nextDisplay) {
+      const { scrollTop, scrollLeft } = textarea
+      textarea.value = projection.text
+      const cursor = projection.toDisplay(edit.cursor)
+      textarea.setSelectionRange(cursor, cursor)
+      textarea.scrollTop = scrollTop
+      textarea.scrollLeft = scrollLeft
+    }
+    handleEditContentChange(edit.text)
+    rememberEditDictationCursor(textarea)
+  }
 
   const applyTextEditToTextarea = React.useCallback(
     (
@@ -2137,19 +2177,23 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
       transform: (value: string, selectionStart: number, selectionEnd: number) => TextSelectionTransformResult
     ) => {
       if (!textarea) return
+      const editing = textarea === editTextareaRef.current
+      const projection = editing ? projectNoteComments(currentValue, editCommentLinesRef.current) : null
+      if (projection?.isCommentSelection(textarea.selectionStart, textarea.selectionEnd)) return
       const result = applyTextSelectionTransform(
         currentValue,
-        textarea.selectionStart,
-        textarea.selectionEnd,
+        projection?.toNote(textarea.selectionStart) ?? textarea.selectionStart,
+        projection?.toNote(textarea.selectionEnd) ?? textarea.selectionEnd,
         transform
       )
       onChange(result.nextValue)
       window.setTimeout(() => {
         textarea.focus()
-        textarea.setSelectionRange(result.selectionStart, result.selectionEnd)
+        if (editing) restoreEditSelection(textarea, result.selectionStart, result.selectionEnd)
+        else textarea.setSelectionRange(result.selectionStart, result.selectionEnd)
       }, 0)
     },
-    []
+    [restoreEditSelection]
   )
 
   const applyNewNoteBold = React.useCallback(() => {
@@ -2192,16 +2236,16 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     const textarea = editTextareaRef.current
     if (!textarea) return
 
-    const value = textarea.value
+    if (editProjection.isCommentSelection(textarea.selectionStart, textarea.selectionEnd)) return
     const textareaScrollTop = textarea.scrollTop
     const textareaScrollLeft = textarea.scrollLeft
     const dialogScroller = textarea.parentElement?.closest<HTMLElement>(".overflow-y-auto") ?? null
     const dialogScrollTop = dialogScroller?.scrollTop
-    let start = textarea.selectionStart
-    let end = textarea.selectionEnd
+    let start = editProjection.toNote(textarea.selectionStart)
+    let end = editProjection.toNote(textarea.selectionEnd)
     const selectionDirection = textarea.selectionDirection
 
-    const lineRange = completeLineRange(value, start, end)
+    const lineRange = completeLineRange(editContent, start, end)
     if (!lineRange) {
       toast.error("Select the text or place cursor on the line to mark done")
       return
@@ -2216,7 +2260,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     setEditAddedRanges((current) => adjustTextRangesForTextChange(editContent, nextContent.text, current))
     window.setTimeout(() => {
       textarea.focus({ preventScroll: true })
-      textarea.setSelectionRange(start, end, selectionDirection)
+      restoreEditSelection(textarea, start, end, selectionDirection)
       textarea.scrollTop = textareaScrollTop
       textarea.scrollLeft = textareaScrollLeft
       if (dialogScroller && dialogScrollTop !== undefined) {
@@ -3222,7 +3266,14 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         const editing = Boolean(editNoteId)
         const textarea = editing ? editTextareaRef.current : contentTextareaRef.current
         const text = editing ? editContent : content
-        const parsed = note ? parseMarkedNoteContentWithProgress(note.content) : null
+        const cursor = textarea
+          ? { start: textarea.selectionStart, end: textarea.selectionEnd }
+          : { start: text.length, end: text.length }
+        if (editing && textarea) {
+          cursor.start = editProjection.toNote(cursor.start)
+          cursor.end = editProjection.toNote(cursor.end)
+        }
+        const parsed = note ? parseMarkedNoteContentWithProgress(note.content.replace(/\r\n?/g, "\n")) : null
         const currentText = editing ? serializeMarkedNoteContent(editContent, editDoneRanges, editAddedRanges) : content
         const originalText = parsed ? serializeMarkedNoteContent(parsed.text, parsed.doneRanges, parsed.addedRanges) : NEW_NOTE_TEMPLATE
         const taskInfo = editNoteId ? noteTaskInfo.get(editNoteId) : null
@@ -3235,7 +3286,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         return {
           target: editing ? `${note?.source || "GA_KA"}:${editNoteId}` : "new",
           draft: { text, doneRanges: editing ? editDoneRanges : [], addedRanges: editing ? editAddedRanges : [],
-            cursor: { start: textarea?.selectionStart ?? text.length, end: textarea?.selectionEnd ?? text.length } },
+            cursor },
           notes: renderedNotes.map(item => ({ id: item.id, source: item.source || "GA_KA", content: item.content, closed: item.status === "CLOSED" })),
           dirty: (editing ? currentText.trim() !== originalText.trim() : hasNewNoteContent(content)) || Boolean(metadataChanged),
           busy: posting || savingEdit || loadingEditNote,
@@ -3252,7 +3303,8 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
           } else setContent(draft.text)
         })
         const textarea = editNoteId ? editTextareaRef.current : contentTextareaRef.current
-        textarea?.setSelectionRange(draft.cursor.start, draft.cursor.end)
+        if (textarea && editNoteId) restoreEditSelection(textarea, draft.cursor.start, draft.cursor.end)
+        else textarea?.setSelectionRange(draft.cursor.start, draft.cursor.end)
       },
       select: async selected => {
         if (editorNote && selected.id !== editorNote.id) throw new Error("Hap këtë Note nga lista PX Notes.")
@@ -3409,11 +3461,8 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
               </div>
               <Textarea
                 ref={bindEditTextarea}
-                value={editContent}
-                onChange={(event) => {
-                  handleEditContentChange(normalizeNoteTextareaInput(event.currentTarget))
-                  rememberEditDictationCursor(event.currentTarget)
-                }}
+                value={editProjection.text}
+                onChange={(event) => handleEditTextareaInput(event.currentTarget)}
                 onFocus={(event) => rememberEditDictationCursor(event.currentTarget)}
                 onSelect={(event) => rememberEditDictationCursor(event.currentTarget)}
                 onClick={(event) => rememberEditDictationCursor(event.currentTarget)}
@@ -3447,10 +3496,11 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                       doneRanges: editDoneRanges,
                       addedRanges: editAddedRanges,
                     })
+                    const projection = projectNoteComments(previewContent.text, editCommentLines)
                     return renderNoteContentWithRanges(
-                      previewContent.text,
-                      previewContent.doneRanges,
-                      previewContent.addedRanges,
+                      projection.text,
+                      projection.displayRanges(previewContent.doneRanges),
+                      projection.displayRanges(previewContent.addedRanges),
                       canViewStrikeTimestamps
                     )
                   })()}

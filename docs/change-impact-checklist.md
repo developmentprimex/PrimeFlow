@@ -1735,6 +1735,11 @@ e kontrollit nuk zëvendëson verifikimin e deployment-it real në server.
   origjinal dhe ruan me `/plan-notes/{id}/task-bundle` ose
   `/ga-notes/{id}/task-bundle`. Për detyrat e tjera të përbashkëta, `PATCH /tasks/{id}`
   ruan titullin te kopjet aktive të grupit dhe regjistron strike për secilën.
+  PX Notes dhe dialogu i përbashkët (edhe nga Simbolet dhe komentet) shfaqin
+  komentet aktive të detyrave të lidhura si rreshta COM menjëherë pas titullit.
+  Rreshtat shfaqen në fushën e tekstit dhe në Preview, pa hyrë në tekstin e
+  shënimit gjatë ruajtjes ose në draftin e diktimit. Kontrollo pozicionin e
+  kursorit, formatimin, strike, disa përgjegjës dhe komentet e diskutuara.
   Kontrollo tekstin, heqjen e strike, dy përgjegjës të së njëjtës detyrë,
   Common View, 1H Reports, 1H SHTYPI Sot/Nesër, tabelat M1/M2/M3 dhe eksportet
   Excel. Raportet e gjeneruara marrin ndryshimin gjatë rifreskimit ose

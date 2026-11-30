@@ -119,6 +119,22 @@ test("PX Notes filters by any task assignee on screen and keeps that filter out 
   await expect(table).not.toContainText("Shared work")
 })
 
+test("Edit Note shows task comments under the title and saves only authored text", async ({ page }) => {
+  const { editor, writes } = await openEditor(page, "ga-notes")
+  const text = editor.locator("textarea").first()
+  await expect(text).toHaveValue("Shared work\nCOM: Comment 0\nCOM: Comment 1\nCOM: Comment 2")
+  const contentBeforeTyping = "Shared work\nCOM: Comment 0\nCOM: Comment 1\nCOM: Comment 2"
+  await text.focus()
+  await text.evaluate((node: HTMLTextAreaElement) => node.setSelectionRange(11, 11))
+  await text.press("Enter")
+  await text.pressSequentially("Follow up")
+  await expect(text).toHaveValue(`${contentBeforeTyping}\nFollow up`)
+  await editor.getByRole("button", { name: "Save changes", exact: true }).filter({ visible: true }).click()
+  await expect(editor).toHaveCount(0)
+  expect(writes[0].content).toContain("Follow up")
+  expect(writes[0].content).not.toContain("COM:")
+})
+
 for (const source of ["ga-notes", "plan-notes"] as const) {
   test(`${source}: changing one owner's symbol and comment preserves the other two`, async ({ page }) => {
     const { editor, symbols, writes } = await openEditor(page, source)

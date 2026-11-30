@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
+import { createRequire } from "node:module"
 import { test } from "node:test"
 import vm from "node:vm"
 import ts from "typescript"
@@ -73,4 +74,49 @@ test("symbol filters match any displayed assignee symbol", () => {
   assert.equal(matches("CLIENT_URGENT", combined), true)
   assert.equal(matches("M3", combined), true)
   assert.equal(matches("KA", combined), false)
+})
+
+const require = createRequire(import.meta.url)
+function loadSource(file) {
+  const { outputText } = ts.transpileModule(readFileSync(new URL(file, import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  })
+  const exports = {}
+  vm.runInNewContext(outputText, { exports, require: name =>
+    name === "@/lib/note-markup" ? loadSource("../src/lib/note-markup.tsx") : require(name),
+  })
+  return exports
+}
+
+const { projectNoteComments, applyNoteCommentTextEdit } = loadSource("../src/lib/px-note-comment-text.ts")
+const commentLines = ["COM: TEST EF", "COM: Second"]
+
+test("Edit Note shows COM directly below the heading, including comments on one-line notes", () => {
+  assert.equal(projectNoteComments("EF: 5 PIKAT E 1H RAP\nDone", commentLines).text,
+    "EF: 5 PIKAT E 1H RAP\nCOM: TEST EF\nCOM: Second\nDone")
+  assert.equal(projectNoteComments("Title", commentLines).text, "Title\nCOM: TEST EF\nCOM: Second")
+  assert.equal(projectNoteComments("\nTitle\nCOM: TEST EF\nBody", ["COM: TEST EF"]).text, "\nTitle\nCOM: TEST EF\nBody")
+  assert.equal(projectNoteComments("Title\nBody", []).text, "Title\nBody")
+})
+
+test("displayed comments do not enter saved text, and body and title edits keep their positions", () => {
+  const original = "Title\nBody"
+  const projection = projectNoteComments(original, commentLines)
+  assert.equal(projection.toNote(projection.text.indexOf("Body")), 6)
+  assert.equal(projection.toDisplay(6), projection.text.indexOf("Body"))
+  assert.equal(applyNoteCommentTextEdit(original, commentLines, projection.text.replace("TEST EF", "Changed")).text, original)
+  assert.equal(applyNoteCommentTextEdit(original, commentLines, projection.text.replace("Body", "New body")).text, "Title\nNew body")
+  assert.equal(applyNoteCommentTextEdit(original, commentLines, projection.text.replace("Title", "New heading")).text, "New heading\nBody")
+  assert.equal(applyNoteCommentTextEdit(original, commentLines, "").text, "")
+  const heading = "Title"
+  const headingDisplay = projectNoteComments(heading, commentLines).text
+  assert.equal(applyNoteCommentTextEdit(heading, commentLines, headingDisplay.replace("Title", "Title 2")).text, "Title 2")
+})
+
+test("preview highlights leave the generated COM lines unmarked", () => {
+  const original = "Title\nBody"
+  const projection = projectNoteComments(original, commentLines)
+  const parts = projection.displayRanges([{ start: 0, end: original.length }])
+    .map(range => projection.text.slice(range.start, range.end))
+  assert.deepEqual([...parts], ["Title\n", "Body"])
 })
