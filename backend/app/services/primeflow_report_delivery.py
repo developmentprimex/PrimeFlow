@@ -4,21 +4,26 @@ import hashlib
 import json
 import logging
 import os
+import re
 import uuid
 from pathlib import Path
 from datetime import date, datetime, time, timedelta
 from typing import Callable
 
-from sqlalchemy import and_, select, text
+from sqlalchemy import and_, func, or_, select, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
 
+from app.config import settings
 from app.db import SessionLocal
 from app.models.audit_log import AuditLog
+from app.models.discord_assistant import DiscordLink
 from app.models.enums import GaNoteStatus
 from app.models.ga_note import GaNote
+from app.models.ga_discord_channel_message import GaDiscordChannelMessage
 from app.services.report_note_visibility import is_mira_note, mira_note_expression
 from app.models.plan_note import PlanNote
 from app.models.primeflow_report_delivery_run import PrimeFlowReportDeliveryRun
@@ -30,7 +35,7 @@ from app.models.user import User
 from app.services.primeflow_report import (
     GmailService, GmailVerificationError,
     REPORT_SENDER_EMAIL, ReportDocument, ReportReminderQuestion, ReportUndiscussedNote, clean_description, build_report_document,
-    predecessor, render_docx, render_html, render_plain_text, render_png, report_subject, report_timezone,
+    employee_initials, predecessor, render_docx, render_html, render_plain_text, render_png, report_subject, report_timezone,
 )
 from app.services.one_h_ga_attachments import build_ga_only_1h_attachments, render_ga_tables_html
 from app.services.task_strike_events import render_text_for_interval
@@ -40,6 +45,7 @@ from app.services.tomorrow_print_report import build_today_print_report
 logger = logging.getLogger(__name__)
 TERMINAL = {"SENT", "ALREADY_SENT"}
 GA_ATTACHMENT_RECIPIENTS = ("ga@primexeu.com",)
+DISCORD_USER_MENTION = re.compile(r"<@!?(\d+)>")
 STRIKE_INTERVAL_STARTS = {
     "10:00": time(8, 0),
     "11:00": time(10, 0),
@@ -283,6 +289,131 @@ def strike_interval_end(day: date, slot: str) -> datetime:
     return datetime.combine(day, end, tzinfo=report_timezone())
 
 
+def _discord_report_initials(name: str) -> str:
+    name = name.strip()
+    if len(name) <= 3 and name.isalpha() and name.isupper():
+        return name
+    return employee_initials(name) or "–"
+
+
+def _staff_discord_window(day: date, slot: str):
+    message = GaDiscordChannelMessage
+    channel_id = settings.DISCORD_GA_REPLIES_CHANNEL_ID
+    start = strike_interval_start(day, slot)
+    filters = [
+        or_(message.channel_id == channel_id, message.parent_channel_id == channel_id),
+        message.created_at >= start if slot == "10:00" else message.created_at > start,
+        message.created_at <= strike_interval_end(day, slot),
+    ]
+    # Report-only instances may lack bot settings. Channel IDs are globally unique.
+    if settings.DISCORD_GUILD_ID:
+        filters.append(message.guild_id == settings.DISCORD_GUILD_ID)
+    return filters
+
+
+async def staff_discord_attachment_links(db: AsyncSession, day: date, slot: str, message_id: str) -> list[dict]:
+    from fastapi import HTTPException
+    from app.services.discord_ga_replies import fetch_discord_message_attachments
+
+    message = GaDiscordChannelMessage
+    row = None
+    if settings.DISCORD_GA_REPLIES_CHANNEL_ID:
+        row = (await db.execute(
+            select(message.channel_id, message.author_discord_id, message.attachments)
+            .where(message.id == message_id, *_staff_discord_window(day, slot))
+        )).one_or_none()
+    if row is None or not row.attachments:
+        raise HTTPException(404, "Mesazhi me bashkëngjitje nuk gjendet në këtë raport.")
+    return await fetch_discord_message_attachments(
+        row.channel_id, message_id, row.author_discord_id,
+        bot_token=settings.GA_DISCORD_MENTIONS_BOT_TOKEN,
+    )
+
+
+async def _staff_discord_messages(
+    db: AsyncSession, day: date, slot: str, *, file_sources: dict[int, tuple[int, str]] | None = None,
+) -> list[tuple[str, str, str, str]]:
+    channel_id = settings.DISCORD_GA_REPLIES_CHANNEL_ID
+    if not channel_id:
+        return []
+    start = strike_interval_start(day, slot)
+    message = GaDiscordChannelMessage
+    original = aliased(GaDiscordChannelMessage)
+    author_link, original_link = aliased(DiscordLink), aliased(DiscordLink)
+    author_user, original_user = aliased(User), aliased(User)
+    statement = (
+        select(message.created_at, func.coalesce(author_user.full_name, message.author_name),
+               message.content, message.attachments, message.reply_to_message_id,
+               func.coalesce(original_user.full_name, original.author_name), message.parent_channel_id,
+               message.guild_id, message.channel_id, message.id)
+        .select_from(message)
+        .outerjoin(original, and_(
+            original.id == func.coalesce(message.reply_to_message_id, message.channel_id),
+            original.guild_id == message.guild_id,
+            or_(original.channel_id == channel_id, original.parent_channel_id == channel_id),
+        ))
+        .outerjoin(author_link, and_(author_link.guild_id == message.guild_id,
+                                    author_link.discord_user_id == message.author_discord_id, author_link.enabled.is_(True)))
+        .outerjoin(author_user, author_user.id == author_link.user_id)
+        .outerjoin(original_link, and_(original_link.guild_id == original.guild_id,
+                                      original_link.discord_user_id == original.author_discord_id, original_link.enabled.is_(True)))
+        .outerjoin(original_user, original_user.id == original_link.user_id)
+        .where(*_staff_discord_window(day, slot))
+        .order_by(message.created_at, func.length(message.id), message.id)
+    )
+    messages = (await db.execute(statement)).all()
+    mention_ids = {
+        (message_guild, user_id)
+        for _, _, content, _, _, _, _, message_guild, _, _ in messages
+        for user_id in DISCORD_USER_MENTION.findall(content)
+    }
+    mentions = {}
+    if mention_ids:
+        links = await db.execute(
+            select(DiscordLink.guild_id, DiscordLink.discord_user_id, User.full_name)
+            .join(User, User.id == DiscordLink.user_id)
+            .where(DiscordLink.enabled.is_(True),
+                   tuple_(DiscordLink.guild_id, DiscordLink.discord_user_id).in_(sorted(mention_ids)))
+        )
+        mentions = {(guild, user_id): _discord_report_initials(name) for guild, user_id, name in links.all()}
+        ga_id = (settings.GA_DISCORD_USER_ID or "").strip()
+        if ga_id:
+            mentions.update({(guild, user_id): "GA" for guild, user_id in mention_ids if user_id == ga_id})
+    rows = []
+    for created_at, author, content, attachments, reply_id, original_author, parent_channel, message_guild, channel, message_id in messages:
+        content = DISCORD_USER_MENTION.sub(
+            lambda match: "@" + mentions.get((message_guild, match[1]), "përdorues Discord"), content,
+        )
+        attachment_names = ", ".join(item["name"] for item in attachments if item.get("name"))
+        body = "\n".join(part for part in (
+            content.strip(), f"Skedarë — {attachment_names}" if attachment_names else "",
+        ) if part)
+        if not body:
+            continue
+        kind = "Koment"
+        if original_author:
+            kind = f"Përgjigje për {_discord_report_initials(original_author)}"
+        elif reply_id or parent_channel:
+            kind = "Përgjigje"
+        rows.append((created_at.astimezone(start.tzinfo).strftime("%H:%M"), _discord_report_initials(author), kind, body))
+        if file_sources is not None and attachments and all(value.isdecimal() for value in (message_guild, channel, message_id)):
+            file_sources[len(rows)] = (len(attachments), f"https://discord.com/channels/{message_guild}/{channel}/{message_id}")
+    return rows
+
+
+async def with_staff_discord_messages(db: AsyncSession, document: ReportDocument) -> ReportDocument:
+    if not settings.DISCORD_GA_REPLIES_CHANNEL_ID:
+        return document
+    day, slot = document.report_date, document.report_slot
+    start, end = strike_interval_start(day, slot), strike_interval_end(day, slot)
+    file_sources: dict[int, tuple[int, str]] = {}
+    return document.model_copy(update={
+        "staff_discord_interval": f"{start:%H:%M}–{end:%H:%M}",
+        "staff_discord_messages": await _staff_discord_messages(db, day, slot, file_sources=file_sources),
+        "staff_discord_file_sources": file_sources,
+    })
+
+
 async def report_task_snapshot(data: dict, *, interval_end: datetime, db=None) -> dict:
     """Shared authoritative task/note text and events for report rendering and Mira Host."""
     titles, descriptions = _report_task_text(data)
@@ -441,7 +572,6 @@ async def generate_fresh(
     data = {**data, "morning_follow_up_tasks": rows}
     reminders = await load_1h_reminder_questions(slot, day)
     undiscussed_notes = await load_undiscussed_notes(show_full_mira_notes=show_full_mira_notes)
-    strike_window_start = strike_interval_start(day, "10:00")
     slot_start = strike_interval_start(day, slot)
     window_end = strike_interval_end(day, slot)
     snapshot = await _report_snapshot_with_fallback(data, interval_end=window_end)
@@ -456,9 +586,6 @@ async def generate_fresh(
     title_overrides, description_overrides = report_text_overrides(
         snapshot, interval_start=slot_start, interval_end=window_end,
     )
-    daily_overrides = (title_overrides, description_overrides)
-    if slot_start != strike_window_start:
-        daily_overrides = report_text_overrides(snapshot, interval_start=strike_window_start, interval_end=window_end)
     return build_report_document(
         data,
         day,
@@ -470,10 +597,9 @@ async def generate_fresh(
         description_overrides=description_overrides,
         completion_window_start=slot_start,
         completion_window_end=window_end,
-        strike_window_start=strike_window_start,
+        strike_window_start=slot_start,
         morning_follow_up_comments=follow_up_comments,
         morning_follow_up_task_ids=frozen_ids,
-        daily_strike_overrides=daily_overrides,
         slot_activity_task_ids=activity_ids,
     )
 
@@ -507,7 +633,7 @@ async def render_ga_recipient_email_html(
         **({"allowed_task_ids": {
             task.task_id for section in document.sections
             for employee in section.employees for task in employee.tasks if task.task_id
-        }} if document.cumulative_strike_total is not None else {}),
+        }} if document.slot_strike_total is not None or document.cumulative_strike_total is not None else {}),
     )
     return render_html(
         document,
@@ -579,6 +705,7 @@ async def deliver_report(
                     return run
             source_data = await load_common_view(day, db=db)
             document = await generate_fresh(day, slot, recipient_map, data=source_data, show_full_mira_notes=show_full_mira_notes)
+            document = await with_staff_discord_messages(db, document)
             attachment_warnings: list[str] = []
             try:
                 today_print_report = await build_today_print_report(

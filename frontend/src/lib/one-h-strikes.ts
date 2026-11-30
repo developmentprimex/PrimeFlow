@@ -5,6 +5,7 @@ export type OneHStrikeSummary = {
   active_interval?: { start: string; end: string } | null
   intervals: Record<string, { start: string; end: string }>
   tasks: Record<string, Record<string, number>>
+  done_task_ids?: string[]
 }
 
 export function taskStrikeBadge(summary: OneHStrikeSummary, taskId: string) {
@@ -20,14 +21,18 @@ export function taskHasStrikes(summary: OneHStrikeSummary | undefined, taskId: s
   return Boolean(summary && (taskStrikeBadge(summary, taskId)?.count ?? 0) > 0)
 }
 
-export function reportStrikeTotal(summary: OneHStrikeSummary | undefined) {
+export function reportActivityTotals(summary: OneHStrikeSummary | undefined) {
   const selected = summary?.active_slot
-  if (!summary || !selected) return null
+  if (!summary || !selected) return { strikes: "—", done: "—" }
   const interval = summary.active_interval || summary.intervals[selected]
-  if (!interval) return null
+  if (!interval) return { strikes: "—", done: "—" }
   // The server keys tasks by UUID, so cards repeated across slots count once.
   const count = Object.values(summary.tasks).reduce((total, task) => total + (task[selected] ?? 0), 0)
-  return { count, label: `Total strikes: ${count} · ${interval.start}–${interval.end}` }
+  const range = `${interval.start}–${interval.end}`
+  return {
+    strikes: `${count} · ${range}`,
+    done: summary.done_task_ids ? `${summary.done_task_ids.length} · ${range}` : "—",
+  }
 }
 
 export function applyTaskStrikeBadges(document: Document, summary?: OneHStrikeSummary) {

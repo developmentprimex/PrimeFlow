@@ -54,9 +54,9 @@ def test_summary_uses_authoritative_note_text_and_separates_each_slot_and_task()
     task_id, empty_id = uuid.uuid4(), uuid.uuid4()
     title = "Note heading\n[[done]]1. Note point[[/done]]"
     description = "[[done]]1. Description point[[/done]]"
-    rows = [(task_id, "Stale title", description, title, None, event("1. Note point", 9, 30, field="TITLE")),
-            (task_id, "Stale title", description, title, None, event("1. Description point", 10, 30)),
-            (empty_id, "Other task", "1. Open", None, None, None)]
+    rows = [(task_id, "Stale title", description, title, None, event("1. Note point", 9, 30, field="TITLE"), "DONE", clock(9, 30)),
+            (task_id, "Stale title", description, title, None, event("1. Description point", 10, 30), "DONE", clock(9, 30)),
+            (empty_id, "Other task", "1. Open", None, None, None, "TODO", None)]
     db = AsyncMock()
     db.execute.return_value = MagicMock(all=lambda: rows)
     summary = asyncio.run(task_strike_summary(db, DAY, {task_id, empty_id}, now=clock(10, 45)))
@@ -64,6 +64,7 @@ def test_summary_uses_authoritative_note_text_and_separates_each_slot_and_task()
     assert summary["active_interval"] == {"start": "08:00", "end": "10:00"}
     assert summary["intervals"]["10:00"] == {"start": "08:00", "end": "10:00"}
     assert summary["tasks"][str(task_id)] == {"10:00": 1}
+    assert summary["done_task_ids"] == [str(task_id)]
     assert all(value == 0 for value in summary["tasks"][str(empty_id)].values())
     db.execute.assert_awaited_once()
     query = db.execute.await_args.args[0]
@@ -91,19 +92,26 @@ def test_no_task_cards_avoids_a_database_query():
 
 
 def test_at_1438_only_the_last_finished_interval_is_selected():
-    task_id = uuid.uuid4()
+    task_id, later_id, reopened_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     text = "[[done]]1. Morning[[/done]]\n[[done]]2. Current[[/done]]\n[[done]]3. Previous interval[[/done]]"
-    rows = [(task_id, "Task", text, None, None, strike) for strike in (
+    rows = [(task_id, "Task", text, None, None, strike, "DONE", clock(9)) for strike in (
         event("1. Morning", 9), event("2. Current", 14, 30), event("3. Previous interval", 14, 10),
     )]
+    in_slot_id = uuid.uuid4()
+    rows.extend([
+        (later_id, "Later task", "", None, None, None, "DONE", clock(14, 30)),
+        (reopened_id, "Reopened task", "", None, None, None, "TODO", clock(10, 30)),
+        (in_slot_id, "Completed at end", "", None, None, None, "DONE", clock(14, 20)),
+    ])
     db = AsyncMock()
     db.execute.return_value = MagicMock(all=lambda: rows)
-    summary = asyncio.run(task_strike_summary(db, DAY, {task_id}, now=clock(14, 38)))
+    summary = asyncio.run(task_strike_summary(db, DAY, {task_id, later_id, reopened_id, in_slot_id}, now=clock(14, 38)))
     assert summary["active_slot"] == "14:20"
     assert summary["active_interval"] == {"start": "11:50", "end": "14:20"}
     assert summary["tasks"][str(task_id)][summary["active_slot"]] == 1
     assert summary["tasks"][str(task_id)]["10:00"] == 1
     assert "16:00" not in summary["tasks"][str(task_id)]
+    assert summary["done_task_ids"] == [str(in_slot_id)]
 
 
 @pytest.mark.parametrize("hour,minute,slot,start,end", [
@@ -129,8 +137,8 @@ def test_1130_counts_1000_to_1100_and_excludes_1115_strikes():
     text = "[[done]]1. Finished hour[[/done]]\n[[done]]2. Incomplete hour[[/done]]"
     db = AsyncMock()
     db.execute.return_value = MagicMock(all=lambda: [
-        (task_id, "Task", text, None, None, event("1. Finished hour", 10, 30)),
-        (task_id, "Task", text, None, None, event("2. Incomplete hour", 11, 15)),
+        (task_id, "Task", text, None, None, event("1. Finished hour", 10, 30), "TODO", None),
+        (task_id, "Task", text, None, None, event("2. Incomplete hour", 11, 15), "TODO", None),
     ])
     summary = asyncio.run(task_strike_summary(db, DAY, {task_id}, now=clock(11, 30)))
     assert summary["tasks"][str(task_id)][summary["active_slot"]] == 1
@@ -140,12 +148,13 @@ def test_1130_counts_1000_to_1100_and_excludes_1115_strikes():
 def test_freeze_selects_the_1600_report_using_only_precutoff_evidence():
     task_id = uuid.uuid4()
     db = AsyncMock()
-    db.execute.return_value = MagicMock(all=lambda: [(task_id, "Task", "1. Open", None, None, None)])
+    db.execute.return_value = MagicMock(all=lambda: [(task_id, "Task", "1. Open", None, None, None, "DONE", clock(16))])
     captured = clock(15, 59).replace(second=59)
     summary = asyncio.run(task_strike_summary(db, DAY, {task_id}, now=captured, completed_through=clock(16)))
     assert summary["active_slot"] == "16:00"
     assert summary["active_interval"] == {"start": "14:20", "end": "16:00"}
     assert captured in db.execute.await_args.args[0].compile().params.values()
+    assert summary["done_task_ids"] == []
 
 
 @pytest.mark.parametrize("slot,start,end", [
@@ -165,12 +174,13 @@ def test_embedded_table_uses_selected_report_slot_instead_of_latest_finished(slo
                event("3. At end", end.hour, end.minute),
                event("4. Later", (end + timedelta(minutes=1)).hour, (end + timedelta(minutes=1)).minute)]
     db = AsyncMock()
-    db.execute.return_value = MagicMock(all=lambda: [(task_id, "Task", text, None, None, strike) for strike in strikes])
+    db.execute.return_value = MagicMock(all=lambda: [
+        (task_id, "Task", text, None, None, strike, "TODO", None) for strike in strikes
+    ])
     summary = asyncio.run(task_strike_summary(db, DAY, {task_id}, now=clock(17), report_slot=slot))
     assert summary["active_slot"] == slot
-    assert summary["active_interval"] == {"start": "08:00", "end": end.strftime("%H:%M")}
-    assert summary["tasks"][str(task_id)] == {slot: 2 if slot == "10:00" else 3}
-    assert summary["slot_counts"] == {str(task_id): 2}
+    assert summary["active_interval"] == {"start": start.strftime("%H:%M"), "end": end.strftime("%H:%M")}
+    assert summary["tasks"][str(task_id)] == {slot: 2}
     assert end in db.execute.await_args.args[0].compile().params.values()
 
 
@@ -180,7 +190,7 @@ def test_embedded_badges_include_zero_and_deduplicate_total_across_repeated_card
     source = f'<table><tr><td data-task-id="{positive}">Work &amp; details</td><td data-task-id="{empty}">Open</td></tr><tr><td data-task-id="{positive}">Repeated</td></tr></table>'
     summary = {"active_interval": {"start": "10:00", "end": "11:00"},
                "tasks": {str(positive): {"11:00": 2}, str(empty): {"11:00": 0}},
-               "slot_counts": {str(positive): 1, str(empty): 0}}
+               "done_task_ids": [str(positive)]}
     with patch("app.services.today_print_strikes.task_strike_summary", new=AsyncMock(return_value=summary)) as calculate:
         output = asyncio.run(render_embedded_print_strikes(AsyncMock(), source, DAY, "11:00"))
     assert calculate.await_args.kwargs == {"report_slot": "11:00"}
@@ -188,8 +198,9 @@ def test_embedded_badges_include_zero_and_deduplicate_total_across_repeated_card
     soup = BeautifulSoup(output, "html.parser")
     assert len(soup.select('[data-report-task="true"]')) == 3
     assert [cell["data-strike-count"] for cell in soup.select("td[data-task-id]")] == ["2", "0", "2"]
-    assert [cell["data-slot-strike-count"] for cell in soup.select("td[data-task-id]")] == ["1", "0", "1"]
+    assert [cell["data-slot-strike-count"] for cell in soup.select("td[data-task-id]")] == ["2", "0", "2"]
     assert soup.select_one("[data-print-strike-total]").text == "1H SHTYPI · Total strikes: 2 · 10:00–11:00"
+    assert soup.select_one("[data-print-done-total]").text == "Total done: 1 · 10:00–11:00"
     assert all("14px" in badge["style"] for badge in soup.select("[data-task-strike-count]"))
     assert "Work &amp; details" in output
 

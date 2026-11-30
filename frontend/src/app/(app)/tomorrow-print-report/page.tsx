@@ -18,7 +18,7 @@ import { saveTaskMarkerComment } from "@/lib/task-marker-updates"
 import { installReportNoteControls, ReportNoteAttachmentDialog, type ReportNoteAttachment, type ReportNoteAttachments } from "@/components/report-note-attachments"
 import type { NoteEmailHeadings, NoteEmailPreviews } from "@/lib/types"
 import { isReportTaskDone, reportTaskUsers, reportSummaryUser, reportUserOptions, reportPlannerUserOrder, isReportSummaryTask, collapseEmptyReportTaskRows } from "@/lib/one-h-report-users"
-import { applyTaskStrikeBadges, taskHasStrikes, reportStrikeTotal, type OneHStrikeSummary } from "@/lib/one-h-strikes"
+import { applyTaskStrikeBadges, taskHasStrikes, reportActivityTotals, type OneHStrikeSummary } from "@/lib/one-h-strikes"
 
 type Recipients = { to: string[]; cc: string[]; bcc: string[] }
 type SettingsState = {
@@ -1008,16 +1008,24 @@ export function PrintReportPage({
 
   const markerFilterControl = () => <MarkerFilterControl selected={markerFilters} onChange={setMarkerFilters} />
   const strikeSummary = today ? preview?.one_h_strikes : undefined
-  const strikeTotal = reportStrikeTotal(strikeSummary)
+  const totals = reportActivityTotals(strikeSummary)
   const strikeInterval = strikeSummary?.active_slot
     ? strikeSummary.active_interval || strikeSummary.intervals[strikeSummary.active_slot]
     : null
-  const strikeTotalControl = strikeTotal ? <span role="status" aria-label="Totali i strikes në intervalin e fundit të përfunduar"
-    title="Totali për të gjitha detyrat e raportit, pavarësisht filtrave. Çdo detyrë numërohet vetëm një herë."
+  const activityTotalControls = today ? <>
+    <span role="status" data-testid="shtypi-strike-total"
+    title="Totali i strikes për të gjitha detyrat e raportit, pavarësisht filtrave."
     style={{ display: "inline-flex", alignItems: "center", minHeight: 34, padding: "0 10px", border: "1px solid #93C5FD", borderRadius: 6,
       background: "#EFF6FF", color: "#1E40AF", fontSize: 13, fontWeight: 700, whiteSpace: "nowrap" }}>
-    {strikeTotal.label}
-  </span> : null
+    Total strikes: {totals.strikes}
+    </span>
+    <span role="status" data-testid="shtypi-done-total"
+      title="Totali i detyrave unike të përfunduara në intervalin e shfaqur, pavarësisht filtrave."
+      style={{ display: "inline-flex", alignItems: "center", minHeight: 34, padding: "0 10px", border: "1px solid #86EFAC", borderRadius: 6,
+        background: "#DCFCE7", color: "#14532D", fontSize: 13, fontWeight: 700, whiteSpace: "nowrap" }}>
+      Total done: {totals.done}
+    </span>
+  </> : null
   const strikesFilterControl = today ? <><button type="button" aria-pressed={strikesOnly}
     aria-label="Vetëm detyrat me strikes > 0"
     onClick={() => { setStrikesOnly((selected) => !selected); setDoneOnly(false) }}
@@ -1132,7 +1140,7 @@ export function PrintReportPage({
             {dueDateFilterControl}
             {markerFilterControl()}
             {strikesFilterControl}
-            {strikeTotalControl}
+            {activityTotalControls}
           </div>
         </>,
         previewFilterContainer,
@@ -1145,7 +1153,7 @@ export function PrintReportPage({
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-center gap-2">
           {modeControl}
-          {preview ? <>{userFilterControl}{dueDateFilterControl}{markerFilterControl()}{strikesFilterControl}{strikeTotalControl}</> : null}
+          {preview ? <>{userFilterControl}{dueDateFilterControl}{markerFilterControl()}{strikesFilterControl}{activityTotalControls}</> : null}
           <Button
             variant="outline"
             onClick={() => void generateReport()}
@@ -1168,7 +1176,7 @@ export function PrintReportPage({
           <p className="text-sm text-muted-foreground">{today ? "Today's Common View tasks and meetings, sent at 09:00 Monday-Friday." : "Next-working-day tasks and meetings, sent as an HTML email."}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {preview ? <>{userFilterControl}{dueDateFilterControl}{markerFilterControl()}{strikesFilterControl}{strikeTotalControl}</> : null}
+          {preview ? <>{userFilterControl}{dueDateFilterControl}{markerFilterControl()}{strikesFilterControl}{activityTotalControls}</> : null}
           <Button variant="outline" onClick={() => void generateReport()} disabled={!user || generatingAction !== null || snapshotLoading || Boolean(selectedReportDate) || (today && Boolean(preview?.is_frozen))}><RefreshCw className={generatingAction === "generate" ? "animate-spin" : ""} /> {today && preview?.is_frozen ? "Raport i ngrirë" : generatingAction === "generate" ? "Generating..." : preview ? "Regenerate" : "Generate"}</Button>
           {today && user && !snapshotLoading ? (
             <Button variant="outline" asChild className="print:hidden">

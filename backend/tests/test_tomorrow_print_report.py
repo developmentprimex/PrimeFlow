@@ -865,17 +865,36 @@ def test_email_table_renders_strike_without_editor_markers() -> None:
     assert 'New <span style="text-decoration:line-through">completed</span> task' in report_html
 
 
-def test_print_and_excel_preserve_struck_px_jav_checklist_lines() -> None:
+def test_print_and_excel_show_only_the_first_task_title_line() -> None:
     from openpyxl.cell.rich_text import TextBlock
     from app.services.tomorrow_print_report import _excel_task_title, _task_title
 
-    item = {"title": "RA: Shared PX JAV task\n1. [[done]]Send the revised draft[[/done]]\n2. Pending"}
+    item = {"title": "RA: Shared [[done]]PX JAV[[/done]] task\n1. [[done]]Send the revised draft[[/done]]\n2. Pending"}
     report_html = _html_table([("1H 10:00", [item], False)])
-    assert 'text-decoration:line-through">Send the revised draft</span>' in report_html
+    assert 'text-decoration:line-through">PX JAV</span>' in report_html
+    assert "Send the revised draft" not in report_html
+    assert "Pending" not in report_html
     assert "[[done]]" not in report_html
     cell = _excel_task_title(_task_title(item, personal=False, marked=True), red_background=False)
-    assert str(cell) == "Shared PX JAV task\n1. Send the revised draft"
-    assert [block.text for block in cell if isinstance(block, TextBlock) and block.font.strike] == ["Send the revised draft"]
+    assert str(cell) == "Shared PX JAV task"
+    assert [block.text for block in cell if isinstance(block, TextBlock) and block.font.strike] == ["PX JAV"]
+
+
+def test_saved_shtypi_html_preserves_the_title_and_other_card_content() -> None:
+    from app.services.one_h_print_report_snapshot import _saved_html_with_first_title_line
+
+    saved_html = (
+        '<td><span data-task-title-text="true">1. <span style="text-decoration:line-through">'
+        'Saved title<br>Completed checklist item</span><br>Other checklist item</span>'
+        '<div data-task-strike-count="true">Strikes: 2</div></td>'
+        '<td>Meeting<br>Meeting time</td>'
+    )
+    assert _saved_html_with_first_title_line(saved_html) == (
+        '<td><span data-task-title-text="true">1. <span style="text-decoration:line-through">'
+        'Saved title</span></span>'
+        '<div data-task-strike-count="true">Strikes: 2</div></td>'
+        '<td>Meeting<br/>Meeting time</td>'
+    )
 
 
 def test_downloadable_email_table_uses_clean_task_text() -> None:

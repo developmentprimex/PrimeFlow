@@ -44,11 +44,8 @@ async def task_strike_summary(
     now = now or datetime.now(report_timezone())
     slots = (report_slot,) if report_slot else ("10:00", "11:00", "11:50", "14:20", "16:00")
     windows = {slot: (strike_interval_start(day, slot), strike_interval_end(day, slot)) for slot in slots}
-    selected_window = windows[report_slot] if report_slot else None
-    # The embedded table follows the selected 1H Report's cumulative window.
-    # The standalone view uses the last finished interval.
-    if report_slot:
-        windows[report_slot] = (strike_interval_start(day, "10:00"), windows[report_slot][1])
+    # The embedded table follows the selected slot. The standalone view uses
+    # the last completed slot.
     completed = {slot: window for slot, window in windows.items()
                  if report_slot or window[1] <= (completed_through or now)}
     active_slot = next(reversed(completed), None)
@@ -61,14 +58,16 @@ async def task_strike_summary(
                       for slot, (start, end) in windows.items()},
         "tasks": {},
     }
-    slot_counts = {}
-    if selected_window:
-        summary["slot_counts"] = slot_counts
+    done_task_ids = []
+    if active_slot:
+        summary["done_task_ids"] = done_task_ids
     if not task_ids or not completed:
         return summary
-    cutoff = min(completed[active_slot][1], now)
+    active_start, active_end = completed[active_slot]
+    cutoff = min(active_end, now)
     rows = (await db.execute(select(
         Task.id, Task.title, Task.description, GaNote.content, PlanNote.content, TaskStrikeEvent,
+        Task.status, Task.completed_at,
     ).outerjoin(GaNote, Task.ga_note_origin_id == GaNote.id)
       .outerjoin(PlanNote, Task.plan_note_origin_id == PlanNote.id)
       .outerjoin(TaskStrikeEvent, and_(
@@ -79,25 +78,25 @@ async def task_strike_summary(
       .order_by(Task.id, TaskStrikeEvent.occurred_at, TaskStrikeEvent.id))).all()
     events = defaultdict(list)
     texts = {}
-    for task_id, title, description, ga_content, plan_content, event in rows:
+    for task_id, title, description, ga_content, plan_content, event, status, completed_at in rows:
         # Read the authoritative note/task text and events in the same query,
         # matching 1H Reports even across a concurrent task save.
-        texts[task_id] = (ga_content or plan_content or title, description)
+        texts[task_id] = (ga_content or plan_content or title, description, status, completed_at)
         if event is not None:
             events[task_id].append(event)
-    for task_id, (title, description) in texts.items():
+    for task_id, (title, description, status, completed_at) in texts.items():
         fields = ((title, "TITLE"), (description, "DESCRIPTION"))
-        summary["tasks"][str(task_id)] = {
-            slot: sum(count_struck_points_for_interval(
+
+        def count_strikes(start: datetime, end: datetime) -> int:
+            return sum(count_struck_points_for_interval(
                 text, events[task_id], interval_start=start, interval_end=min(end, now), field_name=field,
             ) for text, field in fields)
-            for slot, (start, end) in completed.items()
-        }
-        if selected_window:
-            start, end = selected_window
-            slot_counts[str(task_id)] = sum(count_struck_points_for_interval(
-                text, events[task_id], interval_start=start, interval_end=min(end, now), field_name=field,
-            ) for text, field in fields)
+
+        task_key = str(task_id)
+        counts = {slot: count_strikes(start, end) for slot, (start, end) in completed.items()}
+        summary["tasks"][task_key] = counts
+        if status == "DONE" and completed_at is not None and active_start < completed_at <= cutoff:
+            done_task_ids.append(task_key)
     return summary
 
 
@@ -168,7 +167,7 @@ async def render_embedded_print_strikes(
         count = counts.get(task_id, 0)
         cell["data-report-task"] = "true"
         cell["data-strike-count"] = str(count)
-        cell["data-slot-strike-count"] = str(summary["slot_counts"].get(task_id, 0))
+        cell["data-slot-strike-count"] = str(count)
         for previous in cell.select("[data-task-strike-count]"):
             previous.decompose()
         badge = soup.new_tag("div")
@@ -185,4 +184,8 @@ async def render_embedded_print_strikes(
     total["data-print-strike-total"] = "true"
     total["style"] = "margin:12px 0;padding:10px;background:#eff6ff;color:#1e40af;font:700 16px/1.5 Arial,sans-serif;"
     total.string = f"1H SHTYPI · Total strikes: {sum(counts.values())} · {label}"
-    return f'<div data-report-print-section="true">{total}{soup}</div>'
+    done_total = soup.new_tag("div")
+    done_total["data-print-done-total"] = "true"
+    done_total["style"] = "margin:12px 0;padding:10px;background:#dcfce7;color:#14532d;font:700 16px/1.5 Arial,sans-serif;"
+    done_total.string = f"Total done: {len(summary.get('done_task_ids', []))} · {label}"
+    return f'<div data-report-print-section="true">{total}{done_total}{soup}</div>'

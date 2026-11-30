@@ -71,6 +71,7 @@ class NotesFilterTests(unittest.TestCase):
         with patch.object(api, '_recipient_map', AsyncMock(return_value={})), \
              patch.object(api, 'load_common_view', AsyncMock(return_value={})), \
              patch.object(api, 'generate_fresh', AsyncMock(return_value=self.full)), \
+             patch.object(api, 'with_staff_discord_messages', AsyncMock(return_value=self.full)), \
              patch.object(api, 'render_ga_recipient_email_html', AsyncMock(return_value='FULL GA REPORT')):
             result = asyncio.run(api.preview(api.PreviewRequest(
                 report_date=self.full.report_date, report_slot='11:00'), AsyncMock(), SimpleNamespace(username='gane.arifaj')))
@@ -97,6 +98,7 @@ class NotesFilterTests(unittest.TestCase):
                          patch.object(api, '_recipient_map', AsyncMock(return_value={'to': ['ga@primexeu.com']})), \
                          patch.object(api, 'load_common_view', AsyncMock(return_value={})), \
                          patch.object(api, 'generate_fresh', AsyncMock(return_value=self.full)), \
+                         patch.object(api, 'with_staff_discord_messages', AsyncMock(return_value=self.full)), \
                          patch.object(api, 'render_ga_recipient_email_html', AsyncMock(return_value='GA TABLES')) as ga:
                         result = asyncio.run(api.preview(api.PreviewRequest(
                             report_date=self.full.report_date, report_slot='11:00', format=format,

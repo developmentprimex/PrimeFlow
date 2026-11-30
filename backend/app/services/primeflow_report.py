@@ -113,6 +113,8 @@ ONE_H_MARKER_LEGEND = (
 )
 BLOCKED_SECTION_TITLE_PREFIX = "BLLOK 14:30-16:00"
 MORNING_TASK_TABLE_COLUMNS = ("NR", "KUSH", "DEP", "DUE DATE", "TITULLI", "STATUS", "KOMENT")
+STAFF_DISCORD_TITLE = "DET NGA STAFI PËR GA — DISCORD"
+STAFF_DISCORD_COLUMNS = ("ORA", "AUTORI", "LLOJI", "MESAZHI")
 MORNING_TASK_DUE_TODAY_BACKGROUND = "#e60000"
 
 
@@ -137,6 +139,13 @@ class ReportTask(BaseModel):
     slot_strike_count: int | None = None
     follow_up_comment: str = ""
     due_date: date | None = None
+    planned_slot: str | None = None
+
+    @property
+    def planned_slot_label(self) -> str:
+        if self.planned_slot is None:
+            return ""
+        return f"Sloti i planifikuar: {self.planned_slot}" if self.planned_slot else "Pa slot"
 
     def due_date_label(self, report_date: date) -> str:
         if self.due_date == report_date:
@@ -306,8 +315,20 @@ class ReportDocument(BaseModel):
     truncated: bool = False
     strike_interval: str | None = None
     done_total: int | None = None
+    slot_strike_total: int | None = None
     cumulative_strike_total: int | None = None
     notes_only: bool = False
+    staff_discord_interval: str | None = None
+    staff_discord_messages: list[tuple[str, str, str, str]] = Field(default_factory=list)
+    staff_discord_file_sources: dict[int, tuple[int, str]] = Field(default_factory=dict)
+
+    @property
+    def staff_discord_title(self) -> str:
+        return f"{STAFF_DISCORD_TITLE} · {self.staff_discord_interval}"
+
+    @property
+    def staff_discord_rows(self) -> list[tuple[str, str, str, str]]:
+        return self.staff_discord_messages or [("", "", "", "S’ka mesazhe në këtë interval.")]
 
     @field_validator("undiscussed_notes")
     @classmethod
@@ -328,6 +349,8 @@ class ReportDocument(BaseModel):
 
     @property
     def strike_total(self) -> int | None:
+        if self.slot_strike_total is not None:
+            return self.slot_strike_total
         if self.cumulative_strike_total is not None:
             return self.cumulative_strike_total
         counts: dict[str, int] = {}
@@ -346,12 +369,18 @@ def strike_count_label(count: int, document: ReportDocument, *, total: bool = Fa
     return f"{label} · {document.strike_interval}" if document.strike_interval else label
 
 
+def done_total_label(document: ReportDocument) -> str:
+    label = f"Total done: {document.done_total}"
+    return f"{label} · {document.strike_interval}" if document.strike_interval else label
+
+
 def notes_only_document(document: ReportDocument) -> ReportDocument:
     """Create a preview/download copy; never mutate the full email document."""
     return document.model_copy(update={
         "sections": [], "board_reminders": [], "reminders": [],
         "ga_task_summary": [], "strike_interval": None, "done_total": None,
-        "cumulative_strike_total": None, "notes_only": True,
+        "slot_strike_total": None, "cumulative_strike_total": None, "notes_only": True,
+        "staff_discord_interval": None, "staff_discord_messages": [], "staff_discord_file_sources": {},
     })
 
 
@@ -661,6 +690,7 @@ def _document_section(
                 slot_strike_count=slot_strike_count,
                 follow_up_comment=(follow_up_comments or {}).get(task_id, ""),
                 due_date=local_task_day(task.get("due_date")) if follow_up_comments is not None else None,
+                planned_slot=(_slot(task) or "") if title == OTHER_SLOT_ACTIVITY_TITLE else None,
             ))
         employees.append(ReportEmployee(
             name=employee_initials(employee),
@@ -725,7 +755,6 @@ def build_report_document(
     completion_window_start: datetime | None = None,
     completion_window_end: datetime | None = None,
     strike_window_start: datetime | None = None,
-    daily_strike_overrides: tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]]] | None = None,
     morning_follow_up_comments: dict[str, str] | None = None,
     morning_follow_up_task_ids: set[str] | None = None,
     *,
@@ -898,8 +927,7 @@ def build_report_document(
         ]
     strike_counts: dict[str, int] = {}
     if strike_window_start is not None:
-        # Count from the daily window while the displayed marks follow the slot.
-        for overrides in daily_strike_overrides or (title_overrides, description_overrides):
+        for overrides in (title_overrides, description_overrides):
             for task_id, (_, marked) in (overrides or {}).items():
                 strike_counts[task_id] = strike_counts.get(task_id, 0) + _count_blue_strikes(marked)
         displayed_ids = {
@@ -918,10 +946,10 @@ def build_report_document(
                 definitions.append((DAILY_STRIKES_SECTION_TITLE, carried_strikes))
     strike_start = strike_window_start or completion_window_start
     done_total = None
-    if strike_start and completion_window_end and not meeting_follow_ups_only:
+    if completion_window_start and completion_window_end and not meeting_follow_ups_only:
         done_total = len(_merge_unique_tasks([
             task for task in daily_candidates
-            if completed_between(task, strike_start, completion_window_end)
+            if completed_between(task, completion_window_start, completion_window_end)
         ]))
     generated_value = data.get("generated_at") or datetime.now(report_timezone()).isoformat()
     source_generated = datetime.fromisoformat(str(generated_value).replace("Z", "+00:00"))
@@ -935,8 +963,8 @@ def build_report_document(
         strike_interval=(f"{strike_start:%H:%M}–{completion_window_end:%H:%M}"
                          if strike_start and completion_window_end else None),
         done_total=done_total,
-        cumulative_strike_total=(sum(strike_counts.get(key, 0) for key in {task_identifier(task) for task in daily_candidates})
-                                if slot_activity_task_ids is not None and strike_window_start else None),
+        slot_strike_total=(sum(strike_counts.get(key, 0) for key in {task_identifier(task) for task in daily_candidates})
+                           if slot_activity_task_ids is not None and strike_window_start else None),
         sections=[
             _document_section(
                 title,
@@ -969,6 +997,8 @@ def render_plain_text(document: ReportDocument) -> str:
     blocks = [document.subject, f"Generated: {document.generated_at.isoformat()}", symbol_legend, ""]
     if document.strike_total is not None:
         blocks.insert(2, strike_count_label(document.strike_total, document, total=True))
+    if document.done_total is not None:
+        blocks.insert(3, done_total_label(document))
     reminder_groups = (
         (BOARD_REMINDER_SECTION_TITLE, document.board_reminders),
         (REMINDER_SECTION_TITLE, document.reminders),
@@ -996,6 +1026,9 @@ def render_plain_text(document: ReportDocument) -> str:
             created = note.created_at.astimezone(report_timezone()).strftime("%d.%m %H:%M") if note.created_at else "-"
             note_lines.append(f"{index} | {note.content} | {note.author} | {created}")
         blocks.append("\n".join(note_lines))
+    if document.staff_discord_interval:
+        table = [" | ".join(row) for row in (STAFF_DISCORD_COLUMNS, *document.staff_discord_rows)]
+        blocks.append("\n".join([document.staff_discord_title, *table]))
     for section in document.display_sections:
         lines = [section.title]
         if not section.employees:
@@ -1005,7 +1038,8 @@ def render_plain_text(document: ReportDocument) -> str:
             rows = ((employee.name, task) for employee in section.employees for task in employee.tasks)
             for number, (employee, task) in enumerate(rows, 1):
                 heading, details = task.display_title()
-                title = " ".join(filter(None, (task.one_h_marker, heading, *details, task.description)))
+                slot_label = f"[{task.planned_slot_label}]" if task.planned_slot_label else ""
+                title = " ".join(filter(None, (slot_label, task.one_h_marker, heading, *details, task.description)))
                 lines.append(" | ".join((str(number), employee, task.department,
                     task.due_date_label(document.report_date), " ".join(title.splitlines()), task.marker,
                     " / ".join(task.follow_up_comment.splitlines()) or "—")))
@@ -1015,6 +1049,8 @@ def render_plain_text(document: ReportDocument) -> str:
             lines.append(employee.name)
             for task in employee.tasks:
                 heading, detail_lines = task.display_title()
+                if task.planned_slot_label:
+                    lines.append(f"[{task.planned_slot_label}]")
                 if heading:
                     lines.append(f"{task.one_h_marker} {heading}".strip())
                 lines.extend(detail_lines)
@@ -1077,6 +1113,17 @@ def render_html(
             f'{html.escape(strike_count_label(task.strike_count, document))}</div>'
         )
 
+    def planned_slot_badge(task: ReportTask) -> str:
+        if not task.planned_slot_label:
+            return ""
+        return (
+            '<div style="margin-bottom:6px;"><span data-task-planned-slot="true" '
+            'style="display:inline-block;padding:3px 8px;border:1px solid #93c5fd;'
+            'border-radius:4px;background-color:#dbeafe;color:#172554;'
+            'font:700 13px/1.35 Arial,sans-serif;">'
+            f'{html.escape(task.planned_slot_label)}</span></div>'
+        )
+
     def task_attributes(task: ReportTask) -> str:
         count = task.strike_count if task.strike_count is not None else "unknown"
         slot_count = task.slot_strike_count
@@ -1098,6 +1145,7 @@ def render_html(
             f"font-size:0;line-height:0;\">&nbsp;</td>"
             f"<td bgcolor=\"{background}\" style=\"background-color:{background};border:1px solid {accent};"
             f"border-left:0;padding:10px 12px;font-family:Arial,sans-serif;\">"
+            f"{planned_slot_badge(task)}"
             f"<div style=\"font-family:Arial,sans-serif;font-size:14px;line-height:1.35;"
             f"font-weight:700;color:#050505;\">{title_html}</div>"
             f"{body_html}"
@@ -1171,6 +1219,7 @@ def render_html(
                     f'<td{status_fill} style="padding:9px;border:1px solid #cbd5e1;font-family:Arial,sans-serif;">{html.escape(task.department)}</td>'
                     f'{due_date_cell}'
                     f'<td{title_cell} bgcolor="{background}" style="padding:9px;border:1px solid {accent};font-family:Arial,sans-serif;{wrap_title}">'
+                    f'{planned_slot_badge(task)}'
                     f'<div style="font-size:14px;font-weight:700;color:#050505;">{marker_badge(task.one_h_marker)}{marked_html(heading or task.title, task.marked_title)}</div>{details}'
                     f"</td>{follow_up_cells}</tr>"
                 )
@@ -1334,7 +1383,9 @@ def render_html(
             f'<strong style="margin-right:9px;">LEGJENDA:</strong>{items}</td></tr></table>'
         )
 
-    body_chunks: list[str] = [] if document.notes_only else [report_legend_html(), symbol_legend_html()]
+    body_chunks: list[str] = []
+    if not document.notes_only:
+        body_chunks.extend((report_legend_html(), symbol_legend_html()))
     sections = document.display_sections
     supplement = f'<div data-report-supplement="true">{pre_sections_html}</div>' if pre_sections_html else ""
     if supplement and not any(section.morning_follow_up and section.employees for section in sections):
@@ -1376,6 +1427,34 @@ def render_html(
     if document.undiscussed_notes:
         body_chunks.append(section_title_block(UNDISCUSSED_NOTES_SECTION_TITLE))
         body_chunks.append(undiscussed_notes_table(document.undiscussed_notes))
+    if document.staff_discord_interval:
+        cells = 'style="border:1px solid #cbd5e1;padding:8px;vertical-align:top;overflow-wrap:anywhere;"'
+        widths = (' width="72"', ' width="88"', ' width="152"', "")
+        columns = "".join(f'<col{width}>' for width in widths)
+        titles = "".join(
+            f'<th{width} {cells} bgcolor="#e2e8f0" align="left">{label}</th>'
+            for width, label in zip(widths, STAFF_DISCORD_COLUMNS)
+        )
+        rows = []
+        for index, (*metadata, message) in enumerate(document.staff_discord_rows, 1):
+            message_html = html.escape(message).replace("\n", "<br>")
+            if source := document.staff_discord_file_sources.get(index):
+                count, url = source
+                if re.fullmatch(r"https://discord\.com/channels/[0-9]+/[0-9]+/[0-9]+", url):
+                    label = "Hap skedarin" if count == 1 else f"Hap {count} skedarë"
+                    message_html += (
+                        f'<br><a href="{url}" target="_blank" rel="noreferrer" '
+                        f'data-report-discord-files="{count}" data-report-date="{document.report_date}" '
+                        f'data-report-slot="{html.escape(document.report_slot, quote=True)}">{label}</a>'
+                    )
+            metadata_html = "".join(f'<td {cells}>{html.escape(value)}</td>' for value in metadata)
+            rows.append(f'<tr>{metadata_html}<td {cells}>{message_html}</td></tr>')
+        body_chunks.extend([
+            section_title_block(document.staff_discord_title),
+            f'<table width="100%" cellpadding="0" cellspacing="0" '
+            f'style="table-layout:fixed;border-collapse:collapse;margin:0 0 16px;">'
+            f'<colgroup>{columns}</colgroup><thead><tr>{titles}</tr></thead><tbody>{"".join(rows)}</tbody></table>',
+        ])
 
     for section_index, section in enumerate(sections):
         if supplement and not section.morning_follow_up:
@@ -1434,6 +1513,11 @@ def render_html(
         f'{html.escape(strike_count_label(document.strike_total, document, total=True))}</div>'
         if document.strike_total is not None else ""
     )
+    if document.done_total is not None:
+        strike_total_html += (
+            '<div data-report-done-total="true" style="font:700 16px Arial,sans-serif;color:#fff;margin-top:8px;">'
+            f'{html.escape(done_total_label(document))}</div>'
+        )
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
 <!--[if mso]>
@@ -1470,6 +1554,15 @@ def render_docx(document: ReportDocument) -> bytes:
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
     from docx.shared import Inches, Pt, RGBColor
+
+    def add_planned_slot(paragraph: Any, task: ReportTask) -> None:
+        if task.planned_slot_label:
+            slot = paragraph.insert_paragraph_before()
+            slot.paragraph_format.space_after = Pt(3)
+            run = slot.add_run(task.planned_slot_label)
+            run.bold = True
+            run.font.size = Pt(10)
+            run.font.color.rgb = RGBColor.from_string("1E40AF")
 
     def shade(cell: Any, color: str) -> None:
         fill = OxmlElement("w:shd")
@@ -1515,6 +1608,11 @@ def render_docx(document: ReportDocument) -> bytes:
         total_run.bold = True
         total_run.font.size = Pt(10)
         total_run.font.color.rgb = RGBColor(255, 255, 255)
+    if document.done_total is not None:
+        done_run = title_cell.add_paragraph(done_total_label(document)).runs[0]
+        done_run.bold = True
+        done_run.font.size = Pt(10)
+        done_run.font.color.rgb = RGBColor(255, 255, 255)
     doc.add_paragraph().paragraph_format.space_after = Pt(0)
     if not document.notes_only:
         legend_header = doc.add_table(rows=1, cols=1).cell(0, 0)
@@ -1630,6 +1728,23 @@ def render_docx(document: ReportDocument) -> bytes:
                 cell.text = value
                 for run in cell.paragraphs[0].runs:
                     run.font.size = Pt(9)
+    if document.staff_discord_interval:
+        doc.add_heading(document.staff_discord_title, level=2)
+        table = doc.add_table(rows=1, cols=len(STAFF_DISCORD_COLUMNS))
+        table.style = "Table Grid"
+        table.autofit = False
+        widths = tuple(Inches(inches) for inches in (0.6, 0.85, 1.2, 4.4))
+        for column, width in zip(table.columns, widths):
+            column.width = width
+        for cell, label in zip(table.rows[0].cells, STAFF_DISCORD_COLUMNS):
+            shade(cell, "#e2e8f0")
+            cell.paragraphs[0].add_run(label).bold = True
+        for row in document.staff_discord_rows:
+            for cell, value in zip(table.add_row().cells, row):
+                cell.text = value
+        for row in table.rows:
+            for cell, width in zip(row.cells, widths):
+                cell.width = width
     if document.ga_task_summary:
         doc.add_paragraph(GA_SUMMARY_TITLE)
         summary_cell = doc.add_table(rows=1, cols=1).cell(0, 0)
@@ -1673,6 +1788,7 @@ def render_docx(document: ReportDocument) -> bytes:
                 if task.one_h_marker:
                     title.paragraphs[0].add_run(f"{task.one_h_marker} ").font.color.rgb = RGBColor.from_string("DC2626")
                 add_marked_runs(title.paragraphs[0], heading or task.title, task.marked_title, bold=True, color="#050505")
+                add_planned_slot(title.paragraphs[0], task)
                 for detail in details:
                     add_marked_runs(title.add_paragraph(), detail, task.marked_title, bold=False, color="#64748b")
                 if task.description:
@@ -1698,6 +1814,7 @@ def render_docx(document: ReportDocument) -> bytes:
                     marker_run.font.size = Pt(12)
                     marker_run.font.color.rgb = RGBColor.from_string("DC2626")
                 add_marked_runs(card_cell.paragraphs[0], heading or task.title, task.marked_title, bold=True, color="#050505")
+                add_planned_slot(card_cell.paragraphs[0], task)
                 for item in detail_lines:
                     detail = card_cell.add_paragraph()
                     detail.paragraph_format.space_after = Pt(2)
@@ -1751,8 +1868,14 @@ def render_png(document: ReportDocument) -> bytes:
             strike_y = (bounds[1] + bounds[3]) // 2
             draw.line((bounds[0], strike_y, bounds[2], strike_y), fill=mark_colour, width=2)
 
+    discord_rows = [
+        [wrap_description(value, limit) for value, limit in zip(row, (6, 8, 15, 75))]
+        for row in document.staff_discord_rows
+    ] if document.staff_discord_interval else []
     estimated_lines = (
         15
+        + sum(1 + max(map(len, row)) for row in discord_rows)
+        + (4 if discord_rows else 0)
         + (4 + len(textwrap.wrap(summary_text(document.ga_task_summary), 105)) if document.ga_task_summary else 0)
         + len(document.sections) * 3
         + sum(
@@ -1762,7 +1885,7 @@ def render_png(document: ReportDocument) -> bytes:
         )
         + sum(
             3 + sum(
-                (5 + len(textwrap.wrap(task.title, 85)) + len(wrap_description(task.description, 90))
+                (5 + bool(task.planned_slot_label) + len(textwrap.wrap(task.title, 85)) + len(wrap_description(task.description, 90))
                  + (3 + len(wrap_description(task.title, 36)) + len(wrap_description(task.description, 36))
                     + len(wrap_description(task.follow_up_comment, 35)) if section.morning_follow_up else 0))
                 for task in employee.tasks
@@ -1775,12 +1898,14 @@ def render_png(document: ReportDocument) -> bytes:
     height = max(650, 140 + estimated_lines * 30)
     image = Image.new("RGB", (width, height), "white")
     draw = ImageDraw.Draw(image)
-    has_total = document.strike_total is not None
+    has_total = document.strike_total is not None or document.done_total is not None
     draw.rounded_rectangle((margin, 35, width - margin, 165 if has_total else 135), radius=12, fill="#8799b2")
     draw.text((margin + 24, 55), document.subject, fill="white", font=heading)
     draw.text((margin + 24, 99), f"Generated {document.generated_at.isoformat()} · {document.content_count_label}", fill="white", font=font)
-    if has_total:
+    if document.strike_total is not None:
         draw.text((margin + 24, 129), strike_count_label(document.strike_total, document, total=True), fill="white", font=bold)
+    if document.done_total is not None:
+        draw.text((width // 2, 129), done_total_label(document), fill="white", font=bold)
     y = 190 if has_total else 160
     if not document.notes_only:
         legend_height = 76
@@ -1934,6 +2059,22 @@ def render_png(document: ReportDocument) -> bytes:
         y += 14
 
     draw_undiscussed_notes()
+    if discord_rows:
+        draw.text((margin + 8, y), document.staff_discord_title, fill="#0f172a", font=heading)
+        y += 40
+        bounds = (margin, margin + 85, margin + 180, margin + 360, width - margin)
+        labels = [[label] for label in STAFF_DISCORD_COLUMNS]
+        for row_index, row in enumerate([labels, *discord_rows]):
+            row_height = 16 + 24 * max(map(len, row))
+            for column, lines in enumerate(row):
+                left, right = bounds[column:column + 2]
+                draw.rectangle((left, y, right, y + row_height),
+                               fill="#e2e8f0" if row_index == 0 else "white", outline="#cbd5e1")
+                for index, line in enumerate(lines):
+                    draw.text((left + 8, y + 8 + 24 * index), line, fill="#0f172a",
+                              font=bold if row_index == 0 else font)
+            y += row_height
+        y += 16
     if document.ga_task_summary:
         draw.text((margin + 8, y), GA_SUMMARY_TITLE, fill="#0f172a", font=bold)
         y += 36
@@ -1961,13 +2102,14 @@ def render_png(document: ReportDocument) -> bytes:
             for number, (employee, task) in enumerate(rows, 1):
                 background, _, accent = STATUS_COLORS["PAUSED" if task.is_paused else task.status]
                 heading_text, details = task.display_title()
+                slot_lines = wrap_description(task.planned_slot_label, 36)
                 title_lines = wrap_description(f"{task.one_h_marker} {heading_text}".strip(), 36)
                 detail_lines = [line for detail in details for line in wrap_description(detail, 36)]
                 description_lines = wrap_description(task.description, 36)
                 strike_lines = wrap_description(strike_count_label(task.strike_count, document), 36) if task.strike_count is not None else []
                 comment = wrap_description(task.follow_up_comment or "—", 35)
                 status_lines = textwrap.wrap(task.marker, 14)
-                row_height = 16 + 26 * max(1, len(title_lines) + len(detail_lines) + len(description_lines) + len(strike_lines),
+                row_height = 16 + 26 * max(1, len(slot_lines) + len(title_lines) + len(detail_lines) + len(description_lines) + len(strike_lines),
                                            len(status_lines), len(comment))
                 for column, lines in enumerate((
                     [str(number)], [employee], [task.department], [task.due_date_label(document.report_date)],
@@ -1986,6 +2128,7 @@ def render_png(document: ReportDocument) -> bytes:
                                   fill="#ffffff" if due_today else "#0f172a", font=bold if due_today else font)
                 line_y = y + 8
                 for lines, marked, line_font, color in (
+                    (slot_lines, "", bold, "#1e40af"),
                     (title_lines, task.marked_title, bold, "#050505"),
                     (detail_lines, task.marked_title, font, "#64748b"),
                     (description_lines, task.marked_description, font, "#64748b"),
@@ -2010,10 +2153,18 @@ def render_png(document: ReportDocument) -> bytes:
                 ]
                 description_lines = wrap_description(task.description, 105)
                 count_lines = [strike_count_label(task.strike_count, document)] if task.strike_count is not None else []
-                card_height = 25 + 28 * (len(title_lines) + len(detail_lines) + len(description_lines) + len(count_lines))
+                slot_height = 36 if task.planned_slot_label else 0
+                card_height = 25 + slot_height + 28 * (len(title_lines) + len(detail_lines) + len(description_lines) + len(count_lines))
                 draw.rounded_rectangle((margin + 5, y, width - margin, y + card_height), radius=8, fill=background, outline=accent, width=2)
                 draw.rectangle((margin + 5, y + 4, margin + 11, y + card_height - 4), fill=accent)
                 line_y = y + 12
+                if task.planned_slot_label:
+                    slot_x = margin + 25
+                    slot_width = draw.textlength(task.planned_slot_label, font=bold)
+                    draw.rounded_rectangle((slot_x, line_y, slot_x + slot_width + 16, line_y + 30),
+                                           radius=4, fill="#dbeafe", outline="#93c5fd")
+                    draw.text((slot_x + 8, line_y + 2), task.planned_slot_label, fill="#172554", font=bold)
+                    line_y += slot_height
                 for title_index, line in enumerate(title_lines):
                     title_x = margin + 25
                     if title_index == 0 and task.one_h_marker:
