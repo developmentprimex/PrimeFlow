@@ -653,7 +653,9 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   Agjenda e GA-së vazhdon të lexojë tabelën e përmendjeve dhe M1/M2 përdorin
   evidencën e tyre për përgjigjet dhe reagimet.
   Shkrimet nga Artifact-i kalojnë te `ga_discord_reply` / `ga_discord_react`
-  dhe përdorin identitetin e botit të përmendjeve. Kontrollo autorizimin si GA,
+  dhe përdorin identitetin e botit të përmendjeve. `mention_author=true` te
+  reply lejon vetëm përmendjen e autorit të verifikuar të mesazhit. Kontrollo
+  përmendjen ekzistuese në fillim dhe përgjigjen pa njoftime. Kontrollo autorizimin si GA,
   ID-të e kontekstit, lidhjen e reply-t te përmendja, heqjen e reagimit të
   botit dhe që ai reagim të mos numërohet si aprovim i një kolegu.
   Në feed-in e ASIST GA – DET GA, `ga_replied` lexon përgjigjet e arkivuara të

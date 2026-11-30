@@ -1,8 +1,10 @@
 """iPhone "R:" reminders, To Do edge cases and Discord mentions in the GA assistant (no database)."""
+import asyncio
 import os
 import unittest
 from datetime import date, datetime, time
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
 os.environ.setdefault("JWT_SECRET", "test-only-secret")
@@ -81,7 +83,8 @@ class MentionStoreTests(unittest.TestCase):
 
     def test_mention_out_uses_primeflow_name_and_local_time(self) -> None:
         row = SimpleNamespace(
-            id="123", author_user_id="u1", author_name="laurent", channel_name="development", channel_id="9",
+            id="123", author_user_id="u1", author_name="laurent", author_discord_id="987654321098765432",
+            channel_name="development", channel_id="9",
             created_at=datetime(2026, 11, 20, 8, 15, tzinfo=ZoneInfo("UTC")), edited_at=None, content="Shiko këtë",
             jump_url="https://discord.com/channels/1/9/123", attachments=[{"name": "a.pdf", "url": "u"}],
             reasons=["mention"], status="new",
@@ -90,6 +93,32 @@ class MentionStoreTests(unittest.TestCase):
         self.assertEqual((out["id"], out["author"], out["author_initials"], out["channel"]),
                          ("dc:123", "Laurent Hoxha", "LH", "#development"))
         self.assertEqual(out["time"], "2026-11-20T09:15:00+01:00")
+        self.assertEqual(out["author_id"], "987654321098765432")
+
+    def test_feed_ids_are_discord_strings_for_mentions_and_all_context_positions(self) -> None:
+        from app.schemas.ga_discord_mentions import DiscordFeedMention
+
+        def message(message_id, author_id):
+            return SimpleNamespace(
+                id=message_id, author_user_id=None, author_name="Sender", author_discord_id=author_id,
+                channel_name="development", channel_id="9", created_at=datetime(2026, 11, 20, 8, tzinfo=TZ),
+                edited_at=None, content="Message", jump_url="url", attachments=[], reactions=[], reasons=["mention"], status="new",
+            )
+
+        anchor = message("123", "987654321098765432")
+        children = [message(str(i), str(987654321098765432 + i)) for i in range(1, 5)]
+        matches = [(anchor.id, row, *(position == index for position in range(4))) for index, row in enumerate(children)]
+        item = mentions.mention_out(anchor, {}, TZ)
+        with (patch.object(mentions.archive, "context_rows", AsyncMock(return_value=matches)),
+              patch.object(mentions, "reactor_names", AsyncMock(return_value={})),
+              patch.object(mentions, "_discord_display_names", AsyncMock(return_value={}))):
+            asyncio.run(mentions._add_context(None, [anchor], [item], TZ, [anchor.id]))
+        result = DiscordFeedMention.model_validate(item).model_dump()
+        context = result["context"]
+        self.assertEqual(result["author_id"], anchor.author_discord_id)
+        self.assertEqual([row["author_id"] for row in (context["para"][0], context["pas"][0],
+                                                       context["reply"], context["përgjigjet"][0])],
+                         [row.author_discord_id for row in children])
 
 
 class ReactionTests(unittest.TestCase):
@@ -126,6 +155,35 @@ class ReactionTests(unittest.TestCase):
         out = mentions.mention_out(row, {}, TZ)
         self.assertEqual(out["reactions"][0]["count"], 1)
         self.assertEqual((out["reviewed_by"], out["ready_for_ga"]), ([], False))
+
+
+class ReplyMentionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_only_the_target_author_is_allowed_when_requested(self) -> None:
+        from app.schemas.ga_discord_mentions import DiscordReplyIn
+        from app.services import ga_discord_actions as actions
+
+        target = SimpleNamespace(id="1", guild_id="2", channel_id="3", channel_name="staff", author_discord_id="77")
+        originals = {"id": "1", "channel_id": "3", "author": {"id": "77"}}
+        reply = {"id": "4", "channel_id": "3", "message_reference": {"message_id": "1"},
+                 "author": {"id": "5", "username": "Bot"}, "timestamp": "2026-11-20T00:00:00Z", "content": "sent"}
+        text = "Hello <@88> <@&99> @everyone @here"
+        for options, message, expected, allowed in (
+            ({}, text, f"GA: {text}", {}),
+            ({"mention_author": False}, f"<@77> {text}", f"GA: <@77> {text}", {}),
+            ({"mention_author": True}, text, f"<@77> GA: {text}", {"users": ["77"]}),
+            ({"mention_author": True}, f"<@77> {text}", f"<@77> GA: {text}", {"users": ["77"]}),
+        ):
+            with (self.subTest(options=options, message=message),
+                  patch.object(actions.archive, "context_mention_ids", AsyncMock(return_value=[])),
+                  patch.object(actions, "discord_client", return_value=AsyncMock()),
+                  patch.object(actions, "request_discord", AsyncMock(side_effect=[
+                      SimpleNamespace(json=lambda: originals), SimpleNamespace(json=lambda: reply),
+                  ])) as request):
+                await actions.create_reply(None, target, DiscordReplyIn(text=message, **options))
+                self.assertEqual(request.await_args_list[0].args[1:], ("GET", "/channels/3/messages/1"))
+                sent = request.await_args.kwargs["json"]
+                self.assertEqual(sent["content"], expected)
+                self.assertEqual(sent["allowed_mentions"], {"parse": [], "replied_user": False, **allowed})
 
 
 class BotFilterTests(unittest.TestCase):

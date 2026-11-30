@@ -79,13 +79,23 @@ async def verify_target(db: AsyncSession, client: httpx.AsyncClient,
 async def create_reply(
     db: AsyncSession, target: GaDiscordMention | GaDiscordChannelMessage, payload: DiscordReplyIn,
 ) -> tuple[DiscordReplyResult, dict]:
+    content = f"GA: {payload.text}"
+    allowed_mentions = {"parse": [], "replied_user": False}
+    if payload.mention_author:
+        author_id = target.author_discord_id
+        mention = f"<@{author_id}>"
+        text = payload.text.removeprefix(mention).lstrip()
+        content = f"{mention} GA: {text}".rstrip()
+        allowed_mentions["users"] = [author_id]
+        if len(content) > 2000:
+            raise HTTPException(422, "Përgjigjja me përmendjen e autorit duhet të ketë deri në 2000 karaktere.")
     anchor_ids = await archive.context_mention_ids(db, target.id)
     async with discord_client() as client:
         await verify_target(db, client, target)
         response = await request_discord(client, "POST", f"/channels/{target.channel_id}/messages", json={
-            "content": f"GA: {payload.text}",
+            "content": content,
             "message_reference": {"message_id": target.id, "fail_if_not_exists": True},
-            "allowed_mentions": {"parse": [], "replied_user": False},
+            "allowed_mentions": allowed_mentions,
             "nonce": payload.nonce or uuid4().hex[:24],
             "enforce_nonce": True,
         })

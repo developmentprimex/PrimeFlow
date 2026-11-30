@@ -3575,6 +3575,7 @@ async def ga_discord_mentions_feed(
     Context fields: `para` and `pas` are the same author's messages up to 2 minutes
     before and after; `reply` is the original message, if any; `përgjigjet` contains
     replies and the mention's thread messages. Context IDs also work for file links.
+    Every message, including context, has `author_id`, the Discord user ID as a decimal string.
     Each mention includes ga_replied, ga_reacted and others_reacted_before_ga with
     names and a flag telling whether reaction ordering is known.
     """
@@ -3662,15 +3663,18 @@ async def ga_discord_react(
 async def ga_discord_reply(
     id: Annotated[str, Field(pattern=DISCORD_MENTION_ID_PATTERN)],
     text: DiscordReplyText,
+    mention_author: bool = False,
 ) -> DiscordReplyResult:
     """Send a reply as the Discord bot to a staff-channel GA mention or context message.
 
-    PrimeFlow adds the prefix "GA: ". Call only after the user has chosen the
+    PrimeFlow adds the prefix "GA: ". Set mention_author=true to put the target
+    author's Discord mention at the start and allow only that user to be notified.
+    Call only after the user has chosen the
     exact message and asked to send the given text. Returns the sent ID and URL.
     """
     data = await _request(
         "POST", f"/api/ga-assistant/discord/mentions/feed/{id.removeprefix('dc:')}/reply",
-        json={"text": text, "nonce": uuid4().hex[:24]},
+        json={"text": text, "mention_author": mention_author, "nonce": uuid4().hex[:24]},
     )
     return DiscordReplyResult.model_validate(data)
 
