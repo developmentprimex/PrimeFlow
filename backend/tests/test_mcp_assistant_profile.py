@@ -50,6 +50,8 @@ class AssistantProfileTests(unittest.IsolatedAsyncioTestCase):
         tools = {tool.name: tool for tool in await self.server.mcp.list_tools()}
         self.assertTrue(tools["ga_agenda"].annotations.readOnlyHint)
         self.assertTrue(tools["get_task"].annotations.readOnlyHint)
+        self.assertTrue(tools["get_report_task_explanations"].annotations.readOnlyHint)
+        self.assertTrue(tools["get_discord_m3_questions"].annotations.readOnlyHint)
         self.assertFalse(tools["ga_item_done"].annotations.readOnlyHint)
         self.assertFalse(tools["update_task"].annotations.readOnlyHint)
         self.assertTrue(tools["ga_item_remove_from_day"].annotations.destructiveHint)

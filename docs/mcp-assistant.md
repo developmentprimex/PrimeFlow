@@ -111,6 +111,12 @@ Koha është në `GA_TIMEZONE` (`Europe/Belgrade`).
 | `get_morning_report(date, department?)` | Lexon tabelat HV, DV dhe GA që përdorin M1 Start of Day dhe M1 PIKAT PËR RAP. Kthen përgjigjen për planin dhe rreshtat, përfshirë SYS dhe BZ. Për raportet historike të dërguara përdor rreshtat e ruajtur kur janë të disponueshëm. Filtri i departamentit, p.sh. `FIN`, zbatohet te rreshtat. Kur s'ka plotësim, kthen `null`. |
 | `update_morning_report_feedback(date, group, task_id?, answer?, comment?)` | Vetëm llogaria GA. Me `task_id` ndryshon rreshtin e detyrës. Pa `task_id` ndryshon pyetjen për planin e grupit. `YES` dhe `NO` vendosin përgjigjen, `CLEAR` e zbraz, ndërsa komenti bosh fshin komentin. Fushat e lëna jashtë nuk ndryshojnë. |
 | `get_report_task_explanations(date, report, department?)` | Lexon arsyet dhe komentet e detyrave për datën ISO. `report` pranon `M2_POST_BREAK`, `M2_PIKAT` ose `M3_PIKAT`. `department` filtron sipas kodit, p.sh. `FIN`. Kthen `null` kur raporti mungon dhe `null` për qelizat bosh. |
+| `get_discord_m3_questions(date, limit?, offset?)` | Vetëm profili i asistentit. Lexon pyetjet e Discord M3 për datën e raportimit dhe kthen edhe `target_date`, marrësin, përgjigjen dhe komentin. `next_offset` tregon faqen pasuese. |
+
+`get_report_task_explanations` kthen pyetjen e riorganizimit te `questions`.
+Pyetja është në nivel raporti dhe `group` është `null`. Te M2, fusha `discussion`
+është përgjigjja e kutisë BZ M1. Te `pm_continuation`, `answer` është `PO`, `JO`
+ose `null`, ndërsa `by` dhe `at` jepen kur përgjigjja mund të lidhet me një autor.
 | `ga_agenda(...)` | Detyrat përfshijnë simbolet GA dhe F, `symbols` dhe `daypart: AM/PM/null`. Takimet japin `type: EXT/INT/BZ`, `held`, `join_url` për Teams dhe `notes_url` kur gjenden shënimet. |
 | `ga_devices(date)` dhe `ga_device_mark(id, status, comment?)` | Detyrat me titullin GA Devices kthejnë `id`, `title`, `category`, `person`, `time`, `link`, `status`. `reacted` ruan reagimin në listën GA Devices. `done` përdor rregullat e zakonshme të përfundimit të detyrës. |
 | `list_ga_notes(note_type="GA", unconverted_only=true, since?)` | Lexon shënimet e ruajtura sipas kohës së krijimit. Fushat përfshijnë `status`, `is_discussed`, `is_converted_to_task`, `author`, `created_at`. |

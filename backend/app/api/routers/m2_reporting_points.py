@@ -20,7 +20,7 @@ from app.services.daily_rlz_compliance import REASON_LABELS
 from app.services.meetings_report_scheduler import normalize_recipients
 from app.services.primeflow_report import report_timezone
 from app.services.reporting_points_settings import DeliverySettingsPayload, read_settings, save_settings
-from app.services.report_task_explanations import points_task_explanations
+from app.services.report_task_explanations import add_pm_answer_provenance, points_task_explanations
 from app.services.m2_reporting_points import (
     MANUAL_POINTS, REORGANIZATION_BODY_LIMIT, get_settings, locked_report, refresh_report, render_html,
     reorganization_export_fields,
@@ -108,7 +108,9 @@ async def get_task_explanations(report_date: date, department: str | None = None
     row = await db.scalar(select(M2ReportingPointsReport).where(M2ReportingPointsReport.report_date == report_date))
     if row is None:
         return None
-    return points_task_explanations(await current_report_payload(db, row), "M2", department)
+    result = points_task_explanations(await current_report_payload(db, row), "M2", department)
+    await add_pm_answer_provenance(db, row, result)
+    return result
 
 
 @router.get("")

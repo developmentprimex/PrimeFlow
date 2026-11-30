@@ -5,7 +5,7 @@ import re
 from datetime import date, datetime, time, timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, or_, select
 from sqlalchemy.dialects.postgresql import insert
@@ -22,6 +22,8 @@ from app.api.routers.ga_assistant import (
 from app.api.routers.m1_reporting_points import save_locked_manual_answers
 from app.db import get_db
 from app.models.ga_device_reaction import GaDeviceReaction
+from app.models.discord_assistant import DiscordLink
+from app.models.discord_m3_question import DiscordM3Question
 from app.models.m1_reporting_points import M1ReportingPointsReport
 from app.models.task import Task
 from app.models.task_assignee import TaskAssignee
@@ -29,6 +31,7 @@ from app.models.user import User
 from app.services import ga_assistant as svc
 from app.services.after_break_report import _task_covers_day
 from app.services.ga_identity import is_ga_user, resolve_ga_user
+from app.services.discord_m3 import KINDS as DISCORD_M3_QUESTIONS
 from app.services.m1_reporting_points import (
     REORGANIZATION_FORM_KEY, REORGANIZATION_FORM_TEXT_LIMIT, locked_report,
     reorganization_form_body, reorganization_form_values,
@@ -58,6 +61,28 @@ async def report_links(date: date, user: ReportUser) -> dict:
         {"key": key, "title": title, "url": svc.frontend_url(f"{path}?date={date}"), "available": True}
         for key, title, path in REPORT_LINKS
     ]}
+
+
+@router.get("/discord/m3-questions")
+async def discord_m3_questions(date: date, db: ReportDB, user: ReportUser,
+                               limit: Annotated[int, Query(ge=1, le=250)] = 100,
+                               offset: Annotated[int, Query(ge=0)] = 0) -> dict:
+    ensure_assistant_user(user)
+    question = DiscordM3Question
+    records = (await db.execute(select(question, User.full_name, User.username)
+        .join(DiscordLink, DiscordLink.id == question.link_id).join(User, User.id == DiscordLink.user_id)
+        .where(question.day == date).order_by(question.kind, question.id).offset(offset).limit(limit + 1))).all()
+    items = [{
+        "id": str(row.id), "kind": row.kind, "question": DISCORD_M3_QUESTIONS.get(row.kind, row.kind),
+        "task_id": str(row.task_id) if row.task_id else None, "meeting_id": str(row.meeting_id) if row.meeting_id else None,
+        "target_date": row.target_date.isoformat(), "title": (row.snapshot or {}).get("title"),
+        "department": (row.snapshot or {}).get("department"), "recipient": name or username,
+        "answer": {key: value for key, value in (row.answer or {}).items()
+                   if key in {"action", "progress", "slot", "start_date", "due_date"} and value is not None} or None,
+        "comment": row.comment or None, "answered_at": row.answered_at.isoformat() if row.answered_at else None,
+        "sent_at": row.sent_at.isoformat() if row.sent_at else None,
+    } for row, name, username in records[:limit]]
+    return {"date": date.isoformat(), "items": items, "next_offset": offset + limit if len(records) > limit else None}
 
 
 def reorg_data(day: date, value: str | None) -> dict:

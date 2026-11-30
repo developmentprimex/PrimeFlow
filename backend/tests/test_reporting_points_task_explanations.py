@@ -23,6 +23,54 @@ from app.services.primeflow_report import report_timezone
 DAY = date(2026, 10, 19)
 
 
+def test_reorganization_keeps_report_level_separate_from_m1_discussion():
+    from app.services.report_task_explanations import reorganization_question
+
+    question = reorganization_question("A KA RIORGANIZIM?", "BZ M1: PO\nKOMENT: Ndrysho rendin", structured=True)
+    assert question["group"] is None and question["answer"] is None
+    assert question["discussion"] == "YES" and question["comment"] == "Ndrysho rendin"
+    assert reorganization_question("RIORGANIZIM NESER?", "Jo: Plani mbahet")["answer"] == "NO"
+
+
+def test_m2_pm_answer_attribution_uses_the_matching_discord_reply():
+    from app.services.report_task_explanations import add_pm_answer_provenance, points_task_explanations
+
+    task_id = uuid.uuid4()
+    at = datetime(2026, 10, 19, 12, tzinfo=timezone.utc)
+    payload = {"report_date": DAY.isoformat(), "data": {"pm_continuation": [{"task_id": str(task_id)}]},
+               "manual_answers": {f"pm_choice:{task_id}": "PO", f"pm_comment:{task_id}": "Haxhere Spahiu: Kryhet"}}
+    output = points_task_explanations(payload, "M2", None)
+    db = AsyncMock()
+    db.execute.side_effect = [result([]), result([(
+        SimpleNamespace(task_id=task_id, choice="PO", comment="Kryhet", answered_at=at), "Haxhere Spahiu",
+    )])]
+    asyncio.run(add_pm_answer_provenance(db, SimpleNamespace(id=uuid.uuid4(), report_date=DAY), output))
+    row = output["sections"][0]["rows"][0]
+    assert (row["answer"], row["continues"], row["comment"], row["by"], row["at"]) == (
+        "PO", True, "Haxhere Spahiu: Kryhet", "HS", at.isoformat(),
+    )
+
+
+def test_discord_m3_read_is_restricted_and_does_not_expose_internal_snapshot_fields():
+    from app.api.routers.ga_report_data import discord_m3_questions
+    from app.models.enums import UserRole
+
+    db = AsyncMock()
+    with pytest.raises(HTTPException) as forbidden:
+        asyncio.run(discord_m3_questions(DAY, db, SimpleNamespace(username="other", role=UserRole.STAFF)))
+    assert forbidden.value.status_code == 403
+    db.execute.assert_not_awaited()
+    question = SimpleNamespace(id=uuid.uuid4(), kind="tomorrow_task", task_id=uuid.uuid4(), meeting_id=None,
+                               target_date=date(2026, 10, 20), snapshot={"title": "Task", "plan_key": "internal"},
+                               answer={"action": "yes", "plan_key": "internal"}, comment="", answered_at=None, sent_at=None)
+    db.execute.return_value = result([(question, "User", "user"), (question, "User", "user")])
+    page = asyncio.run(discord_m3_questions(DAY, db, SimpleNamespace(username="gane.arifaj", role=UserRole.STAFF), limit=1))
+    assert page["next_offset"] == 1 and page["items"][0]["answer"] == {"action": "yes"}
+    assert "snapshot" not in page["items"][0]
+    assert DAY in db.execute.await_args.args[0].compile().params.values()
+    db.commit.assert_not_awaited()
+
+
 def result(values):
     value = MagicMock()
     value.scalars.return_value.all.return_value = values
@@ -206,7 +254,7 @@ def test_post_break_explanations_use_same_rows_as_the_report():
 
     db = AsyncMock()
     overrides = {"task": {"comment": "A | B"}}
-    db.scalar.return_value = SimpleNamespace(generated_snapshot={api.UNFINISHED_EXPLANATION_OVERRIDES: overrides})
+    db.scalar.return_value = SimpleNamespace(sections=[], generated_snapshot={api.UNFINISHED_EXPLANATION_OVERRIDES: overrides})
 
     async def build(db, day, **kwargs):
         assert day == DAY and kwargs["include_morning_progress"]

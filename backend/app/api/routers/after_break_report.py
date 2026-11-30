@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from app.services.report_attendance import filter_report_sections
 from app.services.report_note_attachments import compact_report_note_html, section_note_controls
+from app.services.report_task_explanations import reorganization_question
 
 import uuid
 from datetime import date, datetime
@@ -20,6 +21,7 @@ from app.models.enums import UserRole
 from app.models.user import User
 from app.services.after_break_report import (
     M2_PRIORITY_PROGRESS_TITLE,
+    REORGANIZATION_TITLE,
     SECTION_TITLES,
     UNFINISHED_EXPLANATION_OVERRIDES,
     apply_1h_confirmation_questions,
@@ -30,6 +32,7 @@ from app.services.after_break_report import (
     normalize_after_break_report_sections,
     refresh_hv_ga_postponements,
     is_retired_after_break_question,
+    is_after_break_reorganization,
     after_break_automated_section_title,
     AUTOMATED_SECTION_TITLES,
     populate_pcm_projects_section,
@@ -298,7 +301,11 @@ async def get_task_explanations(
             "comment": None if explanation["comment"] == "-" else explanation["comment"],
             "continued_only": explanation["continued_only"],
         })
-    return {"date": report_date.isoformat(), "sections": [
+    reorganization_body = next((section.get("body") for section in (draft.sections or [])
+                                if is_after_break_reorganization(section.get("title"), section.get("section_key"))), None)
+    return {"date": report_date.isoformat(), "questions": [
+        reorganization_question(REORGANIZATION_TITLE, reorganization_body, structured=True),
+    ], "sections": [
         {"section": "unfinished_priority", "title": M2_PRIORITY_PROGRESS_TITLE, "rows": rows},
     ]}
 
