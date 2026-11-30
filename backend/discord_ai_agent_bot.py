@@ -58,6 +58,7 @@ class AIAgentBot(discord.Client):
         intents.voice_states = True
         super().__init__(intents=intents, allowed_mentions=discord.AllowedMentions.none(), enable_debug_events=True)
         self.tree = app_commands.CommandTree(self)
+        self.release_checks = {}
         self.meeting_capture = self.create_capture()
         self.http_bridge = httpx.AsyncClient(base_url=settings.PRIMEFLOW_API_BASE_URL.rstrip('/') + '/api/discord',
             timeout=90, headers={'X-Primeflow-Discord-Secret': settings.DISCORD_BRIDGE_SECRET or ''})
@@ -163,13 +164,14 @@ class AIAgentBot(discord.Client):
                 await interaction.response.send_message(self.error_message(exc), ephemeral=True)
 
     def clear_status(self):
+        self.release_checks = {}
         try:
             if json.loads(self.status_file.read_text(encoding='utf-8')).get('pid') == os.getpid():
                 self.status_file.unlink(missing_ok=True)
         except (OSError, ValueError):
             pass
 
-    def publish_status(self, *, panel_ready=None, voice_ready=None):
+    def publish_status(self):
         guild = self.get_guild(int(settings.DISCORD_GUILD_ID))
         channel = guild.get_channel(int(recorder_voice_channel(self.voice_recorder) or 0)) if guild else None
         if not guild or not isinstance(channel, discord.VoiceChannel) or not self.user:
@@ -185,8 +187,7 @@ class AIAgentBot(discord.Client):
             'auto_join_times': settings.DISCORD_AI_AGENT_AUTO_JOIN_TIMES if self.voice_recorder == 'ai_agent' else '',
             'auto_join_timezone': settings.APP_TIMEZONE,
             'recording': bool(self.meeting_capture.active and self.meeting_capture.active.get('listening') and not self.meeting_capture.active.get('finishing'))}
-        if panel_ready is not None:
-            status.update(panel_ready=panel_ready, voice_ready=voice_ready)
+        status.update(self.release_checks)
         temporary = self.status_file.with_suffix('.json.tmp')
         temporary.write_text(json.dumps(status, ensure_ascii=False), encoding='utf-8')
         temporary.replace(self.status_file)
@@ -228,12 +229,15 @@ class AIAgentBot(discord.Client):
     async def verify_release(self):
         if not os.getenv('PRIMEFLOW_MIRA_RELEASE_PROBE'):
             return
+        checks = self.release_checks
         try:
             panel, voice_ready = await asyncio.wait_for(self.meeting_capture.panel.verify_release(), timeout=45)
         except Exception as exc:
             log.warning('%s release verification failed: %s', self.display_name, type(exc).__name__)
             return
-        self.publish_status(panel_ready=panel, voice_ready=voice_ready)
+        if checks is self.release_checks:
+            checks.update(panel_ready=panel, voice_ready=voice_ready)
+            self.publish_status()
 
     async def on_disconnect(self):
         self.clear_status()

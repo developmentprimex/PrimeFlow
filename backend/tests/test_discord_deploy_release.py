@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -5,7 +6,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
 
 from scripts import deploy_mira_release as releases
 
@@ -72,6 +74,40 @@ class MiraReleaseTests(unittest.TestCase):
         file.write_text(json.dumps(status), encoding="utf-8")
         with patch.object(releases, "processes", return_value=current):
             self.deployment.verify(self.new)
+
+    def test_recorder_heartbeat_preserves_verified_panel_and_voice(self):
+        from discord_ai_agent_bot import AIAgentBot
+        from discord_px_jav_short_bot import PlannerShortBot
+        import discord_ai_agent_bot as worker
+
+        for bot_class in (AIAgentBot, PlannerShortBot):
+            with self.subTest(recorder=bot_class.voice_recorder):
+                status_file = self.deployment.root / "recorder-status.json"
+                permissions = SimpleNamespace(view_channel=True, connect=True, send_messages=True)
+                channel = Mock(spec=worker.discord.VoiceChannel, id=20)
+                channel.name = "Voice"
+                channel.permissions_for.return_value = permissions
+                guild = SimpleNamespace(id=10, me=object(), get_channel=Mock(return_value=channel))
+                bot = bot_class.__new__(bot_class)
+                bot.release_checks = {}
+                bot.get_guild = Mock(return_value=guild)
+                bot._connection = SimpleNamespace(user=SimpleNamespace(id=30))
+                bot.meeting_capture = SimpleNamespace(
+                    active=None, panel=SimpleNamespace(verify_release=AsyncMock(return_value=(True, True))),
+                )
+                with patch.object(bot_class, "status_file", status_file), \
+                        patch.object(worker.settings, "DISCORD_GUILD_ID", "10"), \
+                        patch.object(worker, "recorder_voice_channel", return_value="20"), \
+                        patch.dict(os.environ, {"PRIMEFLOW_MIRA_RELEASE_PROBE": "1"}):
+                    asyncio.run(bot.verify_release())
+                    self.assertIs(releases.read_json(status_file)["panel_ready"], True)
+                    bot.publish_status()
+                    status = releases.read_json(status_file)
+                    self.assertIs(status.get("panel_ready"), True)
+                    self.assertIs(status.get("voice_ready"), True)
+                    bot.clear_status()
+                    bot.publish_status()
+                    self.assertNotIn("panel_ready", releases.read_json(status_file))
 
     @unittest.skipUnless(os.name == "nt", "Windows venv executables use a redirector")
     def test_matches_the_actual_python_worker_started_by_the_windows_venv_launcher(self):

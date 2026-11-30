@@ -647,7 +647,8 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   skedarin nga CDN-ja e Discord-it dhe për ta kthyer si tabelë, tekst ose imazh
   MCP. Kontrollo emrin e saktë, ID-të e kontekstit dhe kufizimet e skedarëve.
   Arkivi `ga_discord_channel_messages` furnizon `context` në të dy mjetet e
-  përmendjeve. Kontrollo kanalin dhe thread-et publike, dritaren dyminutëshe
+  përmendjeve. `author_id` vjen nga ID-ja e autorit në Discord, si tekst,
+  në përmendje dhe në çdo mesazh të kontekstit. Kontrollo kanalin dhe thread-et publike, dritaren dyminutëshe
   për autorin, reply-n origjinal, reagimet dhe skedarët për çdo ID të lidhur.
   Agjenda e GA-së vazhdon të lexojë tabelën e përmendjeve dhe M1/M2 përdorin
   evidencën e tyre për përgjigjet dhe reagimet.
@@ -1688,7 +1689,10 @@ që shërben gjatë kalimit. Ndaje heqjen e kolonave ose ndryshimin e kontratës
 nga deploy-i që zhvendos lexuesit. Kontrollo hyrjen, një faqe të hapur që
 ngarkon një chunk të vjetër dhe një kërkesë API në vazhdim. Para rinisjes
 së botëve, `backend/scripts/wait_for_mira_deploy.py` pret mbylljen e seancave
-1H dhe Mira Zhvillim, përfundimin e shënimeve dhe mbylljen e takimit Mira Host.
+1H, Mira Zhvillim dhe Mira Javor Short, përfundimin e shënimeve dhe mbylljen
+e takimit Mira Host. Mira Zhvillim dhe Mira Javor Short ruajnë rezultatet e
+kontrollit të panelit dhe kanalit zanor kur ripublikojnë statusin periodik.
+Shkëputja i pastron rezultatet për të kërkuar verifikim pas rilidhjes.
 
 `.github/workflows/deploy.yml` përdor `frontend/scripts/wait-for-readiness.ps1`
 për kandidatin, rikthimin e versionit të mëparshëm dhe kontrollin përfundimtar.
