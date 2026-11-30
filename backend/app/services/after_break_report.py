@@ -365,7 +365,7 @@ def _unfinished_priority_task_rows(
             status,
             task_type,
             _m3_task_type_label(task),
-            task_title_with_pause(_display_title(task.title), getattr(task, "pause_periods", None), report_day),
+            task_title_with_pause(_display_title(task.title, marked=True), getattr(task, "pause_periods", None), report_day),
             "SOT" if due_day == report_day else due_day.strftime("%d.%m.%Y"),
         ] + ([progress] if include_morning_progress else []) + ([str(task.id)] if include_task_id else [])
         for index, (task, due_day, task_type, status, progress) in enumerate(selected, start=1)
@@ -425,7 +425,7 @@ def _done_am_task_rows(
             _m3_department_label(task, department_codes),
             _m3_am_pm_label(task),
             _m3_task_type_label(task),
-            _display_title(task.title),
+            _display_title(task.title, marked=True),
         ]
         for index, (task, _completed_at) in enumerate(done_am, start=1)
     ]
@@ -498,7 +498,7 @@ def _waiting_client_task_rows(
             entry_day_label(task),
             _m3_am_pm_label(task),
             _m3_task_type_label(task),
-            _display_title(task.title),
+            _display_title(task.title, marked=True),
         ]
         for index, task in enumerate(waiting, start=1)
     ]
@@ -1618,7 +1618,7 @@ def render_plain_text(subject: str, report_day: date, sections: list[dict[str, s
             blocks.append(group)
             current_group = group
         blocks.append(f"{index}. {section['title']}\n{section.get('body') or ''}".strip())
-    return "\n\n".join(blocks)
+    return TECHNICAL_TAG.sub("", "\n\n".join(blocks))
 
 
 def _section_group_label(title: str, section_key: str | None = None) -> str:

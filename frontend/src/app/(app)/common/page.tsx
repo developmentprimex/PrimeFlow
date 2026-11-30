@@ -24,7 +24,7 @@ import { COMMON_VIEW_AGGREGATE_ENABLED } from "@/lib/config"
 import { formatDateDMY, formatDateTimeDMY } from "@/lib/dates"
 import { internalMeetingDateOn, internalMeetingWeekDate, type InternalMeetingListFilter } from "@/lib/internal-meeting-list"
 import { fitReportToSinglePage } from "@/lib/print-report-fit"
-import { getPlainMarkedText, parseMarkedNoteContent, renderMarkedNoteContent } from "@/lib/note-markup"
+import { getPlainMarkedText, parseMarkedNoteContent, renderMarkedNoteContent, serializeMarkedNoteContent } from "@/lib/note-markup"
 import { personInitials as initials } from "@/lib/person-initials"
 import { resolveProjectTitle } from "@/lib/project-display-title"
 import { isProjectCoverageDepartment, personalUsersForOneHSlot, projectUsersForOneHSlot, type ProjectTaskCoverage } from "@/lib/one-h-project-coverage"
@@ -1155,6 +1155,20 @@ const commonPrintTitleLine = (value: string) =>
     .split(/\r?\n/)
     .map((line) => line.trim())
     .find(Boolean) || ""
+const commonMarkedTaskTitle = (value: string) => {
+  const { text, doneRanges } = parseMarkedNoteContent(value)
+  if (!doneRanges.length) return commonPrintTitleLine(value)
+  const line = /[^\r\n]+/g
+  return Array.from(text.matchAll(line)).filter((match) => match[0].trim())
+    .filter((match, index) => index === 0 || doneRanges.some(({ start, end }) => start < match.index + match[0].length && end > match.index))
+    .map((match) => {
+      const start = match.index
+      const end = start + match[0].length
+      return serializeMarkedNoteContent(match[0], doneRanges
+        .map((range) => ({ start: Math.max(start, range.start) - start, end: Math.min(end, range.end) - start })))
+    })
+    .join("\n")
+}
 const stripTaskInitialsPrefix = (value: string) =>
   value.replace(/^[A-Z]{1,4}(?:\/[A-Z]{1,4})*:\s*/, "")
 const commonPrintTaskTitle = (entry: { title: string; assignees?: string[]; person?: string; owner?: string }) => {
@@ -1237,6 +1251,13 @@ const renderCommonMarkedTitleLine = (value: string) => {
   const trailingTrim = lineMatch.length - lineMatch.trimEnd().length
   const start = rawStart + leadingTrim
   const end = rawStart + lineMatch.length - trailingTrim
+  if (parsed.doneRanges.some((range) => range.end > rawStart + lineMatch.length)) {
+    return (
+      <span className="whitespace-pre-line">
+        {highlightWfcReactNode(renderMarkedNoteContent(commonMarkedTaskTitle(value)))}
+      </span>
+    )
+  }
   const boundaries = new Set([start, end])
 
   parsed.doneRanges.forEach((range) => {
@@ -5972,7 +5993,7 @@ export default function CommonViewPage() {
       if (!dayData) return []
       if (rowId === "waitingConfirmation") {
         return dayData.waitingConfirmation.map((entry, index) =>
-          `${index + 1}. [${confirmationAssigneeLabel(entry)}] ${commonPrintTitleLine(entry.title)}${assigneesSuffix(entry)}`
+          `${index + 1}. [${confirmationAssigneeLabel(entry)}] ${commonMarkedTaskTitle(entry.title)}${assigneesSuffix(entry)}`
         )
       }
       const entries =
@@ -6033,12 +6054,12 @@ export default function CommonViewPage() {
       }
       if (rowId === "waitingClient") {
         return (entries as FastTaskEntry[]).map(
-          (e, idx: number) => `${markerCommentPrefix(e)}${idx + 1}. ${commonPrintTitleLine(e.title)}${assigneesSuffix(e)}`
+          (e, idx: number) => `${markerCommentPrefix(e)}${idx + 1}. ${commonMarkedTaskTitle(e.title)}${assigneesSuffix(e)}`
         )
       }
       if (rowId === "blocked") {
         return (entries as BlockedItem[]).map(
-          (e) => `${markerCommentPrefix(e)}${getFastTaskDisplayNumber(entries as FastTaskEntry[], e)}. ${commonPrintTitleLine(e.title)}${assigneesSuffix(e)}`
+          (e) => `${markerCommentPrefix(e)}${getFastTaskDisplayNumber(entries as FastTaskEntry[], e)}. ${commonMarkedTaskTitle(e.title)}${assigneesSuffix(e)}`
         )
       }
       if (isOneHSlotRowId(rowId) || rowId === "r1") {
@@ -6052,14 +6073,14 @@ export default function CommonViewPage() {
                     ? `(${getOneHMarkerLabel((e as OneHItem).oneHMarker)})`
                     : `[${getOneHMarkerLabel((e as OneHItem).oneHMarker)}]`} `
                 : ""
-            }${commonPrintTitleLine(e.title)}${assigneesSuffix(e)}`
+            }${commonMarkedTaskTitle(e.title)}${assigneesSuffix(e)}`
         )
       }
       if (isPersonalRowId(rowId)) {
         return (entries as PersonalItem[]).map(
           (e) => `${markerCommentPrefix(e)}${getFastTaskDisplayNumber(entries as FastTaskEntry[], e)}. `
             + `[${getCommonTaskPeriodLabel(e.finishPeriod)}] ${isWaitingConfirmationTask(e) ? "[WFC INT] " : ""}`
-            + `${commonPrintPersonalTaskTitle(e)}${assigneesSuffix(e)}`
+            + `${commonMarkedTaskTitle(e.title)}${assigneesSuffix(e)}`
         )
       }
       if (rowId === "external") {
@@ -16723,7 +16744,11 @@ export default function CommonViewPage() {
                                   {renderCommonTaskStatusIndicator(e)}
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
-                                    {renderWfcText(commonPrintTaskTitle(e))}
+                                    <span className="whitespace-pre-line">
+                                      {parseMarkedNoteContent(e.title).doneRanges.length
+                                        ? highlightWfcReactNode(renderMarkedNoteContent(commonMarkedTaskTitle(e.title)))
+                                        : renderWfcText(commonPrintTaskTitle(e))}
+                                    </span>
                                     {e.mira_dictation_source && <span className="text-xs text-muted-foreground">{miraDictationLabel(e.mira_dictation_source)}</span>}
                                   </span>
                                 </span>
@@ -16796,7 +16821,7 @@ export default function CommonViewPage() {
                                   {renderCommonTaskStatusIndicator(e)}
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
-                                    {renderWfcText(commonPrintTitleLine(e.title))}
+                                    <span className="whitespace-pre-line">{highlightWfcReactNode(renderMarkedNoteContent(commonMarkedTaskTitle(e.title)))}</span>
                                   </span>
                                 </span>
                               </div>
@@ -16844,7 +16869,7 @@ export default function CommonViewPage() {
                                   {renderCommonTaskStatusIndicator(e, true)}
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
-                                    {renderWfcText(commonPrintPersonalTaskTitle(e))}
+                                    <span className="whitespace-pre-line">{highlightWfcReactNode(renderMarkedNoteContent(commonMarkedTaskTitle(e.title)))}</span>
                                   </span>
                                 </span>
                               </div>

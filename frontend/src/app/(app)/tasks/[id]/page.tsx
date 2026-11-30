@@ -24,7 +24,9 @@ import { PromptLinkButton } from "@/components/knowledge/prompt-link"
 import { clearDepartmentBootstrapCacheByPrefix } from "@/lib/department-bootstrap-cache"
 import { formatDateDMY, normalizeDueDateInput, toDateInputValue } from "@/lib/dates"
 import { loadGaNoteTaskAssigneeIds, replaceGaNoteTaskAssignees } from "@/lib/ga-note-task-membership"
-import { buildMarkedAppendOnlyText, getPlainMarkedText, renderMarkedNoteContent } from "@/lib/note-markup"
+import { getPlainMarkedText, renderMarkedNoteContent } from "@/lib/note-markup"
+import { TaskTitleStrikeEditor } from "@/components/task-title-strike-editor"
+import { SourceNoteTaskEditDialog } from "@/components/comment-task-edit-dialog"
 import { getConfirmerCandidates, isWaitingConfirmation, validateWaitingConfirmation } from "@/lib/task-confirmation"
 import type { GaNoteAttachment, Task, TaskFinishPeriod, User, UserLookup } from "@/lib/types"
 
@@ -180,6 +182,7 @@ export default function TaskDetailsPage() {
   }, [load])
 
   const [saving, setSaving] = React.useState(false)
+  const [sourceEditorOpen, setSourceEditorOpen] = React.useState(false)
   const [title, setTitle] = React.useState("")
   const [description, setDescription] = React.useState("")
   const [statusValue, setStatusValue] = React.useState<Task["status"] | "">("")
@@ -225,7 +228,7 @@ export default function TaskDetailsPage() {
   React.useEffect(() => {
     if (!task) return
     setPauseDays(undefined)
-    setTitle(getPlainMarkedText(task.title))
+    setTitle(task.title || "")
     setDescription(task.description || "")
     setStatusValue(task.status || "")
     setStartDate(toDateInputValue(task.start_date))
@@ -358,7 +361,7 @@ export default function TaskDetailsPage() {
     setSaving(true)
     try {
       const trimmedTitle = title.trim()
-      if (!isNoteOriginTask && trimmedTitle.length < 2) {
+      if (!isNoteOriginTask && getPlainMarkedText(trimmedTitle).trim().length < 2) {
         toast.error("Title must be at least 2 characters")
         return
       }
@@ -370,7 +373,7 @@ export default function TaskDetailsPage() {
       const payload: Record<string, unknown> = isNoteOriginTask
         ? { reminder_enabled: reminder }
         : {
-            title: buildMarkedAppendOnlyText(task.title, trimmedTitle),
+            ...(trimmedTitle !== task.title ? { title: trimmedTitle } : {}),
             description,
             reminder_enabled: reminder,
           }
@@ -619,19 +622,22 @@ export default function TaskDetailsPage() {
               ) : null}
               <div className="space-y-2">
                 <Label htmlFor="task-title">Title</Label>
-                <Input
+                <TaskTitleStrikeEditor
                   id="task-title"
                   value={title}
-                  disabled={isNoteOriginTask}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Task title"
+                  disabled={isNoteOriginTask || saving}
+                  onChange={setTitle}
                 />
-                <div className="text-xs text-muted-foreground">
-                  Preview:{" "}
-                  <span className="text-slate-900">
-                    {renderMarkedNoteContent(buildMarkedAppendOnlyText(task?.title, title), title)}
-                  </span>
-                </div>
+                {isNoteOriginTask && (
+                  <Button type="button" size="sm" variant="outline" onClick={() => setSourceEditorOpen(true)}>
+                    Edit in {task.plan_note_origin_id ? "PX JAV" : "PX Notes"}
+                  </Button>
+                )}
+                <SourceNoteTaskEditDialog
+                  taskId={sourceEditorOpen ? task.id : null}
+                  onClose={() => setSourceEditorOpen(false)}
+                  onSaved={() => { void load() }}
+                />
               </div>
               <div className="space-y-2">
                 <Label>Status</Label>

@@ -12,10 +12,10 @@ export function hasNewNoteContent(content: string): boolean {
 // Accept both forms when parsing so legacy task titles still render cleanly.
 const NOTE_MARK_TOKEN_RE = /\[{1,2}(done|added)\]\]|\[{1,2}\/(done|added)\]\]/g
 
-type TextMarkRange = { start: number; end: number }
+export type TextMarkRange = { start: number; end: number }
 const LEGACY_ADD_WORD_RE = /\bADD\b/g
 
-function normalizeTextRanges(ranges: TextMarkRange[]) {
+export function normalizeTextRanges(ranges: TextMarkRange[]) {
   const sorted = ranges
     .filter((range) => range.end > range.start)
     .sort((a, b) => a.start - b.start || a.end - b.end)
@@ -33,7 +33,7 @@ function normalizeTextRanges(ranges: TextMarkRange[]) {
   return normalized
 }
 
-function normalizeAddedRanges(text: string, ranges: TextMarkRange[]) {
+export function normalizeAddedRanges(text: string, ranges: TextMarkRange[]) {
   const normalized = normalizeTextRanges(ranges)
   const merged: TextMarkRange[] = []
 
@@ -48,6 +48,131 @@ function normalizeAddedRanges(text: string, ranges: TextMarkRange[]) {
   }
 
   return merged
+}
+
+export function toggleDoneRange(ranges: TextMarkRange[], selectedRange: TextMarkRange) {
+  const normalized = normalizeTextRanges(ranges)
+  const overlapsExisting = normalized.some(
+    (range) => selectedRange.start < range.end && selectedRange.end > range.start
+  )
+
+  if (!overlapsExisting) {
+    return normalizeTextRanges([...normalized, selectedRange])
+  }
+
+  const nextRanges: TextMarkRange[] = []
+  for (const range of normalized) {
+    if (selectedRange.end <= range.start || selectedRange.start >= range.end) {
+      nextRanges.push(range)
+      continue
+    }
+    if (range.start < selectedRange.start) {
+      nextRanges.push({ start: range.start, end: selectedRange.start })
+    }
+    if (selectedRange.end < range.end) {
+      nextRanges.push({ start: selectedRange.end, end: range.end })
+    }
+  }
+
+  return normalizeTextRanges(nextRanges)
+}
+
+export function serializeMarkedNoteContent(text: string, doneRanges: TextMarkRange[], addedRanges: TextMarkRange[] = []) {
+  const normalizedDoneRanges = normalizeTextRanges(doneRanges)
+  const normalizedAddedRanges = normalizeAddedRanges(text, addedRanges)
+  const boundaries = new Set([0, text.length])
+
+  normalizedDoneRanges.forEach((range) => {
+    boundaries.add(range.start)
+    boundaries.add(range.end)
+  })
+  normalizedAddedRanges.forEach((range) => {
+    boundaries.add(range.start)
+    boundaries.add(range.end)
+  })
+
+  const orderedBoundaries = Array.from(boundaries)
+    .filter((boundary) => boundary >= 0 && boundary <= text.length)
+    .sort((a, b) => a - b)
+  let result = ""
+
+  for (let idx = 0; idx < orderedBoundaries.length - 1; idx += 1) {
+    const start = orderedBoundaries[idx]
+    const end = orderedBoundaries[idx + 1]
+    const segment = text.slice(start, end)
+    if (!segment) continue
+
+    const isDone = normalizedDoneRanges.some((range) => range.start <= start && range.end >= end)
+    const isAdded = normalizedAddedRanges.some((range) => range.start <= start && range.end >= end)
+    let markedSegment = segment
+
+    if (isAdded) markedSegment = `[[added]]${markedSegment}[[/added]]`
+    if (isDone) markedSegment = `[[done]]${markedSegment}[[/done]]`
+
+    result += markedSegment
+  }
+
+  return result
+}
+
+export function getTextChangeBounds(previousText: string, nextText: string) {
+  let prefixLength = 0
+  while (
+    prefixLength < previousText.length &&
+    prefixLength < nextText.length &&
+    previousText[prefixLength] === nextText[prefixLength]
+  ) {
+    prefixLength += 1
+  }
+
+  let suffixLength = 0
+  while (
+    suffixLength < previousText.length - prefixLength &&
+    suffixLength < nextText.length - prefixLength &&
+    previousText[previousText.length - 1 - suffixLength] === nextText[nextText.length - 1 - suffixLength]
+  ) {
+    suffixLength += 1
+  }
+
+  const previousChangeEnd = previousText.length - suffixLength
+  const nextChangeEnd = nextText.length - suffixLength
+
+  return { prefixLength, previousChangeEnd, nextChangeEnd }
+}
+
+export function adjustTextRangesForTextChange(previousText: string, nextText: string, ranges: TextMarkRange[]) {
+  if (previousText === nextText) return ranges
+
+  const { prefixLength, previousChangeEnd, nextChangeEnd } = getTextChangeBounds(previousText, nextText)
+  const delta = nextChangeEnd - previousChangeEnd
+
+  return normalizeTextRanges(
+    ranges
+      .map((range) => {
+        if (range.end <= prefixLength) return range
+        if (range.start >= previousChangeEnd) {
+          return { start: range.start + delta, end: range.end + delta }
+        }
+
+        const start = range.start <= prefixLength ? range.start : prefixLength
+        const end = range.end >= previousChangeEnd ? range.end + delta : prefixLength
+        return { start, end }
+      })
+      .filter((range) => range.end > range.start)
+  )
+}
+
+export function addInsertedTextRange(previousText: string, nextText: string, ranges: TextMarkRange[]) {
+  if (previousText === nextText) return normalizeAddedRanges(nextText, ranges)
+
+  const { prefixLength, nextChangeEnd } = getTextChangeBounds(previousText, nextText)
+  const adjustedRanges = adjustTextRangesForTextChange(previousText, nextText, ranges)
+  if (nextChangeEnd <= prefixLength) return normalizeAddedRanges(nextText, adjustedRanges)
+
+  const insertedText = nextText.slice(prefixLength, nextChangeEnd)
+  if (!insertedText.trim()) return normalizeAddedRanges(nextText, adjustedRanges)
+
+  return normalizeAddedRanges(nextText, [...adjustedRanges, { start: prefixLength, end: nextChangeEnd }])
 }
 
 export function getNoteMarkClass(isDone: boolean, isAdded: boolean) {
@@ -114,100 +239,6 @@ export function parseMarkedNoteContent(content?: string | null): {
 
 export function getPlainMarkedText(content?: string | null) {
   return parseMarkedNoteContent(content).text
-}
-
-function getMarkedIndexForPlainIndex(content: string, plainIndex: number) {
-  if (plainIndex <= 0) return 0
-
-  let plainOffset = 0
-  let lastIndex = 0
-  let match: RegExpExecArray | null
-
-  NOTE_MARK_TOKEN_RE.lastIndex = 0
-  while ((match = NOTE_MARK_TOKEN_RE.exec(content)) !== null) {
-    const segment = content.slice(lastIndex, match.index)
-    const nextPlainOffset = plainOffset + segment.length
-    if (plainIndex <= nextPlainOffset) {
-      return lastIndex + (plainIndex - plainOffset)
-    }
-
-    plainOffset = nextPlainOffset
-    lastIndex = match.index + match[0].length
-  }
-
-  const trailingSegment = content.slice(lastIndex)
-  const trailingPlainOffset = plainOffset + trailingSegment.length
-  if (plainIndex <= trailingPlainOffset) {
-    return lastIndex + (plainIndex - plainOffset)
-  }
-
-  return content.length
-}
-
-function insertMarkedAddition(previousMarked: string, plainIndex: number, insertedText: string) {
-  if (!insertedText) return previousMarked
-
-  const { addedRanges } = parseMarkedNoteContent(previousMarked)
-  const containingAddedRange = addedRanges.find((range) => range.start <= plainIndex && plainIndex <= range.end)
-
-  if (containingAddedRange) {
-    const insertIndex = getMarkedIndexForPlainIndex(previousMarked, plainIndex)
-    return `${previousMarked.slice(0, insertIndex)}${insertedText}${previousMarked.slice(insertIndex)}`
-  }
-
-  const adjacentAddedRange = addedRanges.find((range) => range.end === plainIndex)
-  if (adjacentAddedRange) {
-    const insertIndex = getMarkedIndexForPlainIndex(previousMarked, adjacentAddedRange.end)
-    const closingToken = "[[/added]]"
-    if (previousMarked.slice(insertIndex, insertIndex + closingToken.length) === closingToken) {
-      return `${previousMarked.slice(0, insertIndex)}${insertedText}${previousMarked.slice(insertIndex)}`
-    }
-  }
-
-  const insertIndex = getMarkedIndexForPlainIndex(previousMarked, plainIndex)
-  return `${previousMarked.slice(0, insertIndex)}[[added]]${insertedText}[[/added]]${previousMarked.slice(insertIndex)}`
-}
-
-export function buildMarkedAppendOnlyText(previousContent?: string | null, nextPlainText?: string | null) {
-  const previousMarked = previousContent || ""
-  const previousPlain = getPlainMarkedText(previousContent).trim()
-  const nextPlain = (nextPlainText || "").trim()
-
-  if (!previousPlain || !nextPlain) return nextPlain
-  if (nextPlain === previousPlain) return previousMarked
-
-  let prefixLength = 0
-  while (
-    prefixLength < previousPlain.length &&
-    prefixLength < nextPlain.length &&
-    previousPlain[prefixLength] === nextPlain[prefixLength]
-  ) {
-    prefixLength += 1
-  }
-
-  let previousSuffixStart = previousPlain.length
-  let nextSuffixStart = nextPlain.length
-  while (
-    previousSuffixStart > prefixLength &&
-    nextSuffixStart > prefixLength &&
-    previousPlain[previousSuffixStart - 1] === nextPlain[nextSuffixStart - 1]
-  ) {
-    previousSuffixStart -= 1
-    nextSuffixStart -= 1
-  }
-
-  const removedText = previousPlain.slice(prefixLength, previousSuffixStart)
-  const insertedText = nextPlain.slice(prefixLength, nextSuffixStart)
-  if (insertedText && !removedText) {
-    return insertMarkedAddition(previousMarked, prefixLength, insertedText)
-  }
-
-  if (!nextPlain.startsWith(previousPlain)) return nextPlain
-
-  const suffix = nextPlain.slice(previousPlain.length)
-  if (!suffix) return previousMarked
-
-  return `${previousMarked}[[added]]${suffix}[[/added]]`
 }
 
 export function renderMarkedNoteContent(content?: string | null, emptyFallback: React.ReactNode = "-") {

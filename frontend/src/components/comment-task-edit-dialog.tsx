@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { Button } from "@/components/ui/button"
-import { DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useAuth } from "@/lib/auth"
 import type { GaNote, Task } from "@/lib/types"
 
@@ -14,6 +14,20 @@ function LoadingEditor() {
 }
 
 type EditorData = { task: Task; note: (GaNote & { source: "GA_KA" | "PX_JAV" }) | null }
+
+export function SourceNoteTaskEditDialog({ taskId, onClose, onSaved }: {
+  taskId: string | null
+  onClose: () => void
+  onSaved: () => void
+}) {
+  return (
+    <Dialog open={Boolean(taskId)} onOpenChange={(open) => { if (!open) onClose() }}>
+      <DialogContent className="flex max-h-[90dvh] flex-col sm:max-w-4xl">
+        {taskId && <CommentTaskEditDialog taskId={taskId} onClose={onClose} onSaved={onSaved} />}
+      </DialogContent>
+    </Dialog>
+  )
+}
 
 export async function loadCommentTaskEditor(apiFetch: ReturnType<typeof useAuth>["apiFetch"], taskId: string): Promise<EditorData> {
   const response = await apiFetch(`/tasks/${taskId}`)

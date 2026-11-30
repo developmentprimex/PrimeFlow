@@ -198,21 +198,22 @@ def _strip_html(value: str | None) -> str:
     return text.strip()
 
 
-def _strip_html_keep_breaks(value: str | None) -> str:
+def _strip_html_keep_breaks(value: str | None, *, keep_note_marks: bool = False) -> str:
     if not value:
         return ""
     text = re.sub(r"(?i)<br\s*/?>", "\n", value)
     text = re.sub(r"(?i)</p\s*>", "\n", text)
     text = re.sub(r"(?i)</div\s*>", "\n", text)
     text = re.sub(r"<[^>]+>", "", text)
-    text = re.sub(r"\[\[/?(?:added|done)\]\]", "", text, flags=re.IGNORECASE)
+    if not keep_note_marks:
+        text = re.sub(r"\[\[/?(?:added|done)\]\]", "", text, flags=re.IGNORECASE)
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     return text.strip()
 
 
 def _open_task_title_rich_text(value: str | None) -> CellRichText | str:
     """Keep title completion marks as native Excel strikethrough runs."""
-    parsed = parse_marked_note_content(re.sub(r"<[^>]+>", "", value or "").strip())
+    parsed = parse_marked_note_content(_strip_html_keep_breaks(value, keep_note_marks=True))
     if not parsed.done_ranges:
         return parsed.text
     parts = []
@@ -1453,7 +1454,7 @@ async def export_tasks_xlsx(
                 assignee_name = user_map.get(assignee_id, "") or ""
             row_values = [
                 idx,
-                getattr(t, "title", "") or "",
+                _open_task_title_rich_text(getattr(t, "title", "")),
                 _confirmation_status_label(status_label),
                 str(priority_value).upper() if priority_value else "",
                 due_value,
@@ -1549,7 +1550,7 @@ async def export_tasks_xlsx(
         ws.title = "Tasks"
         ws.append(EXPORT_HEADERS)
         for row in rows:
-            ws.append(row)
+            ws.append([row[0], _open_task_title_rich_text(row[1]), *row[2:]])
 
     bio = io.BytesIO()
     wb.save(bio)
@@ -2008,7 +2009,7 @@ async def export_fast_tasks_xlsx(
         values = [
             idx,
             fast_task_type,
-            _strip_html(task.title) or "",
+            _open_task_title_rich_text(task.title),
             _strip_html(task.description) or "",
             (department.code if department else ""),
             _initials_compact((assigned.full_name or assigned.username) if assigned else ""),
@@ -2327,7 +2328,7 @@ async def export_all_tasks_report_xlsx(
             (r.kohaBz or "-"),
             (r.department or "-"),
             (r.period or "-"),
-            (_strip_html_keep_breaks(html.unescape(r.title or "")) or "-"),
+            (_open_task_title_rich_text(html.unescape(r.title or "")) or "-"),
             *([(r.frequency or "-")] if show_frequency_column else []),
             _strip_html_keep_breaks(html.unescape(r.description or "")),
             _strip_html_keep_breaks(html.unescape(r.details or "")),
@@ -3370,7 +3371,10 @@ async def export_common_view_xlsx(
     # Data rows
     for row in payload.rows:
         for col_idx, value in enumerate(row, start=1):
-            cell = ws.cell(row=data_row, column=col_idx, value=value or "")
+            cell = ws.cell(
+                row=data_row, column=col_idx,
+                value=_open_task_title_rich_text(value) if value and "[done]]" in value.lower() else value or "",
+            )
             cell.alignment = Alignment(horizontal="left", vertical="bottom", wrap_text=True, readingOrder=1)
             if col_idx == 1:
                 cell.font = Font(bold=True)

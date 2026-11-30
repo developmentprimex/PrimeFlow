@@ -34,6 +34,8 @@ from app.services.meetings_report import common_view_item_sort_key, next_working
 from app.services.primeflow_report import GmailService, PrimeFlowClient, REPORT_SENDER_EMAIL, report_timezone, task_calendar_day
 from app.services.personal_task_owner import personal_task_owner
 from app.services.one_h_ga_summary import build_ga_summary, ga_task_categories, summary_html, summary_text, TITLE as GA_SUMMARY_TITLE
+from app.services.note_markup import parse_marked_note_content
+from app.services.report_rich_text import following_struck_title_lines, mark_wrapped_title_lines, marked_note_runs, project_title_strikes
 from app.services.task_title_rules import normalize_email_task_title, title_has_eight_am_indicator
 from app.services.tomorrow_closing_sections import (
     ClosingSection,
@@ -661,8 +663,10 @@ def _is_system_task_item(item: dict[str, Any]) -> bool:
     )
 
 
-def _task_title(item: dict[str, Any], *, personal: bool) -> str:
-    title = _report_text(_first_line(item.get("title")))
+def _task_title(item: dict[str, Any], *, personal: bool, marked: bool = False) -> str:
+    source = str(item.get("title") or "")
+    plain = parse_marked_note_content(source).text if "[done]]" in source.lower() else source
+    title = _report_text(_first_line(plain))
     status_label = ""
     if item.get("is_paused"):
         status_label = f" {TASK_PAUSE_LABEL}"
@@ -671,16 +675,28 @@ def _task_title(item: dict[str, Any], *, personal: bool) -> str:
     if "confirmation_assignee_initials" in item:
         initials = _report_text(item.get("confirmation_assignee_initials") or "")
         status_label += f" [CON: {initials}]" if initials else " [Pa konfirmues]"
-    if personal:
-        return normalize_email_task_title(title, is_system_task=_is_system_task_item(item)) + status_label
-    title = re.sub(r"^[A-Z]{1,4}(?:/[A-Z]{1,4})*:\s*", "", title)
+    if not personal:
+        title = re.sub(r"^[A-Z]{1,4}(?:/[A-Z]{1,4})*:\s*", "", title)
     title = normalize_email_task_title(title, is_system_task=_is_system_task_item(item))
-    owners = _assignees(item)
-    return (f"{'/'.join(owners)}: {title}" if owners else title) + status_label
+    extra_lines = []
+    if marked and plain != source:
+        title = project_title_strikes(title, source)
+        first_title = _first_line(plain)
+        if first_title:
+            offset = plain.rfind("\n", 0, plain.find(first_title)) + 1
+            extra_lines = following_struck_title_lines(source, after=offset)
+    owners = _assignees(item) if not personal else []
+    return "\n".join([(f"{'/'.join(owners)}: {title}" if owners else title) + status_label, *extra_lines])
 
 
 def _task_title_html(value: str, *, red_background: bool) -> str:
     """Escape a task title and make standalone WFC tokens visually distinct."""
+    if "[done]]" in value:
+        return "".join(
+            f'<span style="text-decoration:line-through">{rendered}</span>' if part.get("strike") else rendered
+            for part in marked_note_runs(value)
+            for rendered in [_task_title_html(part["text"], red_background=red_background)]
+        )
     parts: list[str] = []
     cursor = 0
     for match in WFC_TOKEN_RE.finditer(value):
@@ -693,7 +709,7 @@ def _task_title_html(value: str, *, red_background: bool) -> str:
         )
         cursor = match.end()
     parts.append(html.escape(value[cursor:]))
-    return "".join(parts)
+    return "".join(parts).replace("\n", "<br>")
 
 
 def _excel_task_title(
@@ -707,6 +723,17 @@ def _excel_task_title(
         if marker_re else WFC_TOKEN_RE.pattern,
         re.I,
     )
+    if "[done]]" in value:
+        parts = []
+        for part in marked_note_runs(value):
+            rich = _excel_task_title(
+                part["text"], red_background=red_background, marker_label=marker_label, marker_by_ga=marker_by_ga,
+            )
+            blocks = [TextBlock(InlineFont(color="FFFFFFFF" if red_background else "FF000000"), rich)] if isinstance(rich, str) else rich
+            for block in blocks:
+                block.font.strike = bool(part.get("strike"))
+                parts.append(block)
+        return CellRichText(parts)
     if token_re.search(value) is None:
         return value
     default_font = InlineFont(color="FFFFFFFF" if red_background else "FF000000")
@@ -1543,7 +1570,7 @@ def _html_table(
                         title_style = f"{cell_style};{row_divider_style};border-bottom:0;padding-bottom:2px"
                         date_style = f"{cell_style};border-top:0;padding-top:0;vertical-align:bottom;height:25px"
                         badges, date_badges = _task_badges_html(item, report_date)
-                        title = _task_title(item, personal=personal)
+                        title = _task_title(item, personal=personal, marked=True)
                         title_html = _task_title_html(title, red_background=color == DEADLINE_COLOR)
                         task_number = item_index + (chunk_index * 6) + 1
                         task_id = html.escape(str(item.get("task_id") or item.get("taskId") or ""), quote=True)
@@ -1614,7 +1641,7 @@ def _html_table(
                 value = (
                     f"{_meeting_title(item)} {str(item.get('time') or '').strip()}".strip()
                     if meeting
-                    else _task_title(item, personal=personal)
+                    else _task_title(item, personal=personal, marked=True)
                 )
                 if meeting:
                     meeting_type = "internal" if "INT" in label.upper() else "external"
@@ -2270,7 +2297,7 @@ def _excel_table_attachment(
                 for item_index, item in enumerate(chunk, 3):
                     value = (
                         f"{_meeting_title(item)} {str(item.get('time') or '').strip()}".strip()
-                        if meeting else _task_title(item, personal=personal)
+                        if meeting else _task_title(item, personal=personal, marked=True)
                     )
                     if not meeting:
                         labels: list[str] = [f"[{_task_period_label(item)}]"]
@@ -2598,17 +2625,20 @@ def _docx_table_attachment(
             (f"{number}. [{_task_period_label(item)}]", color),
             (" [WFC INT]" if _task_status(item) == "WAITING_CONFIRMATION" else "", color),
             (f" {_task_marker_text_token(item)}" if marker else "", "DC2626"),
-            (f" {_task_title(item, personal=personal)}", color),
+            (f" {_task_title(item, personal=personal, marked=True)}", color),
         ]
         for value, run_color in parts:
-            if not value:
-                continue
-            run = paragraph.add_run(value)
-            run.font.name = "Arial"
-            run._element.get_or_add_rPr().get_or_add_rFonts().set(qn("w:ascii"), "Arial")
-            run.font.size = Pt(7.5)
-            run.bold = bold or run_color == "DC2626"
-            run.font.color.rgb = RGBColor.from_string(run_color.removeprefix("#"))
+            for part in marked_note_runs(value) if "[done]]" in value else [{"text": value}]:
+                if not part["text"]:
+                    continue
+                run = paragraph.add_run(part["text"])
+                run.font.name = "Arial"
+                run._element.get_or_add_rPr().get_or_add_rFonts().set(qn("w:ascii"), "Arial")
+                run.font.size = Pt(7.5)
+                run.bold = bold or run_color == "DC2626"
+                run.font.color.rgb = RGBColor.from_string(run_color.removeprefix("#"))
+                if part.get("strike"):
+                    run.font.strike = True
 
     def set_stacked_date_cell(cell: Any, value: str, *, color: str = "000000") -> None:
         first_line, second_line = str(value).split("\n", 1)
@@ -2908,7 +2938,8 @@ def _core_png_table_attachment(
                     and _task_due_day(item) is not None
                 )
                 line_counts.append(
-                    len(wrap(_task_title(item, personal=personal), regular, column_widths[2] - 12)) + badges
+                    len(wrap(parse_marked_note_content(_task_title(item, personal=personal, marked=True)).text,
+                             regular, column_widths[2] - 12)) + badges
                 )
             layout.append((label, chunk, personal, chunk_index, max(44, 12 + max(line_counts) * 21)))
 
@@ -2982,6 +3013,14 @@ def _core_png_table_attachment(
         position: tuple[float, float], value: str, font: Any, default_color: str, *, red_background: bool
     ) -> None:
         cursor_x, cursor_y = position
+        if "[done]]" in value:
+            for part in marked_note_runs(value):
+                draw_task_title_line((cursor_x, cursor_y), part["text"], font, default_color, red_background=red_background)
+                width = measure.textlength(part["text"], font=font)
+                if part.get("strike"):
+                    draw.line((cursor_x, cursor_y + 10, cursor_x + width, cursor_y + 10), fill=default_color, width=2)
+                cursor_x += width
+            return
         text_cursor = 0
         for match in WFC_TOKEN_RE.finditer(value):
             prefix = value[text_cursor:match.start()]
@@ -3144,12 +3183,14 @@ def _core_png_table_attachment(
                     )
                     draw.text((badge_left + 6, text_y + 3), marker_label, fill="#DC2626", font=small_bold)
                 text_y += 28
-                value = f"{item_index + 1 + chunk_index * 6}. {_task_title(item, personal=personal)}"
+                value = f"{item_index + 1 + chunk_index * 6}. {_task_title(item, personal=personal, marked=True)}"
                 marker_comment = _task_marker_comment(item)
                 if marker_comment:
                     value = f"COM: {marker_comment}\n{value}"
                 task_font = bold if fill == DEADLINE_COLOR else regular
-                for line_index, line in enumerate(wrap(value, task_font, column_widths[2 + item_index] - 12)):
+                plain = parse_marked_note_content(value).text if "[done]]" in value else value
+                lines = wrap(plain, task_font, column_widths[2 + item_index] - 12)
+                for line_index, line in enumerate(mark_wrapped_title_lines(value, lines)):
                     draw_task_title_line(
                         (x + 6, text_y + line_index * 20),
                         line,

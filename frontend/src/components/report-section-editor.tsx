@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { DiscordReplyFiles, type DiscordReplyReport } from "@/components/discord-reply-files"
+import { renderMarkedNoteContent } from "@/lib/note-markup"
 
 type EditorTableBlock = { headerIndex: number; rowIndexes: number[]; endIndex: number }
 
@@ -217,9 +218,9 @@ function renderPreviewTableCell(value: string, header: string, lightMarker = fal
           <strong className={`mr-1 inline-block text-sm font-black leading-none [text-shadow:0_0_0_currentColor] ${lightMarker ? "text-white" : "text-red-600"}`}>
             {marked.marker}
           </strong>
-          {marked.text}
+          {renderMarkedNoteContent(marked.text)}
         </>
-      ) : text || "-"}
+      ) : renderMarkedNoteContent(text)}
     </>
   )
 }

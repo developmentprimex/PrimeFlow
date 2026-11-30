@@ -1661,6 +1661,18 @@ e kontrollit nuk zëvendëson verifikimin e deployment-it real në server.
 
 ## Pikat kryesore në kod
 
+- Editimi i titullit dhe strike nga **Department / My View** (Development,
+  Graphic Design, Product Content, Finance) dhe Task Details përdor formatin e
+  PX Notes. Për detyrat me burim PX JAV ose PX Notes, dialogu hap shënimin
+  origjinal dhe ruan me `/plan-notes/{id}/task-bundle` ose
+  `/ga-notes/{id}/task-bundle`. Për detyrat e tjera të përbashkëta, `PATCH /tasks/{id}`
+  ruan titullin te kopjet aktive të grupit dhe regjistron strike për secilën.
+  Kontrollo tekstin, heqjen e strike, dy përgjegjës të së njëjtës detyrë,
+  Common View, 1H Reports, 1H SHTYPI Sot/Nesër, tabelat M1/M2/M3 dhe eksportet
+  Excel. Raportet e gjeneruara marrin ndryshimin gjatë rifreskimit ose
+  rigjenerimit. Skedarët dhe snapshot-et e ruajtura përdorin gjendjen e
+  datës së tyre.
+
 - Para ruajtjes së slotit 1H 16:00, API-ja kontrollon nëse përgjegjësi ka një detyrë
   aktive dhe të hapur Bllok PM në të njëjtën datë. Për slotin individual të një
   detyre të përbashkët kontrollohet vetëm përgjegjësi që po ndryshon slotin e vet.

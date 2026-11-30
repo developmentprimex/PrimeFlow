@@ -1,6 +1,8 @@
 "use client"
 
 import * as React from "react"
+import { TaskTitleStrikeEditor } from "@/components/task-title-strike-editor"
+import { getPlainMarkedText } from "@/lib/note-markup"
 import { TaskPauseField } from "@/components/task-pause-field"
 import { PromptLinkButton } from "@/components/knowledge/prompt-link"
 import { toast } from "sonner"
@@ -122,6 +124,8 @@ export function TaskEditDialog({
   onUpdated,
   showDescriptionField = false,
   embedded = false,
+  enableTitleStrike = false,
+  onEditSource,
 }: {
   task: Task | null
   open: boolean
@@ -129,6 +133,8 @@ export function TaskEditDialog({
   onUpdated: (task: Task) => void | Promise<void>
   showDescriptionField?: boolean
   embedded?: boolean
+  enableTitleStrike?: boolean
+  onEditSource?: (task: Task) => void
 }) {
   const { apiFetch, user } = useAuth()
   const completionActorId = user?.id
@@ -206,7 +212,7 @@ export function TaskEditDialog({
     if (!task) return
 
     const nextTitle = normalizeEmailTaskTitle(title)
-    if (!isNoteOriginTask && nextTitle.length < 2) {
+    if (!isNoteOriginTask && getPlainMarkedText(nextTitle).trim().length < 2) {
       toast.error("Title must be at least 2 characters.")
       return
     }
@@ -340,14 +346,24 @@ export function TaskEditDialog({
             </div>
             <div className="space-y-2 md:col-span-2">
               <Label htmlFor="task-edit-title">Title</Label>
-              <Textarea
+              {enableTitleStrike ? (
+                <TaskTitleStrikeEditor id="task-edit-title" value={title} onChange={setTitle}
+                  disabled={saving || isNoteOriginTask}
+                  className="h-24 min-h-24 max-h-24 overflow-y-auto resize-none whitespace-pre-wrap [overflow-wrap:anywhere]"
+                />
+              ) : <Textarea
                 id="task-edit-title"
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
                 rows={2}
                 className="h-24 min-h-24 max-h-24 overflow-y-auto resize-none whitespace-pre-wrap [overflow-wrap:anywhere]"
                 disabled={saving || isNoteOriginTask}
-              />
+              />}
+              {isNoteOriginTask && onEditSource && (
+                <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => onEditSource(task)}>
+                  Edit in {task.plan_note_origin_id ? "PX JAV" : "PX Notes"}
+                </Button>
+              )}
             </div>
 
             {showDescriptionField ? (
