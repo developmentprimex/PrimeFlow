@@ -1017,6 +1017,7 @@ async def _load_symbol_comments(
     next_day = datetime.combine(report_day + timedelta(days=1), time.min, tz)
     events = (await db.execute(
         select(TaskSymbolCommentEvent).where(
+            TaskSymbolCommentEvent.discussed_at.is_(None),
             TaskSymbolCommentEvent.created_at >= start,
             TaskSymbolCommentEvent.created_at <= generated_at,
             TaskSymbolCommentEvent.created_at < next_day,

@@ -30,7 +30,7 @@ from app.services.meetings_report import (
 from app.services.morning_report import _marked_task_identity
 from app.services.px_note_email import is_email_note_content
 from app.services.task_date_window import common_view_task_date_window_filter
-from app.services.task_marker import active_one_h_marker
+from app.services.task_marker import active_one_h_marker, active_one_h_marker_comment
 from app.services.task_title_rules import title_has_eight_am_indicator
 
 
@@ -68,6 +68,7 @@ def select_development_report_tasks(department_id, team_ids):
         Task.status, Task.phase, Task.finish_period, Task.start_date, Task.due_date,
         Task.completed_at, Task.created_at, Task.is_deadline_important, Task.is_bllok,
         Task.is_r1, Task.is_personal, Task.one_h_marker, Task.one_h_marker_by_ga, Task.one_h_marker_comment,
+        Task.marker_discussed_at,
         raiseload=True,
     )).where(
         Task.work_staff_filter(),
@@ -111,8 +112,8 @@ def _task_answer(group, assignees, people_by_id, day):
                 labels[label] = None
         if copy.description:
             descriptions[copy.description] = None
-        if copy.one_h_marker_comment:
-            comments[copy.one_h_marker_comment] = None
+        if comment := active_one_h_marker_comment(copy):
+            comments[comment] = None
         for marker in filter(None, (active_one_h_marker(copy) or "").split(",")):
             markers[marker] = markers.get(marker, True) and bool(copy.one_h_marker_by_ga)
 

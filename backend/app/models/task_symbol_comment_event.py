@@ -17,3 +17,4 @@ class TaskSymbolCommentEvent(Base):
     marker: Mapped[str] = mapped_column(String(32))
     comment: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    discussed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

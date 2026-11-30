@@ -17,7 +17,8 @@ from app.models.user import User
 from app.services.audit import add_audit_log
 from app.services.meetings_report import _m3_task_type_label
 from app.services.task_date_window import common_view_task_date_window_filter
-from app.services.task_marker import one_h_marker_label
+from app.services.task_marker import one_h_marker_label, visible_one_h_marker_comment
+from app.services.task_marker_comment_title import update_comment_in_title
 
 ENTITY = "task_reporting_choice"
 TASK_TYPE_FIELDS = ("is_bllok", "is_r1", "is_1h_report", "is_personal")
@@ -46,16 +47,24 @@ def group_key(task):
     if task.project_id and task.created_at:
         # Legacy project copies are inserted in the same transaction. Do not
         # associate separate tasks just because they happen to have the same title.
-        return ("project", task.project_id, task.created_at, task.created_by, task.title)
+        title = task.title
+        if getattr(task, "marker_discussed_title", None):
+            title = update_comment_in_title(title, None, task.one_h_marker_comment)
+        return ("project", task.project_id, task.created_at, task.created_by, title)
     return ("task", task.id)
 
 
 def group_filter(key):
     kind, *values = key
+    if kind == "project":
+        project_id, created_at, created_by, title = values
+        return and_(
+            Task.project_id == project_id, Task.created_at == created_at, Task.created_by == created_by,
+            or_(Task.title == title, Task.marker_discussed_title.is_(True)),
+        )
     columns = {
         "system": (Task.system_template_origin_id, Task.origin_run_at),
         "meeting": (Task.meeting_origin_id, Task.meeting_occurrence_date, Task.meeting_system_task_kind),
-        "project": (Task.project_id, Task.created_at, Task.created_by, Task.title),
         "task": (Task.id,),
         "ga_note_origin_id": (Task.ga_note_origin_id, Task.project_id),
         "plan_note_origin_id": (Task.plan_note_origin_id, Task.project_id),
@@ -156,13 +165,13 @@ def shared_assignees(task, assignees):
     return len({person.id for person in assignees} | ({task.assigned_to} if task.assigned_to else set())) > 1
 
 
-def apply_personal_choices(dto, values, user_id):
+def apply_personal_choices(dto, values, user_id, task=None):
     if (slot := values.get((dto.id, str(user_id), "slot"))) is not None:
         dto.one_h_report_slot = slot["value"]
     if (marker := values.get((dto.id, str(user_id), "marker"))) is not None:
         dto.one_h_marker = marker["value"]
         dto.one_h_marker_by_ga = marker.get("marker_by_ga", False)
-        dto.one_h_marker_comment = marker.get("marker_comment")
+        dto.one_h_marker_comment = visible_one_h_marker_comment(task, marker.get("marker_comment"))
     return dto
 
 
@@ -340,6 +349,8 @@ async def save_group_marker_comment(db, source, group, user, comment, day):
         ) or (not owners[task.id] and task.one_h_marker)
     ]
     targets = marked or [source]
+    if getattr(source, "marker_discussed_at", None) and all(task.id != source.id for task in targets):
+        targets.append(source)
     for task in targets:
         for owner in owners[task.id]:
             state = personal.get((task.id, str(owner), "marker"))

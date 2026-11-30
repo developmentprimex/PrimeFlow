@@ -75,6 +75,24 @@ def active_one_h_marker(item, report_date=None, now=None) -> str | None:
     return getattr(item, "one_h_marker", None)
 
 
+def active_one_h_marker_comment(item) -> str | None:
+    return None if getattr(item, "marker_discussed_at", None) else getattr(item, "one_h_marker_comment", None)
+
+
+def visible_one_h_marker_comment(task, comment: str | None) -> str | None:
+    if getattr(task, "marker_discussed_at", None) and (comment or "").strip() == (task.one_h_marker_comment or "").strip():
+        return None
+    return comment
+
+
+def marker_edit_comment(task: Task, marker_comment: str | None) -> str | None:
+    # Editors outside My View submit an empty field when the existing comment
+    # is discussed. Comment-only edits can still replace or remove it explicitly.
+    if marker_comment is None and getattr(task, "marker_discussed_at", None):
+        return task.one_h_marker_comment
+    return marker_comment
+
+
 def active_one_h_marker_by_ga(item, report_date=None, now=None) -> bool:
     return bool(active_one_h_marker(item, report_date, now) and getattr(item, "one_h_marker_by_ga", False))
 
@@ -106,6 +124,7 @@ async def sync_task_marker(
     marker_by_ga = bool(marker and marker_is_by_ga(actor_email))
     marker_comment = normalize_marker_comment(marker, marker_comment)
     previous_comment = task.one_h_marker_comment
+    marker_comment = marker_edit_comment(task, marker_comment)
     previous_symbol = (
         one_h_marker_label(task.one_h_marker, task.one_h_marker_by_ga)
         if task.one_h_marker != marker else None
@@ -132,7 +151,11 @@ async def _record_task_marker_edit(db, task, previous_comment, actor_email, prev
     from app.services.task_marker_comment_title import sync_comment_title
 
     comment = task.one_h_marker_comment
-    await sync_comment_title(db, [task], previous_comment, comment, update_notes=False)
+    if previous_comment != comment:
+        task.marker_discussed_at = None
+        task.marker_discussed_by = None
+        task.marker_discussed_title = None
+        await sync_comment_title(db, [task], previous_comment, comment, update_notes=False)
     await record_marker_change(
         db, [task], marker=task.one_h_marker, comment=comment, actor_email=actor_email,
         previous_comment=previous_comment, previous_symbol=previous_symbol,

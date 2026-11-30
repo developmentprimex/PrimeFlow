@@ -913,10 +913,11 @@ export function PrintReportPage({
         try {
           const updates = await saveTaskMarkerComment(apiFetch, taskId, nextComment)
           for (const update of updates) {
-            document.querySelectorAll(`td[data-task-id="${CSS.escape(update.taskId)}"]`).forEach(target => {
+            cell.ownerDocument.querySelectorAll(`td[data-task-id="${CSS.escape(update.taskId)}"]`).forEach(target => {
               target.dispatchEvent(new CustomEvent("primeflow:report-marker-comment-saved", { detail: update.markerComment || "" }))
             })
           }
+          if (updates.some((update) => update.discussionReopened)) await loadSnapshot()
           toast.success("Symbol comment updated")
         } catch (error) {
           toast.error("Symbol comment update failed", { description: String(error) })
@@ -932,7 +933,7 @@ export function PrintReportPage({
       else content.prepend(markerControl)
     })
     applyPreviewMarkerFilter()
-  }, [apiFetch, applyPreviewMarkerFilter, preview?.is_frozen, selectedReportDate, today])
+  }, [apiFetch, applyPreviewMarkerFilter, loadSnapshot, preview?.is_frozen, selectedReportDate, today])
 
   React.useEffect(() => {
     applyPreviewMarkerFilter()

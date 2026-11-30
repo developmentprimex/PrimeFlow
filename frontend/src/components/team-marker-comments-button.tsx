@@ -24,7 +24,7 @@ export function TeamMarkerCommentsButton() {
     // 30 seconds. Follow those updates without adding another polling timer.
   }, [apiFetch, comments?.items])
 
-  const unread = items.filter((item) => item.recipient_count > 0 && !item.all_read).length
+  const unread = items.filter((item) => item.recipient_count > 0 && !item.all_read && !item.discussed_at).length
   return <Button asChild variant="outline" size="sm" className={`h-8 gap-2 text-xs ${unread
     ? "border-blue-700 bg-[#0055FF] text-white hover:bg-blue-700 hover:text-white"
     : "border-blue-300 bg-white text-blue-700 hover:bg-blue-50"}`}>

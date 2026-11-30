@@ -47,7 +47,8 @@ from app.services.note_markup import parse_marked_note_content
 from app.services.personal_task_owner import PERSONAL_OWNER_PREFIX
 from app.services.report_attendance import load_report_attendance
 from app.services.task_date_window import common_view_task_date_window_filter
-from app.services.task_marker import current_effective_marker_date, one_h_marker_label
+from app.services.task_marker import current_effective_marker_date, one_h_marker_label, visible_one_h_marker_comment
+from app.services.task_marker_comment_title import update_comment_in_title
 from app.services.task_reporting_choices import ENTITY, choice_members, group_key, personal_choices, reporting_differences, slot_values
 
 log = logging.getLogger(__name__)
@@ -539,6 +540,12 @@ async def _format_reporting_differences(db: AsyncSession, differences: list[dict
     for row in differences:
         task_id = row["task_id"]
         task = tasks.get(task_id)
+        if getattr(task, "marker_discussed_at", None):
+            row = {
+                **row,
+                "marker_comment": visible_one_h_marker_comment(task, row.get("marker_comment")),
+                "task_title": update_comment_in_title(row["task_title"], task.one_h_marker_comment, None),
+            }
         task_group_id = group_ids.setdefault(group_key(task), task_id) if task is not None else task_id
         owner_id = UUID(row["owner_id"])
         fill, foreground, eight_am = _task_appearance(task, row["task_title"])

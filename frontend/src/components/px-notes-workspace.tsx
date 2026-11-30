@@ -2398,12 +2398,16 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         }
         if (assigneesChanged || changedStateIds.length > 0) {
           const stateIds = assigneesChanged ? editTaskAssigneeIds : changedStateIds
-          body.assignee_states = stateIds.map((assigneeId) =>
-            serializeGaAssigneeTaskState(
-              assigneeId,
-              editTaskAssigneeStates[assigneeId] ?? createEmptyGaAssigneeTaskState()
-            )
-          )
+          body.assignee_states = stateIds.map((assigneeId) => {
+            const edited = editTaskAssigneeStates[assigneeId] ?? createEmptyGaAssigneeTaskState()
+            const original = taskInfo.assigneeStates[assigneeId]
+            const { one_h_marker, one_h_marker_comment, ...fields } = serializeGaAssigneeTaskState(assigneeId, edited)
+            return {
+              ...fields,
+              ...(!original || original.oneHMarker !== edited.oneHMarker ? { one_h_marker } : {}),
+              ...(!original || original.oneHMarkerComment.trim() !== edited.oneHMarkerComment.trim() ? { one_h_marker_comment } : {}),
+            }
+          })
         }
         body.expected_updated_at = currentNote?.updated_at || null
       }

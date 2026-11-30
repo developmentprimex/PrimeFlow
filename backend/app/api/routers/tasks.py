@@ -63,7 +63,7 @@ from app.services.task_daily_progress import (
     upsert_task_daily_progress,
 )
 from app.services.task_date_window import task_date_window_filter
-from app.services.task_marker import active_one_h_marker, current_effective_marker_date, marker_is_by_ga, normalize_marker_comment, sync_task_marker
+from app.services.task_marker import active_one_h_marker, active_one_h_marker_comment, current_effective_marker_date, marker_edit_comment, marker_is_by_ga, normalize_marker_comment, sync_task_marker, visible_one_h_marker_comment
 from app.services.marker_comments import record_initial_marker_comments
 from app.services.task_classification import is_fast_task as is_fast_task_model, is_fast_task_fields
 from app.services.daily_report_logic import business_days_between, parse_ko_user_id
@@ -1012,7 +1012,7 @@ def _task_to_out(
         one_h_report_slot=task.one_h_report_slot,
         one_h_marker=active_one_h_marker(task),
         one_h_marker_by_ga=bool(active_one_h_marker(task) and task.one_h_marker_by_ga),
-        one_h_marker_comment=task.one_h_marker_comment,
+        one_h_marker_comment=active_one_h_marker_comment(task),
         is_r1=task.is_r1,
         is_personal=task.is_personal,
         fast_task_order=task.fast_task_order,
@@ -1656,7 +1656,7 @@ async def list_tasks(
         )
         dto.alignment_user_ids = alignment_map.get(t.id)
         dto.shared_assignee_ids = shared_assignee_ids.get(t.id)
-        out.append(reporting_choices.apply_personal_choices(dto, choices, user.id))
+        out.append(reporting_choices.apply_personal_choices(dto, choices, user.id, t))
     return out
 
 
@@ -1779,6 +1779,7 @@ async def list_task_summaries_by_ga_notes(
             Task.one_h_marker_date,
             Task.one_h_marker_by_ga,
             Task.one_h_marker_comment,
+            Task.marker_discussed_at,
             Task.is_r1,
             Task.is_personal,
             Task.created_at,
@@ -1811,7 +1812,7 @@ async def list_task_summaries_by_ga_notes(
             one_h_report_slot=task.one_h_report_slot,
             one_h_marker=active_one_h_marker(task),
             one_h_marker_by_ga=bool(active_one_h_marker(task) and task.one_h_marker_by_ga),
-            one_h_marker_comment=task.one_h_marker_comment,
+            one_h_marker_comment=active_one_h_marker_comment(task),
             is_r1=task.is_r1,
             is_personal=task.is_personal,
             created_at=task.created_at,
@@ -1910,7 +1911,7 @@ async def get_task(
         choices = await reporting_choices.personal_choices(
             db, [task.id], current_effective_slot_date(), user_id=user.id, marker_day=current_effective_marker_date(),
         )
-        reporting_choices.apply_personal_choices(dto, choices, user.id)
+        reporting_choices.apply_personal_choices(dto, choices, user.id, task)
     if task.plan_note_origin_id is not None:
         planning_brief_payload = (
             await db.execute(
@@ -3082,7 +3083,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
             personal_marker = await reporting_choices.record_choice(
                 db, task, reporting_group, user, field="marker", value=payload.one_h_marker, day=current_effective_marker_date(),
                 confirmation=payload.reporting_choice_confirmations.get("marker"),
-                marker_comment=normalize_marker_comment(payload.one_h_marker, payload.one_h_marker_comment),
+                marker_comment=marker_edit_comment(task, normalize_marker_comment(payload.one_h_marker, payload.one_h_marker_comment)),
                 marker_by_ga=bool(payload.one_h_marker and marker_is_by_ga(user.email)),
             )
 
@@ -4128,7 +4129,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
         choices = await reporting_choices.personal_choices(
             db, [task.id], current_effective_slot_date(), user_id=user.id, marker_day=current_effective_marker_date(),
         )
-        reporting_choices.apply_personal_choices(dto, choices, user.id)
+        reporting_choices.apply_personal_choices(dto, choices, user.id, task)
     if alignment_set:
         dto.alignment_user_ids = payload.alignment_user_ids
     else:
@@ -4306,7 +4307,7 @@ async def update_task_one_h_marker(
 ) -> TaskOut:
     """Allow any authenticated user to classify a task shown in 1H SHTYPI."""
     task, group = await reporting_choices.lock_task_group(db, task_id)
-    marker_comment = normalize_marker_comment(payload.one_h_marker, payload.one_h_marker_comment)
+    marker_comment = marker_edit_comment(task, normalize_marker_comment(payload.one_h_marker, payload.one_h_marker_comment))
     marker_by_ga = bool(payload.one_h_marker and marker_is_by_ga(getattr(user, "email", None)))
     personal = await reporting_choices.record_choice(
         db, task, group, user, field="marker", value=payload.one_h_marker, day=current_effective_marker_date(),
@@ -4322,7 +4323,9 @@ async def update_task_one_h_marker(
     assignee_map = await _assignees_for_tasks(db, [task.id])
     dto = _task_to_out(task, assignee_map.get(task.id, []))
     if personal:
-        dto.one_h_marker, dto.one_h_marker_by_ga, dto.one_h_marker_comment = payload.one_h_marker, marker_by_ga, marker_comment
+        dto.one_h_marker = payload.one_h_marker
+        dto.one_h_marker_by_ga = marker_by_ga
+        dto.one_h_marker_comment = visible_one_h_marker_comment(task, marker_comment)
     return dto
 
 
@@ -4332,6 +4335,7 @@ class TaskMarkerCommentUpdate(BaseModel):
 
 class SavedTaskMarkerComment(TaskMarkerCommentUpdate):
     task_id: uuid.UUID
+    discussion_reopened: bool = False
 
 
 @router.patch("/{task_id}/one-h-marker-comment", response_model=list[SavedTaskMarkerComment])
@@ -4343,10 +4347,17 @@ async def update_task_marker_comment(
 ) -> list[SavedTaskMarkerComment]:
     task, group = await reporting_choices.lock_task_group(db, task_id)
     comment = (payload.one_h_marker_comment or "").strip() or None
+    discussed_ids = {item.id for item in group if item.marker_discussed_at}
     targets = await reporting_choices.save_group_marker_comment(
         db, task, group, user, comment, current_effective_marker_date(),
     )
-    saved = [SavedTaskMarkerComment(task_id=item.id, one_h_marker_comment=comment) for item in targets]
+    saved = [
+        SavedTaskMarkerComment(
+            task_id=item.id, one_h_marker_comment=active_one_h_marker_comment(item),
+            discussion_reopened=item.id in discussed_ids and not item.marker_discussed_at,
+        )
+        for item in targets
+    ]
     await db.commit()
     return saved
 

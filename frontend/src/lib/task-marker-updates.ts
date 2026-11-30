@@ -7,6 +7,7 @@ export type TaskMarkerUpdate = {
   marker?: Task["one_h_marker"]
   markerByGa?: boolean
   markerComment?: string | null
+  discussionReopened?: boolean
 }
 
 export async function saveTaskMarkerComment(
@@ -20,8 +21,12 @@ export async function saveTaskMarkerComment(
     body: JSON.stringify({ one_h_marker_comment: comment.trim() || null }),
   })
   if (!response.ok) throw new Error("Could not update symbol comment")
-  const items = await response.json() as { task_id: string; one_h_marker_comment: string | null }[]
-  const updates = items.map(item => ({ taskId: item.task_id, markerComment: item.one_h_marker_comment }))
+  const items = await response.json() as { task_id: string; one_h_marker_comment: string | null; discussion_reopened?: boolean }[]
+  const updates = items.map(item => ({
+    taskId: item.task_id,
+    markerComment: item.one_h_marker_comment,
+    discussionReopened: Boolean(item.discussion_reopened),
+  }))
   for (const update of updates) window.dispatchEvent(new CustomEvent(TASK_MARKER_UPDATED_EVENT, { detail: update }))
   return updates
 }

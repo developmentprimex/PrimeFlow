@@ -54,7 +54,10 @@ export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", 
   }
   const inboxItem = taskId ? comments?.byTask.get(taskId) : undefined
   const appliedInboxRevision = React.useRef<string | null>(null)
-  const hasComment = Boolean(comment.trim())
+  const discussed = Boolean(inboxItem?.discussed_at)
+  const savedDiscussion = discussed && (!comment || comment === inboxItem?.comment)
+  const displayedComment = savedDiscussion ? "" : comment
+  const hasComment = Boolean(displayedComment.trim())
   const wrapperPositionClasses = ["order-last", "ml-auto", "shrink-0"]
     .filter((token) => className?.split(/\s+/).includes(token))
     .join(" ")
@@ -70,6 +73,10 @@ export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", 
     : {}
 
   React.useEffect(() => {
+    if (inboxItem?.discussed_at) {
+      appliedInboxRevision.current = null
+      return
+    }
     if (!inboxItem || saving || commentOpen || appliedInboxRevision.current === inboxItem.revision) return
     appliedInboxRevision.current = inboxItem.revision
     setValue((inboxItem.marker || NONE) as TaskMarker | typeof NONE)
@@ -132,7 +139,7 @@ export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", 
   }
 
   const currentComment = async () => {
-    if (!taskId || markerComment !== undefined) return comment
+    if (!taskId || markerComment !== undefined || discussed) return displayedComment
     setSaving(true)
     try {
       const response = await apiFetch(`/tasks/${taskId}`)
@@ -159,13 +166,17 @@ export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", 
       void updateMarker(pendingMarker, draftComment)
       return
     }
-    if (draftComment.trim() === comment.trim()) return
+    if (draftComment.trim() === displayedComment.trim()) return
     setSaving(true)
     void saveTaskMarkerComment(apiFetch, taskId, draftComment).then(updates => {
       const saved = updates.find(update => update.taskId === taskId)
       if (saved) {
         setComment(saved.markerComment || "")
-        onSaved?.({ one_h_marker: value === NONE ? null : value, one_h_marker_by_ga: byGa, one_h_marker_comment: saved.markerComment })
+        onSaved?.({
+          one_h_marker: value === NONE ? null : value,
+          one_h_marker_by_ga: byGa,
+          one_h_marker_comment: saved.markerComment,
+        })
       }
       toast.success("Symbol comment updated")
     }).catch(error => {
@@ -183,7 +194,7 @@ export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", 
       onPointerDown={event => event.stopPropagation()} onClick={(event) => { event.preventDefault(); event.stopPropagation() }}>
       <TaskMarkerSelect value={value} byGa={byGa} onValueChange={chooseMarker} disabled={(!taskId && !noteId) || saving}
         className={`h-7 min-w-[64px] w-auto px-2 py-0 text-base font-black ${className || ""}`}
-        style={{ color: value === NONE ? "#0F2A5F" : "#DC2626", ...compactCommonViewStyle }} aria-label="Task symbols (maximum 2)" title={comment || "Edit task symbols"} />
+        style={{ color: value === NONE ? "#0F2A5F" : "#DC2626", ...compactCommonViewStyle }} aria-label="Task symbols (maximum 2)" title={displayedComment || "Edit task symbols"} />
       {taskId || noteId ? (
         <button
           type="button"
@@ -194,7 +205,7 @@ export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", 
               ? "-right-2 -top-2 h-6 w-6 border-2 border-blue-950 bg-[#0055FF] text-white shadow-md ring-2 ring-white hover:bg-blue-700"
               : "-right-1 -top-1 h-4 w-4 border border-blue-300 bg-white text-blue-400 shadow-sm hover:bg-blue-50"
           )}
-          title={hasComment ? comment : "Add task comment"}
+          title={hasComment ? displayedComment : "Add task comment"}
           aria-label={hasComment ? "View task comment" : "Add task comment"}
           onClick={async () => {
             try {
@@ -212,7 +223,7 @@ export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", 
           <DialogHeader><DialogTitle>Task comment</DialogTitle><DialogDescription>Add a comment with or without a symbol. It appears above the task title wherever the task is shown.</DialogDescription></DialogHeader>
           <Textarea value={draftComment} onChange={(event) => setDraftComment(event.target.value)} maxLength={1000} placeholder="Write an optional comment..." rows={5} />
           <DialogFooter>
-            {comment ? <Button type="button" variant="outline" onClick={() => void navigator.clipboard.writeText(comment)}>Copy current</Button> : null}
+            {displayedComment ? <Button type="button" variant="outline" onClick={() => void navigator.clipboard.writeText(displayedComment)}>Copy current</Button> : null}
             <Button type="button" variant="outline" onClick={() => setCommentOpen(false)}>Cancel</Button>
             <Button type="button" onClick={savePendingMarker} disabled={saving}>Save</Button>
           </DialogFooter>

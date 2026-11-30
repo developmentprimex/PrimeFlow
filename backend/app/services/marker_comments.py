@@ -49,7 +49,7 @@ async def record_marker_change(
                 previous_comment=previous_comment, previous_symbol=previous_symbol,
             )
         return
-    from app.services.task_marker import one_h_marker_label
+    from app.services.task_marker import one_h_marker_label, visible_one_h_marker_comment
 
     actor = (await db.execute(select(User).where(func.lower(User.email) == (actor_email or "").strip().lower()))).scalar_one_or_none()
     task_ids = [task.id for task in tasks]
@@ -139,12 +139,13 @@ async def record_marker_change(
         if not marker_alert_enabled(task) or (actor and user_id == actor.id):
             continue
         symbol = one_h_marker_label(marker)
+        notification_comment = visible_one_h_marker_comment(task, comment)
         notification = add_notification(
             db=db, user_id=user_id, type=NotificationType.status_change,
-            title=f"{actor_name}: {('koment te simboli ' + symbol if symbol else 'koment te detyra') if comment else 'simboli ' + (symbol or 'u hoq')}",
-            body=f"{task.title.splitlines()[0]}\n{comment}" if comment else task.title.splitlines()[0],
+            title=f"{actor_name}: {('koment te simboli ' + symbol if symbol else 'koment te detyra') if notification_comment else 'simboli ' + (symbol or 'u hoq')}",
+            body=f"{task.title.splitlines()[0]}\n{notification_comment}" if notification_comment else task.title.splitlines()[0],
             data={
-                "kind": "task_marker_comment" if comment else "task_marker",
+                "kind": "task_marker_comment" if notification_comment else "task_marker",
                 "task_id": str(task.id), "comment_id": str(inbox_id) if has_content else None,
                 "open_url": f"/comments?comment={inbox_id}" if has_content else f"/tasks/{task.id}",
             },
