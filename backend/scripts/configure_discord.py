@@ -14,6 +14,7 @@ KEYS = (
     "DISCORD_MEETING_VOICE_CHANNEL_ID", "DISCORD_MEETING_NOTES_ENABLED", "DISCORD_VOICE_NODE_BINARY",
     "MIRA_MEMORY_ENABLED", "MIRA_HOST_ENABLED", "MIRA_HOST_BOT_TOKEN", "MIRA_HOST_MODEL",
     "DISCORD_AI_AGENT_VOICE_CHANNEL_ID", "DISCORD_AI_AGENT_BOT_USER_ID",
+    "DISCORD_PX_JAV_SHORT_VOICE_CHANNEL_ID",
     "DISCORD_MEETING_CONTROL_CHANNEL_ID",
     "MIRA_NOTES_OPENAI_API_KEY", "MIRA_HOST_OPENAI_API_KEY", "KUJTESA_OPENAI_API_KEY",
     "KUJTESA_HOST_ENABLED", "KUJTESA_HOST_MODEL", "KUJTESA_HOST_VOICE",
@@ -50,7 +51,8 @@ def build_config(env: dict | os._Environ) -> dict[str, str]:
         raise ValueError("DISCORD_CATEGORY_ID must be a numeric Discord category ID.")
     if values["DISCORD_MEETING_VOICE_CHANNEL_ID"] and not re.fullmatch(r"\d{17,20}", values["DISCORD_MEETING_VOICE_CHANNEL_ID"]):
         raise ValueError("DISCORD_MEETING_VOICE_CHANNEL_ID must be a numeric Discord voice channel ID.")
-    for key in ('DISCORD_AI_AGENT_VOICE_CHANNEL_ID', 'DISCORD_AI_AGENT_BOT_USER_ID', 'DISCORD_MEETING_CONTROL_CHANNEL_ID'):
+    for key in ('DISCORD_AI_AGENT_VOICE_CHANNEL_ID', 'DISCORD_AI_AGENT_BOT_USER_ID', 'DISCORD_MEETING_CONTROL_CHANNEL_ID',
+                'DISCORD_PX_JAV_SHORT_VOICE_CHANNEL_ID'):
         if values[key] and not re.fullmatch(r'\d{17,20}', values[key]):
             raise ValueError(key + ' must be a numeric Discord ID.')
     voice_enabled = boolean(values["DISCORD_MEETING_NOTES_ENABLED"] or "false", "DISCORD_MEETING_NOTES_ENABLED")
@@ -122,6 +124,14 @@ def main() -> int:
             for key in ('DISCORD_AI_AGENT_VOICE_CHANNEL_ID', 'DISCORD_AI_AGENT_BOT_USER_ID', 'DISCORD_MEETING_CONTROL_CHANNEL_ID'):
                 if not source.get(key) and private.get(key):
                     source[key] = private[key]
+        planner_path = Path(source.get('DISCORD_PX_JAV_SHORT_ENV_FILE', r'C:\PrimeFlowOps\MiraPxJavShort\.env'))
+        if planner_path.is_file():
+            from dotenv import dotenv_values
+
+            key = 'DISCORD_PX_JAV_SHORT_VOICE_CHANNEL_ID'
+            value = dotenv_values(planner_path, interpolate=False).get(key)
+            if not source.get(key) and value:
+                source[key] = value
         values = build_config(source)
         write_config(args.env_file, values)
     except ValueError as exc:

@@ -20,8 +20,11 @@ BACKEND = Path(__file__).resolve().parents[1]
 PROCESSES = {
     "primeflow-discord": ".discord-worker-status.json",
     "primeflow-discord-ai-agent": ".discord-ai-agent-status.json",
+    "primeflow-discord-px-jav-short": ".discord-px-jav-short-status.json",
 }
 AGENT_CONFIG = Path(r"C:\PrimeFlowOps\MiraAIAgent\.env")
+PLANNER_ROLE = "primeflow-discord-px-jav-short"
+PLANNER_CONFIG = Path(r"C:\PrimeFlowOps\MiraPxJavShort\.env")
 SHA = re.compile(r"[a-f0-9]{40}")
 
 
@@ -93,7 +96,10 @@ class Deployment:
             if "primeflow-discord-ai-agent" in roles:
                 voice_env["DISCORD_MEETING_NOTES_ENABLED"] = "true"
             subprocess.run([str(python), "scripts/check_discord_voice.py", "--install"], cwd=backend, env=voice_env, check=True)
-            subprocess.run([str(python), "-c", "import discord_bot, discord_ai_agent_bot"], cwd=backend, check=True)
+            imports = "import discord_bot, discord_ai_agent_bot"
+            if PLANNER_ROLE in roles:
+                imports += ", discord_px_jav_short_bot"
+            subprocess.run([str(python), "-c", imports], cwd=backend, check=True)
             deployment_env = json.dumps({"APP_BUILD_SHA": build, "PRIMEFLOW_API_BASE_URL": "http://127.0.0.1:18080",
                                          "PRIMEFLOW_MIRA_RELEASE_PROBE": "1" if probe else "",
                                          "PRIMEFLOW_MIRA_TRAFFIC_FILE": str(runtime / "traffic.ready") if probe else "",
@@ -138,6 +144,8 @@ class Deployment:
             roles.append("primeflow-discord")
             if AGENT_CONFIG.is_file():
                 roles.append("primeflow-discord-ai-agent")
+            if Path(os.environ.get("DISCORD_PX_JAV_SHORT_ENV_FILE", PLANNER_CONFIG)).is_file():
+                roles.append(PLANNER_ROLE)
         candidate = self.stage(os.environ["GITHUB_SHA"], "candidate", config.read_bytes(), roles, probe=True)
         write_json(self.plan, {"previous": previous, "candidate": candidate, "switching": False})
 
@@ -181,10 +189,10 @@ class Deployment:
                 if name == "primeflow-discord" and status.get("build") != release["build"]:
                     diagnostics[name] = "Discord worker reported a different build"
                     continue
-                if name == "primeflow-discord-ai-agent" and status.get("ready") is not True:
-                    diagnostics[name] = "AI Agent did not verify voice-channel permissions"
+                if name != "primeflow-discord" and status.get("ready") is not True:
+                    diagnostics[name] = "Discord worker did not verify voice-channel permissions"
                     continue
-                if release["probe"] and (release["voice"] or name == "primeflow-discord-ai-agent"):
+                if release["probe"] and (release["voice"] or name != "primeflow-discord"):
                     if status.get("panel_ready") is not True or status.get("voice_ready") is not True:
                         diagnostics[name] = "Discord panel or voice-channel checks have not passed"
                         continue

@@ -191,6 +191,16 @@ module.exports = {
     },
     {
       ...apiProcess,
+      name: "primeflow-discord-px-jav-short",
+      args: "discord_px_jav_short_bot.py",
+      env: {
+        ...sharedEnv,
+        PRIMEFLOW_API_BASE_URL: "http://127.0.0.1:18080",
+        DISCORD_PX_JAV_SHORT_ENV_FILE: process.env.DISCORD_PX_JAV_SHORT_ENV_FILE ?? "C:\\PrimeFlowOps\\MiraPxJavShort\\.env",
+      },
+    },
+    {
+      ...apiProcess,
       name: "primeflow-kujtesa",
       args: "integrations/kujtesa/primeflow_bot.py",
       restart_delay: 5000,

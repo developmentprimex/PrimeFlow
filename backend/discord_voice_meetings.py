@@ -11,6 +11,7 @@ from discord import app_commands
 from discord.ext import tasks
 from app.config import settings
 from app.services.mira_development_name import MEETING_NAME, NAME
+from app.services.discord_recorder_channels import PX_JAV_SHORT, PX_JAV_SHORT_BOT, VOICE_CHANNEL_SETTINGS
 from discord_voice_client import VoiceCaptureClient, VOICE_DIR
 from discord_voice_ui import meeting_view, result_message, send_durable
 
@@ -85,6 +86,8 @@ class MeetingCaptureCoordinator:
             recorder = getattr(self.bot, 'voice_recorder', 'primary')
             recorder_label = NAME if recorder == 'ai_agent' else 'Mira'
             channel_label = MEETING_NAME if recorder == 'ai_agent' else channel.name
+            if recorder == 'px_jav_short':
+                recorder_label, channel_label = PX_JAV_SHORT_BOT, PX_JAV_SHORT
             row=await self.bot.bridge(PREFIX+'/start',{**actor,**worker,
                 'recorder':recorder,
                 'request_id':request_id,'title':(title or f'{channel_label} · {datetime.now().strftime("%d.%m.%Y %H:%M")}')[:200],
@@ -348,7 +351,7 @@ class MeetingCaptureCoordinator:
             guild=self.bot.get_guild(int(guild_id)) if guild_id and guild_id.isdigit() else None
             channel=getattr(getattr(getattr(guild,'me',None),'voice',None),'channel',None)
             recorder=getattr(self.bot,'voice_recorder','primary')
-            configured=settings.DISCORD_AI_AGENT_VOICE_CHANNEL_ID if recorder=='ai_agent' else settings.DISCORD_1H_VOICE_CHANNEL_ID
+            configured=getattr(settings, VOICE_CHANNEL_SETTINGS[recorder])
             if not channel or str(channel.id)!=configured:return
             # Another live capture must never be disconnected by an idle worker.
             row=(await self.panel.state()).get('meeting') or {}

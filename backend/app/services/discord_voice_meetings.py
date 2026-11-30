@@ -19,9 +19,11 @@ from app.models.discord_assistant import DiscordLink
 from app.models.user import User
 from app.schemas.ga_note import GaNoteCreate
 from app.services import mira_memory
+from app.services.discord_recorder_channels import PX_JAV_SHORT, PX_JAV_SHORT_COMMAND
 from app.services.discord_voice_note_format import meeting_url
 from app.services.ga_note_creation import build_ga_note
 from app.services.mira_development_name import COMMAND, NAME, meeting_note_heading, meeting_title
+from app.services.weekly_planner_short_agenda import planner_url
 
 log = logging.getLogger(__name__)
 QUICK_SUMMARY_LEASE = timedelta(minutes=10)
@@ -49,7 +51,9 @@ def view(row):
         quick_summary=getattr(row, 'quick_summary', None),
         started_at=(getattr(row, 'started_at', None) or row.created_at).isoformat() if row.created_at else None,
         saved_note_id=str(row.saved_note_id) if row.saved_note_id else None,
-        note_url=meeting_url(row.id, 'full') if row.saved_note_id else None)
+        note_url=meeting_url(row.id, 'full') if row.saved_note_id else None,
+        **({'planner_url': planner_url(getattr(row, 'started_at', None) or row.created_at)}
+           if recorder == 'px_jav_short' else {}))
 
 
 async def locked(db, session_id):
@@ -91,6 +95,8 @@ async def start_session(db, actor):
         raise HTTPException(503, 'Shënimet e takimeve nuk janë aktivizuar.')
     from app.services.discord_meeting_control import is_control, control_identity, validate_voice, audit
     shared = is_control(actor)
+    if actor.recorder == 'px_jav_short' and not shared:
+        raise HTTPException(403, 'Përdor panelin PX JAV SHORT te mira-kontrolli.')
     link, user = await control_identity(db, actor) if shared else await bridge.identity(db, actor)
     if shared:
         validate_voice(actor.recorder, actor.voice_channel_id)
@@ -102,6 +108,8 @@ async def start_session(db, actor):
         raise HTTPException(403, f'{NAME} regjistron vetëm kanalin zanor Zhvillim.')
     if recorder == 'primary' and settings.DISCORD_AI_AGENT_VOICE_CHANNEL_ID == actor.voice_channel_id:
         raise HTTPException(409, f'Në kanalin zanor Zhvillim përdor /{COMMAND} fillo.')
+    if recorder == 'primary' and settings.DISCORD_PX_JAV_SHORT_VOICE_CHANNEL_ID == actor.voice_channel_id:
+        raise HTTPException(409, f'Për PX JAV SHORT përdor /{PX_JAV_SHORT_COMMAND} fillo te mira-kontrolli.')
     # Each recorder has its own reservation, worker secret and session ID.
     lock_key = int.from_bytes(hashlib.sha256(('voice:' + actor.guild_id + ':' + recorder).encode()).digest()[:8], 'big', signed=True)
     await db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': lock_key})
@@ -119,10 +127,15 @@ async def start_session(db, actor):
         ensure_department_access(user, department)
     elif user.role not in (UserRole.ADMIN, UserRole.MANAGER):
         raise HTTPException(400, 'Zgjidh departamentin për shënimet.')
+    title = actor.title.strip()
+    if recorder == 'ai_agent':
+        title = meeting_title(title)
+    if recorder == 'px_jav_short' and not title.startswith(PX_JAV_SHORT):
+        title = f'{PX_JAV_SHORT} · {title}'
     row = Meeting(id=uuid.uuid4(), link_id=link.id, user_id=user.id, department_id=department,
         guild_id=actor.guild_id, recorder=recorder, voice_channel_id=actor.voice_channel_id, private_channel_id=actor.channel_id,
         request_id=actor.request_id, instance_id=actor.instance_id, capture_token_hash=token_hash(actor.capture_token),
-        title=meeting_title(actor.title.strip())[:200] if recorder == 'ai_agent' else actor.title.strip(),
+        title=title[:200],
         status='STARTING', partial=False, stop_authorized=False, heartbeat_at=now())
     db.add(row)
     if shared:
@@ -169,6 +182,8 @@ async def finish_session(db, session_id, payload):
 
 async def save_notes(db, actor, session_id):
     row, user = await authorize_session(db, actor, session_id, operation='save')
+    if row.recorder == 'px_jav_short':
+        raise HTTPException(409, 'Shënimet e PX JAV SHORT hapen te Weekly Planner Short.')
     if row.saved_note_id:
         return view(row)
     if row.saved_at:

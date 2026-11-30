@@ -1,4 +1,4 @@
-"""Persistent shared text-channel panels for the two silent recorders."""
+"""Persistent shared text-channel panels for the silent recorders."""
 import asyncio
 import json
 import logging
@@ -9,6 +9,7 @@ import discord
 from app.config import settings
 from app.services.discord_voice_note_format import meeting_url
 from app.services.mira_development_name import NAME
+from app.services.discord_recorder_channels import PX_JAV_SHORT, VOICE_CHANNEL_SETTINGS, recorder_voice_channel
 
 log = logging.getLogger('primeflow.discord.control')
 PREFIX = '/bot/voice-meetings'
@@ -37,11 +38,11 @@ async def acknowledge_button(interaction, *, recorder, action, ephemeral):
 
 
 def panel_recorder(message):
-    """Recognize panels so the two bots never keep moving past each other."""
+    """Recognize panels so the bots never keep moving past each other."""
     for row in getattr(message, 'components', ()):
         for button in row.children:
             parts = (getattr(button, 'custom_id', '') or '').split(':')
-            if len(parts) == 5 and parts[:2] == ['pf', 'mc'] and parts[2] in ('primary', 'ai_agent'):
+            if len(parts) == 5 and parts[:2] == ['pf', 'mc'] and parts[2] in VOICE_CHANNEL_SETTINGS:
                 return parts[2]
     return None
 
@@ -60,7 +61,7 @@ def require_control(interaction):
 
 
 def panel_content(recorder, data):
-    label = '1H' if recorder == 'primary' else NAME
+    label = {'primary': '1H', 'ai_agent': NAME, 'px_jav_short': PX_JAV_SHORT}[recorder]
     meeting = data.get('meeting') or {}
     status = meeting.get('status')
     states = {'STARTING':'Duke u lidhur', 'LISTENING':'Duke regjistruar', 'FINALIZING':'Duke përgatitur shënimet',
@@ -82,11 +83,16 @@ def panel_content(recorder, data):
         ('💾 Ruaj shënimet','save',discord.ButtonStyle.primary,status != 'READY' or meeting.get('private',False)),
         ('Shiko shënimet','view',discord.ButtonStyle.secondary,status not in ('READY','SAVED') or meeting.get('private',False)),
         ('Rifresko','refresh',discord.ButtonStyle.secondary,False)]:
+        if action == 'save' and recorder == 'px_jav_short':
+            continue
         view.add_item(discord.ui.Button(label=title, style=style, disabled=disabled,
             custom_id=f'pf:mc:{recorder}:{action}:{"-" if action in ("start","refresh") else sid}'))
     if status == 'SAVED':
         view.add_item(discord.ui.Button(label='Hap shënimet në PrimeFlow',
             url=meeting_url(sid, 'full'),row=1))
+    if recorder == 'px_jav_short' and status == 'READY' and meeting.get('planner_url'):
+        view.add_item(discord.ui.Button(label='Hap Weekly Planner Short',
+            url=meeting['planner_url'], row=1))
     return embed, view
 
 
@@ -185,8 +191,7 @@ class MeetingControlPanel:
             (getattr(button, 'custom_id', '') or '').startswith(f'pf:mc:{self.recorder}:start:')
             for row in message.components for button in row.children
         )
-        voice_id = (settings.DISCORD_1H_VOICE_CHANNEL_ID if self.recorder == 'primary'
-                    else settings.DISCORD_AI_AGENT_VOICE_CHANNEL_ID)
+        voice_id = recorder_voice_channel(self.recorder)
         voice = channel.guild.get_channel(int(voice_id or 0))
         if not isinstance(voice, discord.VoiceChannel):
             return panel_ready, False
@@ -195,7 +200,7 @@ class MeetingControlPanel:
 
     async def start(self, interaction, title=None, department_id=None):
         require_control(interaction)
-        voice_id = settings.DISCORD_1H_VOICE_CHANNEL_ID if self.recorder == 'primary' else settings.DISCORD_AI_AGENT_VOICE_CHANNEL_ID
+        voice_id = recorder_voice_channel(self.recorder)
         channel = interaction.guild.get_channel(int(voice_id or 0))
         if not isinstance(channel,discord.VoiceChannel):
             raise ValueError('Kanali zanor i panelit nuk u gjet.')

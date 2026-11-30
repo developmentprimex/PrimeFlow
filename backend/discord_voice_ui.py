@@ -14,14 +14,21 @@ def meeting_view(row):
     if state in ('STARTING','LISTENING'):
         view.add_item(discord.ui.Button(label='Përfundo takimin',style=discord.ButtonStyle.danger,custom_id=f'pf:vm:stop:{sid}'))
     elif state=='READY':
-        view.add_item(discord.ui.Button(label='Shiko shënimet',custom_id=f'pf:vm:view:{sid}'))
-        view.add_item(discord.ui.Button(label='Ruaj në PX Notes',style=discord.ButtonStyle.success,custom_id=f'pf:vm:save:{sid}'))
+        if row.get('planner_url'):
+            view.add_item(discord.ui.Button(label='Hap Weekly Planner Short',url=row['planner_url']))
+            view.add_item(discord.ui.Button(label='Hap transkriptin',url=meeting_url(sid, 'transcript')))
+        else:
+            view.add_item(discord.ui.Button(label='Shiko shënimet',custom_id=f'pf:vm:view:{sid}'))
+            view.add_item(discord.ui.Button(label='Ruaj në PX Notes',style=discord.ButtonStyle.success,custom_id=f'pf:vm:save:{sid}'))
     elif state=='SAVED' and row.get('note_url'):
         view.add_item(discord.ui.Button(label='Hap takimin',url=row['note_url']))
     return view
 
 
 def result_message(row):
+    if row.get('planner_url'):
+        text = row.get('error') or 'Hap Weekly Planner Short për shënimet sipas pyetjeve.'
+        return {'embed': discord.Embed(title=row['title'], description=text), 'view': meeting_view(row)}
     quick = row.get('quick_summary')
     if quick:
         date = albanian_date(datetime.fromisoformat(row['started_at'])) if row.get('started_at') else ''

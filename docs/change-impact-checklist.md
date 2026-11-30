@@ -909,8 +909,14 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
 
 - **Planning → Weekly Planner Short** përdor tekstin dhe rendin e 18 pikave të
   checklistës “PLNF JAV SHORT- E ENJTE”. Ruajtja e vendimeve dhe komenteve
-  bazohet te numri i pikës dhe e hëna e javës. Çdo përdorues i autentikuar mund të
-  komentojë. Pika 1 lexon PV/festat nga kalendari Microsoft dhe përdor PV/FEST
+  bazohet te numri i pikës dhe e hëna e javës. Boti i veçantë PX JAV SHORT në Discord
+  përdor të njëjtën agjendë dhe e lidh diskutimin me javën lokale të regjistrimit.
+  Kontrollo pikat 6 dhe 7 veçmas në rreshtin e përbashkët, javët e mëparshme,
+  transkriptin e pjesshëm dhe lidhjen me segmentin te Mira → Takimet.
+  Kolona është vetëm për lexim. Ruajtja e komenteve dhe vendimeve, burimet e
+  gjetjeve, PX Notes, diktimi i detyrave dhe raportet kanë rrjedhat e tyre.
+  Çdo përdorues i autentikuar mund ta lexojë kolonën dhe të komentojë.
+  Pika 1 lexon PV/festat nga kalendari Microsoft dhe përdor PV/FEST
   të PrimeFlow kur Microsoft nuk përgjigjet. Pika 2 lexon PRJK nga Common View
   për të hënën deri të premten, bashkon projektet e përsëritura sipas ID-së
   dhe shfaq gjithë listën menjëherë.

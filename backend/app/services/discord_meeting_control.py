@@ -1,4 +1,4 @@
-"""Team controls are scoped to one configured text channel and two fixed voices."""
+"""Team controls are scoped to one text channel and each recorder's voice channel."""
 from fastapi import HTTPException
 from sqlalchemy import select
 from app.config import settings
@@ -6,6 +6,7 @@ from app.models.audit_log import AuditLog
 from app.models.discord_assistant import DiscordLink
 from app.models.discord_voice_meeting import DiscordVoiceMeeting as Meeting
 from app.models.user import User
+from app.services.discord_recorder_channels import VOICE_CHANNEL_SETTINGS, recorder_voice_channel
 
 
 def is_control(actor):
@@ -19,9 +20,9 @@ def validate_scope(actor):
 
 
 def voice_id(recorder):
-    if recorder not in ('primary', 'ai_agent'):
+    if recorder not in VOICE_CHANNEL_SETTINGS:
         raise HTTPException(422, 'Regjistrues i panjohur.')
-    value = settings.DISCORD_1H_VOICE_CHANNEL_ID if recorder == 'primary' else settings.DISCORD_AI_AGENT_VOICE_CHANNEL_ID
+    value = recorder_voice_channel(recorder)
     if not value:
         raise HTTPException(503, 'Kanali zanor nuk është konfiguruar.')
     return value

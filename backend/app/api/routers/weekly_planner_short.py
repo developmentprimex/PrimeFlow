@@ -1,22 +1,26 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Path
 from pydantic import BaseModel, ConfigDict, StringConstraints
-from sqlalchemy import select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_manager_or_admin
+from app.config import settings
 from app.db import get_db
+from app.models.discord_voice_meeting import DiscordVoiceMeeting, DiscordVoiceSegment
 from app.models.user import User
 from app.models.weekly_planner_short import WeeklyPlannerShortComment, WeeklyPlannerShortPoint
+from app.services.weekly_planner_short_agenda import QUESTIONS, RESULT_KEY
 
 router = APIRouter()
-PointNumber = Annotated[int, Path(ge=1, le=18)]
+PointNumber = Annotated[int, Path(ge=1, le=len(QUESTIONS))]
 
 
 class PointInput(BaseModel):
@@ -45,8 +49,23 @@ class CommentOut(BaseModel):
 
 
 class WeekOut(BaseModel):
+    questions: list[str]
     points: list[PointOut]
     comments: list[CommentOut]
+
+
+class TranscriptDiscussion(BaseModel):
+    point: int
+    summary: str
+    segment_id: uuid.UUID
+
+
+class RecordedDiscussion(BaseModel):
+    meeting_id: uuid.UUID
+    started_at: datetime
+    partial: bool
+    status: Literal['processing', 'available', 'unavailable']
+    items: list[TranscriptDiscussion]
 
 
 def monday(week_start: date) -> date:
@@ -68,9 +87,40 @@ async def get_week(
         .order_by(WeeklyPlannerShortComment.created_at, WeeklyPlannerShortComment.id)
     )
     return WeekOut(
+        questions=list(QUESTIONS),
         points=[PointOut.model_validate(row) for row in points],
         comments=[CommentOut.model_validate(row) for row in comments],
     )
+
+
+@router.get('/{week_start}/discussions', response_model=list[RecordedDiscussion])
+async def get_discussions(
+    week_start: Annotated[date, Depends(monday)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+) -> list[RecordedDiscussion]:
+    meeting = DiscordVoiceMeeting
+    recorded_at = func.coalesce(meeting.started_at, meeting.created_at)
+    tz = ZoneInfo(settings.APP_TIMEZONE)
+    start = datetime.combine(week_start, time.min, tz)
+    end = datetime.combine(week_start + timedelta(days=7), time.min, tz)
+    rows = (await db.execute(select(meeting.id, recorded_at, meeting.status, meeting.partial,
+        meeting.summary_progress[RESULT_KEY]).where(meeting.recorder == 'px_jav_short',
+        meeting.guild_id == settings.DISCORD_GUILD_ID, recorded_at >= start, recorded_at < end)
+        .order_by(recorded_at.desc(), meeting.id))).all()
+    segment = DiscordVoiceSegment
+    keys = {(meeting_id, item['segment']) for meeting_id, _, _, _, items in rows for item in items or []}
+    ids = {}
+    if keys:
+        ids = {(mid, sequence): sid for mid, sequence, sid in (await db.execute(
+            select(segment.session_id, segment.sequence, segment.id)
+            .where(tuple_(segment.session_id, segment.sequence).in_(keys)))).all()}
+    return [RecordedDiscussion(meeting_id=meeting_id, started_at=at, partial=partial,
+        status=('available' if isinstance(items, list) else
+                'processing' if status in ('STARTING', 'LISTENING', 'FINALIZING', 'INTERRUPTED') else 'unavailable'),
+        items=[TranscriptDiscussion(point=item['point'], summary=item['summary'], segment_id=ids[key])
+               for item in items or [] if (key := (meeting_id, item['segment'])) in ids])
+        for meeting_id, at, status, partial, items in rows]
 
 
 @router.put("/{week_start}/points/{point}", response_model=PointOut)

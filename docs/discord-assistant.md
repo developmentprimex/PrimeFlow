@@ -931,3 +931,22 @@ Restart both the backend API and the Discord controller/voice worker to load
 these corrections. No additional database migration is introduced here. Automated
 checks use mocks and synthetic audio; Albanian pronunciation and conversational
 pacing still need a listening check in a test meeting with `gpt-realtime-2.1`.
+
+## Mira Javor Short
+
+Përdor një aplikacion Discord me identitet të veçantë dhe një kanal zanor
+PX JAV SHORT. Aplikacionit i duhet `View Channel`, `Connect` dhe `Send Messages`
+në kanalin zanor. Te `mira-kontrolli` i duhen `View Channel`, `Send Messages`,
+`Embed Links` dhe `Read Message History`.
+
+Në serverin e deployment-it, vendos `DISCORD_PX_JAV_SHORT_BOT_TOKEN` dhe
+`DISCORD_PX_JAV_SHORT_VOICE_CHANNEL_ID` te `C:\PrimeFlowOps\MiraPxJavShort\.env`.
+`DISCORD_PX_JAV_SHORT_ENV_FILE` mund të caktojë një vend tjetër. Konfigurimi i
+backend-it merr vetëm ID-në e kanalit. Token-i lexohet nga procesi i botit.
+Deployment-i e nis `primeflow-discord-px-jav-short` kur ky skedar ekziston dhe
+shënimet zanore dhe `mira-kontrolli` janë të konfiguruara.
+
+Nga `mira-kontrolli`, shtyp “Fillo” te paneli PX JAV SHORT ose përdor
+`/px-jav-short fillo`. Ndalo me “Përfundo” ose `/px-jav-short mbaro`.
+Paneli hap javën përkatëse në Weekly Planner Short. Kolona “Nga transkripti”
+shfaq diskutimet sipas pyetjes, me lidhje te segmenti burimor.

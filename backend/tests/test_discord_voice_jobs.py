@@ -14,6 +14,41 @@ from app.services import discord_voice_meetings as service
 from app.jobs import discord_voice_meetings as jobs
 
 class VoiceJobTests(PostgresMeetingTests):
+    async def test_planner_short_finalization_populates_review_without_creating_a_px_note(self):
+        from datetime import date, datetime, timezone
+
+        from app.api.routers.weekly_planner_short import get_discussions
+        from app.models.discord_voice_meeting import DiscordVoiceSegment
+
+        sid, segment_id = uuid.uuid4(), uuid.uuid4()
+        at = datetime(2026, 11, 29, 23, 30, tzinfo=timezone.utc)
+        async with self.sessions() as db:
+            db.add(Meeting(id=sid, link_id=self.lid, user_id=self.uid, guild_id='123', recorder='px_jav_short',
+                voice_channel_id='55', private_channel_id='44', request_id='12345', instance_id=uuid.uuid4(),
+                capture_token_hash='test', title='PX JAV SHORT', status='FINALIZING', expected_segments=1,
+                created_at=at, started_at=at, stopped_at=at))
+            await db.flush()
+            db.add(DiscordVoiceSegment(id=segment_id, session_id=sid, sequence=0, speaker_id='12', speaker_name='KA',
+                start_ms=0, end_ms=1000, content_hash='test', status='DONE', transcript='Takimi do të jetë në 10:15.'))
+            await db.commit()
+
+        matches = [{'point': 6, 'segment': 0, 'summary': 'Takimi në 10:15.'}]
+        with (patch.object(jobs, 'SessionLocal', self.sessions),
+              patch.object(jobs.planner_short, 'match_discussion', AsyncMock(return_value=matches)),
+              patch.object(jobs.settings, 'DISCORD_GUILD_ID', '123'),
+              patch.object(jobs.settings, 'APP_TIMEZONE', 'Europe/Budapest')):
+            self.assertEqual((await jobs.process_voice_meetings())['ready'], 1)
+            async with self.sessions() as db:
+                meeting = await db.get(Meeting, sid)
+                self.assertEqual(meeting.status, 'READY')
+                self.assertIsNone(meeting.saved_note_id)
+                self.assertEqual(meeting.memory_status, 'SKIPPED')
+                self.assertIn('Takimi do të jetë në 10:15.', meeting.draft_text)
+                results = await get_discussions(date(2026, 11, 30), db, object())
+                self.assertEqual([(row.status, row.items[0].segment_id, row.items[0].point) for row in results],
+                                 [('available', segment_id, 6)])
+                self.assertEqual(await get_discussions(date(2026, 11, 23), db, object()), [])
+
     async def test_catalog_keeps_meeting_sources_and_unlinked_notes_reachable(self):
         from datetime import date
         from types import SimpleNamespace
