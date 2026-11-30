@@ -68,11 +68,23 @@ async def lock_task_group(db, task_id):
     task = await db.scalar(select(Task).where(Task.id == task_id))
     if task is None:
         raise HTTPException(404, "Task not found")
+    key = group_key(task)
+    candidate_filter = group_filter(key)
+    if key[0] == "project":
+        # A concurrent title edit can change the grouping key while we wait.
+        # Lock by the stable creation fields, then match the current title.
+        candidate_filter = and_(
+            Task.project_id == task.project_id,
+            Task.created_at == task.created_at,
+            Task.created_by == task.created_by,
+        )
     # The same row lock order serializes concurrent edits on different copies.
     group = (await db.scalars(select(Task).where(or_(Task.id == task_id, and_(
-        Task.is_active.is_(True), group_filter(group_key(task)),
+        Task.is_active.is_(True), candidate_filter,
     ))).order_by(Task.id).with_for_update().execution_options(populate_existing=True))).all()
-    return next(item for item in group if item.id == task_id), group
+    task = next(item for item in group if item.id == task_id)
+    key = group_key(task)
+    return task, [item for item in group if item.id == task_id or group_key(item) == key]
 
 
 async def choice_members(db, tasks):

@@ -151,6 +151,7 @@ jobs:
                   $processes = $processJson -join "`n" | ConvertFrom-Json -ErrorAction Stop
                   $primary = $processes | Where-Object { $_.name -eq 'primeflow-discord' }
                   $agent = $processes | Where-Object { $_.name -eq 'primeflow-discord-ai-agent' }
+                  $planner = $processes | Where-Object { $_.name -eq 'primeflow-discord-px-jav-short' }
                   $gateway = 'http://127.0.0.1:18080'
                   $primaryStatus = Get-Content -LiteralPath (Join-Path $primary.pm2_env.pm_cwd '.discord-worker-status.json') -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
                   $workerPid = [int]$primaryStatus.pid
@@ -159,8 +160,11 @@ jobs:
                     (Get-CimInstance Win32_Process -Filter "ProcessId = $workerPid" -ErrorAction Stop).ParentProcessId -eq $primaryPid)
                   $agentReady = -not (Test-Path -LiteralPath 'C:\PrimeFlowOps\MiraAIAgent\.env') -or
                     ($agent.pm2_env.status -eq 'online' -and $agent.pm2_env.PRIMEFLOW_API_BASE_URL -eq $gateway)
+                  $plannerConfig = if ($env:DISCORD_PX_JAV_SHORT_ENV_FILE) { $env:DISCORD_PX_JAV_SHORT_ENV_FILE } else { 'C:\PrimeFlowOps\MiraPxJavShort\.env' }
+                  $plannerReady = -not (Test-Path -LiteralPath $plannerConfig) -or
+                    ($planner.pm2_env.status -eq 'online' -and $planner.pm2_env.PRIMEFLOW_API_BASE_URL -eq $gateway)
                   $miraRestart = -not ($primary.pm2_env.status -eq 'online' -and
-                    $primary.pm2_env.PRIMEFLOW_API_BASE_URL -eq $gateway -and $primaryOwnsWorker -and $agentReady)
+                    $primary.pm2_env.PRIMEFLOW_API_BASE_URL -eq $gateway -and $primaryOwnsWorker -and $agentReady -and $plannerReady)
                 } catch {
                   Write-Host 'Mira readiness could not be verified. Using the guarded restart.'
                 }

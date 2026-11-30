@@ -40,6 +40,7 @@ tmp/recorder-full-lint.json
 backend/private-data/
 backend/.discord-worker-status.json*
 backend/.discord-ai-agent-status.json*
+backend/.discord-px-jav-short-status.json*
 backend/.discord-agent-recovery/
 backend/.mira-host-recovery/
 .primeflow-receipts.*

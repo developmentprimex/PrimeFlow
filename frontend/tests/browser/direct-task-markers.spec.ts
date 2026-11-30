@@ -92,6 +92,75 @@ async function fixture(page: Page, group: "oneH" | "personal" | "blocked" = "one
   return { tasks, writes }
 }
 
+test("My View edits a PX JAV task through the source note for all assignees", async ({ page }) => {
+  const { tasks, writes } = await fixture(page)
+  const note = {
+    id: "77777777-7777-4777-8777-777777777777",
+    content: "Shared PX JAV task\n1. Complete the draft",
+    author_id: owners[0].id,
+    updated_at: "2026-11-16T08:00:00Z",
+    is_converted_to_task: true,
+  }
+  for (const task of tasks) Object.assign(task, { title: note.content, plan_note_origin_id: note.id })
+  const noteWrites: Record<string, unknown>[] = []
+  await page.route("**/api/tasks/by-ga-notes/summary", (route) => route.fulfill({ json: tasks }))
+  await page.route(`**/api/plan-notes/${note.id}`, (route) => route.fulfill({ json: note }))
+  await page.route(`**/api/plan-notes/${note.id}/task-bundle`, (route) => {
+    const draft = route.request().postDataJSON()
+    noteWrites.push(draft)
+    note.content = draft.content
+    for (const task of tasks) task.title = draft.content
+    return route.fulfill({ json: { note } })
+  })
+
+  await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+  await page.goto("/departments/development?view=mine&daily=full")
+  await page.getByRole("button", { name: /Edit Shared PX JAV task/ }).first().click()
+  await page.getByRole("button", { name: "Edit in PX JAV" }).click()
+  const editor = page.getByRole("dialog", { name: "Edit Note" })
+  const content = editor.locator("textarea").first()
+  await expect(content).toHaveValue(/Complete the draft/)
+  await content.fill("Shared PX JAV task\n1. Complete the revised draft")
+  await content.press("End")
+  await editor.getByRole("button", { name: "Mark / undo selected done" }).click()
+  await editor.getByRole("button", { name: "Save changes", exact: true }).filter({ visible: true }).click()
+  await expect.poll(() => noteWrites.length).toBe(1)
+  expect(noteWrites[0]).toMatchObject({ expected_updated_at: note.updated_at })
+  expect(note.content).toContain("[[done]]")
+  expect(note.content).toContain("revised")
+  expect(writes).toEqual([])
+  await expect(editor).toBeHidden()
+  await page.getByRole("button", { name: /Edit Shared PX JAV task/ }).first().click()
+  await page.getByRole("button", { name: "Edit in PX JAV" }).click()
+  await expect(editor.locator("textarea").first()).toHaveValue(/Complete the revised draft/)
+  const revisedItem = editor.getByRole("listitem").filter({ hasText: "Complete the revised draft" })
+  await expect(revisedItem.locator(".line-through").first()).toBeVisible()
+})
+
+test("a regular task keeps strike through a text edit and can undo it", async ({ page }) => {
+  const { tasks, writes } = await fixture(page)
+  await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+  await page.goto("/departments/development?view=mine&daily=full")
+  const edit = page.getByRole("button", { name: /Edit .*Shared task/ }).first()
+  await edit.click()
+  const dialog = page.getByRole("dialog", { name: "Edit Task" })
+  const title = dialog.getByRole("textbox", { name: "Title" })
+  await title.fill("Shared task revised")
+  await dialog.getByRole("button", { name: "Strike / undo" }).click()
+  await dialog.getByRole("button", { name: "Update", exact: true }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(tasks[0].title).toContain("[[done]]")
+  await expect(dialog).toBeHidden()
+
+  await edit.click()
+  await expect(title).toHaveValue("Shared task revised")
+  await dialog.getByRole("button", { name: "Strike / undo" }).click()
+  await dialog.getByRole("button", { name: "Update", exact: true }).click()
+  await expect.poll(() => writes.length).toBe(2)
+  expect(tasks[0].title).not.toContain("[[done]]")
+  expect(tasks[0].status).toBe("TODO")
+})
+
 test("Development saves M1 and M2 reorganization answers separately and shows them in both views", async ({ page }) => {
   await fixture(page)
   const date = "2026-11-27"

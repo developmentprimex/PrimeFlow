@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from app.services.report_rich_text import (
+    following_struck_title_lines, mark_wrapped_title_lines, marked_note_runs, project_title_strikes, runs_html,
+)
 from app.services.task_pause import TASK_PAUSE_BACKGROUND, TASK_PAUSE_LABEL, pause_until_on_day
 
 from app.services.report_attendance import LEAVE_TABLE_COLUMNS, filter_task_context, filter_report_sections
@@ -589,7 +592,7 @@ async def _hv_done_section(db: AsyncSession, report_day: date) -> tuple[str, int
         rows.append([
             str(index),
             _m3_task_type_label(task),
-            _clean_task_title(task.title, is_system_task=_is_system_task(task)).replace("|", "¦") or "-",
+            _clean_task_title(task.title, is_system_task=_is_system_task(task), marked=True).replace("|", "¦") or "-",
             ga_roles or "—",
             completed_at.astimezone(tz).strftime("%H:%M"),
         ])
@@ -946,7 +949,9 @@ def _task_line_with_late_days(task: Task, names: dict[Any, str]) -> str:
 
 def _wrap_fixed_width(value: str, width: int) -> list[str]:
     cleaned = re.sub(r"\s+", " ", value).strip()
-    return textwrap.wrap(cleaned, width=width, break_long_words=False, break_on_hyphens=False) or ["-"]
+    plain = TECHNICAL_TAG.sub("", cleaned) if "[done]]" in cleaned else cleaned
+    lines = textwrap.wrap(plain, width=width, break_long_words=False, break_on_hyphens=False) or ["-"]
+    return mark_wrapped_title_lines(cleaned, lines)
 
 
 def _m3_task_type_label(task: Task, *, prefer_reporting_type: bool = False) -> str:
@@ -1203,7 +1208,7 @@ def _m3_status_table(
         am_pm = _m3_am_pm_label(task) if include_am_pm else ""
         postponed_from, postponed_to = (date_range_by_task or {}).get(task.id, ("-", "-"))
         marker = one_h_marker_symbol(active_one_h_marker(task))
-        display_title = " ".join(part for part in (marker, _clean_task_title(task.title, is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)))) if part)
+        display_title = " ".join(part for part in (marker, _clean_task_title(task.title, is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)), marked=True)) if part)
         title_lines = _wrap_fixed_width(display_title, 64)
         reason, comment = (daily_rlz_by_task or {}).get(task.id, ("-", "-"))
         reason_lines = _wrap_fixed_width(reason or "-", 24) if daily_rlz_by_task is not None else []
@@ -1297,7 +1302,7 @@ def _task_late_lines(tasks: list[Task], names: dict[Any, str]) -> list[str]:
     return [_task_line_with_late_days(task, names) for task in ordered]
 
 
-def _clean_task_title(value: str | None, *, is_system_task: bool = False) -> str:
+def _clean_task_title(value: str | None, *, is_system_task: bool = False, marked: bool = False) -> str:
     """Normalize task titles for reports.
 
     Titles often store post-create edits as ``[[added]]...[[/added]]``. Keep that
@@ -1308,11 +1313,16 @@ def _clean_task_title(value: str | None, *, is_system_task: bool = False) -> str
     title_line = next((line for line in candidates if TITLE_PREFIX.search(line)), "")
     if not title_line:
         title_line = next((line for line in candidates if not re.match(r"^\d+\.", line)), "")
+    line_position = cleaned.find(title_line) if title_line else -1
     title_line = DUE_SUFFIX.sub("", title_line)
-    return normalize_email_task_title(
+    title = normalize_email_task_title(
         re.sub(r"\s+", " ", title_line).strip(),
         is_system_task=is_system_task,
     ) or "-"
+    if not marked or not value or "[done]]" not in value.lower():
+        return title
+    line_start = cleaned.rfind("\n", 0, line_position) + 1 if line_position >= 0 else -1
+    return " · ".join([project_title_strikes(title, value), *following_struck_title_lines(value, after=line_start)])
 
 
 def _empty_aware(lines: list[str]) -> str:
@@ -2875,7 +2885,7 @@ def render_plain_text(subject: str, report_day: date, tomorrow: date, sections: 
         blocks.append(
             f"{index}. {section['title']}\n{_strip_status_markers(section.get('body') or '')}".strip()
         )
-    return "\n\n".join(blocks)
+    return TECHNICAL_TAG.sub("", "\n\n".join(blocks))
 
 
 def _section_group_label(title: str, section_key: str | None = None) -> str:
@@ -3231,8 +3241,10 @@ def _render_table_cell_html(
                 '<strong data-task-symbol="true" style="display:inline-block;margin-right:4px;'
                 f'color:{"#FFFFFF" if light_marker else "#DC2626"};font-size:1.18em;'
                 'font-weight:900;line-height:1;text-shadow:0 0 0 currentColor;">'
-                f"{html.escape(marker)}</strong>{html.escape(task_title).replace(chr(10), '<br>')}"
+                f"{html.escape(marker)}</strong>{runs_html(marked_note_runs(task_title)) if '[done]]' in task_title else html.escape(task_title).replace(chr(10), '<br>')}"
             )
+        if "[done]]" in value:
+            return runs_html(marked_note_runs(value))
     if not _is_stacked_start_due_cell(header, value):
         return html.escape(value).replace(chr(10), "<br>")
     start_line, due_line = value.split("\n", 1)
@@ -4217,7 +4229,15 @@ def render_section_report_docx(
                 marker_run = paragraph.add_run(f"{marker} ")
                 marker_run.bold = True
                 marker_run.font.color.rgb = RGBColor.from_string("DC2626")
-                paragraph.add_run(task_title)
+                for part in marked_note_runs(task_title) if "[done]]" in task_title else [{"text": task_title}]:
+                    run = paragraph.add_run(part["text"])
+                    if part.get("strike"):
+                        run.font.strike = True
+                return
+            if "[done]]" in value:
+                cell.text = ""
+                for part in marked_note_runs(value):
+                    cell.paragraphs[0].add_run(part["text"]).font.strike = bool(part.get("strike"))
                 return
         if not _is_stacked_start_due_cell(header, value):
             cell.text = value
@@ -4383,7 +4403,8 @@ def render_section_report_png(
 
     def wrap(value: str, text_font: Any, max_width: int) -> list[str]:
         lines: list[str] = []
-        for source in (value or "").splitlines() or [""]:
+        plain = TECHNICAL_TAG.sub("", value) if "[done]]" in value else value
+        for source in (plain or "").splitlines() or [""]:
             words, current = source.split() or [""], ""
             for word in words:
                 candidate = word if not current else f"{current} {word}"
@@ -4393,7 +4414,7 @@ def render_section_report_png(
                 else:
                     current = candidate
             lines.append(current)
-        return lines or [""]
+        return mark_wrapped_title_lines(value, lines or [""])
 
     def widths(header: list[str], rows: list[list[str]]) -> list[int]:
         available = width - 2 * margin
@@ -4556,9 +4577,14 @@ def render_section_report_png(
                                 marker_color = "#FFFFFF" if tone == "eight-am:deadline" else "#DC2626"
                                 draw.text((text_x, text_y), marker_text, fill=marker_color, font=bold)
                                 text_x += int(draw.textlength(marker_text, font=bold))
-                                draw.text((text_x, text_y), task_title, fill=cell_color, font=cell_font)
-                            else:
-                                draw.text((text_x, text_y), text, fill=cell_color, font=cell_font)
+                                text = task_title
+                            parts = marked_note_runs(text) if "[done]]" in text else [{"text": text}]
+                            for part in parts:
+                                draw.text((text_x, text_y), part["text"], fill=cell_color, font=cell_font)
+                                part_width = draw.textlength(part["text"], font=cell_font)
+                                if part.get("strike"):
+                                    draw.line((text_x, text_y + 9, text_x + part_width, text_y + 9), fill=cell_color, width=2)
+                                text_x += part_width
                     x = right
                 y += row_height
             y += 14

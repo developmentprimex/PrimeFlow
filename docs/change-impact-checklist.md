@@ -919,8 +919,14 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
 
 - **Planning → Weekly Planner Short** përdor tekstin dhe rendin e 18 pikave të
   checklistës “PLNF JAV SHORT- E ENJTE”. Ruajtja e vendimeve dhe komenteve
-  bazohet te numri i pikës dhe e hëna e javës. Çdo përdorues i autentikuar mund të
-  komentojë. Pika 1 lexon PV/festat nga kalendari Microsoft dhe përdor PV/FEST
+  bazohet te numri i pikës dhe e hëna e javës. Boti i veçantë PX JAV SHORT në Discord
+  përdor të njëjtën agjendë dhe e lidh diskutimin me javën lokale të regjistrimit.
+  Kontrollo pikat 6 dhe 7 veçmas në rreshtin e përbashkët, javët e mëparshme,
+  transkriptin e pjesshëm dhe lidhjen me segmentin te Mira → Takimet.
+  Kolona është vetëm për lexim. Ruajtja e komenteve dhe vendimeve, burimet e
+  gjetjeve, PX Notes, diktimi i detyrave dhe raportet kanë rrjedhat e tyre.
+  Çdo përdorues i autentikuar mund ta lexojë kolonën dhe të komentojë.
+  Pika 1 lexon PV/festat nga kalendari Microsoft dhe përdor PV/FEST
   të PrimeFlow kur Microsoft nuk përgjigjet. Pika 2 lexon PRJK nga Common View
   për të hënën deri të premten, bashkon projektet e përsëritura sipas ID-së
   dhe shfaq gjithë listën menjëherë.
@@ -1674,6 +1680,18 @@ kontrollit të commit-it të ri përditësohet shënuesi `frontend.sha`. Prova l
 e kontrollit nuk zëvendëson verifikimin e deployment-it real në server.
 
 ## Pikat kryesore në kod
+
+- Editimi i titullit dhe strike nga **Department / My View** (Development,
+  Graphic Design, Product Content, Finance) dhe Task Details përdor formatin e
+  PX Notes. Për detyrat me burim PX JAV ose PX Notes, dialogu hap shënimin
+  origjinal dhe ruan me `/plan-notes/{id}/task-bundle` ose
+  `/ga-notes/{id}/task-bundle`. Për detyrat e tjera të përbashkëta, `PATCH /tasks/{id}`
+  ruan titullin te kopjet aktive të grupit dhe regjistron strike për secilën.
+  Kontrollo tekstin, heqjen e strike, dy përgjegjës të së njëjtës detyrë,
+  Common View, 1H Reports, 1H SHTYPI Sot/Nesër, tabelat M1/M2/M3 dhe eksportet
+  Excel. Raportet e gjeneruara marrin ndryshimin gjatë rifreskimit ose
+  rigjenerimit. Skedarët dhe snapshot-et e ruajtura përdorin gjendjen e
+  datës së tyre.
 
 - Para ruajtjes së slotit 1H 16:00, API-ja kontrollon nëse përgjegjësi ka një detyrë
   aktive dhe të hapur Bllok PM në të njëjtën datë. Për slotin individual të një

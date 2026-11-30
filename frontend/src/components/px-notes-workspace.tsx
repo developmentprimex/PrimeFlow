@@ -31,7 +31,7 @@ import { BoldOnlyEditor } from "@/components/bold-only-editor"
 import { TaskSkillField } from "@/components/task-skill-field"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { miraDictationLabel } from "@/lib/mira"
-import { getPlainMarkedText, hasNewNoteContent, NEW_NOTE_TEMPLATE } from "@/lib/note-markup"
+import { addInsertedTextRange, adjustTextRangesForTextChange, getPlainMarkedText, getTextChangeBounds, hasNewNoteContent, NEW_NOTE_TEMPLATE, normalizeAddedRanges, normalizeTextRanges, serializeMarkedNoteContent, toggleDoneRange } from "@/lib/note-markup"
 import { TeamMarkerCommentsButton } from "@/components/team-marker-comments-button"
 import { KNOWLEDGE_CONFIG, knowledgeText, type KnowledgeType } from "@/components/knowledge/knowledge-config"
 import { PromptLinkButton, promptHrefFromText } from "@/components/knowledge/prompt-link"
@@ -128,10 +128,6 @@ const MAX_ATTACHMENT_BYTES = MAX_ATTACHMENT_MB * 1024 * 1024
 const INITIAL_NOTES_RENDER_LIMIT = 80
 const NOTES_RENDER_BATCH_SIZE = 80
 const EMAIL_MARKER_RE = /(^|\s)em:/i
-const DONE_MARK_START = "[[done]]"
-const DONE_MARK_END = "[[/done]]"
-const ADDED_MARK_START = "[[added]]"
-const ADDED_MARK_END = "[[/added]]"
 const NOTE_MARK_TOKEN_RE = /\[\[(done|added)\]\]|\[\[\/(done|added)\]\]/g
 const STRIKE_TIMESTAMP_RE = /^ \d{2}:\d{2} \d{2}\.\d{2}(?=$|\s)/
 
@@ -391,72 +387,6 @@ function parseMarkedNoteContent(content?: string | null): ParsedMarkedNoteConten
   }
 }
 
-function normalizeTextRanges(ranges: TextMarkRange[]) {
-  const sorted = ranges
-    .filter((range) => range.end > range.start)
-    .sort((a, b) => a.start - b.start || a.end - b.end)
-  const normalized: TextMarkRange[] = []
-
-  for (const range of sorted) {
-    const previous = normalized[normalized.length - 1]
-    if (previous && range.start <= previous.end) {
-      previous.end = Math.max(previous.end, range.end)
-    } else {
-      normalized.push({ ...range })
-    }
-  }
-
-  return normalized
-}
-
-function normalizeAddedRanges(text: string, ranges: TextMarkRange[]) {
-  const normalized = normalizeTextRanges(ranges)
-  const merged: TextMarkRange[] = []
-
-  for (const range of normalized) {
-    const previous = merged[merged.length - 1]
-    const gap = previous ? text.slice(previous.end, range.start) : ""
-    if (previous && /^[ \t]*$/.test(gap)) {
-      previous.end = range.end
-    } else {
-      merged.push({ ...range })
-    }
-  }
-
-  return merged
-}
-
-function normalizeDoneRanges(ranges: DoneMarkRange[]) {
-  return normalizeTextRanges(ranges)
-}
-
-function toggleDoneRange(ranges: DoneMarkRange[], selectedRange: DoneMarkRange) {
-  const normalized = normalizeDoneRanges(ranges)
-  const overlapsExisting = normalized.some(
-    (range) => selectedRange.start < range.end && selectedRange.end > range.start
-  )
-
-  if (!overlapsExisting) {
-    return normalizeDoneRanges([...normalized, selectedRange])
-  }
-
-  const nextRanges: DoneMarkRange[] = []
-  for (const range of normalized) {
-    if (selectedRange.end <= range.start || selectedRange.start >= range.end) {
-      nextRanges.push(range)
-      continue
-    }
-    if (range.start < selectedRange.start) {
-      nextRanges.push({ start: range.start, end: selectedRange.start })
-    }
-    if (selectedRange.end < range.end) {
-      nextRanges.push({ start: selectedRange.end, end: range.end })
-    }
-  }
-
-  return normalizeDoneRanges(nextRanges)
-}
-
 function formatStrikeTimestamp(now = new Date()) {
   return `${pad2(now.getHours())}:${pad2(now.getMinutes())} ${pad2(now.getDate())}.${pad2(now.getMonth() + 1)}`
 }
@@ -467,7 +397,7 @@ function toggleDoneRangeWithTimestamp(
   selectedRange: DoneMarkRange,
   timestamp = formatStrikeTimestamp()
 ) {
-  const normalizedRanges = normalizeDoneRanges(ranges)
+  const normalizedRanges = normalizeTextRanges(ranges)
   const removesExistingStrike = normalizedRanges.some(
     (range) => selectedRange.start < range.end && selectedRange.end > range.start
   )
@@ -498,104 +428,6 @@ function toggleDoneRangeWithTimestamp(
   }
 
   return { text: nextText, doneRanges: nextRanges }
-}
-
-function serializeMarkedNoteContent(text: string, doneRanges: TextMarkRange[], addedRanges: TextMarkRange[] = []) {
-  const normalizedDoneRanges = normalizeTextRanges(doneRanges)
-  const normalizedAddedRanges = normalizeAddedRanges(text, addedRanges)
-  const boundaries = new Set([0, text.length])
-
-  normalizedDoneRanges.forEach((range) => {
-    boundaries.add(range.start)
-    boundaries.add(range.end)
-  })
-  normalizedAddedRanges.forEach((range) => {
-    boundaries.add(range.start)
-    boundaries.add(range.end)
-  })
-
-  const orderedBoundaries = Array.from(boundaries)
-    .filter((boundary) => boundary >= 0 && boundary <= text.length)
-    .sort((a, b) => a - b)
-  let result = ""
-
-  for (let idx = 0; idx < orderedBoundaries.length - 1; idx += 1) {
-    const start = orderedBoundaries[idx]
-    const end = orderedBoundaries[idx + 1]
-    const segment = text.slice(start, end)
-    if (!segment) continue
-
-    const isDone = normalizedDoneRanges.some((range) => range.start <= start && range.end >= end)
-    const isAdded = normalizedAddedRanges.some((range) => range.start <= start && range.end >= end)
-    let markedSegment = segment
-
-    if (isAdded) markedSegment = `${ADDED_MARK_START}${markedSegment}${ADDED_MARK_END}`
-    if (isDone) markedSegment = `${DONE_MARK_START}${markedSegment}${DONE_MARK_END}`
-
-    result += markedSegment
-  }
-
-  return result
-}
-
-function getTextChangeBounds(previousText: string, nextText: string) {
-  let prefixLength = 0
-  while (
-    prefixLength < previousText.length &&
-    prefixLength < nextText.length &&
-    previousText[prefixLength] === nextText[prefixLength]
-  ) {
-    prefixLength += 1
-  }
-
-  let suffixLength = 0
-  while (
-    suffixLength < previousText.length - prefixLength &&
-    suffixLength < nextText.length - prefixLength &&
-    previousText[previousText.length - 1 - suffixLength] === nextText[nextText.length - 1 - suffixLength]
-  ) {
-    suffixLength += 1
-  }
-
-  const previousChangeEnd = previousText.length - suffixLength
-  const nextChangeEnd = nextText.length - suffixLength
-
-  return { prefixLength, previousChangeEnd, nextChangeEnd }
-}
-
-function adjustTextRangesForTextChange(previousText: string, nextText: string, ranges: TextMarkRange[]) {
-  if (previousText === nextText) return ranges
-
-  const { prefixLength, previousChangeEnd, nextChangeEnd } = getTextChangeBounds(previousText, nextText)
-  const delta = nextChangeEnd - previousChangeEnd
-
-  return normalizeTextRanges(
-    ranges
-      .map((range) => {
-        if (range.end <= prefixLength) return range
-        if (range.start >= previousChangeEnd) {
-          return { start: range.start + delta, end: range.end + delta }
-        }
-
-        const start = range.start <= prefixLength ? range.start : prefixLength
-        const end = range.end >= previousChangeEnd ? range.end + delta : prefixLength
-        return { start, end }
-      })
-      .filter((range) => range.end > range.start)
-  )
-}
-
-function addInsertedTextRange(previousText: string, nextText: string, ranges: TextMarkRange[]) {
-  if (previousText === nextText) return normalizeAddedRanges(nextText, ranges)
-
-  const { prefixLength, nextChangeEnd } = getTextChangeBounds(previousText, nextText)
-  const adjustedRanges = adjustTextRangesForTextChange(previousText, nextText, ranges)
-  if (nextChangeEnd <= prefixLength) return normalizeAddedRanges(nextText, adjustedRanges)
-
-  const insertedText = nextText.slice(prefixLength, nextChangeEnd)
-  if (!insertedText.trim()) return normalizeAddedRanges(nextText, adjustedRanges)
-
-  return normalizeAddedRanges(nextText, [...adjustedRanges, { start: prefixLength, end: nextChangeEnd }])
 }
 
 function getNumberedListProgress(text: string, doneRanges: TextMarkRange[]) {

@@ -30,6 +30,7 @@ from app.services.meetings_report import (
     HV_DONE_TITLE,
     SECTION_TITLES,
     _completed_tasks_for_report_day,
+    _clean_task_title,
     _hv_done_section,
     _common_meeting_lines,
     _common_task_metadata_by_title,
@@ -51,6 +52,7 @@ from app.services.meetings_report import (
     _leave_lines,
     _render_ascii_table_html,
     _render_table_cell_html,
+    _wrap_fixed_width,
     _task_owners,
     _task_covers_report_day,
     _daily_baseline_task_ids,
@@ -66,6 +68,26 @@ from app.services.meetings_report import (
     section_report_attachments,
     send_meetings_report,
 )
+
+
+def test_m123_reports_preserve_wrapped_task_strikes_in_html_word_and_png():
+    day = date(2026, 11, 30)
+    title = _clean_task_title("Project task\n1. [[done]]Send the revised draft to the client[[/done]]", marked=True)
+    titles = _wrap_fixed_width(title, 20)
+    table = ["+----+----------------------+",
+             "| NR | TITULLI |",
+             "+----+----------------------+"]
+    table.extend(f"| {'1' if index == 0 else ''} | {line} |" for index, line in enumerate(titles))
+    table.append("+----+----------------------+")
+    sections = [{"title": "Tasks", "body": "\n".join(table)}]
+    html = _render_ascii_table_html(table)
+    assert "line-through" in html and "[[done]]" not in html
+    from docx import Document
+
+    word = Document(BytesIO(render_section_report_docx("M3", "M3", day, sections)))
+    assert any(run.font.strike for table in word.tables for row in table.rows
+               for cell in row.cells for paragraph in cell.paragraphs for run in paragraph.runs)
+    assert render_section_report_png("M3", "M3", day, sections).startswith(b"\x89PNG")
 
 
 class M3TaskDateRangeTests(unittest.TestCase):

@@ -45,7 +45,9 @@ import { getDepartmentBootstrapCache, setDepartmentBootstrapCache } from "@/lib/
 import { readPersistentPageCache, writePersistentPageCache } from "@/lib/persistent-page-cache"
 import { departmentTableTag, formatDepartmentName } from "@/lib/department-name"
 import { loadGaNoteTaskAssigneeIds, replaceGaNoteTaskAssignees } from "@/lib/ga-note-task-membership"
-import { buildMarkedAppendOnlyText, getPlainMarkedText, renderMarkedNoteContent } from "@/lib/note-markup"
+import { getPlainMarkedText, renderMarkedNoteContent } from "@/lib/note-markup"
+import { SourceNoteTaskEditDialog } from "@/components/comment-task-edit-dialog"
+import { TaskTitleStrikeEditor } from "@/components/task-title-strike-editor"
 import { getConfirmerCandidates, isWaitingConfirmation, validateWaitingConfirmation } from "@/lib/task-confirmation"
 import { weeklyPlanStatusBgClass } from "@/lib/weekly-plan-status"
 import { cn } from "@/lib/utils"
@@ -1495,6 +1497,7 @@ export default function DepartmentKanban() {
   const [deletingNoProjectTaskId, setDeletingNoProjectTaskId] = React.useState<string | null>(null)
   const [deletingAllTodayTaskId, setDeletingAllTodayTaskId] = React.useState<string | null>(null)
   const [editingTaskId, setEditingTaskId] = React.useState<string | null>(null)
+  const [sourceNoteTaskId, setSourceNoteTaskId] = React.useState<string | null>(null)
   const [editTaskTitle, setEditTaskTitle] = React.useState("")
   const [editTaskDescription, setEditTaskDescription] = React.useState("")
   const [editTaskType, setEditTaskType] = React.useState<(typeof NO_PROJECT_TYPES)[number]["id"]>("normal")
@@ -5970,10 +5973,9 @@ export default function DepartmentKanban() {
       toast.error("You do not have permission to edit this task")
       return
     }
-    const plainTitle = getPlainMarkedText(task.title)
     setEditingTaskId(task.id)
     setEditTaskPauseDays(undefined)
-    setEditTaskTitle(plainTitle)
+    setEditTaskTitle(task.title || "")
     setEditTaskDescription(task.description || "")
     setEditTaskType(
       task.is_bllok
@@ -6039,7 +6041,7 @@ export default function DepartmentKanban() {
   }
 
   const updateNoProjectTask = async () => {
-    if (!editingTaskId || !editTaskTitle.trim() || !editTaskStartDate) return
+    if (!editingTaskId || getPlainMarkedText(editTaskTitle).trim().length < 2 || !editTaskStartDate) return
     setUpdatingTask(true)
     try {
       const editingTask = noProjectTasks.find((candidate) => candidate.id === editingTaskId) || null
@@ -6071,7 +6073,7 @@ export default function DepartmentKanban() {
               : {}),
           }
         : {
-            title: buildMarkedAppendOnlyText(editingTask?.title, editTaskTitle.trim()),
+            ...(editTaskTitle.trim() !== editingTask?.title ? { title: editTaskTitle.trim() } : {}),
             description: editTaskDescription.trim() || null,
             is_bllok: editTaskType === "blocked",
             is_1h_report: editTaskType === "hourly",
@@ -6144,6 +6146,10 @@ export default function DepartmentKanban() {
         setDepartmentTasks((prev) => prev.map((t) => (t.id === editingTaskId ? updated : t)))
         setNoProjectTasks((prev) => prev.map((t) => (t.id === editingTaskId ? updated : t)))
       }
+      if (updated.title !== editingTask?.title && !gaMembershipChanged) {
+        void loadBootstrapData({ silent: true })
+        window.dispatchEvent(new Event("primex:tasks-changed"))
+      }
       cancelEditTask()
       toast.success("Task updated")
     } finally {
@@ -6156,7 +6162,6 @@ export default function DepartmentKanban() {
       toast.error("You do not have permission to edit this task")
       return
     }
-    const plainTitle = getPlainMarkedText(task.title)
     setAllTodayEditingTaskId(task.id)
     setAllTodayPauseDays(undefined)
     setAllTodayPlanningDetail({
@@ -6183,7 +6188,7 @@ export default function DepartmentKanban() {
         }
       })()
     }
-    setAllTodayEditTitle(plainTitle)
+    setAllTodayEditTitle(task.title || "")
     setAllTodayEditDescription(task.description || "")
     setAllTodayEditType(getAllTodayTaskType(task))
     const statusValue = (task.status || "").toUpperCase()
@@ -6290,7 +6295,7 @@ export default function DepartmentKanban() {
                   : {}),
               }
             : {
-                title: buildMarkedAppendOnlyText(editingTask?.title, allTodayEditTitle.trim()),
+                ...(allTodayEditTitle.trim() !== editingTask?.title ? { title: allTodayEditTitle.trim() } : {}),
                 description: allTodayEditDescription.trim() || null,
                 ...(isProjectLinked
                   ? {
@@ -6340,6 +6345,8 @@ export default function DepartmentKanban() {
         return prev.map((t) => (t.id === updated.id ? updated : t))
       })
       await refreshDailyReport()
+      void loadBootstrapData({ silent: true })
+      window.dispatchEvent(new Event("primex:tasks-changed"))
       cancelAllTodayTaskEdit()
       toast.success("Task updated")
     } finally {
@@ -7184,6 +7191,15 @@ export default function DepartmentKanban() {
 
   return (
     <div className="min-h-screen">
+      <SourceNoteTaskEditDialog
+        taskId={sourceNoteTaskId}
+        onClose={() => setSourceNoteTaskId(null)}
+        onSaved={() => {
+          void loadBootstrapData({ silent: true })
+          void refreshDailyReport()
+          window.dispatchEvent(new Event("primex:tasks-changed"))
+        }}
+      />
       <style jsx>{`
         .common-sticky {
           position: sticky;
@@ -8814,7 +8830,7 @@ export default function DepartmentKanban() {
                   <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pr-2">
                     {allTodayEditingTask?.ga_note_origin_id || allTodayEditingTask?.plan_note_origin_id ? (
                       <div className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-800">
-                        This is your independent note task copy. Edit its status and scheduling here; shared details are managed in {allTodayEditingTask?.plan_note_origin_id ? "PX JAV" : "GA Notes"}.
+                        This is your independent note task copy. Edit its status and scheduling here; use the source editor below for shared details in {allTodayEditingTask?.plan_note_origin_id ? "PX JAV" : "GA Notes"}.
                       </div>
                     ) : null}
                     {allTodayEditingTask?.plan_note_origin_id ? (
@@ -8829,13 +8845,20 @@ export default function DepartmentKanban() {
                     </div>
                     <div className="space-y-2">
                       <Label className="text-slate-700">Title</Label>
-                      <Textarea
+                      <TaskTitleStrikeEditor
                         value={allTodayEditTitle}
                         disabled={Boolean(allTodayEditingTask?.ga_note_origin_id || allTodayEditingTask?.plan_note_origin_id)}
-                        onChange={(e) => setAllTodayEditTitle(e.target.value)}
-                        rows={3}
+                        onChange={setAllTodayEditTitle}
                         className="h-24 min-h-24 max-h-24 resize-none overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] border-slate-200 focus:border-slate-400 rounded-xl"
                       />
+                      {allTodayEditingTask && (allTodayEditingTask.ga_note_origin_id || allTodayEditingTask.plan_note_origin_id) && (
+                        <Button type="button" size="sm" variant="outline" onClick={() => {
+                          cancelAllTodayTaskEdit()
+                          setSourceNoteTaskId(allTodayEditingTask.id)
+                        }}>
+                          Edit in {allTodayEditingTask.plan_note_origin_id ? "PX JAV" : "PX Notes"}
+                        </Button>
+                      )}
                     </div>
                     <div className="space-y-2">
                       <Label className="text-slate-700">Description</Label>
@@ -8999,7 +9022,7 @@ export default function DepartmentKanban() {
                       </Button>
                       <Button
                         disabled={
-                          (!(allTodayEditingTask?.ga_note_origin_id || allTodayEditingTask?.plan_note_origin_id) && !allTodayEditTitle.trim()) ||
+                          (!(allTodayEditingTask?.ga_note_origin_id || allTodayEditingTask?.plan_note_origin_id) && getPlainMarkedText(allTodayEditTitle).trim().length < 2) ||
                           !allTodayEditStatus ||
                           allTodayUpdating ||
                           (allTodayCompletingRlzTask && !allTodayEditCompletionNote.trim()) ||
@@ -9515,7 +9538,7 @@ export default function DepartmentKanban() {
                     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pr-2">
                       {editingGaTask ? (
                         <div className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-800">
-                          This is an independent note task copy. Edit its status and scheduling here; shared details are managed in {editingPlanTask ? "PX JAV" : "GA Notes"}.
+                          This is an independent note task copy. Edit its status and scheduling here; use the source editor below for shared details in {editingPlanTask ? "PX JAV" : "GA Notes"}.
                         </div>
                         ) : null}
                         <div className="space-y-2">
@@ -9524,13 +9547,20 @@ export default function DepartmentKanban() {
                         </div>
                         <div className="space-y-2">
                         <Label className="text-slate-700">Title</Label>
-                        <Textarea
+                        <TaskTitleStrikeEditor
                           value={editTaskTitle}
                           disabled={editingGaTask}
-                          onChange={(e) => setEditTaskTitle(e.target.value)}
-                          rows={3}
+                          onChange={setEditTaskTitle}
                           className="h-24 min-h-24 max-h-24 overflow-y-auto resize-none whitespace-pre-wrap [overflow-wrap:anywhere] border-slate-200 focus:border-slate-400 rounded-xl"
                         />
+                        {editingNoProjectTask && (editingNoProjectTask.ga_note_origin_id || editingNoProjectTask.plan_note_origin_id) && (
+                          <Button type="button" size="sm" variant="outline" onClick={() => {
+                            cancelEditTask()
+                            setSourceNoteTaskId(editingNoProjectTask.id)
+                          }}>
+                            Edit in {editingNoProjectTask.plan_note_origin_id ? "PX JAV" : "PX Notes"}
+                          </Button>
+                        )}
                       </div>
                       <div className="space-y-2">
                         <Label className="text-slate-700">Description</Label>
@@ -9718,7 +9748,7 @@ export default function DepartmentKanban() {
                           Cancel
                         </Button>
                         <Button
-                          disabled={!editTaskTitle.trim() || !editTaskStartDate || updatingTask}
+                          disabled={getPlainMarkedText(editTaskTitle).trim().length < 2 || !editTaskStartDate || updatingTask}
                           onClick={() => void updateNoProjectTask()}
                           className="bg-blue-500 hover:bg-blue-600 text-white border-0 shadow-sm rounded-xl"
                         >

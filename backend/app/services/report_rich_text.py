@@ -2,7 +2,85 @@
 from __future__ import annotations
 
 import html
-from app.services.note_markup import parse_marked_note_content
+import re
+from difflib import SequenceMatcher
+from app.services.note_markup import MarkedText, parse_marked_note_content
+
+
+def project_title_strikes(display: str, source: str | None) -> str:
+    """Carry strike ranges through a report's title cleanup and prefixes."""
+    if not source or "[done]]" not in source.lower():
+        return display
+    parsed = parse_marked_note_content(source)
+    if not parsed.done_ranges:
+        return display
+    # Reports collapse whitespace and may replace a table delimiter.
+    positions = [match.start() for match in re.finditer(r"\s+|\S", parsed.text)]
+    normalized = "".join(
+        " " if parsed.text[index].isspace() else parsed.text[index].replace("|", "¦")
+        for index in positions
+    )
+    comparable = display.replace("|", "¦")
+    mask = [False] * len(display)
+    for source_start, display_start, length in SequenceMatcher(None, normalized, comparable, autojunk=False).get_matching_blocks():
+        for offset in range(length):
+            position = positions[source_start + offset]
+            mask[display_start + offset] = any(start <= position < end for start, end in parsed.done_ranges)
+    parts = []
+    cursor = 0
+    for match in re.finditer("1+", "".join("1" if done else "0" for done in mask)):
+        start, end = match.span()
+        selected = display[start:end]
+        if not selected.strip():
+            continue
+        parts.extend((display[cursor:start], "[[done]]", selected, "[[/done]]"))
+        cursor = end
+    parts.append(display[cursor:])
+    return "".join(parts)
+
+
+def following_struck_title_lines(source: str | None, *, after: int) -> list[str]:
+    if not source or "[done]]" not in source.lower():
+        return []
+    parsed = parse_marked_note_content(source)
+    result = []
+    for match in re.finditer(r"[^\r\n]+", parsed.text):
+        if match.start() <= after or not match.group().strip():
+            continue
+        parts = _title_line_runs(parsed, match.start(), match.end())
+        if any(part.get("strike") for part in parts):
+            fragment = _serialize_strike_runs(parts)
+            result.append(project_title_strikes(re.sub(r"\s+", " ", match.group()).strip(), fragment))
+    return result
+
+
+def _title_line_runs(parsed: MarkedText, start: int, end: int) -> list[dict]:
+    parts = []
+    cursor = start
+    for left, right in parsed.done_ranges:
+        left, right = max(left, start), min(right, end)
+        if right <= left:
+            continue
+        if cursor < left:
+            parts.append({"text": parsed.text[cursor:left]})
+        parts.append({"text": parsed.text[left:right], "strike": True})
+        cursor = right
+    if cursor < end:
+        parts.append({"text": parsed.text[cursor:end]})
+    return parts
+
+
+def _serialize_strike_runs(parts: list[dict]) -> str:
+    return "".join(f"[[done]]{part['text']}[[/done]]" if part.get("strike") else part["text"] for part in parts)
+
+
+def mark_wrapped_title_lines(value: str, lines: list[str]) -> list[str]:
+    if "[done]]" not in value:
+        return lines
+    parsed = parse_marked_note_content(value)
+    normalized = re.sub(r"\s+", " ", parsed.text)
+    marked = project_title_strikes(normalized, value)
+    return [_serialize_strike_runs(line) for line in wrapped_runs(marked_note_runs(marked), tuple(lines))]
 
 
 def marked_note_runs(content: str | None) -> list[dict]:

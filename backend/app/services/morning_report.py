@@ -789,7 +789,7 @@ def _ga_hv_dv_task_rows(
                 due_day=planned_end,
                 mode=tyo_mode,
             ),
-            task_title_with_pause(_display_title(task.title), getattr(task, "pause_periods", None), report_day),
+            task_title_with_pause(_display_title(task.title, marked=True), getattr(task, "pause_periods", None), report_day),
         ])
     return rows
 
@@ -1500,7 +1500,7 @@ def render_plain_text(subject: str, report_day: date, sections: list[dict[str, s
         blocks.append(
             f"{index}. {section['title']}\n{_strip_status_markers(section.get('body') or '')}".strip()
         )
-    return "\n\n".join(blocks)
+    return TECHNICAL_TAG.sub("", "\n\n".join(blocks))
 
 
 def render_html(subject: str, report_day: date, sections: list[dict[str, str]]) -> str:

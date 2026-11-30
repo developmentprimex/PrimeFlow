@@ -12,6 +12,7 @@ import { useVisibleRefresh } from "@/lib/use-visible-refresh"
 import { toast } from "sonner"
 
 import { TaskEditDialog } from "@/components/task-edit-dialog"
+import { SourceNoteTaskEditDialog } from "@/components/comment-task-edit-dialog"
 import {
   DailyRlzCommentField,
   DailyRlzReasonCell,
@@ -288,6 +289,7 @@ export default function DepartmentKanban() {
   const [updatingTaskIds, setUpdatingTaskIds] = React.useState<Record<string, boolean>>({})
   const [exportingExcel, setExportingExcel] = React.useState(false)
   const [editingTask, setEditingTask] = React.useState<Task | null>(null)
+  const [sourceNoteTaskId, setSourceNoteTaskId] = React.useState<string | null>(null)
   const [viewingDescriptionTask, setViewingDescriptionTask] = React.useState<Task | null>(null)
   const [dailyReport, setDailyReport] = React.useState<DailyReportResponse | null>(null)
   const [systemTasksByTemplateId, setSystemTasksByTemplateId] = React.useState<Map<string, SystemTaskOut | SystemTaskTemplate>>(new Map())
@@ -1036,6 +1038,15 @@ export default function DepartmentKanban() {
         </CardContent>
       </Card>}
 
+      <SourceNoteTaskEditDialog
+        taskId={sourceNoteTaskId}
+        onClose={() => setSourceNoteTaskId(null)}
+        onSaved={() => {
+          void loadData()
+          void refreshDailyReport()
+          window.dispatchEvent(new Event("primex:tasks-changed"))
+        }}
+      />
       <TaskEditDialog
         task={editingTask}
         open={Boolean(editingTask)}
@@ -1045,8 +1056,14 @@ export default function DepartmentKanban() {
         onUpdated={(updatedTask) => {
           handleTaskUpdated(updatedTask)
           void loadData()
+          if (updatedTask.title !== editingTask?.title) window.dispatchEvent(new Event("primex:tasks-changed"))
         }}
         showDescriptionField
+        enableTitleStrike
+        onEditSource={(task) => {
+          setEditingTask(null)
+          setSourceNoteTaskId(task.id)
+        }}
       />
 
       <Dialog

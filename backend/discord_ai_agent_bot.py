@@ -25,6 +25,7 @@ if private_env.exists():
                        value or (key in {'DISCORD_AI_AGENT_AUTO_JOIN_TIMES', 'DISCORD_AI_AGENT_AUTO_OWNER_DISCORD_ID'} and value is not None)):
             os.environ.setdefault(key, value)
 from app.config import settings
+from app.services.discord_recorder_channels import recorder_voice_channel
 from app.services.mira_development_name import COMMAND, MEETING_NAME, NAME
 from discord_logging import worker_logging
 import discord_voice_meetings as voice
@@ -43,6 +44,13 @@ def validate_configuration():
 
 class AIAgentBot(discord.Client):
     voice_recorder = 'ai_agent'
+    command_name = COMMAND
+    display_name = NAME
+    start_hint = f'Hyr në kanalin zanor Zhvillim dhe përdor /{COMMAND} fillo.'
+
+    @property
+    def status_file(self):
+        return STATUS_FILE
 
     def __init__(self):
         intents = discord.Intents.none()
@@ -50,12 +58,15 @@ class AIAgentBot(discord.Client):
         intents.voice_states = True
         super().__init__(intents=intents, allowed_mentions=discord.AllowedMentions.none(), enable_debug_events=True)
         self.tree = app_commands.CommandTree(self)
-        self.meeting_capture = AIAgentCapture(self)
+        self.meeting_capture = self.create_capture()
         self.http_bridge = httpx.AsyncClient(base_url=settings.PRIMEFLOW_API_BASE_URL.rstrip('/') + '/api/discord',
             timeout=90, headers={'X-Primeflow-Discord-Secret': settings.DISCORD_BRIDGE_SECRET or ''})
         self.admin_http = httpx.AsyncClient(base_url='https://discord.com/api/v10', timeout=30,
             headers={'Authorization': 'Bot ' + (settings.DISCORD_BOT_TOKEN or '')})
         self.primary_user_id = None
+
+    def create_capture(self):
+        return AIAgentCapture(self)
 
     async def bridge(self, path, payload):
         response = await self.http_bridge.post(path, json=payload)
@@ -101,14 +112,14 @@ class AIAgentBot(discord.Client):
 
     async def setup_hook(self):
         guild = discord.Object(id=int(settings.DISCORD_GUILD_ID))
-        voice.register_meeting_commands(self, guild, name=COMMAND, label=NAME)
-        group = self.tree.get_command(COMMAND, guild=guild)
-        @group.command(name='statusi', description=f'Gjendja e regjistrimit të {NAME}')
+        voice.register_meeting_commands(self, guild, name=self.command_name, label=self.display_name)
+        group = self.tree.get_command(self.command_name, guild=guild)
+        @group.command(name='statusi', description=f'Gjendja e regjistrimit të {self.display_name}')
         async def status(interaction: discord.Interaction):
             active = self.meeting_capture.active
             listening = active and active.get('listening') and not active.get('finishing')
-            text = (f'{NAME} po merr shënime.' if listening
-                    else f'{NAME} është gati. Hyr në kanalin Zhvillim dhe përdor /{COMMAND} fillo.')
+            text = (f'{self.display_name} po merr shënime.' if listening
+                    else f'{self.display_name} është gati. {self.start_hint}')
             await interaction.response.send_message(text, ephemeral=True)
         await self.tree.sync(guild=guild)
         self.watch_capture.start()
@@ -121,7 +132,7 @@ class AIAgentBot(discord.Client):
             await self.meeting_capture.panel.tick()
             await voice.deliver_meeting_results(self)
         except Exception as exc:
-            log.warning('AI Agent capture check failed: %s', type(exc).__name__)
+            log.warning('%s capture check failed: %s', self.voice_recorder, type(exc).__name__)
 
     @watch_capture.before_loop
     async def before_watch_capture(self):
@@ -139,7 +150,7 @@ class AIAgentBot(discord.Client):
         if interaction.type != discord.InteractionType.component:
             return
         custom_id = (interaction.data or {}).get('custom_id', '')
-        if not custom_id.startswith(('pf:vm:', 'pf:mc:ai_agent:')):return
+        if not custom_id.startswith(('pf:vm:', f'pf:mc:{self.voice_recorder}:')):return
         try:
             if custom_id.startswith('pf:mc:'):
                 await self.meeting_capture.panel.handle(interaction)
@@ -153,17 +164,17 @@ class AIAgentBot(discord.Client):
 
     def clear_status(self):
         try:
-            if json.loads(STATUS_FILE.read_text(encoding='utf-8')).get('pid') == os.getpid():
-                STATUS_FILE.unlink(missing_ok=True)
+            if json.loads(self.status_file.read_text(encoding='utf-8')).get('pid') == os.getpid():
+                self.status_file.unlink(missing_ok=True)
         except (OSError, ValueError):
             pass
 
     def publish_status(self, *, panel_ready=None, voice_ready=None):
         guild = self.get_guild(int(settings.DISCORD_GUILD_ID))
-        channel = guild.get_channel(int(settings.DISCORD_AI_AGENT_VOICE_CHANNEL_ID)) if guild else None
+        channel = guild.get_channel(int(recorder_voice_channel(self.voice_recorder) or 0)) if guild else None
         if not guild or not isinstance(channel, discord.VoiceChannel) or not self.user:
             self.clear_status()
-            log.error('AI Agent bot is missing its configured guild or voice channel')
+            log.error('%s is missing its configured guild or voice channel', self.display_name)
             return
         permissions = channel.permissions_for(guild.me)
         voice_permissions = {name: bool(getattr(permissions, name)) for name in ('view_channel', 'connect', 'send_messages')}
@@ -171,25 +182,25 @@ class AIAgentBot(discord.Client):
             'guild_id': str(guild.id), 'voice_channel_id': str(channel.id), 'voice_channel_name': channel.name,
             'permissions': voice_permissions, 'connected_at': datetime.now(timezone.utc).isoformat(),
             'commands_configured': True, 'recording_enabled': True,
-            'auto_join_times': settings.DISCORD_AI_AGENT_AUTO_JOIN_TIMES,
+            'auto_join_times': settings.DISCORD_AI_AGENT_AUTO_JOIN_TIMES if self.voice_recorder == 'ai_agent' else '',
             'auto_join_timezone': settings.APP_TIMEZONE,
             'recording': bool(self.meeting_capture.active and self.meeting_capture.active.get('listening') and not self.meeting_capture.active.get('finishing'))}
         if panel_ready is not None:
             status.update(panel_ready=panel_ready, voice_ready=voice_ready)
-        temporary = STATUS_FILE.with_suffix('.json.tmp')
+        temporary = self.status_file.with_suffix('.json.tmp')
         temporary.write_text(json.dumps(status, ensure_ascii=False), encoding='utf-8')
-        temporary.replace(STATUS_FILE)
-        log.info('Mira AI Agent connected; voice permissions ready=%s', status['ready'])
+        temporary.replace(self.status_file)
+        log.info('%s connected; voice permissions ready=%s', self.display_name, status['ready'])
 
     async def refresh_display_name(self):
         guild = self.get_guild(int(settings.DISCORD_GUILD_ID))
         member = guild.me if guild else None
-        if member and member.display_name != NAME:
+        if member and member.display_name != self.display_name:
             try:
-                await member.edit(nick=NAME)
+                await member.edit(nick=self.display_name)
             except discord.HTTPException as exc:
                 log.warning('Could not set the server nickname for %s: HTTP %s', NAME, exc.status)
-        if not guild or not settings.DISCORD_MEETING_CONTROL_CHANNEL_ID:
+        if self.voice_recorder != 'ai_agent' or not guild or not settings.DISCORD_MEETING_CONTROL_CHANNEL_ID:
             return
         channel = guild.get_channel(int(settings.DISCORD_MEETING_CONTROL_CHANNEL_ID))
         if not isinstance(channel, discord.TextChannel):
@@ -220,7 +231,7 @@ class AIAgentBot(discord.Client):
         try:
             panel, voice_ready = await asyncio.wait_for(self.meeting_capture.panel.verify_release(), timeout=45)
         except Exception as exc:
-            log.warning('Mira AI Agent release verification failed: %s', type(exc).__name__)
+            log.warning('%s release verification failed: %s', self.display_name, type(exc).__name__)
             return
         self.publish_status(panel_ready=panel, voice_ready=voice_ready)
 

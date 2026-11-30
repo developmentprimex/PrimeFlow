@@ -1,8 +1,9 @@
 "use client"
 
 import Link from "next/link"
+import { useSearchParams } from "next/navigation"
 import { ChevronRight, RefreshCw } from "lucide-react"
-import { useEffect, useId, useRef, useState } from "react"
+import { Suspense, useEffect, useId, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { toast } from "sonner"
 import { InternalMeetingCreateDialog } from "@/components/internal-meeting-create-dialog"
@@ -18,30 +19,16 @@ import { taskDateKey } from "@/lib/task-calendar-date"
 import type { Meeting, MeetingOccurrenceStatus, PlanNote, Task, TaskAssignee, User } from "@/lib/types"
 import { fetchUsersLookupCached } from "@/lib/users-cache"
 
-const questions = [
-  "KA/GA: FESTA/PV PER DY JAVET E ARDHSHME?",
-  "KA/GA: DISKUTOHEN PROJEKTET DHE TAKIMET KRYESORE PËR JAVËN AKTUALE DHE JAVËN E ARDHSHME (PX JAV)",
-  "A KA DICKA ME KA, QE DUHET GJITHSESI ME U RIORGANIZU PER ME MBERRI DEADLINE? (DEADLINES NUK SHTYHEN POR RIORGANIZOHEN)",
-  "KA/GA: KONTROLLOHET NËSE KA PROJEKTE TË REJA QË DUHET TË FUTEN NË PLAN",
-  "KA/GA: A KA EVENTE QE MARRIM PJESE QE PRITEN GJATE JAVES?",
-  "KA/GA: CAKTOHEN DHE KONTROLLOHEN TAKIMET E JAVES SE ARDHSHME NE TEAMS",
-  "A KA TAKIME JAVORE QE BEHEN CANCEL J.T?",
-  "KA/GA: KONTROLLO SHENIMET TEK PX JAV NE PRIMEFLOW",
-  "A PRESIM DICKA NGA KLIENTI PER PLNF J.T? DERGO EMAIL NESE KA NEVOJE?",
-  "GA/KA: KONTROLLO GRUPIN INT GA/KA A KA DICKA PER J.T?",
-  "CILAT DETYRA JANE ME HAPA QE DUHET TE PLANIFIKOHEN PER JAVEN TJETER, SQARO NGA 08:00",
-  "PRJK QE KANE QENE KETE JAVE DHE NUK JANE VAZHDUAR, CILAT JANE HAPAT TJERE PER JT",
-  "A JEMI TE ANGAZHUM ME KREJT PROJEKTET, NESE JO PROPOZO (KONTROLLA NE PORTALE)?",
-  "KA: A KA NDONJE IDE PER STAFIN QE ESHTE NENGARKESE?",
-  "KA/GA: DISKUTONI SOCIAL MEDIA/WEBI DHE PLANET NEXT WEEK?",
-  "A KA DET QE DUHET TAK INT",
-  "GA: PIKAT TE GR. RLZ JAV.",
-  "DISKUTO ME KA/GT DETYRAT PERSONALISHT",
-]
-
 type Point = { point: number; decision: "check" | "o" | "x" | null; owner: string | null; due_date: string | null }
 type Comment = { id: string; point: number; author_name: string; body: string; created_at: string }
-type Week = { points: Point[]; comments: Comment[] }
+type Week = { questions: string[]; points: Point[]; comments: Comment[] }
+type RecordedDiscussion = {
+  meeting_id: string
+  started_at: string
+  partial: boolean
+  status: "processing" | "available" | "unavailable"
+  items: { point: number; summary: string; segment_id: string }[]
+}
 type Finding = { id: string; label: string; href?: string; body?: string; comment?: string; planning?: string; discussed?: boolean; waitingFor?: string; personalGroup?: "KA" | "GT" }
 type NoteAction = "close" | "discuss" | "undiscuss"
 type NoteActions = { pendingId: string | null; run: (id: string, action: NoteAction) => Promise<void> }
@@ -602,7 +589,7 @@ function MeetingList({ items, pending, onCancel }: {
   )
 }
 
-function PointRow({ entries, result, canDecide, path, apiFetch, meetingList, noteActions }: {
+function PointRow({ entries, result, canDecide, path, apiFetch, meetingList, noteActions, discussions }: {
   entries: { point: Point; question: string; comments: Comment[] }[]
   result?: FindingResult
   canDecide: boolean
@@ -610,6 +597,7 @@ function PointRow({ entries, result, canDecide, path, apiFetch, meetingList, not
   apiFetch: ApiFetch
   meetingList?: ReactNode
   noteActions?: NoteActions
+  discussions: RecordedDiscussion[]
 }) {
   const [{ point }] = entries
   const combined = entries.length > 1
@@ -642,6 +630,27 @@ function PointRow({ entries, result, canDecide, path, apiFetch, meetingList, not
         )}
       </td>
       <td role="cell" className={cellClass}>
+        <span aria-hidden="true" className={mobileLabelClass}>Nga transkripti</span>
+        <div className="space-y-3">
+          {entries.map(({ point }) => {
+            const notes = discussions.flatMap((meeting) => meeting.items.filter((item) => item.point === point.point)
+              .map((item) => ({ ...item, meeting })))
+            return <div key={point.point}>
+              {combined && <p className="mb-1 text-xs font-medium text-muted-foreground">Pika {point.point}</p>}
+              {notes.length ? <ul className="space-y-2">
+                {notes.map(({ meeting, summary, segment_id }, index) => <li key={`${segment_id}-${index}`}>
+                  <p>{summary}</p>
+                  <Link className="text-xs text-muted-foreground underline underline-offset-2"
+                    href={`/mira?tab=takimet&meeting=${meeting.meeting_id}&source=discord&view=transcript#segment-${segment_id}`}>
+                    {timestampFormat.format(new Date(meeting.started_at))}{meeting.partial ? " · I pjesshëm" : " · Burimi"}
+                  </Link>
+                </li>)}
+              </ul> : <span className="text-muted-foreground">—</span>}
+            </div>
+          })}
+        </div>
+      </td>
+      <td role="cell" className={cellClass}>
         <span aria-hidden="true" className={mobileLabelClass}>Komenti</span>
         <div className="space-y-3">
           {entries.map(({ point, comments }) => (
@@ -672,6 +681,8 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
   const [today, setToday] = useState(() => taskDateKey(new Date().toISOString())!)
   const [data, setData] = useState<Week | null>(null)
   const [error, setError] = useState(false)
+  const [discussions, setDiscussions] = useState<RecordedDiscussion[]>([])
+  const [discussionsError, setDiscussionsError] = useState(false)
   const [revision, setRevision] = useState(0)
   const [findingsRevision, setFindingsRevision] = useState(0)
   const [findingBatch, setFindingBatch] = useState<{ revision: number; results: Findings }>({ revision: 0, results: {} })
@@ -763,6 +774,29 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
 
   useEffect(() => {
     const controller = new AbortController()
+    let refreshing = false
+    async function refresh() {
+      if (refreshing) return
+      refreshing = true
+      try {
+        const result = await request<RecordedDiscussion[]>(apiFetch, `${path}/discussions`, { signal: controller.signal })
+        if (!controller.signal.aborted) {
+          setDiscussions(result)
+          setDiscussionsError(false)
+        }
+      } catch {
+        if (!controller.signal.aborted) setDiscussionsError(true)
+      } finally {
+        refreshing = false
+      }
+    }
+    void refresh()
+    const interval = window.setInterval(refresh, 30_000)
+    return () => { controller.abort(); window.clearInterval(interval) }
+  }, [apiFetch, path])
+
+  useEffect(() => {
+    const controller = new AbortController()
     const fetchForWeek: ApiFetch = (url, init) => apiFetch(url, { ...init, signal: controller.signal })
     const publish = (results: Findings) => {
       if (controller.signal.aborted) return
@@ -806,24 +840,34 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
       {!data && (error ? (
         <div role="alert" className="flex items-center gap-3"><p>Java nuk u ngarkua.</p><Button variant="outline" onClick={() => { setError(false); setRevision((value) => value + 1) }}>Provo përsëri</Button></div>
       ) : <p role="status" className="text-muted-foreground">Duke ngarkuar javën…</p>)}
+      {discussionsError && <p role="status" className="text-sm text-destructive">Shënimet nga transkripti nuk u ngarkuan.</p>}
+      {discussions.some((meeting) => meeting.status === "processing") && (
+        <p role="status" className="text-sm text-muted-foreground">Mira po regjistron ose po përpunon transkriptin.</p>
+      )}
+      {discussions.filter((meeting) => meeting.status === "unavailable").map((meeting) => (
+        <p key={meeting.meeting_id} className="text-sm text-muted-foreground">
+          Nuk u krijuan shënime nga takimi i {timestampFormat.format(new Date(meeting.started_at))}.
+        </p>
+      ))}
       {data && (
         <div className="@min-[60rem]:overflow-hidden @min-[60rem]:rounded-lg @min-[60rem]:border">
           <table role="table" aria-label="Pikat e Weekly Planner Short" className="block w-full text-sm @min-[60rem]:table @min-[60rem]:table-fixed">
             <thead role="rowgroup" className="sr-only bg-muted text-left @min-[60rem]:not-sr-only">
               <tr role="row">
-                <th role="columnheader" scope="col" className="w-[24%] px-4 py-2.5">Pyetja</th>
-                <th role="columnheader" scope="col" className="w-[36%] px-4 py-2.5">Gjetjet</th>
-                <th role="columnheader" scope="col" className="w-[21%] px-4 py-2.5">Komenti</th>
+                <th role="columnheader" scope="col" className="w-[21%] px-4 py-2.5">Pyetja</th>
+                <th role="columnheader" scope="col" className="w-[29%] px-4 py-2.5">Gjetjet</th>
+                <th role="columnheader" scope="col" className="w-[22%] px-4 py-2.5">Nga transkripti</th>
+                <th role="columnheader" scope="col" className="w-[15%] px-4 py-2.5">Komenti</th>
                 <th role="columnheader" scope="col" className="px-4 py-2.5">Vendimi · WHO · WHEN</th>
               </tr>
             </thead>
             <tbody role="rowgroup" className="grid gap-3 @min-[60rem]:table-row-group">
-              {questions.map((_, index) => {
+              {data.questions.map((_, index) => {
                 const number = index + 1
                 if (number === 7) return null
                 const entries = (number === 6 ? [6, 7] : [number]).map((point) => ({
                   point: data.points.find((item) => item.point === point) ?? { point, decision: null, owner: null, due_date: null },
-                  question: questions[point - 1],
+                  question: data.questions[point - 1],
                   comments: data.comments.filter((item) => item.point === point),
                 }))
                 return (
@@ -834,6 +878,7 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
                     canDecide={canDecide}
                     path={path}
                     apiFetch={apiFetch}
+                    discussions={discussions}
                     meetingList={number === 6 ? <MeetingList items={meetings} pending={pendingMeeting} onCancel={cancelMeeting} /> :
                       number === 16 ? (
                         <div className="space-y-2">
@@ -860,9 +905,13 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
   )
 }
 
-export default function WeeklyPlannerShortPage() {
+function WeeklyPlannerShort() {
   const { apiFetch, user } = useAuth()
-  const [week, setWeek] = useState(() => monday(taskDateKey(new Date().toISOString())!))
+  const value = useSearchParams().get("week")
+  const requestedWeek = value && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(dateObject(value).getTime())
+    ? monday(value) : null
+  const [selectedWeek, setWeek] = useState<string | null>(null)
+  const week = selectedWeek ?? requestedWeek ?? monday(taskDateKey(new Date().toISOString())!)
 
   if (!user) return null
 
@@ -879,4 +928,8 @@ export default function WeeklyPlannerShortPage() {
       <WeekContent key={week} week={week} apiFetch={apiFetch} user={user} />
     </section>
   )
+}
+
+export default function WeeklyPlannerShortPage() {
+  return <Suspense fallback={<p role="status">Duke ngarkuar javën…</p>}><WeeklyPlannerShort /></Suspense>
 }

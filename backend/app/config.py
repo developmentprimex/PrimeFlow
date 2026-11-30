@@ -196,6 +196,7 @@ class Settings(BaseSettings):
     DISCORD_BOT_TOKEN: str | None = None
     # Separate, receive-only AI Agent identity. Mira Host keeps its own token.
     DISCORD_AI_AGENT_BOT_TOKEN: str | None = None
+    DISCORD_PX_JAV_SHORT_VOICE_CHANNEL_ID: str | None = None
     DISCORD_AI_AGENT_VOICE_CHANNEL_ID: str | None = None
     DISCORD_AI_AGENT_BOT_USER_ID: str | None = None
     # Independent silent recorder schedule, weekdays in APP_TIMEZONE. Empty disables it.

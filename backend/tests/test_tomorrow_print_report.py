@@ -853,7 +853,7 @@ def test_today_report_puts_thursday_questions_under_the_weekday_title() -> None:
     assert html.count('data-day-specific-question-label="true"') == 1
 
 
-def test_email_table_removes_added_and_done_editor_markers() -> None:
+def test_email_table_renders_strike_without_editor_markers() -> None:
     report_html = _html_table(
         [("1H 10:00", [{"title": "LH: [[added]]New[[/added]] [[done]]completed[[/done]] task"}], False)]
     )
@@ -862,7 +862,20 @@ def test_email_table_removes_added_and_done_editor_markers() -> None:
     assert "[[/added]]" not in report_html
     assert "[[done]]" not in report_html
     assert "[[/done]]" not in report_html
-    assert "New completed task" in report_html
+    assert 'New <span style="text-decoration:line-through">completed</span> task' in report_html
+
+
+def test_print_and_excel_preserve_struck_px_jav_checklist_lines() -> None:
+    from openpyxl.cell.rich_text import TextBlock
+    from app.services.tomorrow_print_report import _excel_task_title, _task_title
+
+    item = {"title": "RA: Shared PX JAV task\n1. [[done]]Send the revised draft[[/done]]\n2. Pending"}
+    report_html = _html_table([("1H 10:00", [item], False)])
+    assert 'text-decoration:line-through">Send the revised draft</span>' in report_html
+    assert "[[done]]" not in report_html
+    cell = _excel_task_title(_task_title(item, personal=False, marked=True), red_background=False)
+    assert str(cell) == "Shared PX JAV task\n1. Send the revised draft"
+    assert [block.text for block in cell if isinstance(block, TextBlock) and block.font.strike] == ["Send the revised draft"]
 
 
 def test_downloadable_email_table_uses_clean_task_text() -> None:

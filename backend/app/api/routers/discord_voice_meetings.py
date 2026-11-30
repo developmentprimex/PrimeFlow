@@ -5,7 +5,7 @@ from app.db import get_db
 from app.api.routers.discord_assistant import require_bot
 from app.schemas.discord_voice_meeting import VoiceActor, VoiceStart, Worker, Finish, Interrupt, SegmentMeta, DeliveryAck
 from app.schemas.discord_voice_meeting import ControlScope, DeliveryClaim, MeetingQuestion
-from typing import Literal
+from app.schemas.discord_voice_meeting import VoiceRecorder
 from app.services import discord_voice_meetings as service
 
 router = APIRouter(dependencies=[Depends(require_bot)])
@@ -18,7 +18,7 @@ async def ask(payload: MeetingQuestion, db: AsyncSession = Depends(get_db)):
     return await ask_meetings(db, payload)
 
 @router.post('/control/{recorder}/status')
-async def control_status(recorder: Literal['primary', 'ai_agent'], payload: ControlScope, db: AsyncSession = Depends(get_db)):
+async def control_status(recorder: VoiceRecorder, payload: ControlScope, db: AsyncSession = Depends(get_db)):
     from app.services.discord_meeting_control import panel_state
     return await panel_state(db, payload, recorder)
 

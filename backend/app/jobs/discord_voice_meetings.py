@@ -11,7 +11,8 @@ from app.services.discord_voice_meetings import now
 from app.services import discord_voice_openai as provider
 from app.services import mira_memory
 from app.services.mira_development_name import meeting_title
-from app.services import mira_voice_dictation
+from app.services import mira_voice_dictation, weekly_planner_short_transcript as planner_short
+from app.services.weekly_planner_short_agenda import RESULT_KEY
 from app.config import settings
 
 log=logging.getLogger(__name__)
@@ -59,11 +60,12 @@ async def process_voice_meetings():
             title = meeting_title(row.title) if row.recorder == 'ai_agent' else row.title
             cache, meeting_date = row.summary_progress or {}, row.started_at or row.created_at
             stopped=row.stopped_at or row.created_at
-            verbatim = row.recorder == 'ai_agent' or (
+            planning = row.recorder == 'px_jav_short'
+            verbatim = planning or row.recorder == 'ai_agent' or (
                 row.recorder == 'primary' and (service.is_scheduled(row)
                     or row.voice_channel_id == settings.DISCORD_1H_VOICE_CHANNEL_ID)
             )
-            smart_notes = row.recorder == 'ai_agent' or not verbatim
+            smart_notes = planning or row.recorder == 'ai_agent' or not verbatim
             memory=None
             if settings.MIRA_MEMORY_ENABLED and not verbatim:
                 # Notes never wait on memory: without a snapshot they are written as before.
@@ -80,10 +82,15 @@ async def process_voice_meetings():
                 await db.commit()
                 cache.update(progress)
         retry=False
+        planner_matches = None
         try:
             try:
                 options = {'brief': True} if verbatim else {'meeting_date': meeting_date, 'memory': memory}
-                draft=await provider.summarize_meeting(title,parts,cache=cache,checkpoint=checkpoint,**options)
+                if planning:
+                    planner_matches = await planner_short.match_discussion(parts, cache, checkpoint)
+                    draft = '\n'.join(f"{item['point']}. {item['summary']}" for item in planner_matches)
+                else:
+                    draft=await provider.summarize_meeting(title,parts,cache=cache,checkpoint=checkpoint,**options)
             except ValueError:
                 if memory is None:raise
                 # Memory must never cost the notes: write them as before.
@@ -99,7 +106,7 @@ async def process_voice_meetings():
                 sid,exc,getattr(exc,'status',None),retry)
             draft=None;error='Përmbledhja dështoi. Transkripti i marrë mbetet i ruajtur.'
         quick_summary = None
-        if smart_notes and draft and not retry:
+        if smart_notes and not planning and draft and not retry:
             try:
                 generated = await provider.summarize_meeting(title, parts, meeting_date=meeting_date,
                     cache=cache, checkpoint=checkpoint, quick=True)
@@ -120,7 +127,9 @@ async def process_voice_meetings():
             current.draft_text=draft;current.partial=partial;current.lease_until=None
             if quick_summary is not None:
                 current.quick_summary = quick_summary
-            current.memory_status='PENDING' if settings.MIRA_MEMORY_ENABLED else 'SKIPPED'
+            current.memory_status='PENDING' if settings.MIRA_MEMORY_ENABLED and not planning else 'SKIPPED'
+            if planning:
+                current.summary_progress = {**cache, RESULT_KEY: planner_matches}
             if service.is_scheduled(current) and not error:
                 # Save before delivery. AI Agent quick notes use the normal delivery
                 # queue after saving. A failed save keeps READY and the manual button.

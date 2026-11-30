@@ -3013,6 +3013,10 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
     if slot_set and payload.one_h_report_slot:
         task_type_edits["one_h_report_slot"] = payload.one_h_report_slot
     coordinate = coordinate_reporting and (slot_set or marker_set or bool(task_type_edits))
+    title_group = reporting_choices.group_key(task)[0] if payload.title is not None else "task"
+    share_title = title_group in {"project", "system", "meeting"}
+    lock_title_group = share_title or title_group == "fast_task_group_id"
+    reporting_group = []
 
     prepared_date_departments = None
     product_phases = {ProjectPhaseStatus.PRODUCT, ProjectPhaseStatus.CONTROL}
@@ -3035,7 +3039,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
             db=db, department_ids=department_ids, day=_realization_today(), actor=user,
         )
         prepared_date_departments = department_ids
-        if coordinate:
+        if coordinate or lock_title_group:
             task, reporting_group = await reporting_choices.lock_task_group(db, task_id)
         else:
             group_id = select(Task.fast_task_group_id).where(Task.id == task_id).correlate(None).scalar_subquery()
@@ -3055,10 +3059,11 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
 
     personal_slot = personal_marker = False
     slot_day = current_effective_slot_date() if coordinate else None
-    if coordinate:
+    if coordinate or lock_title_group:
         if prepared_date_departments is None:
             task, reporting_group = await reporting_choices.lock_task_group(db, task_id)
             ensure_task_editor(user, task)
+    if coordinate:
         if task_type_edits:
             await reporting_choices.check_task_type_change(
                 db, task, reporting_group, user, task_type_edits, _realization_today(),
@@ -4059,6 +4064,18 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
                 .where(Task.fast_task_group_id == task.fast_task_group_id)
                 .where(Task.is_active.is_(True))
             )).scalars().all())
+        if share_title and before["title"] != task.title:
+            for sibling in reporting_group:
+                if sibling.id == task.id or not sibling.is_active:
+                    continue
+                record_title_strike_events(
+                    db,
+                    task_id=sibling.id,
+                    actor_user_id=user.id,
+                    before_title=sibling.title,
+                    after_title=task.title,
+                )
+                sibling.title = task.title
         for affected_task_id in strike_event_task_ids:
             if before["title"] != task.title:
                 record_title_strike_events(
