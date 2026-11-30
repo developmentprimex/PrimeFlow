@@ -7,6 +7,7 @@ import { toast } from "sonner"
 import { commentDate, useMarkerComments, type MarkerComment } from "@/components/marker-comments-context"
 import { Button } from "@/components/ui/button"
 import { getPlainMarkedText } from "@/lib/note-markup"
+import { personInitials } from "@/lib/person-initials"
 import { useAuth } from "@/lib/auth"
 
 function CommentsInbox() {
@@ -18,6 +19,7 @@ function CommentsInbox() {
   const requestedRead = params.get("read")
   const readFilter = requestedRead === "all" || requestedRead === "read" || requestedRead === "unread" ? requestedRead : "all"
   const userFilter = scope === "all" ? params.get("user") || "" : ""
+  const authorFilter = params.get("author") || ""
   const requestedId = params.get("comment")
   const handledId = React.useRef<string | null>(null)
   const [allItems, setAllItems] = React.useState<MarkerComment[]>([])
@@ -31,7 +33,7 @@ function CommentsInbox() {
     const request = ++allRequest.current
     setAllLoading(true)
     try {
-      const response = await apiFetch("/marker-comments?scope=all")
+      const response = await apiFetch("/marker-comments?scope=all&table_order=true")
       if (!response?.ok) throw new Error("Komentet e ekipit nuk u ngarkuan. Provo përsëri.")
       const data = await response.json() as { items: MarkerComment[] }
       if (request !== allRequest.current) return
@@ -45,12 +47,14 @@ function CommentsInbox() {
     }
   }, [apiFetch])
   React.useEffect(() => { void loadAll() }, [comments?.items, loadAll])
-  const changeFilters = (nextScope: "mine" | "all", nextRead: string, nextUser = userFilter) => {
+  const changeFilters = (nextScope: "mine" | "all", nextRead: string, nextUser = userFilter, nextAuthor = authorFilter) => {
     const next = new URLSearchParams(params.toString())
     next.set("scope", nextScope)
     next.set("read", nextRead)
     if (nextScope === "all" && nextUser) next.set("user", nextUser)
     else next.delete("user")
+    if (nextAuthor) next.set("author", nextAuthor)
+    else next.delete("author")
     next.delete("comment")
     router.replace(`/comments?${next.toString()}`, { scroll: false })
   }
@@ -78,14 +82,23 @@ function CommentsInbox() {
   }) : comments.items
   const isUnread = (item: MarkerComment) => scope === "all" ? item.recipient_count > 0 && !item.all_read : !item.read_at
   const isRead = (item: MarkerComment) => scope === "all" ? item.all_read : Boolean(item.read_at)
-  const byUser = userFilter ? source.filter((item) =>
+  const authorsById = new Map(source.map((item) =>
+    [item.author_id || "unknown", item.author_name || "Autor i paregjistruar"] as const
+  ))
+  const authors = [...authorsById].sort(([, first], [, second]) => first.localeCompare(second, "sq"))
+  const byAuthor = authorFilter ? source.filter((item) => (item.author_id || "unknown") === authorFilter) : source
+  const byUser = userFilter ? byAuthor.filter((item) =>
     item.author_id === userFilter || item.recipients.some((person) => person.user_id === userFilter)
-  ) : source
+  ) : byAuthor
   const filtered = readFilter === "all" ? byUser : byUser.filter((item) => readFilter === "unread" ? isUnread(item) : isRead(item))
   const loading = scope === "all" ? allLoading && !allItems.length : comments.loading
   const error = scope === "all" ? allError : comments.error
   const query = search.trim().toLocaleLowerCase()
-  const items = filtered.filter((item) => !query || `${getPlainMarkedText(item.title)} ${item.comment} ${item.author_name || ""} ${item.symbol} ${item.recipients.map((person) => `${person.name} ${person.initials}`).join(" ")}`.toLocaleLowerCase().includes(query))
+  const items = filtered.filter((item) => !query || `${getPlainMarkedText(item.title)} ${item.comment} ${item.author_name || ""} ${item.symbol} ${item.previous_symbol || ""} ${item.recipients.map((person) => `${person.name} ${person.initials}`).join(" ")}`.toLocaleLowerCase().includes(query))
+    .sort((first, second) =>
+      Number(Boolean(second.comment.trim())) - Number(Boolean(first.comment.trim()))
+      || (scope === "all" ? (first.recipient_order ?? 0) - (second.recipient_order ?? 0) : 0)
+    )
   return (
     <div className="w-full space-y-4">
       <div className="flex items-start justify-between gap-3">
@@ -114,21 +127,37 @@ function CommentsInbox() {
         <table className="w-full min-w-[1200px] table-fixed border-collapse text-sm">
           <caption className="sr-only">Komentet e simboleve sipas detyrës, autorit dhe gjendjes së leximit</caption>
           <colgroup>
-            <col className="w-12" /><col className="w-20" /><col className="w-[25%]" /><col />
-            <col className="w-20" /><col className="w-28" /><col className="w-36" /><col className="w-40" /><col className="w-44" />
+            <col className="w-12" /><col className="w-24" /><col className="w-24" /><col className="w-[25%]" /><col />
+            <col className="w-28" /><col className="w-28" /><col className="w-36" /><col className="w-40" /><col className="w-44" />
           </colgroup>
           <thead className="sticky top-0 z-10 bg-white">
-            <tr>{["NR", "SIMBOLI", "DETYRA", "KOMENTI", "NGA", "PËR", "SHTUAR MË", "LEXIMI", "VEPRIMET"].map((label) =>
-              <th key={label} scope="col" className="h-10 border border-slate-600 bg-white px-2 text-left align-bottom text-xs font-medium text-slate-950">{label}</th>
+            <tr>{["NR", "PARA", "PAS", "DETYRA", "KOMENTI", "NGA", "PËR", "SHTUAR MË", "LEXIMI", "VEPRIMET"].map((label) =>
+              <th key={label} scope="col" className="h-10 border border-slate-600 bg-white px-2 text-left align-bottom text-xs font-medium text-slate-950">
+                {label === "NGA" ? (
+                  <label className="my-1 block">
+                    {label}
+                    <select aria-label="NGA – Filtro sipas autorit" value={authorFilter} onChange={(event) => changeFilters(scope, readFilter, userFilter, event.target.value)} className="mt-0.5 block w-full rounded border border-slate-300 bg-white px-0.5 py-0.5 text-xs">
+                      <option value="">Të gjithë</option>
+                      {authors.map(([id, name]) => <option key={id} value={id} title={name} aria-label={name}>{id === "unknown" ? "—" : personInitials(name)}</option>)}
+                      {authorFilter && !authorsById.has(authorFilter) && <option value={authorFilter}>Autor i padisponueshëm</option>}
+                    </select>
+                  </label>
+                ) : label}
+              </th>
             )}</tr>
           </thead>
           <tbody>
-            {loading || !items.length ? <tr><td colSpan={9} className="border border-slate-600 p-6 text-center text-sm text-slate-600">
-              {loading ? "Duke ngarkuar komentet…" : error ? "Komentet nuk u ngarkuan. Përdor Ringarko." : query || userFilter ? "Nuk u gjet asnjë koment." : readFilter === "unread" ? "Nuk ke komente të palexuara." : "Nuk ka komente për filtrat e zgjedhur."}
+            {loading || !items.length ? <tr><td colSpan={10} className="border border-slate-600 p-6 text-center text-sm text-slate-600">
+              {loading ? "Duke ngarkuar komentet…" : error ? "Komentet nuk u ngarkuan. Përdor Ringarko." : query || userFilter || authorFilter ? "Nuk u gjet asnjë koment." : readFilter === "unread" ? "Nuk ke komente të palexuara." : "Nuk ka komente për filtrat e zgjedhur."}
             </td></tr> : items.map((item, index) => <tr key={item.id} className={isUnread(item) ? "group bg-blue-100 text-blue-950 hover:bg-blue-200" : "group bg-white hover:bg-slate-50"}>
               <td className="border border-slate-600 px-2 py-2 align-top text-xs">{index + 1}</td>
               <td className="border border-slate-600 px-2 py-2 align-top">
-                <button type="button" onClick={() => comments.open(item)} aria-label={`${item.can_mark_read ? "Lexo" : "Shiko"} ${item.comment ? "komentin te simboli" : "simbolin"} ${item.symbol}`} className="inline-flex min-h-7 min-w-7 items-center justify-center rounded-md border border-blue-300 bg-blue-50 px-1.5 text-base font-black leading-none text-red-600 focus-visible:outline-2 focus-visible:outline-blue-700">{item.symbol}</button>
+                <span className={item.previous_symbol ? "break-words text-xs font-black text-red-600" : "text-xs text-slate-700"}>{item.previous_symbol === "" ? "Pa simbol" : item.previous_symbol ?? "Pa të dhëna"}</span>
+              </td>
+              <td className="border border-slate-600 px-2 py-2 align-top">
+                <button type="button" onClick={() => comments.open(item)} className="inline-block max-w-full rounded-md border border-blue-300 bg-blue-50 px-1.5 py-1 text-left text-xs focus-visible:outline-2 focus-visible:outline-blue-700">
+                  <span className={item.symbol ? "break-words font-black text-red-600" : "text-slate-700"}>{item.symbol || "Pa simbol"}</span>
+                </button>
               </td>
               <td className="border border-slate-600 px-2 py-2 align-top">
                 <button type="button" onClick={() => comments.open(item)} className="block w-full text-left text-[13px] font-medium leading-snug focus-visible:outline-2 focus-visible:outline-blue-700">
@@ -141,14 +170,13 @@ function CommentsInbox() {
                 </button>
               </td>
               <td className="border border-slate-600 px-2 py-2 align-top text-xs">
-                {item.author_name?.trim() ? <span title={item.author_name} aria-label={item.author_name} className="inline-flex min-h-6 min-w-7 items-center justify-center rounded-full border border-slate-300 bg-slate-100 px-1.5 text-[11px] font-bold text-slate-800">{item.author_name.trim().split(/\s+/).map((part) => part[0]).join("").slice(0, 3).toLocaleUpperCase()}</span> : <span title="Autor i paregjistruar" className="text-slate-500">—</span>}
+                {item.author_name?.trim() ? <span title={item.author_name} aria-label={item.author_name} className="inline-flex min-h-6 min-w-7 items-center justify-center rounded-full border border-slate-300 bg-slate-100 px-1.5 text-[11px] font-bold text-slate-800">{personInitials(item.author_name)}</span> : <span title="Autor i paregjistruar" className="text-slate-500">—</span>}
               </td>
               <td className="border border-slate-600 px-2 py-2 align-top text-xs"><div className="flex flex-wrap gap-1">
                 {item.recipients.length ? item.recipients.map((person) => <span key={person.user_id} title={person.name} aria-label={person.name} className="inline-flex min-h-6 min-w-7 items-center justify-center rounded-full border border-slate-300 bg-slate-100 px-1.5 text-[11px] font-bold text-slate-800">{person.initials}</span>) : <span className="text-slate-500">—</span>}
               </div></td>
               <td className="border border-slate-600 px-2 py-2 align-top text-xs">
                 <time dateTime={item.comment_created_at || item.updated_at}>{commentDate(item.comment_created_at || item.updated_at)}</time>
-                {item.comment && !item.comment_created_at && <span className="block text-slate-500">Datë orientuese</span>}
               </td>
               <td className="border border-slate-600 px-2 py-2 align-top">{scope === "all"
                 ? <span className={`inline-block rounded border px-2 py-0.5 text-[11px] ${item.all_read ? "border-emerald-200 bg-emerald-50 text-emerald-700" : item.recipient_count ? "border-blue-600 bg-[#0055FF] font-bold text-white" : "border-slate-200 bg-slate-50 text-slate-600"}`} title={item.recipients.map((person) => `${person.name}: ${person.read_at ? `Lexuar ${commentDate(person.read_at)}` : "Pa lexuar"}`).join("\n")}>

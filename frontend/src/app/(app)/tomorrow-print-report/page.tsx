@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useAuth } from "@/lib/auth"
 import { useMarkerComments } from "@/components/marker-comments-context"
+import { saveTaskMarkerComment } from "@/lib/task-marker-updates"
 import { installReportNoteControls, ReportNoteAttachmentDialog, type ReportNoteAttachment, type ReportNoteAttachments } from "@/components/report-note-attachments"
 import type { NoteEmailHeadings, NoteEmailPreviews } from "@/lib/types"
 import { isReportTaskDone, reportTaskUsers, reportSummaryUser, reportUserOptions, reportPlannerUserOrder, isReportSummaryTask, collapseEmptyReportTaskRows } from "@/lib/one-h-report-users"
@@ -846,6 +847,14 @@ export function PrintReportPage({
         commentButton.setAttribute("aria-label", hasComment ? "View task comment" : "Add task comment")
       }
       updateCommentButton(cell.dataset.taskMarkerComment || "")
+      cell.addEventListener("primeflow:report-marker-comment-saved", (event) => {
+        const savedComment = (event as CustomEvent<string>).detail
+        if (typeof savedComment !== "string") return
+        cell.dataset.taskMarkerComment = savedComment
+        select.title = savedComment || "Task marker"
+        updateCommentButton(savedComment)
+        updateCommentBlock(savedComment)
+      })
 
       select.addEventListener("change", async () => {
         if (select.disabled) return
@@ -894,7 +903,6 @@ export function PrintReportPage({
       commentButton.addEventListener("click", async (event) => {
         event.preventDefault()
         event.stopPropagation()
-        const marker = cell.dataset.taskMarker || ""
         if (select.disabled) return
         const value = cell.dataset.taskMarkerComment || ""
         markerCommentsRef.current?.markTaskRead(taskId, value)
@@ -903,19 +911,12 @@ export function PrintReportPage({
         select.disabled = true
         commentButton.disabled = true
         try {
-          const response = await apiFetch(`/tasks/${taskId}/one-h-marker`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ one_h_marker: marker || null, one_h_marker_comment: nextComment.trim() || null }),
-          })
-          if (!response?.ok) throw new Error("Could not update symbol comment")
-          const updated = await response.json() as { one_h_marker_comment?: string | null }
-          const savedComment = updated.one_h_marker_comment || ""
-          cell.dataset.taskMarkerComment = savedComment
-          select.title = savedComment || "Task marker"
-          updateCommentButton(savedComment)
-          updateCommentBlock(savedComment)
-          window.dispatchEvent(new Event("primeflow:task-marker-updated"))
+          const updates = await saveTaskMarkerComment(apiFetch, taskId, nextComment)
+          for (const update of updates) {
+            document.querySelectorAll(`td[data-task-id="${CSS.escape(update.taskId)}"]`).forEach(target => {
+              target.dispatchEvent(new CustomEvent("primeflow:report-marker-comment-saved", { detail: update.markerComment || "" }))
+            })
+          }
           toast.success("Symbol comment updated")
         } catch (error) {
           toast.error("Symbol comment update failed", { description: String(error) })

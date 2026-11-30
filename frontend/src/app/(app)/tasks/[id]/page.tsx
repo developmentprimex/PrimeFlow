@@ -126,7 +126,18 @@ export default function TaskDetailsPage() {
 
   const [task, setTask] = React.useState<Task | null>(null)
   const [markerOverride, setMarkerOverride] = React.useState<{ source: Task; update: TaskMarkerUpdate } | null>(null)
-  useTaskMarkerUpdates(update => { if (task && update.taskId === task.id) setMarkerOverride({ source: task, update }) })
+  useTaskMarkerUpdates(update => {
+    if (!task || update.taskId !== task.id) return
+    setMarkerOverride(current => ({
+      source: task,
+      update: {
+        marker: task.one_h_marker,
+        markerByGa: task.one_h_marker_by_ga,
+        ...(current?.source === task ? current.update : {}),
+        ...update,
+      },
+    }))
+  })
   const shownTaskMarker = markerOverride && markerOverride.source === task ? {
     one_h_marker: markerOverride.update.marker,
     one_h_marker_by_ga: markerOverride.update.markerByGa,

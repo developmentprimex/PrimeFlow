@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { TaskMarkerSelect } from "@/components/task-marker-select"
 import { taskMarkerLabel } from "@/lib/task-markers"
+import { saveTaskMarkerComment, type TaskMarkerUpdate } from "@/lib/task-marker-updates"
 import { Textarea } from "@/components/ui/textarea"
 
 type TaskMarker = NonNullable<Task["one_h_marker"]>
@@ -92,8 +93,13 @@ export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", 
 
   React.useEffect(() => {
     const syncMarker = (event: Event) => {
-      const detail = (event as CustomEvent<{ taskId: string; marker: TaskMarker | null; markerByGa: boolean; markerComment?: string | null }>).detail
-      if (detail?.taskId === taskId) { setValue(detail.marker || NONE); setByGa(Boolean(detail.markerByGa)); setComment(detail.markerComment || "") }
+      const detail = (event as CustomEvent<TaskMarkerUpdate>).detail
+      if (detail?.taskId !== taskId || !detail) return
+      if (detail.markerByGa !== undefined) {
+        setValue(detail.marker || NONE)
+        setByGa(detail.markerByGa)
+      }
+      setComment(detail.markerComment || "")
     }
     window.addEventListener(MARKER_UPDATED_EVENT, syncMarker)
     return () => window.removeEventListener(MARKER_UPDATED_EVENT, syncMarker)
@@ -147,7 +153,26 @@ export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", 
   }
   const savePendingMarker = () => {
     if (!pendingMarker) return
-    setCommentOpen(false); void updateMarker(pendingMarker, draftComment); setPendingMarker(null)
+    setCommentOpen(false)
+    setPendingMarker(null)
+    if (!taskId || pendingMarker !== value) {
+      void updateMarker(pendingMarker, draftComment)
+      return
+    }
+    if (draftComment.trim() === comment.trim()) return
+    setSaving(true)
+    void saveTaskMarkerComment(apiFetch, taskId, draftComment).then(updates => {
+      const saved = updates.find(update => update.taskId === taskId)
+      if (saved) {
+        setComment(saved.markerComment || "")
+        onSaved?.({ one_h_marker: value === NONE ? null : value, one_h_marker_by_ga: byGa, one_h_marker_comment: saved.markerComment })
+      }
+      toast.success("Symbol comment updated")
+    }).catch(error => {
+      toast.error("Symbol comment update failed", { description: String(error) })
+      setPendingMarker(pendingMarker)
+      setCommentOpen(true)
+    }).finally(() => setSaving(false))
   }
 
   return (

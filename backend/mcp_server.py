@@ -97,6 +97,7 @@ Endpoint guidance:
 - Use DELETE only when the user explicitly asks to delete/deactivate/remove and the target ID is clear.
 - Never invent UUIDs. Resolve names with list_users, resolve_user, list_projects, or relevant lookup endpoints.
 - For "what tasks does X have today / unfinished today", use get_user_tasks_for_day or get_user_unfinished_tasks_today. Do not manually filter by assignee name.
+- For M1 HV/DV/GA task continuation, comments, or whether the day's plan was disrupted, use get_morning_report.
 - When the user supplies names instead of IDs, pass those names to the dedicated *_ref or *_name arguments. The MCP server resolves them. Do not call list_users/list_departments first unless resolution is ambiguous.
 - For meetings in a week, use get_common_view_meetings_for_week. Set week=current or week=next instead of calculating dates yourself.
 - For GA/KA note creation, use create_ga_note. note_type must be GA or KA. priority, when provided, must be NORMAL or HIGH.
@@ -141,6 +142,7 @@ ASSISTANT_TOOLS = frozenset({
     "get_project", "resolve_project", "list_tasks", "get_task", "get_task_people", "get_task_steps",
     "get_tasks_today", "get_overdue_tasks", "get_user_tasks_for_day", "get_user_unfinished_tasks_today",
     "list_meetings", "get_common_view_meetings_for_week", "get_daily_ga_table", "list_ga_notes",
+    "get_morning_report", "update_morning_report_feedback",
     "create_ga_note", "update_ga_note", "create_task", "update_task", "schedule_task", "add_task_step",
     "set_task_step_done", "search_primeflow", "search", "fetch",
     "ga_agenda", "ga_leftovers", "ga_untimed_today", "ga_item_done", "ga_item_postpone", "ga_item_set_time",
@@ -166,6 +168,7 @@ ASSISTANT_ONLY_TOOLS = frozenset({
 # Existing allowlisted tools that change data (everything else allowlisted only reads).
 ASSISTANT_WRITE_TOOLS = frozenset({
     "create_ga_note", "update_ga_note", "create_task", "update_task", "schedule_task", "add_task_step", "set_task_step_done",
+    "update_morning_report_feedback",
 })
 
 
@@ -3165,6 +3168,29 @@ async def ga_agenda(start: str, end: str, include_untimed: bool = False,
     if not include_live_microsoft:
         params["include_live_microsoft"] = False
     return await _request("GET", "/api/ga-assistant/agenda", params=params)
+
+
+@_tool(read_only=True)
+async def get_morning_report(date: str, department: str | None = None) -> Any:
+    """Read the M1 GA/HV/DV task feedback for an ISO local date. Department filters task rows by code (e.g. FIN). Returns null if there is no feedback."""
+    return await _request("GET", "/api/morning-report/task-feedback",
+                          params={"report_date": date, "department": department})
+
+
+@_tool(read_only=False)
+async def update_morning_report_feedback(
+    date: str,
+    group: Literal["HV", "DV", "GA"],
+    task_id: str | None = None,
+    answer: Literal["YES", "NO", "CLEAR"] | None = None,
+    comment: str | None = None,
+) -> Any:
+    """GA only. Update the row when task_id is supplied or the plan question otherwise. Omit answer/comment to preserve it; use CLEAR or an empty comment to clear it."""
+    payload = {"group": group, **{key: value for key, value in {
+        "task_id": task_id, "answer": answer, "comment": comment,
+    }.items() if value is not None}}
+    return await _request("PATCH", "/api/morning-report/task-feedback",
+                          params={"report_date": date}, json=payload)
 
 
 @_tool(read_only=True)

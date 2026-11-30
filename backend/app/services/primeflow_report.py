@@ -248,21 +248,22 @@ FRIDAY_QUESTION_REPORT_CODES = {
     "BZ PERSONALISHT ME GA: KOMENTET TEK OPEN TASKS EXCEL": "M1",
     "BZ PERSONALISHT ME GA: DET GA TEK PER/NGA STAFI PER GA TEAMS": "M1",
 
-    "Barazimi i planifikimit javor - next week": "M1",
-    "Barazimi i realizimit javor - this week": "M1",
-    "Emails per missing info, per me vazhdu javen tjeter": "M1",
+    "BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK": "M1",
+    "BARAZIMI I REALIZIMIT JAVOR - THIS WEEK": "M1",
+    "EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER": "M1",
 }
 
 
 def _reminder_question_number(
     index: int, question: ReportReminderQuestion, report_day: date | None
 ) -> str:
-    report_codes = (
-        THURSDAY_QUESTION_REPORT_CODES if report_day is not None and report_day.weekday() == 3
-        else FRIDAY_QUESTION_REPORT_CODES if report_day is not None and report_day.weekday() == 4
-        else {}
-    )
-    report_code = report_codes.get(question.text)
+    weekday = report_day.weekday() if report_day is not None else None
+    report_code = None
+    if weekday == 3:
+        report_code = THURSDAY_QUESTION_REPORT_CODES.get(question.text)
+    elif weekday == 4:
+        # Stored Friday reports can still contain the original mixed-case labels.
+        report_code = FRIDAY_QUESTION_REPORT_CODES.get(question.text.upper())
     return f"{report_code} - {index}." if report_code else f"{index}."
 
 

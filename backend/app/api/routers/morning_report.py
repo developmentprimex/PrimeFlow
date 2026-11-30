@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.services.report_attendance import filter_report_sections
+from app.services.report_attendance import filter_report_sections, load_report_attendance
 from app.services.discord_ga_reactions import refresh_ga_reaction_section
 from app.services.discord_ga_replies import refresh_m1_section
 
@@ -26,6 +26,7 @@ from app.models.task import Task
 from app.models.task_plan_feedback import TaskPlanFeedback
 from app.services.discord_m3 import target_day
 from app.services.ga_identity import is_ga_user, resolve_ga_user
+from app.services.meetings_report import _initials
 from app.services.audit import add_audit_log
 from app.services.task_plan_feedback import finance_feedback_user, load_task_plan_feedback
 from app.services.meeting_point_manual_sync import (
@@ -40,6 +41,7 @@ from app.services.morning_report import (
     GA_HV_DV_TASKS_TITLE,
     GA_PF_COMMENTS_TITLE,
     morning_has_absence_or_delay,
+    morning_task_feedback_table,
     MARKER_TASK_SECTIONS,
     SECTION_TITLES,
     TASK_FEEDBACK_OVERRIDES,
@@ -190,6 +192,13 @@ class DraftUpdate(BaseModel):
     recipients: RecipientsPayload | None = None
     sections: list[SectionPayload] | None = None
     task_feedback: dict[str, TaskFeedbackEdit] = Field(default_factory=dict)
+
+
+class MorningFeedbackUpdate(BaseModel):
+    group: Literal["HV", "DV", "GA"]
+    task_id: uuid.UUID | None = None
+    answer: Literal["YES", "NO", "CLEAR"] | None = None
+    comment: str | None = Field(default=None, max_length=4000)
 
 
 class SettingsPayload(BaseModel):
@@ -366,6 +375,80 @@ async def get_delivery_history(
     return [_delivery_history(row) for row in rows]
 
 
+@router.get("/task-feedback")
+async def get_morning_task_feedback(
+    report_date: date,
+    department: str | None = None,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_morning_report_user),
+) -> dict | None:
+    draft = await db.scalar(select(MorningReportDraft).where(MorningReportDraft.report_date == report_date))
+    if draft is None:
+        return None
+    _, feedback = await morning_task_feedback_table(
+        db, report_date, (draft.generated_snapshot or {}).get(TASK_FEEDBACK_OVERRIDES),
+    )
+    attendance = await load_report_attendance(db, report_date)
+    apply_attendance = attendance.all_users or attendance.user_ids
+    dept_filter = (department or "").strip().casefold()
+    groups = []
+    has_feedback = False
+    for plan in feedback["plan"]:
+        group = plan["owners"]
+        answer = {"PO": "YES", "JO": "NO"}.get(plan["continuation"])
+        plan_broken = {
+            "answer": answer, "comment": plan["comment"] or None,
+            "by": plan["updated_by"], "at": plan["updated_at"],
+        }
+        has_feedback |= bool(answer or plan["comment"])
+        rows = []
+        for item in feedback[f"{group} TASKS"]:
+            if dept_filter and item["dept"].casefold() != dept_filter:
+                continue
+            owner = item["owners"]
+            if apply_attendance and owner not in {"", "-", "—"}:
+                owner = attendance.owner_text(owner)
+                if not owner:
+                    continue
+            continues = {"PO": True, "JO": False}.get(item["continuation"])
+            has_feedback |= continues is not None or bool(item["comment"])
+            rows.append({
+                "task_id": item["task_id"], "nr": item["nr"], "owner": owner, "dept": item["dept"],
+                "am_pm": item["am_pm"], "kind": item["kind"], "status": item["status"], "type_yo": item["type_yo"],
+                "title": item["title"], "continues": continues, "comment": item["comment"] or None,
+                "updated_by": item["updated_by"], "updated_at": item["updated_at"],
+                **({"bz_me": item["bz_me"]} if group == "GA" else {}),
+            })
+        groups.append({"group": group, "plan_broken": plan_broken, "rows": rows})
+    return {"date": report_date.isoformat(), "groups": groups} if has_feedback else None
+
+
+@router.patch("/task-feedback")
+async def update_morning_task_feedback(
+    report_date: date,
+    payload: MorningFeedbackUpdate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_morning_report_user),
+) -> dict:
+    if not is_ga_user(user):
+        raise HTTPException(status_code=403, detail="Only GA can update Morning Report feedback through this endpoint")
+    if payload.answer is None and payload.comment is None:
+        raise HTTPException(status_code=422, detail="Provide an answer or a comment")
+    draft = await db.scalar(select(MorningReportDraft).where(
+        MorningReportDraft.report_date == report_date,
+    ).with_for_update())
+    if draft is None:
+        raise HTTPException(status_code=404, detail="Draft not found")
+    key = f"{payload.group} TASKS:{payload.task_id}" if payload.task_id else f"plan:{payload.group}"
+    edit = TaskFeedbackEdit(
+        continuation={"YES": "PO", "NO": "JO", "CLEAR": ""}.get(payload.answer), comment=payload.comment,
+    )
+    await _apply_task_feedback(db, draft, {key: edit}, user)
+    draft.updated_by_user_id = user.id
+    await db.commit()
+    return {"ok": True}
+
+
 @router.get("")
 async def get_draft(
     report_date: date,
@@ -501,27 +584,38 @@ async def update_draft(
             )
         row.sections = normalize_morning_report_sections(saved)
     if payload.task_feedback:
-        snapshot = row.generated_snapshot or {}
-        overrides = dict(snapshot.get(TASK_FEEDBACK_OVERRIDES, {}))
-        for key, edit in payload.task_feedback.items():
-            overrides[key] = {**overrides.get(key, {}), **edit.model_dump(exclude_none=True)}
-        sections = await refresh_morning_task_tables(
-            db, normalize_morning_report_sections(row.sections), row.report_date, task_feedback_overrides=overrides,
-        )
-        section = next(section for section in sections if section["section_key"] == GA_HV_DV_TASKS_TITLE)
-        feedback_rows = section.pop(TASK_FEEDBACK_ROWS)
-        valid_keys = {item["key"] for rows in feedback_rows.values() for item in rows}
-        if payload.task_feedback.keys() - valid_keys:
-            raise HTTPException(status_code=409, detail="Lista e detyrave ndryshoi. Rifresko raportin dhe provo përsëri.")
-        row.sections = sections
-        row.generated_snapshot = preserve_removed_task_feedback(
-            {**snapshot, TASK_FEEDBACK_OVERRIDES: overrides, TASK_FEEDBACK_ROWS: feedback_rows}, snapshot,
-        )
+        await _apply_task_feedback(db, row, payload.task_feedback, user)
     row.status = "DRAFT" if row.status != "SENT" else row.status
     row.updated_by_user_id = user.id
     await db.commit()
     await db.refresh(row)
     return await _draft(db, row)
+
+
+async def _apply_task_feedback(db, row, edits: dict[str, TaskFeedbackEdit], user: User) -> None:
+    snapshot = row.generated_snapshot or {}
+    overrides = dict(snapshot.get(TASK_FEEDBACK_OVERRIDES, {}))
+    initials = _initials(getattr(user, "full_name", None) or getattr(user, "username", None))
+    updated_at = datetime.now(timezone.utc).isoformat()
+    for key, edit in edits.items():
+        fields = edit.model_dump(exclude_none=True)
+        if fields:
+            overrides[key] = {
+                **overrides.get(key, {}), **fields, "updated_by": initials if initials != "-" else None,
+                "updated_at": updated_at,
+            }
+    sections = await refresh_morning_task_tables(
+        db, normalize_morning_report_sections(row.sections), row.report_date, task_feedback_overrides=overrides,
+    )
+    section = next(section for section in sections if section["section_key"] == GA_HV_DV_TASKS_TITLE)
+    feedback_rows = section.pop(TASK_FEEDBACK_ROWS)
+    valid_keys = {item["key"] for rows in feedback_rows.values() for item in rows}
+    if edits.keys() - valid_keys:
+        raise HTTPException(status_code=409, detail="Lista e detyrave ndryshoi. Rifresko raportin dhe provo përsëri.")
+    row.sections = sections
+    row.generated_snapshot = preserve_removed_task_feedback(
+        {**snapshot, TASK_FEEDBACK_OVERRIDES: overrides, TASK_FEEDBACK_ROWS: feedback_rows}, snapshot,
+    )
 
 
 @router.get("/{draft_id}/preview")

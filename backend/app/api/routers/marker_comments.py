@@ -16,6 +16,7 @@ from app.models.task import Task
 from app.models.task_assignee import TaskAssignee
 from app.models.task_marker_comment_inbox import TaskMarkerCommentInbox as Inbox
 from app.models.user import User
+from app.services.meetings_report import weekly_planner_user_sort_keys
 from app.services.task_marker import one_h_marker_label
 from app.services.task_marker_visibility import marker_alert_task
 
@@ -82,6 +83,7 @@ async def recipient_progress(db, items):
 async def list_marker_comments(
     db: AsyncSession = Depends(get_db), user=Depends(get_current_user),
     scope: Literal["mine", "all"] = "mine",
+    table_order: bool = False,
 ):
     # Task details and PX Notes are already readable by authenticated users.
     # Team browsing shows acknowledgement by current responsible recipients.
@@ -100,10 +102,25 @@ async def list_marker_comments(
     rows = (await db.execute(stmt)).all()
     rows = sorted(rows, key=lambda row: row[0].updated_at, reverse=True)
     progress = await recipient_progress(db, [row[0] for row in rows])
+    if scope == "all" and table_order:
+        people = {
+            uuid.UUID(person["user_id"]): person["name"]
+            for entry in progress.values() for person in entry["recipients"]
+        }
+        keys = await weekly_planner_user_sort_keys(db, set(people))
+        ordered_users = sorted(people, key=lambda person: (
+            keys.get(person, (float("inf"), "", 1, 0, people[person].casefold())), person,
+        ))
+        ranks = {person: rank for rank, person in enumerate(ordered_users)}
+        for entry in progress.values():
+            entry["recipient_order"] = min(
+                (ranks[uuid.UUID(person["user_id"])] for person in entry["recipients"]), default=len(ranks),
+            )
     return {"items": [{
         "id": str(item.id), "source_key": item.source_key, "task_id": str(item.task_id), "task_ids": [str(item.task_id)],
         "revision": str(item.revision), "title": title,
         "marker": item.marker, "marker_by_ga": bool(marker_by_ga), "symbol": one_h_marker_label(item.marker, bool(marker_by_ga)),
+        "previous_symbol": item.previous_symbol,
         "comment": item.comment, "author_name": author_name,
         "author_id": str(item.author_id) if item.author_id else None,
         "comment_created_at": item.comment_created_at,

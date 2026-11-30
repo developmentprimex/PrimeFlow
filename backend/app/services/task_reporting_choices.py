@@ -313,6 +313,34 @@ async def check_note_reporting_choices(db, tasks, payload, user):
                              confirmation_field=key)
 
 
+async def save_group_marker_comment(db, source, group, user, comment, day):
+    """Update marked copies together while preserving individual choices."""
+    from app.services.task_marker import sync_task_marker_comment
+
+    if not source.is_active:
+        raise HTTPException(404, "Task not found")
+    owners, _ = await choice_members(db, group)
+    personal = await personal_choices(db, [task.id for task in group if len(owners[task.id]) > 1], day)
+    marked = [
+        task for task in group if any(
+            personal.get((task.id, str(owner), "marker"), {"value": task.one_h_marker})["value"]
+            for owner in owners[task.id]
+        ) or (not owners[task.id] and task.one_h_marker)
+    ]
+    targets = marked or [source]
+    for task in targets:
+        for owner in owners[task.id]:
+            state = personal.get((task.id, str(owner), "marker"))
+            if state is None or (marked and not state["value"]) or state.get("marker_comment") == comment:
+                continue
+            add_audit_log(db=db, actor_user_id=user.id, entity_type=ENTITY, entity_id=task.id, action="marker",
+                          before={"value": state["value"]}, after={
+                              **state, "date": day.isoformat(), "marker_comment": comment, "peers": [], "reason": "",
+                          })
+        await sync_task_marker_comment(db, task, comment, actor_email=user.email)
+    return targets
+
+
 async def replace_group_marker_overrides(db, tasks, user, value, day, *, marker_by_ga):
     owners, _ = await choice_members(db, tasks)
     personal = await personal_choices(db, [task.id for task in tasks if len(owners[task.id]) > 1], day)

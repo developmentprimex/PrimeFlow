@@ -20,6 +20,8 @@ export type MarkerComment = {
   marker: string
   marker_by_ga?: boolean
   symbol: string
+  previous_symbol?: string | null
+  recipient_order?: number
   comment: string
   author_id?: string | null
   author_name: string | null

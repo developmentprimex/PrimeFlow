@@ -93,9 +93,9 @@ THURSDAY_ONE_H_STAFF_CHECKLIST = (
 FRIDAY_ONE_H_STAFF_CHECKLIST = (
     ("BZ PERSONALISHT ME GA: KOMENTET TEK OPEN TASKS EXCEL", ""),
     ("BZ PERSONALISHT ME GA: DET GA TEK PER/NGA STAFI PER GA TEAMS", ""),
-    ("Barazimi i planifikimit javor - next week", ""),
-    ("Barazimi i realizimit javor - this week", ""),
-    ("Emails per missing info, per me vazhdu javen tjeter", ""),
+    ("BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK", ""),
+    ("BARAZIMI I REALIZIMIT JAVOR - THIS WEEK", ""),
+    ("EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER", ""),
 )
 THURSDAY_ONE_H_QUESTION_REPORT_CODES = {
     "Emails per missing info, per me vazhdu javen tjeter": "M1",
@@ -106,9 +106,9 @@ FRIDAY_ONE_H_QUESTION_REPORT_CODES = {
     "BZ PERSONALISHT ME GA: KOMENTET TEK OPEN TASKS EXCEL": "M1",
     "BZ PERSONALISHT ME GA: DET GA TEK PER/NGA STAFI PER GA TEAMS": "M1",
 
-    "Barazimi i planifikimit javor - next week": "M1",
-    "Barazimi i realizimit javor - this week": "M1",
-    "Emails per missing info, per me vazhdu javen tjeter": "M1",
+    "BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK": "M1",
+    "BARAZIMI I REALIZIMIT JAVOR - THIS WEEK": "M1",
+    "EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER": "M1",
 }
 
 

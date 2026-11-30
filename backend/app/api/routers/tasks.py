@@ -4309,6 +4309,31 @@ async def update_task_one_h_marker(
     return dto
 
 
+class TaskMarkerCommentUpdate(BaseModel):
+    one_h_marker_comment: str | None = Field(max_length=1000)
+
+
+class SavedTaskMarkerComment(TaskMarkerCommentUpdate):
+    task_id: uuid.UUID
+
+
+@router.patch("/{task_id}/one-h-marker-comment", response_model=list[SavedTaskMarkerComment])
+async def update_task_marker_comment(
+    task_id: uuid.UUID,
+    payload: TaskMarkerCommentUpdate,
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+) -> list[SavedTaskMarkerComment]:
+    task, group = await reporting_choices.lock_task_group(db, task_id)
+    comment = (payload.one_h_marker_comment or "").strip() or None
+    targets = await reporting_choices.save_group_marker_comment(
+        db, task, group, user, comment, current_effective_marker_date(),
+    )
+    saved = [SavedTaskMarkerComment(task_id=item.id, one_h_marker_comment=comment) for item in targets]
+    await db.commit()
+    return saved
+
+
 class TaskGroupMarkerUpdate(BaseModel):
     task_ids: list[uuid.UUID] = Field(min_length=2, max_length=250)
     one_h_marker: TaskMarkerValue | None = None

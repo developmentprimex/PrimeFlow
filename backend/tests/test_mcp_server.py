@@ -63,6 +63,24 @@ class TestMcpResolution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(user_id, "11111111-1111-1111-1111-111111111111")
 
 
+class TestMcpMorningReport(unittest.IsolatedAsyncioTestCase):
+    async def test_read_forwards_date_and_department(self) -> None:
+        with patch.object(mcp_server, "_request", new_callable=AsyncMock, return_value=None) as request:
+            self.assertIsNone(await mcp_server.get_morning_report("2026-11-27", "FIN"))
+            request.assert_awaited_once_with(
+                "GET", "/api/morning-report/task-feedback",
+                params={"report_date": "2026-11-27", "department": "FIN"},
+            )
+
+    async def test_write_sends_an_explicit_clear_without_touching_the_comment(self) -> None:
+        with patch.object(mcp_server, "_request", new_callable=AsyncMock) as request:
+            await mcp_server.update_morning_report_feedback("2026-11-30", "HV", "task-id", answer="CLEAR")
+            request.assert_awaited_once_with(
+                "PATCH", "/api/morning-report/task-feedback", params={"report_date": "2026-11-30"},
+                json={"group": "HV", "task_id": "task-id", "answer": "CLEAR"},
+            )
+
+
 class TestMcpReorganizationTools(unittest.IsolatedAsyncioTestCase):
     async def test_structured_updates_preserve_unspecified_fields_and_allow_explicit_clear(self) -> None:
         with patch.object(mcp_server, "_request", new_callable=AsyncMock) as request:
@@ -533,7 +551,8 @@ class TestDeleteIsBlockedByDefault(unittest.IsolatedAsyncioTestCase):
     async def test_full_profile_does_not_expose_assistant_only_tools(self) -> None:
         tools = {tool.name for tool in await mcp_server.mcp.list_tools()}
         self.assertFalse(tools & mcp_server.ASSISTANT_ONLY_TOOLS)
-        self.assertEqual(len(tools), 75)
+        self.assertTrue({"get_morning_report", "update_morning_report_feedback"} <= tools)
+        self.assertEqual(len(tools), 77)
 
 
 if __name__ == "__main__":

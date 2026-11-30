@@ -73,7 +73,10 @@ async def _exercise_inbox():
                             return ops.create_table(name, *columns, prefixes=["TEMPORARY"], **kwargs)
                         with Operations.context(MigrationContext.configure(sync_connection)):
                             with patch("alembic.op.create_table", side_effect=create_temp_table):
-                                for filename in ("0150_marker_comment_inbox.py", "0201_marker_comment_created_at.py"):
+                                for filename in (
+                                    "0150_marker_comment_inbox.py", "0201_marker_comment_created_at.py",
+                                    "0222_marker_previous_symbol.py",
+                                ):
                                     migration_file = Path(__file__).parents[1] / "alembic/versions" / filename
                                     spec = importlib.util.spec_from_file_location("inbox_migration", migration_file)
                                     migration = importlib.util.module_from_spec(spec)
@@ -85,6 +88,7 @@ async def _exercise_inbox():
                     # and never guesses an author or sends historical notifications.
                     seeded = list((await db.execute(select(Inbox))).scalars())
                     assert len(seeded) == 3
+                    assert all(item.previous_symbol is None for item in seeded)
                     assert all(item.author_id is None and item.read_at is None for item in seeded)
                     assert all(set(item.task_ids) == {str(task.id) for task in tasks} for item in seeded)
                     assert not list((await db.execute(select(Notification))).scalars())
@@ -239,6 +243,7 @@ async def _exercise_inbox():
                     await sync_task_marker(db, tasks[0], "M3", marker_comment=None, actor_email=first.email)
                     changed_symbol = (await list_marker_comments(db, first))["items"][0]
                     assert changed_symbol["marker"] == "M3" and changed_symbol["comment"] == ""
+                    assert changed_symbol["previous_symbol"] == "?"
                     assert changed_symbol["revision"] != symbol_only["revision"]
                     assert changed_symbol["read_at"] is None
                     assert (await list_marker_comments(db, second))["items"][0]["read_at"] is None
@@ -271,6 +276,7 @@ async def _exercise_inbox():
                     await record_initial_marker_comments(db, tasks, actor_email=first.email)
                     initial_symbol = (await list_marker_comments(db, first))["items"][0]
                     assert initial_symbol["marker"] == "F" and initial_symbol["comment"] == ""
+                    assert initial_symbol["previous_symbol"] == ""
                     assert initial_symbol["read_at"] is None
                     assert len(list((await db.execute(select(Inbox))).scalars())) == 3
 
@@ -401,11 +407,29 @@ async def _exercise_inbox():
                     added = await save_comment("QUESTION", "First comment")
                     assert added["comment_created_at"] == added["updated_at"]
                     edited = await save_comment("M2", "Edited comment")
+                    assert edited["previous_symbol"] == "?"
                     assert edited["comment_created_at"] == added["comment_created_at"]
                     assert edited["updated_at"] > added["updated_at"]
                     assert (await save_comment("M2", None))["comment_created_at"] is None
                     added_again = await save_comment("M2", "Another comment")
+                    assert added_again["previous_symbol"] == "?"
                     assert added_again["comment_created_at"] > added["comment_created_at"]
+
+                    # Team rows carry the configured recipient ranks for the
+                    # table without changing the inbox's chronological order.
+                    outsider.weekly_planner_sort_order = 1
+                    first.weekly_planner_sort_order = 2
+                    await db.flush()
+                    ordered_team = (await list_marker_comments(db, actor, scope="all", table_order=True))["items"]
+                    plain_team = (await list_marker_comments(db, actor, scope="all"))["items"]
+                    assert [row["id"] for row in ordered_team] == [row["id"] for row in plain_team]
+                    ranked = {row["task_id"]: row["recipient_order"] for row in ordered_team}
+                    assert ranked[str(status_tasks[0].id)] < ranked[str(copies[0].id)]
+
+                    await save_comment(None, "Comment without a symbol")
+                    added_symbol = await save_comment("DOUBLE_EXCLAM", "Comment without a symbol")
+                    assert added_symbol["symbol"] == "!!"
+                    assert added_symbol["previous_symbol"] == ""
 
                     # A completed person's copy does not keep shared tasks unread
                     # or expose that copy in their personal list.

@@ -4,9 +4,26 @@ import type { Task } from "@/lib/types"
 export const TASK_MARKER_UPDATED_EVENT = "primeflow:task-marker-updated"
 export type TaskMarkerUpdate = {
   taskId: string
-  marker: Task["one_h_marker"]
-  markerByGa: boolean
+  marker?: Task["one_h_marker"]
+  markerByGa?: boolean
   markerComment?: string | null
+}
+
+export async function saveTaskMarkerComment(
+  apiFetch: (path: string, init: RequestInit) => Promise<Response>,
+  taskId: string,
+  comment: string,
+) {
+  const response = await apiFetch(`/tasks/${taskId}/one-h-marker-comment`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ one_h_marker_comment: comment.trim() || null }),
+  })
+  if (!response.ok) throw new Error("Could not update symbol comment")
+  const items = await response.json() as { task_id: string; one_h_marker_comment: string | null }[]
+  const updates = items.map(item => ({ taskId: item.task_id, markerComment: item.one_h_marker_comment }))
+  for (const update of updates) window.dispatchEvent(new CustomEvent(TASK_MARKER_UPDATED_EVENT, { detail: update }))
+  return updates
 }
 
 /** Update live JSON data without replacing unrelated edits or historical snapshots. */
@@ -20,8 +37,8 @@ export function updateTaskMarkersInTree<T>(value: T, update: TaskMarkerUpdate): 
   let next = row
   if (row.id === update.taskId || row.task_id === update.taskId || row.taskId === update.taskId) {
     next = row.taskId === update.taskId
-      ? { ...row, oneHMarker: update.marker, oneHMarkerByGa: update.markerByGa, oneHMarkerComment: update.markerComment ?? null }
-      : { ...row, one_h_marker: update.marker, one_h_marker_by_ga: update.markerByGa, one_h_marker_comment: update.markerComment ?? null }
+      ? { ...row, ...(update.markerByGa === undefined ? {} : { oneHMarker: update.marker, oneHMarkerByGa: update.markerByGa }), oneHMarkerComment: update.markerComment ?? null }
+      : { ...row, ...(update.markerByGa === undefined ? {} : { one_h_marker: update.marker, one_h_marker_by_ga: update.markerByGa }), one_h_marker_comment: update.markerComment ?? null }
   }
   for (const [key, item] of Object.entries(row)) {
     if (!item || typeof item !== "object") continue

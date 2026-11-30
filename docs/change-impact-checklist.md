@@ -764,6 +764,11 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   përgjigjet e ruajtura në draft. Të dyja faqet përdorin të njëjtat fusha dhe
   ruajnë te drafti M1 i datës përmes të njëjtës API. Komenti ruhet kur fusha
   humb fokusin. Preview, emaili dhe eksportet lexojnë përgjigjet e ruajtura.
+  MCP `get_morning_report` lexon të njëjtin gjenerues përmes
+  `GET /api/morning-report/task-feedback?report_date=YYYY-MM-DD`.
+  `PATCH` në të njëjtën rrugë ruan të njëjtat fusha për llogarinë GA.
+  Drafti ruan autorin dhe kohën e redaktimeve manuale të reja për secilin
+  rresht. Kur mungon ky informacion për një redaktim të vjetër, API-ja kthen `null`.
   Pas saj vijnë pika 8 për dorëzim M2 dhe pika 9 për riorganizim.
   Kontrollo renditjen, kolonën BZ ME te GA, përgjigjet për planin dhe
   vazhdimin, preview, emailin dhe eksportet Word, PNG dhe Excel.
@@ -1236,11 +1241,28 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   nga Common View ka stil të veçantë `.print-marker-comment`.
 - Simbolet dhe komentet (`/comments`) lexon `/marker-comments` për datën
   origjinale të shtimit të komentit, veç datës së përditësimit. Komentet e
-  vjetra pa datë origjinale shfaqin datën e regjistruar si orientuese. Filtri
+  vjetra pa datë origjinale shfaqin datën e përditësimit. Filtri
   “Çdo përdorues” te “Të gjitha” përputh autorin ose marrësin sipas ID-së.
+  Filtri në kolonën “NGA” shfaq inicialet, përputh autorin sipas ID-së dhe
+  ruhet në URL si `author`.
   PX Notes lidh te “Të gjitha”; shiritat e njoftimeve dhe dialogu i përbashkët
   i komenteve përdorin gjendjen dhe datën e përditësimit të listës bazë.
+  Vetëm tabela kërkon rendin e përgjegjësve nga Weekly Planner, si raportet
+  M1/M2/M3. Rreshtat me koment shfaqen të parët në gjithë tabelën dhe secili
+  grup ndjek rendin e përgjegjësve. Një detyrë e përbashkët renditet te
+  përgjegjësi i parë sipas këtij rendi. Kolonat “PARA” dhe “PAS” shfaqin
+  përkatësisht simbolin e mëparshëm dhe atë aktual. “PARA” lexon
+  kalimin e fundit që ruhet në `task_marker_comment_inbox.previous_symbol`.
+  Vlera bosh shfaqet si “Pa simbol”, ndërsa `NULL` si “Pa të dhëna”.
   Raportet dhe eksportet lexojnë simbolin dhe tekstin nga të dhënat e detyrës.
+- Ruajtja vetëm e komentit te SHTYPI Sot/Nesër dhe te redaktuesi i përbashkët
+  i taskave përdor `/tasks/{id}/one-h-marker-comment`. Komenti ruhet për
+  kopjet aktive që kanë simbol, edhe kur simbolet ndryshojnë. Kur asnjë
+  kopje nuk ka simbol, komenti ruhet te tasku i zgjedhur. Kontrollo
+  Simbolet dhe komentet, Common View, My View në Development, Graphic
+  Design, Product Content dhe Finance, Task Details, PX JAV, 1H Reports
+  dhe panelet M1/M2/M3. Raportet e gjeneruara dhe eksportet lexojnë komentet
+  e ruajtura te taskat, ndërsa raportet e ngrira përdorin snapshot-in.
 - PrimeFlow MCP liston komentet personale dhe versionin aktual të komenteve
   te simbolet për detyrat 1H. Gjendja `new` ose `seen` ruhet për llogarinë
   e asistentit dhe për versionin e komentit. Kontrollo Task Details dhe
@@ -1698,6 +1720,11 @@ e kontrollit nuk zëvendëson verifikimin e deployment-it real në server.
   me të njëjtat vlera të ruajtura nuk duhet të anulojë ndryshimin optimist.
   Ky kontroll vlen edhe për përdoruesit ekzistues të komponentit në My View,
   Department Views, Finance dhe SHTYPI Today/Tomorrow.
+
+- Tri etiketat e së premtes M1 – 3, 4 dhe 5 shfaqen me shkronja të mëdha në
+  Common View dhe printimin e saj, në 1H Reports dhe në 1H SHTYPI Today/Tomorrow.
+  Kontrollo preview, email dhe eksportet e raporteve të reja, përfshirë Excel-in
+  e SHTYPI. Shkarkimet historike të 1H Reports ruajnë tekstin dhe numrat e snapshot-it.
 
 - 1H Reports: filtri “Vetëm Notes” përdor `notes_html` për preview dhe
   `notes_only=true` te `/admin/primeflow-1h-reports/preview` për Word/PNG/Text.

@@ -169,10 +169,10 @@ async def load_1h_reminder_questions(
         reminders.extend([
             ReportReminderQuestion(text="BZ PERSONALISHT ME GA: KOMENTET TEK OPEN TASKS EXCEL", is_extra=True),
             ReportReminderQuestion(text="BZ PERSONALISHT ME GA: DET GA TEK PER/NGA STAFI PER GA TEAMS", is_extra=True),
-            ReportReminderQuestion(text="Barazimi i planifikimit javor - next week", is_extra=True),
-            ReportReminderQuestion(text="Barazimi i realizimit javor - this week", is_extra=True),
+            ReportReminderQuestion(text="BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK", is_extra=True),
+            ReportReminderQuestion(text="BARAZIMI I REALIZIMIT JAVOR - THIS WEEK", is_extra=True),
             ReportReminderQuestion(
-                text="Emails per missing info, per me vazhdu javen tjeter", is_extra=True
+                text="EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER", is_extra=True
             ),
         ])
     return reminders

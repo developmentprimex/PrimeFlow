@@ -683,6 +683,8 @@ class MorningReportWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(feedback["GA TASKS"][0]["comment"], "Manual GA")
         self.assertEqual(feedback["DV TASKS"][0]["continuation"], "JO")
         self.assertEqual(feedback["HV TASKS"][0]["continuation"], "")
+        self.assertEqual(feedback["HV TASKS"][0]["updated_by"], "HS")
+        self.assertEqual(feedback["GA TASKS"][0]["updated_at"], None)
         self.assertIn("✓", body)
         self.assertIn("Discord DV", body)
         self.assertIn("Finance comment from PrimeFlow", body)
@@ -727,12 +729,91 @@ class MorningReportWorkflowTests(unittest.IsolatedAsyncioTestCase):
         ):
             result = await update_draft(
                 draft.id, DraftUpdate(task_feedback={key: {"comment": ""}}),
-                db, SimpleNamespace(id=uuid.uuid4(), role=UserRole.STAFF),
+                db, SimpleNamespace(id=uuid.uuid4(), role=UserRole.STAFF, full_name="Haxhere Spahiu"),
             )
-        overrides = {key: {"continuation": "JO", "comment": ""}}
+        updated_at = draft.generated_snapshot[TASK_FEEDBACK_OVERRIDES][key]["updated_at"]
+        self.assertIsNotNone(datetime.fromisoformat(updated_at).tzinfo)
+        overrides = {key: {"continuation": "JO", "comment": "", "updated_by": "HS", "updated_at": updated_at}}
         self.assertEqual(refresh.await_args.kwargs["task_feedback_overrides"], overrides)
         self.assertEqual(draft.generated_snapshot[TASK_FEEDBACK_OVERRIDES], overrides)
         self.assertEqual(result[TASK_FEEDBACK_ROWS], feedback_rows)
+        db.commit.assert_awaited_once()
+
+    async def test_structured_feedback_reads_historical_rows_and_keeps_display_numbers(self) -> None:
+        day = date(2026, 11, 27)
+        db = AsyncMock()
+        db.scalar.return_value = make_draft()
+        plans = [
+            {"owners": group, "continuation": "JO" if group == "HV" else "", "comment": "",
+             "updated_by": None, "updated_at": None}
+            for group in ("HV", "DV", "GA")
+        ]
+        rows = [{
+            "task_id": str(uuid.uuid4()), "nr": i, "owners": "HS", "dept": "FIN", "am_pm": "AM",
+            "kind": "SYS" if i < 7 else "BZ", "status": "TODO", "type_yo": "T", "title": f"Task {i}",
+            "continuation": "PO" if i == 1 else "JO" if i == 7 else "",
+            "comment": "Kryhet" if i == 1 else "", "updated_by": None, "updated_at": None,
+        } for i in range(1, 8)]
+        with (
+            patch.object(morning_api, "morning_task_feedback_table", new=AsyncMock(return_value=("", {
+                "plan": plans, "HV TASKS": rows, "DV TASKS": [], "GA TASKS": [],
+            }))) as table,
+            patch.object(morning_api, "load_report_attendance", new=AsyncMock(
+                return_value=SimpleNamespace(all_users=False, user_ids=set()),
+            )),
+        ):
+            result = await morning_api.get_morning_task_feedback(day, "fin", db, None)
+            filtered = await morning_api.get_morning_task_feedback(day, "DEV", db, None)
+            table.assert_awaited_with(db, day, None)
+        self.assertEqual(result["date"], "2026-11-27")
+        hv, dv, ga = result["groups"]
+        self.assertEqual([group["group"] for group in (hv, dv, ga)], ["HV", "DV", "GA"])
+        self.assertEqual(hv["plan_broken"]["answer"], "NO")
+        self.assertIsNone(dv["plan_broken"]["answer"])
+        self.assertEqual([row["nr"] for row in hv["rows"]], list(range(1, 8)))
+        self.assertEqual(hv["rows"][0]["comment"], "Kryhet")
+        self.assertTrue(hv["rows"][0]["continues"])
+        self.assertIsNone(hv["rows"][1]["continues"])
+        self.assertFalse(hv["rows"][6]["continues"])
+        self.assertEqual(hv["rows"][6]["kind"], "BZ")
+        self.assertEqual(filtered["groups"][0]["rows"], [])
+        db.commit.assert_not_awaited()
+
+    async def test_structured_feedback_returns_null_without_a_draft_or_answers(self) -> None:
+        day = date(2026, 11, 28)
+        db = AsyncMock()
+        db.scalar.return_value = None
+        self.assertIsNone(await morning_api.get_morning_task_feedback(day, db=db))
+        db.scalar.return_value = make_draft()
+        with (
+            patch.object(morning_api, "morning_task_feedback_table", new=AsyncMock(return_value=("", {
+                "plan": [{"owners": group, "continuation": "", "comment": "", "updated_by": None, "updated_at": None}
+                         for group in ("HV", "DV", "GA")],
+                "HV TASKS": [], "DV TASKS": [], "GA TASKS": [],
+            }))),
+            patch.object(morning_api, "load_report_attendance", new=AsyncMock(
+                return_value=SimpleNamespace(all_users=False, user_ids=set()),
+            )),
+        ):
+            self.assertIsNone(await morning_api.get_morning_task_feedback(day, db=db))
+
+    async def test_feedback_write_requires_ga_even_for_admin(self) -> None:
+        from fastapi import HTTPException
+        db = AsyncMock()
+        day = date(2026, 11, 30)
+        user = SimpleNamespace(id=uuid.uuid4(), role=UserRole.ADMIN, username="different-admin")
+        payload = morning_api.MorningFeedbackUpdate(group="HV", answer="NO")
+        with self.assertRaises(HTTPException) as forbidden:
+            await morning_api.update_morning_task_feedback(day, payload, db, user)
+        self.assertEqual(forbidden.exception.status_code, 403)
+        db.scalar.assert_not_awaited()
+        db.scalar.return_value = make_draft()
+        with (
+            patch.object(morning_api, "is_ga_user", return_value=True),
+            patch.object(morning_api, "_apply_task_feedback", new=AsyncMock()) as apply,
+        ):
+            self.assertEqual(await morning_api.update_morning_task_feedback(day, payload, db, user), {"ok": True})
+        self.assertEqual(apply.await_args.args[2]["plan:HV"].continuation, "JO")
         db.commit.assert_awaited_once()
 
     async def test_read_returns_refreshed_f_table_without_overwriting_draft(self) -> None:

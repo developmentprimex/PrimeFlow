@@ -29,12 +29,15 @@ async def record_initial_marker_comments(db: AsyncSession, tasks: list[Task], *,
         if key in seen:
             continue
         seen.add(key)
-        await record_marker_change(db, [task], marker=task.one_h_marker, comment=task.one_h_marker_comment, actor_email=actor_email)
+        await record_marker_change(
+            db, [task], marker=task.one_h_marker, comment=task.one_h_marker_comment,
+            actor_email=actor_email, previous_symbol="" if task.one_h_marker else None,
+        )
 
 
 async def record_marker_change(
     db: AsyncSession, tasks: list[Task], *, marker: str | None, comment: str | None,
-    actor_email: str | None, previous_comment: str | None = None,
+    actor_email: str | None, previous_comment: str | None = None, previous_symbol: str | None = None,
 ) -> None:
     """Record each assignee task's change within the marker write transaction."""
     if not tasks:
@@ -43,7 +46,7 @@ async def record_marker_change(
         for task in {task.id: task for task in tasks}.values():
             await record_marker_change(
                 db, [task], marker=marker, comment=comment, actor_email=actor_email,
-                previous_comment=previous_comment,
+                previous_comment=previous_comment, previous_symbol=previous_symbol,
             )
         return
     from app.services.task_marker import one_h_marker_label
@@ -76,11 +79,15 @@ async def record_marker_change(
     revision = uuid.uuid4()
     comment = (comment or "").strip()
     previous_comment = (previous_comment or "").strip()
+    current_receipt = max(existing.values(), key=lambda item: item.updated_at, default=None)
+    if not marker:
+        previous_symbol = None
+    elif previous_symbol is None and current_receipt and current_receipt.marker == marker:
+        previous_symbol = current_receipt.previous_symbol
     comment_created_at = None
     if comment:
         # The latest receipt reflects any write that committed while this task
         # update was waiting for its database row lock.
-        current_receipt = max(existing.values(), key=lambda item: item.updated_at, default=None)
         if current_receipt:
             comment_created_at = current_receipt.comment_created_at if current_receipt.comment else now
         elif not previous_comment:
@@ -117,6 +124,7 @@ async def record_marker_change(
                 id=inbox_id, source_key=source_key, user_id=user_id, task_id=task.id,
                 task_ids=[str(value) for value in task_ids], author_id=actor.id if actor else None,
                 revision=revision, marker=marker or "", comment=comment,
+                previous_symbol=previous_symbol,
                 comment_created_at=comment_created_at, updated_at=now,
                 # Writing a comment never acknowledges it, even for its author.
                 read_at=None,
@@ -124,7 +132,7 @@ async def record_marker_change(
             inbox_id = (await db.execute(stmt.on_conflict_do_update(
                 constraint="uq_marker_comment_source_user",
                 set_={key: getattr(stmt.excluded, key) for key in (
-                    "task_id", "task_ids", "author_id", "revision", "marker", "comment",
+                    "task_id", "task_ids", "author_id", "revision", "marker", "previous_symbol", "comment",
                     "comment_created_at", "updated_at", "read_at",
                 )},
             ).returning(TaskMarkerCommentInbox).execution_options(populate_existing=True))).scalar_one().id

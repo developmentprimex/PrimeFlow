@@ -425,9 +425,9 @@ class PrimeFlowReportTests(unittest.TestCase):
             [
                 "BZ PERSONALISHT ME GA: KOMENTET TEK OPEN TASKS EXCEL",
                 "BZ PERSONALISHT ME GA: DET GA TEK PER/NGA STAFI PER GA TEAMS",
-                "Barazimi i planifikimit javor - next week",
-                "Barazimi i realizimit javor - this week",
-                "Emails per missing info, per me vazhdu javen tjeter",
+                "BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK",
+                "BARAZIMI I REALIZIMIT JAVOR - THIS WEEK",
+                "EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER",
             ],
         )
         self.assertTrue(all(question.is_extra for question in document.reminders[-5:]))
@@ -438,17 +438,17 @@ class PrimeFlowReportTests(unittest.TestCase):
         rendered_html = render_html(document)
         self.assertEqual(rendered_html.count('data-day-specific-question-label="true"'), 1)
         self.assertIn("E PREMTE", rendered_html)
-        self.assertIn('M1 - 3. Barazimi i planifikimit javor - next week', rendered_html)
-        self.assertIn('M1 - 4. Barazimi i realizimit javor - this week', rendered_html)
-        self.assertIn('M1 - 5. Emails per missing info, per me vazhdu javen tjeter', rendered_html)
+        self.assertIn('M1 - 3. BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK', rendered_html)
+        self.assertIn('M1 - 4. BARAZIMI I REALIZIMIT JAVOR - THIS WEEK', rendered_html)
+        self.assertIn('M1 - 5. EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER', rendered_html)
         self.assertLess(rendered_html.index("BZ PERSONALISHT ME GA: KOMENTET TEK OPEN TASKS EXCEL"), rendered_html.index("BZ PERSONALISHT ME GA: DET GA TEK PER/NGA STAFI PER GA TEAMS"))
-        self.assertLess(rendered_html.index("BZ PERSONALISHT ME GA: DET GA TEK PER/NGA STAFI PER GA TEAMS"), rendered_html.index("Barazimi i planifikimit"))
+        self.assertLess(rendered_html.index("BZ PERSONALISHT ME GA: DET GA TEK PER/NGA STAFI PER GA TEAMS"), rendered_html.index("BARAZIMI I PLANIFIKIMIT"))
         plain = render_plain_text(document)
-        self.assertIn("M1 - 3. Barazimi i planifikimit javor - next week", plain)
-        self.assertIn("M1 - 4. Barazimi i realizimit javor - this week", plain)
-        self.assertIn("M1 - 5. Emails per missing info, per me vazhdu javen tjeter", plain)
+        self.assertIn("M1 - 3. BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK", plain)
+        self.assertIn("M1 - 4. BARAZIMI I REALIZIMIT JAVOR - THIS WEEK", plain)
+        self.assertIn("M1 - 5. EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER", plain)
         self.assertLess(
-            rendered_html.index("Barazimi i planifikimit javor - next week"),
+            rendered_html.index("BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK"),
             rendered_html.index("Hap doc dhe det"),
         )
 
@@ -467,9 +467,9 @@ class PrimeFlowReportTests(unittest.TestCase):
             *(question.text for question in document.reminders),
         ]
         self.assertNotIn("Planifikimi javor short", all_questions)
-        self.assertNotIn("Barazimi i planifikimit javor - next week", all_questions)
-        self.assertNotIn("Barazimi i realizimit javor - this week", all_questions)
-        self.assertNotIn("Emails per missing info, per me vazhdu javen tjeter", all_questions)
+        self.assertNotIn("BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK", all_questions)
+        self.assertNotIn("BARAZIMI I REALIZIMIT JAVOR - THIS WEEK", all_questions)
+        self.assertNotIn("EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER", all_questions)
         self.assertNotIn("Shikohen det qe mbesin vetem per neser (te premten)", all_questions)
         rendered_html = render_html(document)
         self.assertNotIn('data-extra-reminder-card="true"', rendered_html)

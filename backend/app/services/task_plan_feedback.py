@@ -9,7 +9,7 @@ def finance_feedback_user(user):
     return (user.full_name or "").strip().casefold() == "haxhere spahiu"
 
 
-async def load_task_plan_feedback(db, target_date, task_ids):
+async def load_task_plan_feedback(db, target_date, task_ids, *, updated_at_by_answer=None):
     if not task_ids:
         return {}
     question = DiscordM3Question
@@ -47,4 +47,7 @@ async def load_task_plan_feedback(db, target_date, task_ids):
             action if row.continuation is None else row.continuation,
             comment if row.comment is None else row.comment,
         )
+        timestamps[(row.task_id, row.user_id)] = row.updated_at
+    if updated_at_by_answer is not None:
+        updated_at_by_answer.update(timestamps)
     return feedback

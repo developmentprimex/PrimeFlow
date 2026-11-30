@@ -106,20 +106,37 @@ async def sync_task_marker(
     marker_by_ga = bool(marker and marker_is_by_ga(actor_email))
     marker_comment = normalize_marker_comment(marker, marker_comment)
     previous_comment = task.one_h_marker_comment
+    previous_symbol = (
+        one_h_marker_label(task.one_h_marker, task.one_h_marker_by_ga)
+        if task.one_h_marker != marker else None
+    )
     changed = (task.one_h_marker, task.one_h_marker_comment) != (marker, marker_comment)
     task.one_h_marker = marker
     task.one_h_marker_date = marker_date
     task.one_h_marker_by_ga = marker_by_ga
     task.one_h_marker_comment = marker_comment
     if changed:
-        from app.services.marker_comments import record_marker_change
-        from app.services.task_marker_comment_title import sync_comment_title
+        await _record_task_marker_edit(db, task, previous_comment, actor_email, previous_symbol)
 
-        await sync_comment_title(db, [task], previous_comment, marker_comment, update_notes=False)
-        await record_marker_change(
-            db, [task], marker=marker, comment=marker_comment, actor_email=actor_email,
-            previous_comment=previous_comment,
-        )
+
+async def sync_task_marker_comment(db, task, comment, *, actor_email=None):
+    previous_comment = task.one_h_marker_comment
+    if previous_comment == comment:
+        return
+    task.one_h_marker_comment = comment
+    await _record_task_marker_edit(db, task, previous_comment, actor_email)
+
+
+async def _record_task_marker_edit(db, task, previous_comment, actor_email, previous_symbol=None):
+    from app.services.marker_comments import record_marker_change
+    from app.services.task_marker_comment_title import sync_comment_title
+
+    comment = task.one_h_marker_comment
+    await sync_comment_title(db, [task], previous_comment, comment, update_notes=False)
+    await record_marker_change(
+        db, [task], marker=task.one_h_marker, comment=comment, actor_email=actor_email,
+        previous_comment=previous_comment, previous_symbol=previous_symbol,
+    )
 
 
 async def sync_note_assignee_markers(db, tasks, states, *, actor_email=None):

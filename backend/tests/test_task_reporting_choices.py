@@ -1,7 +1,7 @@
 import asyncio
 from datetime import date, datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -10,6 +10,54 @@ from fastapi import HTTPException
 from app.services import task_reporting_choices as choices
 
 DAY = date(2026, 11, 25)
+
+
+@pytest.mark.parametrize("markers, expected_positions", [
+    (("F", None, None), [0]),
+    (("F", "FLAG", None), [0, 1]),
+    ((None, None, None), [1]),
+])
+def test_save_group_marker_comment_preserves_individual_symbols(monkeypatch, markers, expected_positions):
+    tasks = [
+        SimpleNamespace(id=uuid4(), is_active=True, one_h_marker=marker, one_h_marker_comment=None)
+        for marker in markers
+    ]
+    user = SimpleNamespace(id=uuid4(), email="author@example.org")
+    monkeypatch.setattr(choices, "choice_members", AsyncMock(return_value=({task.id: set() for task in tasks}, {})))
+    monkeypatch.setattr(choices, "personal_choices", AsyncMock(return_value={}))
+    save = AsyncMock()
+    monkeypatch.setattr("app.services.task_marker.sync_task_marker_comment", save)
+
+    saved = asyncio.run(choices.save_group_marker_comment(None, tasks[1], tasks, user, "shared comment", DAY))
+
+    assert saved == [tasks[index] for index in expected_positions]
+    assert [call.args[1] for call in save.await_args_list] == saved
+    assert all(call.args[2] == "shared comment" for call in save.await_args_list)
+    assert tuple(task.one_h_marker for task in tasks) == markers
+
+
+def test_save_group_marker_comment_keeps_legacy_personal_marker_details(monkeypatch):
+    first, second = uuid4(), uuid4()
+    task = SimpleNamespace(id=uuid4(), is_active=True, one_h_marker=None, one_h_marker_comment=None)
+    user = SimpleNamespace(id=uuid4(), email="author@example.org")
+    old_state = {"value": "F", "marker_by_ga": True, "personal": True, "owner_id": str(first)}
+    monkeypatch.setattr(choices, "choice_members", AsyncMock(return_value=({task.id: {first, second}}, {})))
+    monkeypatch.setattr(choices, "personal_choices", AsyncMock(return_value={
+        (task.id, str(first), "marker"): old_state,
+        (task.id, str(second), "marker"): {"value": None},
+    }))
+    save = AsyncMock()
+    monkeypatch.setattr("app.services.task_marker.sync_task_marker_comment", save)
+    audit = Mock()
+    monkeypatch.setattr(choices, "add_audit_log", audit)
+
+    asyncio.run(choices.save_group_marker_comment(None, task, [task], user, "shared comment", DAY))
+
+    audit.assert_called_once()
+    state = audit.call_args.kwargs["after"]
+    assert state["value"] == "F" and state["marker_by_ga"] is True
+    assert state["marker_comment"] == "shared comment"
+    save.assert_awaited_once_with(None, task, "shared comment", actor_email=user.email)
 
 
 def test_slot_differences_compare_current_choices_and_drop_resolved_history(monkeypatch):

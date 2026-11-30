@@ -824,7 +824,10 @@ async def _ga_hv_dv_task_section(
     department_codes: dict[Any, str],
     overrides: dict,
 ) -> tuple[str, dict]:
-    feedback_by_task = await load_task_plan_feedback(db, report_day, [task.id for task in tasks])
+    feedback_times = {}
+    feedback_by_task = await load_task_plan_feedback(
+        db, report_day, [task.id for task in tasks], updated_at_by_answer=feedback_times,
+    )
 
     rows_by_title = {}
     feedback_rows = {}
@@ -870,12 +873,28 @@ async def _ga_hv_dv_task_section(
             manual = overrides.get(key, {})
             continuation = manual.get("continuation", continuation)
             comment = manual.get("comment", comment)
+            updated_by, updated_at = manual.get("updated_by"), manual.get("updated_at")
+            if not manual:
+                dated_answers = [
+                    (moment, _initials(names.get(owner)))
+                    for owner, action, text in responses
+                    if ((action and action == continuation) or text)
+                    and (moment := feedback_times.get((task.id, owner))) is not None
+                ]
+                if dated_answers:
+                    moment, updated_by = max(dated_answers)
+                    updated_at = moment.isoformat()
+            nr, owner, dept, am_pm, kind, task_status, type_yo, task_title = row[:8]
             if title == GA_TASKS_TITLE:
                 row.append(bz_labels.get(task.id, "-"))
             row.extend((CONTINUATION_ICONS.get(continuation, ""), comment.replace("|", "│")))
             feedback_rows[title].append({
-                "key": key, "title": row[7], "owners": row[1],
+                "key": key, "title": task_title, "owners": owner,
                 "continuation": continuation, "comment": comment,
+                "task_id": str(task.id), "nr": int(nr), "dept": dept, "am_pm": am_pm,
+                "kind": kind, "status": task_status, "type_yo": type_yo,
+                "updated_by": updated_by, "updated_at": updated_at,
+                **({"bz_me": bz_labels.get(task.id, "-")} if title == GA_TASKS_TITLE else {}),
             })
     plan_rows = []
     for owners in ("HV", "DV", "GA"):
@@ -884,6 +903,7 @@ async def _ga_hv_dv_task_section(
         plan_rows.append({
             "key": key, "title": "A prishet plani për sot?", "owners": owners,
             "continuation": saved.get("continuation", ""), "comment": saved.get("comment", ""),
+            "updated_by": saved.get("updated_by"), "updated_at": saved.get("updated_at"),
         })
     feedback_rows["plan"] = plan_rows
     return _ga_hv_dv_tables_body(rows_by_title, plan_rows), feedback_rows

@@ -220,9 +220,9 @@ const THURSDAY_ONE_H_BOARD_QUESTIONS = [
 const FRIDAY_ONE_H_STAFF_QUESTIONS = [
   { question: "BZ PERSONALISHT ME GA: KOMENTET TEK OPEN TASKS EXCEL", description: "", isExtra: true },
   { question: "BZ PERSONALISHT ME GA: DET GA TEK PER/NGA STAFI PER GA TEAMS", description: "", isExtra: true },
-  { question: "Barazimi i planifikimit javor - next week", description: "", isExtra: true },
-  { question: "Barazimi i realizimit javor - this week", description: "", isExtra: true },
-  { question: "Emails per missing info, per me vazhdu javen tjeter", description: "", isExtra: true },
+  { question: "BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK", description: "", isExtra: true },
+  { question: "BARAZIMI I REALIZIMIT JAVOR - THIS WEEK", description: "", isExtra: true },
+  { question: "EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER", description: "", isExtra: true },
 ] as const
 
 const BOARD_PRIMARY_QUESTION_COUNT = 6
@@ -257,9 +257,9 @@ const oneHExtraQuestionNumber = (reportDay: Date, question: string, index: numbe
     "BZ PERSONALISHT ME GA: KOMENTET TEK OPEN TASKS EXCEL": "M1",
     "BZ PERSONALISHT ME GA: DET GA TEK PER/NGA STAFI PER GA TEAMS": "M1",
 
-    "Barazimi i planifikimit javor - next week": "M1",
-    "Barazimi i realizimit javor - this week": "M1",
-    "Emails per missing info, per me vazhdu javen tjeter": "M1",
+    "BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK": "M1",
+    "BARAZIMI I REALIZIMIT JAVOR - THIS WEEK": "M1",
+    "EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER": "M1",
   }
   const reportCode = reportDay.getDay() === 4
     ? thursdayReportCodes[question]
