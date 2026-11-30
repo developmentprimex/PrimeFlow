@@ -97,7 +97,7 @@ Koha është në `GA_TIMEZONE` (`Europe/Belgrade`).
 | `ga_discord_mentions_feed(before?, limit=25)` | Lista vetëm për lexim për Claude Artifact, me përmendjet direkte të GA-së nga `#det-nga-stafi-per-ga` dhe reagimet e tyre aktuale |
 | `ga_discord_mention_attachments(id)` | Linket e freskëta të bashkëngjitjeve nga një mesazh i listës, me emër dhe lloj skedari |
 | `ga_discord_attachment_content(id, name)` | Lexon skedarin me emrin e saktë te një përmendje ose mesazh konteksti. Excel/CSV kthejnë `sheets` me `name`, `csv`, `row_count`; DOCX/PDF/TXT kthejnë `text`; PNG/JPG kthejnë imazh MCP. |
-| `ga_discord_reply(id, text)` | Boti dërgon `GA: <text>` si reply në Discord dhe kthen `id` e `url` të përgjigjes |
+| `ga_discord_reply(id, text, mention_author=false)` | Boti dërgon `GA: <text>` si reply dhe kthen `id` e `url`. Me `mention_author=true` vendos në fillim përmendjen e autorit të verifikuar dhe lejon njoftim vetëm për atë ID. |
 | `ga_discord_react(id, emoji, remove=false)` | Shton ose heq reagimin e botit për 👍, ✅, 👀 ose ❌. Kthen `id`, `emoji` dhe `removed` |
 | `ga_discord_mark(id, status)` | `seen` / `done` (ose `new`); në Discord s'ndryshon asgjë |
 
@@ -187,6 +187,7 @@ limiti është 4 MB, për skedarët e tjerë 12 MB.
 
 - Lidhe connector-in ekzistues `https://mcp-flow.primexeu.com/mcp` me OAuth si GA. Në lejet e Artifact-it për këtë kanal zgjidh `ga_discord_mentions_feed` dhe `ga_discord_mention_attachments`. Të dyja mjetet janë vetëm për lexim.
 - Thirr `ga_discord_mentions_feed({})` kur hapet ose rifreskohet lista. Përmendjet direkte nga `#det-nga-stafi-per-ga` vijnë nga më e reja te më e vjetra, përfshirë statusin `done`. API-ja përdor `DISCORD_GA_REPLIES_CHANNEL_ID` për të zbatuar filtrin e kanalit. Përmendjet e roleve dhe përgjigjet hyjnë në listë vetëm kur i njëjti mesazh përmban edhe përmendje direkte.
+- `ga_discord_mentions_feed` dhe `ga_discord_mentions` kthejnë `author_id` si tekst numerik nga Discord për çdo përmendje dhe për `context.para`, `context.pas`, `context.reply` dhe `context.përgjigjet`.
 - Rezultati i strukturuar MCP përmban `channel_id`, `timezone`, `bot_configured`, `items` dhe `next_before`. Çdo rresht përmban ID-në `dc:…`, dërguesin, kanalin, kohën, tekstin, linkun origjinal dhe reagimet me emoji, numër dhe emra. `reactions_synced_at: null` tregon që leximi i reagimeve është ende në pritje. `bot_configured` tregon praninë e konfigurimit të botit.
 - Shfaq `items[].attachments[].name` te mesazhi. Kur përdoruesi hap skedarët, thirr `ga_discord_mention_attachments` me ID-në `dc:…` të atij rreshti. Mjeti kontrollon mesazhin aktual në Discord dhe kthen `attachments: [{name, url, content_type}]`. Kërko link të ri nëse bie afati i tij. Linku `items[].url` hap mesazhin origjinal në Discord.
 - Të dy mjetet e përmendjeve kthejnë `context` për çdo rresht. Për një përmendje direkte në këtë kanal:

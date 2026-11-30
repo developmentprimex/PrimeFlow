@@ -406,6 +406,7 @@ def message_out(row: GaDiscordMention | GaDiscordChannelMessage, name: str, tz: 
     return {
         "id": f"dc:{row.id}",
         "author": name,
+        "author_id": row.author_discord_id,
         "author_initials": initials(name),
         "channel": f"#{row.channel_name}" if row.channel_name else row.channel_id,
         "time": row.created_at.astimezone(tz).isoformat(),

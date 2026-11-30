@@ -176,7 +176,12 @@ class Deployment:
                 if not environment.get("pm_cwd") or Path(environment["pm_cwd"]).resolve() != backend:
                     diagnostics[name] = "PM2 is running a different release directory"
                     continue
-                status = read_json(backend / PROCESSES[name])
+                try:
+                    status = read_json(backend / PROCESSES[name])
+                except (PermissionError, FileNotFoundError) as exc:
+                    # A live worker can remove or replace its status between polls.
+                    diagnostics[name] = f"Discord readiness file is unavailable ({type(exc).__name__})"
+                    continue
                 if not status:
                     diagnostics[name] = "Discord has not published readiness"
                     continue

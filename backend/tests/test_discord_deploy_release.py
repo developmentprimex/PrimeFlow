@@ -75,6 +75,22 @@ class MiraReleaseTests(unittest.TestCase):
         with patch.object(releases, "processes", return_value=current):
             self.deployment.verify(self.new)
 
+    def test_readiness_retries_when_windows_temporarily_locks_worker_status(self):
+        role = releases.PLANNER_ROLE
+        self.new["roles"] = [role]
+        backend = Path(self.new["path"]) / "backend"
+        current = {role: {"pid": 7, "pm2_env": {"status": "online", "pm_cwd": str(backend)}}}
+        status = {"pid": 7, "ready": True, "panel_ready": True, "voice_ready": True}
+
+        with patch.object(releases, "processes", return_value=current), \
+                patch.object(releases, "read_json", side_effect=[PermissionError(13, "Permission denied"), status]) as read, \
+                patch.object(releases.time, "sleep") as wait:
+            self.deployment.verify(self.new)
+
+        self.assertEqual(read.call_count, 2)
+        read.assert_called_with(backend / releases.PROCESSES[role])
+        wait.assert_called_once_with(2)
+
     def test_recorder_heartbeat_preserves_verified_panel_and_voice(self):
         from discord_ai_agent_bot import AIAgentBot
         from discord_px_jav_short_bot import PlannerShortBot

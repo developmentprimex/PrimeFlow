@@ -180,6 +180,8 @@ class AssistantProfileTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(tool.annotations.readOnlyHint)
         self.assertEqual(set(tool.inputSchema["properties"]), {"before", "limit"})
         self.assertIn("items", tool.outputSchema["properties"])
+        for message in ("DiscordContextMessage", "DiscordFeedMention"):
+            self.assertEqual(tool.outputSchema["$defs"][message]["properties"]["author_id"]["type"], "string")
         data = {"channel_id": "20", "timezone": "Europe/Belgrade", "bot_configured": True,
                 "items": [], "next_before": None}
         with patch.object(self.server, "_request", AsyncMock(return_value=data)) as request:
@@ -250,6 +252,7 @@ class AssistantProfileTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(tools[name].annotations.readOnlyHint)
             self.assertTrue(tools[name].annotations.openWorldHint)
         self.assertTrue(tools["ga_discord_react"].annotations.idempotentHint)
+        self.assertEqual(tools["ga_discord_reply"].inputSchema["properties"]["mention_author"]["default"], False)
 
         reply = {"id": "dc:300", "url": "https://discord.com/channels/10/20/300"}
         with patch.object(self.server, "_request", AsyncMock(return_value=reply)) as request:
@@ -258,7 +261,10 @@ class AssistantProfileTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(request.await_args.args, ("POST", "/api/ga-assistant/discord/mentions/feed/191/reply"))
             body = request.await_args.kwargs["json"]
             self.assertEqual(body["text"], "Mirë")
+            self.assertIs(body["mention_author"], False)
             self.assertRegex(body["nonce"], r"^[0-9a-f]{24}$")
+            await self.server.mcp.call_tool("ga_discord_reply", {"id": "dc:191", "text": "Mirë", "mention_author": True})
+            self.assertIs(request.await_args.kwargs["json"]["mention_author"], True)
 
         reaction = {"id": "dc:191", "emoji": "👍", "removed": True}
         with patch.object(self.server, "_request", AsyncMock(return_value=reaction)) as request:

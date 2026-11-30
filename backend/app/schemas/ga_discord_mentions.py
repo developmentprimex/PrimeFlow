@@ -13,6 +13,7 @@ DiscordReactionEmoji = Literal["👍", "✅", "👀", "❌"]
 
 class DiscordReplyIn(BaseModel):
     text: DiscordReplyText
+    mention_author: bool = False
     nonce: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{1,25}$")
 
 
@@ -60,6 +61,7 @@ class DiscordMentionAttachments(BaseModel):
 class DiscordContextMessage(BaseModel):
     id: str
     author: str
+    author_id: Annotated[str, StringConstraints(pattern=DISCORD_MESSAGE_ID_PATTERN)]
     author_initials: str
     channel: str
     time: datetime
