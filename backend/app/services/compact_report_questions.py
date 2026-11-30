@@ -3,6 +3,25 @@ import html
 import re
 
 
+def thursday_question_slot(question: str) -> str | None:
+    return {
+        "PLANIFIKIMI JAVOR SHORT": "10:00",
+        "EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER": "11:00",
+        "SHIKOHEN DET QE MBESIN VETEM PER NESER (TE PREMTEN)": "14:20",
+    }.get(question.upper())
+
+
+def friday_question_slot(report_day, number: str) -> str | None:
+    if report_day is None or report_day.weekday() != 4:
+        return None
+    return {"M1": "10:00", "M2": "14:20"}.get(number.split(" ", 1)[0])
+
+
+def friday_question_time_suffix(report_day, number: str) -> str:
+    slot = friday_question_slot(report_day, number)
+    return f" ({slot})" if slot else ""
+
+
 def question_parts(label, groups):
     parts = [(label + "  ", "label")]
     questions = [text for group in groups for text in group]

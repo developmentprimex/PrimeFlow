@@ -22,7 +22,9 @@ import httpx
 from pydantic import BaseModel, Field, field_validator
 
 from app.services.task_pause import TASK_PAUSE_ACCENT, TASK_PAUSE_BACKGROUND, TASK_PAUSE_LABEL
-from app.services.compact_report_questions import question_parts, questions_html, layout_question_parts
+from app.services.compact_report_questions import (
+    friday_question_slot, layout_question_parts, question_parts, questions_html, thursday_question_slot,
+)
 from app.config import settings
 from app.services.one_h_ga_summary import GaTaskCounts, build_ga_summary, summary_html, summary_text, TITLE as GA_SUMMARY_TITLE
 from app.services.px_note_email import is_email_note_content
@@ -110,7 +112,8 @@ ONE_H_MARKER_LEGEND = (
     ("BZ1N1", ""),
 )
 BLOCKED_SECTION_TITLE_PREFIX = "BLLOK 14:30-16:00"
-MORNING_TASK_TABLE_COLUMNS = ("NR", "KUSH", "DEP", "TITULLI", "DUE DATE", "STATUS", "KOMENT")
+MORNING_TASK_TABLE_COLUMNS = ("NR", "KUSH", "DEP", "DUE DATE", "TITULLI", "STATUS", "KOMENT")
+MORNING_TASK_DUE_TODAY_BACKGROUND = "#e60000"
 
 
 class GmailVerificationError(RuntimeError):
@@ -135,8 +138,9 @@ class ReportTask(BaseModel):
     follow_up_comment: str = ""
     due_date: date | None = None
 
-    @property
-    def due_date_label(self) -> str:
+    def due_date_label(self, report_date: date) -> str:
+        if self.due_date == report_date:
+            return "SOT"
         return self.due_date.strftime("%d.%m.%Y") if self.due_date else "—"
 
     def display_title(self) -> tuple[str, list[str]]:
@@ -241,9 +245,9 @@ def _day_specific_question_label(report_day: date | None) -> str:
 
 
 THURSDAY_QUESTION_REPORT_CODES = {
-    "Emails per missing info, per me vazhdu javen tjeter": "M1",
-    "Shikohen det qe mbesin vetem per neser (te premten)": "M3",
-    "Planifikimi javor short": "M1",
+    "EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER": "M1",
+    "SHIKOHEN DET QE MBESIN VETEM PER NESER (TE PREMTEN)": "M3",
+    "PLANIFIKIMI JAVOR SHORT": "M1",
 }
 FRIDAY_QUESTION_REPORT_CODES = {
     "BZ PERSONALISHT ME GA: KOMENTET TEK OPEN TASKS EXCEL": "M1",
@@ -261,7 +265,7 @@ def _reminder_question_number(
     weekday = report_day.weekday() if report_day is not None else None
     report_code = None
     if weekday == 3:
-        report_code = THURSDAY_QUESTION_REPORT_CODES.get(question.text)
+        report_code = THURSDAY_QUESTION_REPORT_CODES.get(question.text.upper())
     elif weekday == 4:
         # Stored Friday reports can still contain the original mixed-case labels.
         report_code = FRIDAY_QUESTION_REPORT_CODES.get(question.text.upper())
@@ -269,12 +273,22 @@ def _reminder_question_number(
 
 
 def _extra_question_parts(document):
-    return question_parts(_day_specific_question_label(document.report_date), [
-        [f"{_reminder_question_number(index, question, document.report_date)} {question.text}"
-         + (f" ({question.guidance})" if question.guidance else "")
-         for index, question in _partition_reminder_questions(questions)[0]]
-        for questions in (document.reminders, document.board_reminders)
-    ])
+    visible = []
+    for questions in (document.reminders, document.board_reminders):
+        for index, question in _partition_reminder_questions(questions)[0]:
+            number = _reminder_question_number(index, question, document.report_date)
+            thursday_slot = thursday_question_slot(question.text) if document.report_date.weekday() == 3 else None
+            slot = thursday_slot or friday_question_slot(document.report_date, number)
+            if slot and slot != document.report_slot:
+                continue
+            guidance = f" ({question.guidance})" if question.guidance else ""
+            time_suffix = f" ({slot})" if slot else ""
+            title = question.text.upper() if thursday_slot else question.text
+            visible.append(f"{number} {title}{guidance}{time_suffix}")
+    label = _day_specific_question_label(document.report_date)
+    if document.report_date.weekday() in {3, 4} and not visible:
+        label = "PYETJET SHTESE: 0"
+    return question_parts(label, [visible])
 
 
 class ReportDocument(BaseModel):
@@ -307,6 +321,10 @@ class ReportDocument(BaseModel):
     @property
     def task_count(self) -> int:
         return sum(len(employee.tasks) for section in self.sections for employee in section.employees)
+
+    @property
+    def display_sections(self) -> list[ReportSection]:
+        return sorted(self.sections, key=lambda section: not section.morning_follow_up)
 
     @property
     def strike_total(self) -> int | None:
@@ -667,6 +685,7 @@ def _without_full_day_unavailable(data: dict[str, Any], day: date) -> dict[str, 
 def morning_follow_up_rows(
     data: dict[str, Any], day: date, slot: str, *, group: str | None = None,
     frozen_task_ids: set[str] | None = None, meeting_follow_ups_only: bool = True,
+    include_open_overdue: bool = False,
 ) -> list[dict[str, Any]]:
     primary = FOLLOW_UP_BY_SLOT.get(slot)
     group = group or primary
@@ -683,7 +702,9 @@ def morning_follow_up_rows(
         was_planned = group == primary and str(task.get("task_id") or task.get("id") or "") in frozen
         if _task_date(task) == day:
             if was_planned or (
-                group in task_row_groups(task, day, include_planned_days=not is_carried)
+                group in task_row_groups(
+                    task, day, include_planned_days=not is_carried, include_overdue=include_open_overdue,
+                )
                 and (not is_carried or is_open_follow_up(task))
             ):
                 scheduled.append(task)
@@ -831,6 +852,7 @@ def build_report_document(
             data, report_day, slot, group=group,
             frozen_task_ids=morning_follow_up_task_ids,
             meeting_follow_ups_only=meeting_follow_ups_only,
+            include_open_overdue=slot_activity_task_ids is not None,
         )
         if not meeting_follow_ups_only:
             unfiltered_follow_ups.extend(tasks)
@@ -872,7 +894,7 @@ def build_report_document(
         visible_ids = current_ids | activity_ids
         follow_up_sections = [
             (title, visible) for title, rows in follow_up_sections
-            if (visible := [task for task in rows if task_identifier(task) in visible_ids])
+            if (visible := [task for task in rows if is_open_follow_up(task)])
         ]
     strike_counts: dict[str, int] = {}
     if strike_window_start is not None:
@@ -974,7 +996,7 @@ def render_plain_text(document: ReportDocument) -> str:
             created = note.created_at.astimezone(report_timezone()).strftime("%d.%m %H:%M") if note.created_at else "-"
             note_lines.append(f"{index} | {note.content} | {note.author} | {created}")
         blocks.append("\n".join(note_lines))
-    for section in document.sections:
+    for section in document.display_sections:
         lines = [section.title]
         if not section.employees:
             lines.append("(Asnjë detyrë)")
@@ -985,7 +1007,7 @@ def render_plain_text(document: ReportDocument) -> str:
                 heading, details = task.display_title()
                 title = " ".join(filter(None, (task.one_h_marker, heading, *details, task.description)))
                 lines.append(" | ".join((str(number), employee, task.department,
-                    " ".join(title.splitlines()), task.due_date_label, task.marker,
+                    task.due_date_label(document.report_date), " ".join(title.splitlines()), task.marker,
                     " / ".join(task.follow_up_comment.splitlines()) or "—")))
             blocks.append("\n".join(lines))
             continue
@@ -1108,7 +1130,7 @@ def render_html(
 
     def compact_task_table(section: ReportSection) -> str:
         follow_up = section.morning_follow_up
-        headers = MORNING_TASK_TABLE_COLUMNS if follow_up else MORNING_TASK_TABLE_COLUMNS[:4]
+        headers = MORNING_TASK_TABLE_COLUMNS if follow_up else ("NR", "KUSH", "DEP", "TITULLI")
         table_marker = "data-morning-follow-up-table" if follow_up else "data-bll-task-table"
         rows: list[str] = []
         number = 0
@@ -1123,23 +1145,31 @@ def render_html(
                 if task.description:
                     details += detail_row(marked_html(task.description, task.marked_description))
                 details += strike_badge(task)
+                due_date_cell = ""
                 follow_up_cells = ""
                 if follow_up:
                     comment = html.escape(task.follow_up_comment or "—").replace("\n", "<br>")
+                    due_today = task.due_date == document.report_date
+                    date_fill = f' bgcolor="{MORNING_TASK_DUE_TODAY_BACKGROUND}"' if due_today else ""
+                    date_style = "color:#ffffff;font-weight:700;" if due_today else ""
+                    due_date_cell = (
+                        f'<td{date_fill} style="padding:9px;border:1px solid #cbd5e1;font-size:12px;white-space:nowrap;{date_style}">'
+                        f'{task.due_date_label(document.report_date)}</td>'
+                    )
                     follow_up_cells = (
-                        f'<td style="padding:9px;border:1px solid #cbd5e1;font-size:12px;white-space:nowrap;">'
-                        f'{task.due_date_label}</td>'
                         f'<td bgcolor="{background}" style="padding:9px;border:1px solid {accent};font-weight:700;">'
                         f'{html.escape(STATUS_MARKERS[task.status])}</td>'
                         f'<td data-follow-up-comment="true" style="padding:9px;border:1px solid #cbd5e1;overflow-wrap:anywhere;vertical-align:top;">{comment}</td>'
                     )
                 title_cell = ' data-report-marker-host="true"' if follow_up else ""
                 wrap_title = "overflow-wrap:anywhere;vertical-align:top;" if follow_up else ""
+                status_fill = f' bgcolor="{background}"' if follow_up else ""
                 rows.append(
                     f'<tr {task_attributes(task)}>'
-                    f'<td style="padding:9px;border:1px solid #cbd5e1;text-align:center;font-family:Arial,sans-serif;">{number}</td>'
-                    f'<td style="padding:9px;border:1px solid #cbd5e1;font-family:Arial,sans-serif;font-weight:700;">{html.escape(employee.name)}</td>'
-                    f'<td style="padding:9px;border:1px solid #cbd5e1;font-family:Arial,sans-serif;">{html.escape(task.department)}</td>'
+                    f'<td{status_fill} style="padding:9px;border:1px solid #cbd5e1;text-align:center;font-family:Arial,sans-serif;">{number}</td>'
+                    f'<td{status_fill} style="padding:9px;border:1px solid #cbd5e1;font-family:Arial,sans-serif;font-weight:700;">{html.escape(employee.name)}</td>'
+                    f'<td{status_fill} style="padding:9px;border:1px solid #cbd5e1;font-family:Arial,sans-serif;">{html.escape(task.department)}</td>'
+                    f'{due_date_cell}'
                     f'<td{title_cell} bgcolor="{background}" style="padding:9px;border:1px solid {accent};font-family:Arial,sans-serif;{wrap_title}">'
                     f'<div style="font-size:14px;font-weight:700;color:#050505;">{marker_badge(task.one_h_marker)}{marked_html(heading or task.title, task.marked_title)}</div>{details}'
                     f"</td>{follow_up_cells}</tr>"
@@ -1156,7 +1186,7 @@ def render_html(
         layout = "table-layout:fixed;" if follow_up else ""
         columns = (
             '<colgroup><col style="width:40px"><col style="width:60px"><col style="width:60px">'
-            '<col><col style="width:86px"><col style="width:100px"><col style="width:22%"></colgroup>'
+            '<col style="width:86px"><col><col style="width:100px"><col style="width:22%"></colgroup>'
             if follow_up else ""
         )
         return (
@@ -1305,8 +1335,11 @@ def render_html(
         )
 
     body_chunks: list[str] = [] if document.notes_only else [report_legend_html(), symbol_legend_html()]
-    if pre_sections_html:
-        body_chunks.append(f'<div data-report-supplement="true">{pre_sections_html}</div>')
+    sections = document.display_sections
+    supplement = f'<div data-report-supplement="true">{pre_sections_html}</div>' if pre_sections_html else ""
+    if supplement and not any(section.morning_follow_up and section.employees for section in sections):
+        body_chunks.append(supplement)
+        supplement = ""
 
     reminder_groups = (
         (REMINDER_SECTION_TITLE, document.reminders),
@@ -1344,7 +1377,10 @@ def render_html(
         body_chunks.append(section_title_block(UNDISCUSSED_NOTES_SECTION_TITLE))
         body_chunks.append(undiscussed_notes_table(document.undiscussed_notes))
 
-    for section_index, section in enumerate(document.sections):
+    for section_index, section in enumerate(sections):
+        if supplement and not section.morning_follow_up:
+            body_chunks.append(supplement)
+            supplement = ""
         daily_strikes = ' data-report-daily-strikes="true"' if section.title == DAILY_STRIKES_SECTION_TITLE else ''
         body_chunks.append(f'<div data-report-task-section="true"{daily_strikes}>')
         if section_index or document.undiscussed_notes:
@@ -1386,6 +1422,8 @@ def render_html(
                 )
             body_chunks.append('</div>')
         body_chunks.append('</div>')
+    if supplement:
+        body_chunks.append(supplement)
 
     meta = (
         f"Generated {html.escape(document.generated_at.isoformat())} · {document.content_count_label}"
@@ -1599,7 +1637,7 @@ def render_docx(document: ReportDocument) -> bytes:
         run = summary_cell.paragraphs[0].add_run(summary_text(document.ga_task_summary))
         run.font.size = Pt(9)
         run.bold = True
-    for section in document.sections:
+    for section in document.display_sections:
         doc.add_paragraph()
         section_cell = doc.add_table(rows=1, cols=1).cell(0, 0)
         shade(section_cell, "#eef2ff")
@@ -1611,19 +1649,24 @@ def render_docx(document: ReportDocument) -> bytes:
         elif section.morning_follow_up:
             table = doc.add_table(rows=1, cols=len(MORNING_TASK_TABLE_COLUMNS))
             table.style = "Table Grid"
-            for column, inches in zip(table.columns, (0.35, 0.55, 0.55, 2.05, 0.85, 1.0, 1.7)):
+            for column, inches in zip(table.columns, (0.35, 0.55, 0.55, 0.85, 2.05, 1.0, 1.7)):
                 column.width = Inches(inches)
             for cell, label in zip(table.rows[0].cells, MORNING_TASK_TABLE_COLUMNS):
                 shade(cell, "#e2e8f0")
                 cell.paragraphs[0].add_run(label).bold = True
             rows = ((employee.name, task) for employee in section.employees for task in employee.tasks)
             for number, (employee, task) in enumerate(rows, 1):
-                number_cell, who, department, title, due_date, status, comment = table.add_row().cells
+                number_cell, who, department, due_date, title, status, comment = table.add_row().cells
                 number_cell.text, who.text, department.text = str(number), employee, task.department
-                due_date.text = task.due_date_label
-                background, _, _ = STATUS_COLORS[task.status]
-                shade(title, background)
-                shade(status, background)
+                due_date.text = task.due_date_label(document.report_date)
+                if task.due_date == document.report_date:
+                    shade(due_date, MORNING_TASK_DUE_TODAY_BACKGROUND.upper())
+                    due_run = due_date.paragraphs[0].runs[0]
+                    due_run.bold = True
+                    due_run.font.color.rgb = RGBColor(255, 255, 255)
+                background, _, _ = STATUS_COLORS["PAUSED" if task.is_paused else task.status]
+                for cell in (number_cell, who, department, title, status):
+                    shade(cell, background)
                 status.text = task.marker
                 comment.text = task.follow_up_comment or "—"
                 heading, details = task.display_title()
@@ -1900,7 +1943,7 @@ def render_png(document: ReportDocument) -> bytes:
         for index, line in enumerate(lines):
             draw.text((margin + 10, y + 10 + index * 28), line, fill="#0f172a", font=font)
         y += row_height + 18
-    for section in document.sections:
+    for section in document.display_sections:
         draw.rectangle((margin, y, width - margin, y + 48), fill="#eef2ff")
         draw.rectangle((margin, y, margin + 7, y + 48), fill="#2563eb")
         draw.text((margin + 18, y + 11), section.title, fill="#0f172a", font=bold)
@@ -1909,14 +1952,14 @@ def render_png(document: ReportDocument) -> bytes:
             draw.text((margin + 18, y), "(Asnjë detyrë)", fill="#64748b", font=font)
             y += 40
         elif section.morning_follow_up:
-            bounds = [margin, margin + 55, margin + 140, margin + 220, margin + 655, margin + 775, margin + 930, width - margin]
+            bounds = [margin, margin + 55, margin + 140, margin + 220, margin + 340, margin + 775, margin + 930, width - margin]
             for left, right, label in zip(bounds, bounds[1:], MORNING_TASK_TABLE_COLUMNS):
                 draw.rectangle((left, y, right, y + 34), fill="#e2e8f0", outline="#cbd5e1")
                 draw.text((left + 8, y + 6), label, fill="#0f172a", font=bold)
             y += 34
             rows = ((employee.name, task) for employee in section.employees for task in employee.tasks)
             for number, (employee, task) in enumerate(rows, 1):
-                background, _, accent = STATUS_COLORS[task.status]
+                background, _, accent = STATUS_COLORS["PAUSED" if task.is_paused else task.status]
                 heading_text, details = task.display_title()
                 title_lines = wrap_description(f"{task.one_h_marker} {heading_text}".strip(), 36)
                 detail_lines = [line for detail in details for line in wrap_description(detail, 36)]
@@ -1927,14 +1970,20 @@ def render_png(document: ReportDocument) -> bytes:
                 row_height = 16 + 26 * max(1, len(title_lines) + len(detail_lines) + len(description_lines) + len(strike_lines),
                                            len(status_lines), len(comment))
                 for column, lines in enumerate((
-                    [str(number)], [employee], [task.department], [], [task.due_date_label], status_lines, comment,
+                    [str(number)], [employee], [task.department], [task.due_date_label(document.report_date)],
+                    [], status_lines, comment,
                 )):
                     left, right = bounds[column:column + 2]
-                    colored = column in {3, 5}
-                    draw.rectangle((left, y, right, y + row_height), fill=background if colored else "white",
+                    colored = column in {0, 1, 2, 4, 5}
+                    due_today = column == 3 and task.due_date == document.report_date
+                    cell_background = background if colored else "white"
+                    if due_today:
+                        cell_background = MORNING_TASK_DUE_TODAY_BACKGROUND
+                    draw.rectangle((left, y, right, y + row_height), fill=cell_background,
                                    outline=accent if colored else "#cbd5e1")
                     for index, line in enumerate(lines):
-                        draw.text((left + 8, y + 8 + 26 * index), line, fill="#0f172a", font=font)
+                        draw.text((left + 8, y + 8 + 26 * index), line,
+                                  fill="#ffffff" if due_today else "#0f172a", font=bold if due_today else font)
                 line_y = y + 8
                 for lines, marked, line_font, color in (
                     (title_lines, task.marked_title, bold, "#050505"),
@@ -1943,7 +1992,7 @@ def render_png(document: ReportDocument) -> bytes:
                     (strike_lines, "", font, "#1e40af"),
                 ):
                     for line in lines:
-                        draw_line_with_marks(bounds[3] + 8, line_y, line, marked, line_font, color)
+                        draw_line_with_marks(bounds[4] + 8, line_y, line, marked, line_font, color)
                         line_y += 26
                 y += row_height
             y += 14

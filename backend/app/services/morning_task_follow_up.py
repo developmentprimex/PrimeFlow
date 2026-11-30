@@ -55,10 +55,13 @@ def local_task_day(value):
     return value if isinstance(value, date) else None
 
 
-def morning_task_groups(day, *, due_date, title, is_system_task, deadline_important, finish_period, start_date=None):
+def morning_task_groups(
+    day, *, due_date, title, is_system_task, deadline_important, finish_period, start_date=None,
+    include_overdue=False,
+):
     due_day = local_task_day(due_date)
     start_day = local_task_day(start_date) or due_day
-    if day is None or due_day is None or not min(start_day, due_day) <= day <= due_day:
+    if day is None or due_day is None or day < min(start_day, due_day) or (day > due_day and not include_overdue):
         return set()
     groups = set()
     if title_has_eight_am_indicator(title, is_system_task=is_system_task):
@@ -68,25 +71,27 @@ def morning_task_groups(day, *, due_date, title, is_system_task, deadline_import
     return groups
 
 
-def task_row_groups(row, day, *, include_planned_days=False):
+def task_row_groups(row, day, *, include_planned_days=False, include_overdue=False):
     return morning_task_groups(
         day, due_date=row.get("due_date"), title=row.get("task_title") or row.get("title"),
         is_system_task=bool(row.get("is_system_task") or row.get("system_template_origin_id") or row.get("system_task_slot_id")),
         deadline_important=row.get("is_deadline_important"), finish_period=row.get("finish_period"),
         start_date=row.get("start_date") if include_planned_days else None,
+        include_overdue=include_overdue and is_open_follow_up(row),
     )
 
 
-def task_model_groups(task, day, *, include_planned_days=False):
+def task_model_groups(task, day, *, include_planned_days=False, include_overdue=False):
     return morning_task_groups(
         day, due_date=task.due_date, title=task.title,
         is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)),
         deadline_important=getattr(task, "is_deadline_important", False), finish_period=task.finish_period,
         start_date=getattr(task, "start_date", None) if include_planned_days else None,
+        include_overdue=include_overdue,
     )
 
 
-async def load_morning_task_rows(db, day, *, frozen_task_ids=()):
+async def load_morning_task_rows(db, day, *, frozen_task_ids=(), include_open_overdue=False):
     """Load morning tasks in their planned date range, including tasks without a slot."""
     from app.services.meetings_report import (
         _assignee_names, _effective_task_assignee_ids, _normalize_report_status, apply_weekly_planner_task_order,
@@ -97,14 +102,21 @@ async def load_morning_task_rows(db, day, *, frozen_task_ids=()):
     start = datetime.combine(day, time.min, ZoneInfo(settings.APP_TIMEZONE))
     end = start + timedelta(days=1)
     frozen = {UUID(task_id) for task_id in frozen_task_ids}
+    eligible_dates = [
+        and_(Task.due_date >= start, or_(Task.due_date < end, Task.start_date < end)),
+        Task.id.in_(frozen),
+    ]
+    if include_open_overdue:
+        eligible_dates.append(and_(
+            Task.due_date < start, Task.completed_at.is_(None),
+            Task.status.not_in(("DONE", "COMPLETED", "COMPLETED_LATE")),
+        ))
     tasks = (await db.execute(select(Task).where(
-        Task.work_staff_filter(), Task.is_active.is_(True),
-        or_(
-            and_(Task.due_date >= start, or_(Task.due_date < end, Task.start_date < end)),
-            Task.id.in_(frozen),
-        ),
+        Task.work_staff_filter(), Task.is_active.is_(True), or_(*eligible_dates),
     ))).scalars().all()
-    tasks = [task for task in tasks if task.id in frozen or task_model_groups(task, day, include_planned_days=True)]
+    tasks = [task for task in tasks if task.id in frozen or task_model_groups(
+        task, day, include_planned_days=True, include_overdue=include_open_overdue,
+    )]
     if not tasks:
         return []
     owners = await _effective_task_assignee_ids(db, tasks)

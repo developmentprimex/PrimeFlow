@@ -1053,6 +1053,13 @@ for (const role of ["ADMIN", "STAFF"] as const) {
     await expect(frame.locator('[data-report-task="true"]:visible')).toHaveCount(0)
     await expect(toolbar.getByRole("status")).toHaveText("Shfaqen 2 Notes")
     await expect(toolbar.getByTestId("one-h-toolbar-strike-total")).toHaveCount(0)
+    const details = page.locator("summary").filter({ hasText: "Detajet e raportit" })
+    await expect(page.getByRole("button", { name: "Word", exact: true })).toBeHidden()
+    await expect(page.getByText("Subject", { exact: true })).toBeHidden()
+    await expect(details.getByText("+", { exact: true })).toBeVisible()
+    await details.click()
+    await expect(details.getByText("−", { exact: true })).toBeVisible()
+    await expect(page.getByText("Subject", { exact: true })).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath("notes-filter.png"), fullPage: true })
     for (const [label, format] of [["Word", "docx"], ["PNG", "png"], ["Text", "txt"]]) {
       const request = page.waitForRequest(req => req.url().endsWith("/preview") && req.postDataJSON()?.format === format)
@@ -1061,6 +1068,9 @@ for (const role of ["ADMIN", "STAFF"] as const) {
       expect((await request).postDataJSON().notes_only).toBe(true)
       expect((await download).suggestedFilename()).toContain(`_Notes.${format}`)
     }
+    await details.click()
+    await expect(page.getByRole("button", { name: "Word", exact: true })).toBeHidden()
+    await expect(toolbar).toBeVisible()
     await page.getByRole("button", { name: role === "ADMIN" ? "Preview fresh report" : "Generate report", exact: true }).click()
     await expect(notes).toHaveAttribute("aria-pressed", "true")
     await expect(frame.getByText("PX note 2", { exact: true })).toBeVisible()

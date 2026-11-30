@@ -83,7 +83,7 @@ Koha është në `GA_TIMEZONE` (`Europe/Belgrade`).
 
 | Tool | Çfarë bën |
 |---|---|
-| `ga_agenda(start, end, include_untimed=false, include_live_microsoft=true)` | Elementet me orë në `[start, end)`, të të gjitha burimeve |
+| `ga_agenda(start, end, include_untimed=false, include_live_microsoft=true, include_client_urgent=false)` | Elementet me orë në `[start, end)`, të të gjitha burimeve. `include_client_urgent=true` shton detyrat me `!!!` (`CLIENT_URGENT`), edhe pa GA ose F. |
 | `ga_leftovers(as_of)` | Të papërfunduarat para `as_of`, më të vjetrat së pari, me ditët e vonesës |
 | `ga_untimed_today(date)` | Detyrat pa orë për ditën |
 | `ga_item_done(item_id, comment?, override_reason?)` | Detyrë → DONE. Detyrat normale kërkojnë komentin e rezultatit të GA-së (rregulli RLZ, si në UI); 1H/speciale jo. BZ ku GA s'është assignee → “BZ u mbajt” (koment + audit), pa e mbyllur detyrën e kolegut. Takim → “Mbajtur”. To Do → completed |
@@ -117,7 +117,7 @@ Koha është në `GA_TIMEZONE` (`Europe/Belgrade`).
 Pyetja është në nivel raporti dhe `group` është `null`. Te M2, fusha `discussion`
 është përgjigjja e kutisë BZ M1. Te `pm_continuation`, `answer` është `PO`, `JO`
 ose `null`, ndërsa `by` dhe `at` jepen kur përgjigjja mund të lidhet me një autor.
-| `ga_agenda(...)` | Detyrat përfshijnë simbolet GA dhe F, `symbols` dhe `daypart: AM/PM/null`. Takimet japin `type: EXT/INT/BZ`, `held`, `join_url` për Teams dhe `notes_url` kur gjenden shënimet. |
+| `ga_agenda(...)` | Detyrat kthejnë `markers`, `symbols`, `daypart: AM/PM/null` dhe `slot` kur kanë slot 1H. Detyrat e shtuara vetëm për `!!!` kanë `kind: CLIENT_URGENT_TASK`. Takimet japin `type: EXT/INT/BZ`, `held`, `join_url` për Teams dhe `notes_url` kur gjenden shënimet. |
 | `ga_devices(date)` dhe `ga_device_mark(id, status, comment?)` | Detyrat me titullin GA Devices kthejnë `id`, `title`, `category`, `person`, `time`, `link`, `status`. `reacted` ruan reagimin në listën GA Devices. `done` përdor rregullat e zakonshme të përfundimit të detyrës. |
 | `list_ga_notes(note_type="GA", unconverted_only=true, since?)` | Lexon shënimet e ruajtura sipas kohës së krijimit. Fushat përfshijnë `status`, `is_discussed`, `is_converted_to_task`, `author`, `created_at`. |
 | `ga_px_tasks(date, until)` | Detyrat e GA-së me afat nga fillimi i datës deri te ora lokale `until`, përfshirë vetë orën. `items[]` me `id`, `title`, `due_at`, `status`, `link` dhe `scope: "PX"`. Afatet pa orë nuk futen në një raport të ndërmjetëm. |

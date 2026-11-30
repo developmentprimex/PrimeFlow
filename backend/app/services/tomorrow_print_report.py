@@ -26,7 +26,9 @@ from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.compact_report_questions import question_parts, layout_question_parts
+from app.services.compact_report_questions import (
+    friday_question_time_suffix, layout_question_parts, question_parts, thursday_question_slot,
+)
 from app.services.calendar_meeting_time import meeting_time_columns
 from app.config import settings
 from app.services.meeting_palette import meeting_report_color
@@ -120,6 +122,13 @@ def _checklist_question_number(report_day: date | None, index: int, question: st
     )
     report_code = report_codes.get(question)
     return f"{report_code} - {index}." if report_code else f"{index}."
+
+
+def _checklist_question_text(report_day: date | None, index: int, question: str) -> str:
+    number = _checklist_question_number(report_day, index, question)
+    if report_day is not None and report_day.weekday() == 3 and (slot := thursday_question_slot(question)):
+        return f"{number} {question.upper()} ({slot})"
+    return f"{number} {question}{friday_question_time_suffix(report_day, number)}"
 
 
 def _one_h_checklists_for_day(
@@ -1315,11 +1324,16 @@ def _is_non_routine_meeting(item: dict[str, Any]) -> bool:
 def _extra_question_parts(checklist_date):
     board, staff = _one_h_checklists_for_day(checklist_date)
     return question_parts(_day_specific_question_label(checklist_date), [
-        [f"{_checklist_question_number(checklist_date, index, question)} {question}"
+        [_checklist_question_text(checklist_date, index, question)
          + (f" ({description})" if description else "")
          for index, (question, description) in enumerate(questions, 1)]
-        for questions in (staff[len(ONE_H_STAFF_CHECKLIST):], board[len(ONE_H_BOARD_CHECKLIST):])
+        for questions in _extra_checklist_groups(checklist_date, board, staff)
     ])
+
+
+def _extra_checklist_groups(report_day, board, staff):
+    groups = (staff[len(ONE_H_STAFF_CHECKLIST):], board[len(ONE_H_BOARD_CHECKLIST):])
+    return groups[::-1] if report_day is not None and report_day.weekday() == 3 else groups
 
 
 def _one_h_checklists_html(report_day: date | None = None) -> str:
@@ -1330,7 +1344,7 @@ def _one_h_checklists_html(report_day: date | None = None) -> str:
         if extra:
             return ' <strong style="font-size:20px;font-weight:900;line-height:1;vertical-align:-2px;padding:0 5px;"> / </strong> '.join(
                 '<span data-extra-checklist-question="true" style="display:inline;">'
-                f'<strong>{html.escape(_checklist_question_number(report_day, index, question))} {html.escape(question)}</strong>'
+                f'<strong>{html.escape(_checklist_question_text(report_day, index, question))}</strong>'
                 + (f' <span style="color:#dc2626;font-weight:400;">({html.escape(description)})</span>' if description else "")
                 + '</span>'
                 for index, (question, description) in enumerate(questions, 1)
@@ -1369,9 +1383,7 @@ def _one_h_checklists_html(report_day: date | None = None) -> str:
         )
 
     day_label = _day_specific_question_label(report_day)
-    staff_extra = staff_questions[len(ONE_H_STAFF_CHECKLIST):]
-    board_extra = board_questions[len(ONE_H_BOARD_CHECKLIST):]
-    extra_groups = [questions for questions in (staff_extra, board_extra) if questions]
+    extra_groups = [questions for questions in _extra_checklist_groups(report_day, board_questions, staff_questions) if questions]
     extra_content = ' <strong style="font-size:20px;font-weight:900;line-height:1;vertical-align:-2px;padding:0 5px;"> / </strong> '.join(
         question_text(questions, extra=True) for questions in extra_groups
     )
@@ -2147,7 +2159,7 @@ def _excel_table_attachment(
                 row_number + 1,
                 start_column,
                 " / ".join(
-                    f"{_checklist_question_number(checklist_date, index, question)} {question}" + (f" ({description})" if description else "")
+                    _checklist_question_text(checklist_date, index, question) + (f" ({description})" if description else "")
                     for index, (question, description) in enumerate(questions, 1)
                 ),
             )
@@ -3605,7 +3617,7 @@ async def _build_print_report(
         questions: tuple[tuple[str, str], ...], *, day_specific: bool = False
     ) -> list[str]:
         return [
-            f"{_checklist_question_number(checklist_date if day_specific else None, index, question)} {question}"
+            _checklist_question_text(checklist_date if day_specific else None, index, question)
             + (f" ({description})" if description else "")
             for index, (question, description) in enumerate(questions, 1)
         ]

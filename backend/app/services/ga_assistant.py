@@ -36,7 +36,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, literal, or_, select
+from sqlalchemy import and_, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -68,12 +68,14 @@ KIND_GA_TASK = "GA_TASK"
 KIND_BZ = "BZ"
 KIND_F_TASK = "F_TASK"
 KIND_GA_MARKED_TASK = "GA_MARKED_TASK"
+KIND_CLIENT_URGENT = "CLIENT_URGENT_TASK"
 KIND_MEETING = "MEETING"
 KIND_EVENT = "EVENT"
 KIND_REMINDER = "REMINDER"
 KIND_DISCORD = "DISCORD"
-TASK_KINDS = {KIND_GA_TASK, KIND_BZ, KIND_F_TASK, KIND_GA_MARKED_TASK}
+TASK_KINDS = {KIND_GA_TASK, KIND_BZ, KIND_F_TASK, KIND_GA_MARKED_TASK, KIND_CLIENT_URGENT}
 GA_MARKERS = {"F", "FLAG"}
+CLIENT_URGENT_MARKER = "CLIENT_URGENT"
 DAYPART_STARTS = {"AM": time(9), "PM": time(13, 30)}
 
 PREFIX_TASK = "pf_task:"
@@ -191,6 +193,7 @@ class AgendaItem:
     held: bool | None = None
     join_url: str | None = None
     notes_url: str | None = None
+    slot: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         daypart = None
@@ -214,6 +217,7 @@ class AgendaItem:
             "end": self.end.isoformat() if self.end else None,
             "time_basis": self.time_basis,
             "am_pm": self.am_pm,
+            "slot": self.slot,
             "daypart": daypart,
             "due_date": self.due_date,
             "original_due_date": self.original_due_date,
@@ -276,7 +280,8 @@ def _user_label(user: User | None) -> str:
 
 
 async def collect_task_items(
-    db: AsyncSession, owner: User, day_from: date, day_to: date, *, today: date, tz: ZoneInfo
+    db: AsyncSession, owner: User, day_from: date, day_to: date, *, today: date, tz: ZoneInfo,
+    include_client_urgent: bool = False,
 ) -> list[AgendaItem]:
     owner_id = owner.id
     aligned_template_ids = set(
@@ -306,11 +311,15 @@ async def collect_task_items(
         and_(Task.due_date >= window_start, or_(Task.start_date.is_(None), Task.start_date < window_end)),
         and_(Task.due_date.is_(None), Task.start_date >= window_start, Task.start_date < window_end),
     )
-    tasks = (
-        await db.execute(
-            select(Task).where(Task.is_active.is_(True), or_(*relevance), in_window).order_by(Task.due_date, Task.created_at)
-        )
-    ).scalars().all()
+    base = select(Task).where(Task.is_active.is_(True), in_window).order_by(Task.due_date, Task.created_at)
+    standard = or_(*relevance)
+    tasks = list((await db.execute(base.where(standard))).scalars().all())
+    if include_client_urgent:
+        # Fetch the add-on in one batch so existing groups keep their representative task.
+        tokens = literal(",") + func.regexp_replace(func.upper(Task.one_h_marker), r"\s+", "", "g") + ","
+        extra = base.where(standard.is_not(True), Task.work_staff_filter(),
+                           func.strpos(tokens, f",{CLIENT_URGENT_MARKER},") > 0).order_by(Task.id)
+        tasks.extend((await db.execute(extra)).scalars().all())
     if not tasks:
         return []
     task_ids = [task.id for task in tasks]
@@ -371,10 +380,12 @@ async def collect_task_items(
             kind = KIND_BZ
         elif GA_MARKERS.intersection(markers):
             kind = KIND_F_TASK if "F" in markers else KIND_GA_MARKED_TASK
+        elif include_client_urgent and CLIENT_URGENT_MARKER in markers:
+            kind = KIND_CLIENT_URGENT
         else:
             continue
 
-        if kind in {KIND_F_TASK, KIND_GA_MARKED_TASK}:
+        if kind in {KIND_F_TASK, KIND_GA_MARKED_TASK, KIND_CLIENT_URGENT}:
             # "F" = DET FIZIKISHT ME GA: the M1 rule (morning report "FIZIKISHT ME GA?") lists a
             # marked task on every day its Start-Due interval covers (Common View planning rule),
             # one row per group of linked copies. Unfinished marked work from before today is reported
@@ -435,6 +446,7 @@ async def collect_task_items(
                 is_open=is_open,
                 markers=markers,
                 assignees=people,
+                slot=task.one_h_report_slot if task.is_1h_report else None,
             )
             if bz_time is not None:
                 item.start, item.time_basis = datetime.combine(day, bz_time, tzinfo=tz), "koha_bz"
@@ -859,11 +871,13 @@ def apply_day_states(items: list[AgendaItem], states: dict[tuple[str, date], Day
 
 async def collect_items(
     db: AsyncSession, owner: User, day_from: date, day_to: date, *, include_microsoft: bool,
-    include_live_microsoft: bool = True, now: datetime | None = None,
+    include_live_microsoft: bool = True, now: datetime | None = None, include_client_urgent: bool = False,
 ) -> tuple[list[AgendaItem], list[str]]:
     tz = ga_tz()
     today = (now or datetime.now(tz)).astimezone(tz).date()
-    items = await collect_task_items(db, owner, day_from, day_to, today=today, tz=tz)
+    items = await collect_task_items(
+        db, owner, day_from, day_to, today=today, tz=tz, include_client_urgent=include_client_urgent,
+    )
     items += await collect_meeting_items(db, owner, day_from, day_to, tz=tz)
     warnings: list[str] = []
     if include_microsoft:  # GA's private sources include both live Graph and local records.
@@ -881,7 +895,7 @@ async def collect_items(
 def sort_key(item: AgendaItem):
     return (
         item.start or datetime.max.replace(tzinfo=timezone.utc),
-        {KIND_GA_TASK: 0, KIND_BZ: 1, KIND_F_TASK: 2, KIND_GA_MARKED_TASK: 2, KIND_MEETING: 3,
+        {KIND_GA_TASK: 0, KIND_BZ: 1, KIND_F_TASK: 2, KIND_GA_MARKED_TASK: 2, KIND_CLIENT_URGENT: 2, KIND_MEETING: 3,
          KIND_EVENT: 4, KIND_REMINDER: 5, KIND_DISCORD: 6}.get(item.kind, 9),
         item.title.casefold(),
     )

@@ -432,7 +432,7 @@ async def generate_fresh(
         evidence = await load_follow_up_comments(db, day, [discord_slot], include_regular_answers=True)
         if primary := FOLLOW_UP_BY_SLOT.get(slot):
             frozen_ids = set((await load_follow_up_comments(db, day, [slot], group=primary)).get(slot, {}))
-        rows = await load_morning_task_rows(db, day, frozen_task_ids=frozen_ids)
+        rows = await load_morning_task_rows(db, day, frozen_task_ids=frozen_ids, include_open_overdue=True)
     follow_up_comments = {
         task_id: f"{discord_slot} · {answer}"
         for task_id, answer in evidence.get(discord_slot, {}).items()

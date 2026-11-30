@@ -717,19 +717,19 @@ def test_thursday_checklists_add_week_closing_questions_in_html_and_excel() -> N
     thursday = date(2026, 9, 3)
     checklists_html = _one_h_checklists_html(thursday)
 
-    assert "Planifikimi javor short" in checklists_html
-    assert "Emails per missing info, per me vazhdu javen tjeter" in checklists_html
-    assert "Shikohen det qe mbesin vetem per neser (te premten)" in checklists_html
+    assert "PLANIFIKIMI JAVOR SHORT" in checklists_html
+    assert "EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER" in checklists_html
+    assert "SHIKOHEN DET QE MBESIN VETEM PER NESER (TE PREMTEN)" in checklists_html
     assert checklists_html.count("E ENJTE- PYETJET E TE ENJTES") == 1
     weekday_row = re.search(r'<div data-day-specific-question-label="true".*?</div>', checklists_html).group()
-    assert "Emails per missing info" in weekday_row
-    assert "Planifikimi javor short" in weekday_row
-    assert '<span data-extra-checklist-question="true" style="display:inline;"><strong>M1 - 1. Planifikimi javor short</strong></span>' in checklists_html
-    assert '<span data-extra-checklist-question="true" style="display:inline;"><strong>M1 - 1. Emails per missing info, per me vazhdu javen tjeter</strong></span>' in checklists_html
-    assert '<span data-extra-checklist-question="true" style="display:inline;"><strong>M3 - 2. Shikohen det qe mbesin vetem per neser (te premten)</strong></span>' in checklists_html
-    assert checklists_html.index("E ENJTE- PYETJET E TE ENJTES") < checklists_html.index("Emails per missing info")
-    assert checklists_html.index("Shikohen det qe mbesin") < checklists_html.index("STAFF - HAPAT PER 1H")
-    assert checklists_html.index("Planifikimi javor short") < checklists_html.index("PYETJET PER 1H - BORD")
+    assert "EMAILS PER MISSING INFO" in weekday_row
+    assert "PLANIFIKIMI JAVOR SHORT" in weekday_row
+    assert '<span data-extra-checklist-question="true" style="display:inline;"><strong>M1 - 1. PLANIFIKIMI JAVOR SHORT (10:00)</strong></span>' in checklists_html
+    assert '<span data-extra-checklist-question="true" style="display:inline;"><strong>M1 - 1. EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER (11:00)</strong></span>' in checklists_html
+    assert '<span data-extra-checklist-question="true" style="display:inline;"><strong>M3 - 2. SHIKOHEN DET QE MBESIN VETEM PER NESER (TE PREMTEN) (14:20)</strong></span>' in checklists_html
+    assert checklists_html.index("E ENJTE- PYETJET E TE ENJTES") < checklists_html.index("EMAILS PER MISSING INFO")
+    assert checklists_html.index("SHIKOHEN DET QE MBESIN") < checklists_html.index("STAFF - HAPAT PER 1H")
+    assert checklists_html.index("PLANIFIKIMI JAVOR SHORT") < checklists_html.index("PYETJET PER 1H - BORD")
     assert 'data-day-specific-question-label="true"' in checklists_html
     assert 'data-day-specific-checklist-columns="true"' in checklists_html
 
@@ -737,8 +737,8 @@ def test_thursday_checklists_add_week_closing_questions_in_html_and_excel() -> N
     sheet = load_workbook(BytesIO(content)).active
     compact = str(sheet["A3"].value)
     assert compact.startswith("E ENJTE- PYETJET E TE ENJTES  M1 - 1.")
-    assert "M3 - 2. Shikohen det qe mbesin" in compact
-    assert "M1 - 1. Planifikimi javor short" in compact
+    assert "M3 - 2. SHIKOHEN DET QE MBESIN" in compact
+    assert "M1 - 1. PLANIFIKIMI JAVOR SHORT" in compact
     assert sheet["A4"].value == "STAFF - HAPAT PER 1H"
     assert sheet["A5"].value.startswith("1. Hap doc dhe det")
     assert sheet["A3"].font.color.rgb == "00B91C1C"
@@ -758,10 +758,10 @@ def test_tomorrow_report_uses_target_day_for_thursday_questions() -> None:
     )
 
     assert sent_wednesday["target_date"] == "2026-09-03"
-    assert "Planifikimi javor short" in sent_wednesday["html"]
-    assert "Emails per missing info, per me vazhdu javen tjeter" in sent_wednesday["plain_text"]
+    assert "PLANIFIKIMI JAVOR SHORT" in sent_wednesday["html"]
+    assert "EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER" in sent_wednesday["plain_text"]
     assert sent_wednesday["plain_text"].count("E ENJTE- PYETJET E TE ENJTES") == 1
-    assert "Planifikimi javor short" not in sent_tuesday["html"]
+    assert "PLANIFIKIMI JAVOR SHORT" not in sent_tuesday["html"]
     assert "PYETJET SHTESE: 0" in sent_tuesday["html"]
     assert "PYETJET SHTESE: 0" in sent_tuesday["plain_text"]
     thursday_excel = load_workbook(BytesIO(sent_wednesday["attachments"][0][1])).active
@@ -769,8 +769,8 @@ def test_tomorrow_report_uses_target_day_for_thursday_questions() -> None:
         str(cell.value or "") for row in thursday_excel.iter_rows() for cell in row
     ]
     assert any(value.startswith("E ENJTE- PYETJET E TE ENJTES") for value in thursday_excel_values)
-    assert any("Planifikimi javor short" in value for value in thursday_excel_values)
-    assert any("Shikohen det qe mbesin vetem per neser" in value for value in thursday_excel_values)
+    assert any("PLANIFIKIMI JAVOR SHORT" in value for value in thursday_excel_values)
+    assert any("SHIKOHEN DET QE MBESIN VETEM PER NESER" in value for value in thursday_excel_values)
 
 
 def test_friday_checklists_add_staff_questions_and_keep_board_unchanged() -> None:
@@ -781,14 +781,14 @@ def test_friday_checklists_add_staff_questions_and_keep_board_unchanged() -> Non
     assert "BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK" in checklists_html
     assert "BARAZIMI I REALIZIMIT JAVOR - THIS WEEK" in checklists_html
     assert "EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER" in checklists_html
-    assert "Planifikimi javor short" not in checklists_html
+    assert "PLANIFIKIMI JAVOR SHORT" not in checklists_html
     assert checklists_html.count("E PREMTE") == 1
     weekday_row = re.search(r'<div data-day-specific-question-label="true".*?</div>', checklists_html).group()
     assert "BZ PERSONALISHT ME GA: KOMENTET TEK OPEN TASKS EXCEL" in weekday_row
     assert "EMAILS PER MISSING INFO" in weekday_row
-    assert '<span data-extra-checklist-question="true" style="display:inline;"><strong>M1 - 3. BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK</strong></span>' in checklists_html
-    assert '<span data-extra-checklist-question="true" style="display:inline;"><strong>M2 - 4. BARAZIMI I REALIZIMIT JAVOR - THIS WEEK</strong></span>' in checklists_html
-    assert '<span data-extra-checklist-question="true" style="display:inline;"><strong>M2 - 5. EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER</strong></span>' in checklists_html
+    assert '<span data-extra-checklist-question="true" style="display:inline;"><strong>M1 - 3. BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK (10:00)</strong></span>' in checklists_html
+    assert '<span data-extra-checklist-question="true" style="display:inline;"><strong>M2 - 4. BARAZIMI I REALIZIMIT JAVOR - THIS WEEK (14:20)</strong></span>' in checklists_html
+    assert '<span data-extra-checklist-question="true" style="display:inline;"><strong>M2 - 5. EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER (14:20)</strong></span>' in checklists_html
     assert checklists_html.index("E PREMTE") < checklists_html.index("BARAZIMI I PLANIFIKIMIT")
     assert checklists_html.index("EMAILS PER MISSING INFO") < checklists_html.index("STAFF - HAPAT PER 1H")
 
@@ -847,9 +847,9 @@ def test_today_report_puts_thursday_questions_under_the_weekday_title() -> None:
 
     html = report["html"]
     assert report["target_date"] == "2026-09-03"
-    assert html.index("E ENJTE- PYETJET E TE ENJTES") < html.index("Emails per missing info")
-    assert html.index("Shikohen det qe mbesin") < html.index("STAFF - HAPAT PER 1H")
-    assert html.index("Planifikimi javor short") < html.index("PYETJET PER 1H - BORD")
+    assert html.index("E ENJTE- PYETJET E TE ENJTES") < html.index("EMAILS PER MISSING INFO")
+    assert html.index("SHIKOHEN DET QE MBESIN") < html.index("STAFF - HAPAT PER 1H")
+    assert html.index("PLANIFIKIMI JAVOR SHORT") < html.index("PYETJET PER 1H - BORD")
     assert html.count('data-day-specific-question-label="true"') == 1
 
 

@@ -46,6 +46,15 @@ class AssistantProfileTests(unittest.IsolatedAsyncioTestCase):
                          "create_meeting", "lock_weekly_realization", "approve_weekly_realization"):
             self.assertNotIn(excluded, tools)
 
+    async def test_ga_agenda_urgent_option_reaches_the_api(self) -> None:
+        tools = {tool.name: tool for tool in await self.server.mcp.list_tools()}
+        self.assertIn("include_client_urgent", tools["ga_agenda"].inputSchema["properties"])
+        with patch.object(self.server, "_request", new_callable=AsyncMock) as request:
+            await self.server.ga_agenda("2026-11-30", "2026-12-01", include_untimed=True, include_client_urgent=True)
+        request.assert_awaited_once_with("GET", "/api/ga-assistant/agenda", params={
+            "start": "2026-11-30", "end": "2026-12-01", "include_untimed": True, "include_client_urgent": True,
+        })
+
     async def test_annotations(self) -> None:
         tools = {tool.name: tool for tool in await self.server.mcp.list_tools()}
         self.assertTrue(tools["ga_agenda"].annotations.readOnlyHint)

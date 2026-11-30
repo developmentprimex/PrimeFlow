@@ -3150,7 +3150,7 @@ async def health_check() -> dict[str, Any]:
 
 @_tool(read_only=True)
 async def ga_agenda(start: str, end: str, include_untimed: bool = False,
-                    include_live_microsoft: bool = True) -> Any:
+                    include_live_microsoft: bool = True, include_client_urgent: bool = False) -> Any:
     """
     GA's agenda for the window [start, end): GA TASKS, BZ ME GA TASKS (koha_bz, bz_with),
     tasks with GA and F symbols, PrimeFlow meetings (TAK INT/EXT), Outlook events and
@@ -3166,10 +3166,13 @@ async def ga_agenda(start: str, end: str, include_untimed: bool = False,
     For report polling pass include_live_microsoft=false to use the local data, including
     synced PrimeFlow meetings, instead of live Outlook and To Do. Tasks expose symbols and
     daypart. Meetings expose type, join_url, notes_url and held when known.
+    Set include_client_urgent=true to add tasks marked !!! (CLIENT_URGENT), even without GA or F.
     """
     params = {"start": start, "end": end, "include_untimed": include_untimed}
     if not include_live_microsoft:
         params["include_live_microsoft"] = False
+    if include_client_urgent:
+        params["include_client_urgent"] = True
     return await _request("GET", "/api/ga-assistant/agenda", params=params)
 
 

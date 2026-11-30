@@ -83,6 +83,35 @@ def test_agenda_emits_ga_symbol_and_preserves_existing_f_marker():
     assert items["For GA in person"]["symbols"] == ["GA", "F"]
 
 
+def test_ga_agenda_can_include_urgent_tasks_without_a_ga_marker():
+    owner = SimpleNamespace(id=uuid4(), full_name="GA")
+    staff = SimpleNamespace(id=uuid4(), full_name="Staff")
+    urgent = task("Urgent", assignee=staff.id, marker="CLIENT_URGENT,QUESTION", period="AM")
+    urgent.is_1h_report, urgent.one_h_report_slot = True, "10:00"
+    flagged = task("Already in GA agenda", marker="FLAG,CLIENT_URGENT")
+    other = task("Double exclamation", marker="DOUBLE_EXCLAM")
+    response = ([], [urgent, flagged, other], [], [], [], [staff])
+    standard_db = session(*response)
+    standard = asyncio.run(svc.collect_task_items(standard_db, owner, DAY, DAY, today=DAY, tz=TZ))
+    assert [item.title for item in standard] == [flagged.title]
+
+    db = session([], [flagged], [urgent], [], [], [], [staff])
+    expanded = asyncio.run(svc.collect_task_items(
+        db, owner, DAY, DAY, today=DAY, tz=TZ, include_client_urgent=True,
+    ))
+    assert [item.title for item in expanded] == [flagged.title, urgent.title]
+    assert str(db.execute.await_args_list[1].args[0]) == str(standard_db.execute.await_args_list[1].args[0])
+    statement = db.execute.await_args_list[2].args[0]
+    assert ",CLIENT_URGENT," in statement.compile().params.values()
+    assert "ORDER BY tasks.due_date, tasks.created_at, tasks.id" in str(statement)
+    item = expanded[1].to_dict()
+    assert item["id"] == f"pf_task:{urgent.id}"
+    assert (item["day"], item["start"], item["am_pm"], item["slot"]) == (DAY.isoformat(), at(10).isoformat(), "AM", "10:00")
+    assert item["assignees"] == ["Staff"]
+    assert item["markers"] == ["CLIENT_URGENT", "QUESTION"] and item["symbols"] == ["!!!", "?"]
+    assert item["can_complete"] is False
+
+
 def test_agenda_schedules_finish_period_without_overriding_a_real_time():
     owner = SimpleNamespace(id=uuid4(), full_name="GA")
     tasks = [
@@ -154,7 +183,8 @@ def test_agenda_can_skip_live_graph_without_losing_local_items(monkeypatch):
     local_reminder = svc.AgendaItem("tt:r", "iphone_sync", "REMINDER", "iPhone", DAY)
     local_discord = svc.AgendaItem("dc:d", "discord", "DISCORD", "Mention", DAY)
     live_event = svc.AgendaItem("ms_event:e", "outlook", "EVENT", "Live", DAY)
-    monkeypatch.setattr(svc, "collect_task_items", AsyncMock(return_value=[]))
+    collect_tasks = AsyncMock(return_value=[])
+    monkeypatch.setattr(svc, "collect_task_items", collect_tasks)
     monkeypatch.setattr(svc, "collect_meeting_items", AsyncMock(return_value=[local_meeting]))
     monkeypatch.setattr(svc, "collect_microsoft_items", AsyncMock(return_value=([live_event], ["live warning"])))
     monkeypatch.setattr(svc, "collect_time_table_reminders", AsyncMock(return_value=([local_reminder], [])))
@@ -168,9 +198,10 @@ def test_agenda_can_skip_live_graph_without_losing_local_items(monkeypatch):
 
     with TestClient(app) as client:
         cached = client.get("/ga-assistant/agenda", params={**params, "include_live_microsoft": False})
-        live = client.get("/ga-assistant/agenda", params=params)
+        live = client.get("/ga-assistant/agenda", params={**params, "include_client_urgent": True})
 
     assert cached.status_code == live.status_code == 200
+    assert [call.kwargs["include_client_urgent"] for call in collect_tasks.await_args_list] == [False, True]
     assert {value["id"] for value in cached.json()["items"]} == {"pf_meeting:m", "tt:r", "dc:d"}
     assert cached.json()["warnings"] == []
     assert {value["id"] for value in live.json()["items"]} == {"pf_meeting:m", "tt:r", "dc:d", "ms_event:e"}

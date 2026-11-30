@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 
 from app.services.primeflow_report_access import can_manage_reports
 from app.services.primeflow_report import (
-    GmailService, REPORT_SENDER_EMAIL, STATUS_MARKERS, build_report, clean_description, clean_title, employee_initials,
+    GmailService, REPORT_SENDER_EMAIL, STATUS_COLORS, STATUS_MARKERS, build_report, clean_description, clean_title, employee_initials,
     exact_subject, filter_tasks, one_h_marker_symbol,
     build_report_document, predecessor, previous_working_day, render_docx, render_html,
     render_plain_text, render_png, report_subject, ReportReminderQuestion, BOARD_REMINDER_SECTION_TITLE,
@@ -97,7 +97,7 @@ class PrimeFlowReportTests(unittest.TestCase):
                 output = render_html(document)
                 row = output.split('data-day-specific-question-label="true"', 1)[1].split('</div>', 1)[0]
                 self.assertIn("M1 - 1.", row)
-                self.assertIn("font-size:20px", row)
+                self.assertEqual("font-size:20px" in row, day.weekday() == 4)
                 word = Document(io.BytesIO(render_docx(document)))
                 paragraph = next(
                     p for table in word.tables for row in table.rows for cell in row.cells
@@ -107,7 +107,7 @@ class PrimeFlowReportTests(unittest.TestCase):
                 self.assertIn(paragraph.text, render_plain_text(document))
                 self.assertTrue(paragraph.runs[0].bold)
                 separators = [run for run in paragraph.runs if run.text == " / "]
-                self.assertTrue(separators)
+                self.assertEqual(len(separators), 0 if day.weekday() == 3 else 2)
                 self.assertTrue(all(run.bold and run.font.size.pt == 14 for run in separators))
 
     def test_combined_m2_m3_marker_renders_in_reports(self) -> None:
@@ -374,40 +374,31 @@ class PrimeFlowReportTests(unittest.TestCase):
         self.assertIn("border:1px solid #dc2626", rendered_html)
         self.assertIn("color:#b91c1c", rendered_html)
         self.assertEqual(rendered_html.count("E ENJTE- PYETJET E TE ENJTES"), 1)
-        self.assertIn('M1 - 1. Planifikimi javor short', rendered_html)
-        self.assertIn('M1 - 1. Emails per missing info, per me vazhdu javen tjeter', rendered_html)
-        self.assertIn('M3 - 2. Shikohen det qe mbesin vetem per neser (te premten)', rendered_html)
+        planning = "M1 - 1. PLANIFIKIMI JAVOR SHORT (10:00)"
+        email = "M1 - 1. EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER (11:00)"
+        remaining = "M3 - 2. SHIKOHEN DET QE MBESIN VETEM PER NESER (TE PREMTEN) (14:20)"
+        for slot, expected in (
+            ("10:00", planning), ("11:00", email), ("11:50", None),
+            ("14:10", None), ("14:20", remaining), ("16:00", None),
+        ):
+            with self.subTest(slot=slot):
+                report = document.model_copy(update={"report_slot": slot})
+                for output in (render_html(report), render_plain_text(report)):
+                    self.assertEqual([point for point in (planning, email, remaining) if point in output],
+                                     [expected] if expected else [])
         self.assertLess(
-            rendered_html.index("Emails per missing info, per me vazhdu javen tjeter"),
-            rendered_html.index("Hap doc dhe det"),
-        )
-        self.assertLess(
-            rendered_html.index("Planifikimi javor short"),
+            rendered_html.index(planning),
             rendered_html.index("Slotin paraprak/aktual"),
         )
-        self.assertLess(
-            rendered_html.index("Shikohen det qe mbesin vetem per neser (te premten)"),
-            rendered_html.index(REMINDER_SECTION_TITLE),
-        )
-        self.assertLess(
-            rendered_html.index("Planifikimi javor short"),
-            rendered_html.index(BOARD_REMINDER_SECTION_TITLE),
-        )
-        self.assertIn('font-size:20px', rendered_html)
 
         word_xml = zipfile.ZipFile(io.BytesIO(render_docx(document))).read(
             "word/document.xml"
         ).decode("utf-8")
         self.assertIn('w:color w:val="B91C1C"', word_xml)
         self.assertIn('w:color="dc2626"', word_xml)
-        self.assertLess(
-            word_xml.index("Emails per missing info, per me vazhdu javen tjeter"),
-            word_xml.index("Hap doc dhe det"),
-        )
-        self.assertIn("M1 - 1. Emails per missing info, per me vazhdu javen tjeter", word_xml)
-        self.assertIn("M3 - 2. Shikohen det qe mbesin vetem per neser (te premten)", word_xml)
-        plain = render_plain_text(document)
-        self.assertIn("M1 - 1. Emails per missing info, per me vazhdu javen tjeter / M3 - 2. Shikohen det qe mbesin vetem per neser (te premten)", plain)
+        self.assertLess(word_xml.index(planning), word_xml.index("Hap doc dhe det"))
+        self.assertNotIn(email, word_xml)
+        self.assertNotIn(remaining, word_xml)
         self.assertGreater(len(render_png(document)), 1000)
 
     def test_friday_reports_add_week_balancing_staff_questions(self) -> None:
@@ -438,15 +429,26 @@ class PrimeFlowReportTests(unittest.TestCase):
         rendered_html = render_html(document)
         self.assertEqual(rendered_html.count('data-day-specific-question-label="true"'), 1)
         self.assertIn("E PREMTE", rendered_html)
-        self.assertIn('M1 - 3. BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK', rendered_html)
-        self.assertIn('M2 - 4. BARAZIMI I REALIZIMIT JAVOR - THIS WEEK', rendered_html)
-        self.assertIn('M2 - 5. EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER', rendered_html)
+        self.assertIn('M1 - 1. BZ PERSONALISHT ME GA: KOMENTET TEK OPEN TASKS EXCEL (10:00)', rendered_html)
+        self.assertIn('M1 - 2. BZ PERSONALISHT ME GA: DET GA TEK PER/NGA STAFI PER GA TEAMS (10:00)', rendered_html)
+        self.assertIn('M1 - 3. BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK (10:00)', rendered_html)
+        self.assertNotIn('M2 - 4. BARAZIMI I REALIZIMIT JAVOR - THIS WEEK (14:20)', rendered_html)
+        self.assertNotIn('M2 - 5. EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER (14:20)', rendered_html)
         self.assertLess(rendered_html.index("BZ PERSONALISHT ME GA: KOMENTET TEK OPEN TASKS EXCEL"), rendered_html.index("BZ PERSONALISHT ME GA: DET GA TEK PER/NGA STAFI PER GA TEAMS"))
         self.assertLess(rendered_html.index("BZ PERSONALISHT ME GA: DET GA TEK PER/NGA STAFI PER GA TEAMS"), rendered_html.index("BARAZIMI I PLANIFIKIMIT"))
         plain = render_plain_text(document)
-        self.assertIn("M1 - 3. BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK", plain)
-        self.assertIn("M2 - 4. BARAZIMI I REALIZIMIT JAVOR - THIS WEEK", plain)
-        self.assertIn("M2 - 5. EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER", plain)
+        self.assertIn("M1 - 3. BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK (10:00)", plain)
+        friday_questions = [question.text for question in document.reminders[-5:]]
+        for slot, expected in (("10:00", {0, 1, 2}), ("14:20", {3, 4}), ("11:00", set()),
+                               ("11:50", set()), ("14:10", set()), ("16:00", set())):
+            with self.subTest(slot=slot):
+                report = document.model_copy(update={"report_slot": slot})
+                for output in (render_html(report), render_plain_text(report)):
+                    self.assertEqual({i for i, question in enumerate(friday_questions) if question in output}, expected)
+        afternoon = document.model_copy(update={"report_slot": "14:20"})
+        plain = render_plain_text(afternoon)
+        self.assertIn("M2 - 4. BARAZIMI I REALIZIMIT JAVOR - THIS WEEK (14:20)", plain)
+        self.assertIn("M2 - 5. EMAILS PER MISSING INFO, PER ME VAZHDU JAVEN TJETER (14:20)", plain)
         self.assertLess(
             rendered_html.index("BARAZIMI I PLANIFIKIMIT JAVOR - NEXT WEEK"),
             rendered_html.index("Hap doc dhe det"),
@@ -898,6 +900,7 @@ class PrimeFlowReportTests(unittest.TestCase):
         first = {**common, "task_id": "early", "title": "08:00 Oferta", "status": "DONE",
                  "completed_at": f"{day}T10:30:00+02:00"}
         am = {**common, "task_id": "am", "title": "Plani", "status": "IN_PROGRESS",
+              "start_date": day.isoformat(), "due_date": "2026-07-29",
               "is_deadline_important": True, "finish_period": "AM"}
         pm = {**am, "task_id": "pm", "finish_period": "PM"}
         early_copy = {**first, "id": "early-previous-day", "date": "2026-07-27"}
@@ -915,27 +918,47 @@ class PrimeFlowReportTests(unittest.TestCase):
             self.assertTrue(follow_up.morning_follow_up)
             self.assertEqual([(task.task_id, task.status) for person in follow_up.employees for task in person.tasks],
                              [(row["task_id"], status)])
-            self.assertEqual(follow_up.employees[0].tasks[0].due_date, day)
-            self.assertIn("AT: Pragu &lt; 50%", render_html(document))
-            tables = render_html(document).split('data-morning-follow-up-table="true"')[1:]
+            due_date = date.fromisoformat(row["due_date"])
+            due_today = due_date == day
+            due_label = "SOT" if due_today else due_date.strftime("%d.%m.%Y")
+            self.assertEqual(follow_up.employees[0].tasks[0].due_date, due_date)
+            slot_title = f"{slot} SLOTI {day:%d.%m.%Y}"
+            rendered = render_html(document, pre_sections_html="GA supplement")
+            self.assertIn("AT: Pragu &lt; 50%", rendered)
+            self.assertLess(rendered.index("DET DL AM · PROGRESI"), rendered.index(slot_title))
+            self.assertLess(rendered.index("DET DL AM · PROGRESI"), rendered.index("GA supplement"))
+            tables = rendered.split('data-morning-follow-up-table="true"')[1:]
             follow_up_html = tables[0 if group == "08:00" else 1].split("</table>", 1)[0]
             self.assertIn("table-layout:fixed", follow_up_html)
             self.assertIn('<colgroup><col style="width:40px"><col style="width:60px"><col style="width:60px">', follow_up_html)
             self.assertIn('data-report-marker-host="true"', follow_up_html)
-            self.assertRegex(follow_up_html, r'<th[^>]*>DUE DATE</th><th[^>]*>STATUS</th>')
-            self.assertIn(">28.07.2026</td>", follow_up_html)
+            self.assertRegex(follow_up_html, r'<th[^>]*>DUE DATE</th><th[^>]*>TITULLI</th>')
+            from bs4 import BeautifulSoup
+            cells = BeautifulSoup("<table " + follow_up_html + "</table>", "html.parser").select("tr[data-report-task] td")
+            self.assertEqual([cell.get("bgcolor") for cell in cells[:3]], [STATUS_COLORS[status][0]] * 3)
+            self.assertEqual(cells[3].get_text(strip=True), due_label)
+            self.assertEqual(cells[3].get("bgcolor"), "#e60000" if due_today else None)
+            self.assertTrue(cells[4].has_attr("data-report-marker-host"))
             self.assertRegex(follow_up_html, r'<td data-follow-up-comment="true"[^>]*>AT: Pragu &lt; 50%</td>')
             plain_text = render_plain_text(document)
-            self.assertIn("TITULLI | DUE DATE | STATUS", plain_text)
-            self.assertIn(f" | 28.07.2026 | {STATUS_MARKERS[status]} | {comment}", plain_text)
+            self.assertLess(plain_text.index("DET DL AM · PROGRESI"), plain_text.index(slot_title))
+            self.assertIn("DUE DATE | TITULLI | STATUS", plain_text)
+            self.assertIn(f" | {due_label} | {row['title']} | {STATUS_MARKERS[status]} | {comment}", plain_text)
             xml = zipfile.ZipFile(io.BytesIO(render_docx(document))).read("word/document.xml")
-            self.assertIn(b">DUE DATE</w:t>", xml)
-            self.assertIn(b">28.07.2026</w:t>", xml)
+            self.assertLess(xml.index("DET DL AM · PROGRESI".encode()), xml.index(slot_title.encode()))
+            self.assertLess(xml.index(b">DUE DATE</w:t>"), xml.index(b">TITULLI</w:t>"))
+            due_cell_xml = xml.split(f">{due_label}</w:t>".encode(), 1)[0].rsplit(b"<w:tc>", 1)[-1]
+            self.assertIn(f">{due_label}</w:t>".encode(), xml)
+            self.assertEqual(b'w:fill="E60000"' in due_cell_xml, due_today)
             self.assertIn(b"AT: Pragu &lt; 50%", xml)
             with patch.object(ImageDraw.ImageDraw, "text", autospec=True, side_effect=ImageDraw.ImageDraw.text) as draw:
                 self.assertTrue(render_png(document).startswith(b"\x89PNG"))
             self.assertIn("DUE DATE", [call.args[2] for call in draw.call_args_list])
-            self.assertIn("28.07.2026", [call.args[2] for call in draw.call_args_list])
+            labels = [call.args[2] for call in draw.call_args_list]
+            self.assertLess(labels.index("DUE DATE"), labels.index("TITULLI"))
+            self.assertLess(labels.index("DET DL AM · PROGRESI"), labels.index(slot_title))
+            due_draw = next(call for call in draw.call_args_list if call.args[2] == due_label)
+            self.assertEqual(due_draw.kwargs["fill"], "#ffffff" if due_today else "#0f172a")
 
     def test_fresh_report_renders_only_the_deadline_am_answer_for_its_discord_slot(self):
         from app.services import morning_task_follow_up as follow_up, primeflow_report_delivery as delivery
@@ -958,7 +981,7 @@ class PrimeFlowReportTests(unittest.TestCase):
             load_1h_reminder_questions=AsyncMock(return_value=[]),
             load_undiscussed_notes=AsyncMock(return_value=[]),
             _report_snapshot_with_fallback=AsyncMock(return_value={"titles": {}, "descriptions": {}, "events": {}}),
-            _slot_status_changes=AsyncMock(return_value={task_id, early["task_id"]}),
+            _slot_status_changes=AsyncMock(return_value=set()),
         ), patch.object(follow_up, "load_morning_task_rows", AsyncMock(return_value=[task, early])):
             for slot, expected in (
                 ("10:00", ""),
@@ -977,6 +1000,26 @@ class PrimeFlowReportTests(unittest.TestCase):
                     rendered = render_html(document)
                     self.assertIn('data-morning-follow-up-table="true" style="width:100%;table-layout:fixed;', rendered)
                     self.assertIn(f'>{expected or "—"}</td>', rendered)
+
+    def test_open_morning_follow_ups_stay_visible_after_the_due_date_until_done(self):
+        day = date(2026, 7, 28)
+        row = {
+            "task_id": "overdue", "date": day.isoformat(), "start_date": "2026-07-24",
+            "due_date": "2026-07-27", "person": "Anisa Test", "title": "08:00 Oferta",
+            "is_deadline_important": True, "finish_period": "AM", "status": "TODO",
+        }
+        document = build_report_document(
+            {"morning_follow_up_tasks": [
+                row, {**row, "task_id": "closed", "status": "DONE"},
+                {**row, "task_id": "future", "start_date": "2026-07-29", "due_date": "2026-07-30"},
+            ]},
+            day, "16:00", slot_activity_task_ids=set(),
+        )
+        self.assertEqual(
+            {section.title: [task.task_id for person in section.employees for task in person.tasks]
+             for section in document.sections if section.morning_follow_up},
+            {"DET 08:00 · PROGRESI": ["overdue"], "DET DL AM · PROGRESI": ["overdue"]},
+        )
 
     def test_follow_up_reader_can_include_answers_from_regular_discord_cards(self):
         from app.services.morning_task_follow_up import load_follow_up_comments

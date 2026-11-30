@@ -121,8 +121,9 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   Në 1H Reports shfaqen detyrat e slotit të zgjedhur dhe detyrat e tjera
   me strike, kalim statusi ose përfundim brenda intervalit të atij sloti.
   Kalimet e statusit lexohen nga `audit_logs` dhe strike-t nga
-  `task_strike_events`. Tabelat 08:00 dhe Deadline Important AM përdorin
-  të njëjtën përzgjedhje. Numëruesit e ditës vazhdojnë nga 08:00 deri në
+  `task_strike_events`. Tabelat 08:00 dhe Deadline Important AM shfaqin
+  në çdo slot detyrat e hapura nga fillimi deri në DONE, edhe pas afatit,
+  pa kërkuar slot të caktuar apo aktivitet. Numëruesit e ditës vazhdojnë nga 08:00 deri në
   fundin e intervalit. Kontrollo preview, email dhe eksportet, përfshirë
   tabelën SHTYPI të integruar në raportin 1H të GA-së. SHTYPI Sot/Nesër
   më vete, Common View dhe Mira Host kanë përzgjedhjen e tyre.
@@ -140,8 +141,13 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   vetëm përgjigjet e slotit përkatës. Orari 14:10 dhe 14:20 ndan kartën
   Discord të 14:20. Radha e Mira Host përdor detyrat e bartura.
   Tabelat 1H të progresit kanë kolona të ngushta NR, KUSH, DEP dhe STATUS.
-  DUE DATE shfaq datën e afatit të detyrës pas TITULLI në të dyja tabelat,
+  DET 08:00 dhe DET DL AM dalin para pjesës tjetër të detyrave të raportit,
+  edhe para tabelës SHTYPI të integruar për GA. NR, KUSH dhe DEP marrin
+  ngjyrën e statusit në preview, email, Word dhe PNG.
+  DUE DATE shfaq datën e afatit të detyrës para TITULLI në të dyja tabelat,
   në preview, email dhe eksportet Word/PNG/Text, përfshirë detyrat e bartura.
+  Kur afati përputhet me datën e raportit, qeliza shfaq SOT me sfond të kuq.
+  Eksporti Text shfaq etiketën SOT.
   KOMENT shfaq përgjigjet e ruajtura nga Discord për të njëjtën detyrë,
   datë dhe slot, përfshirë përgjigjet e kartave të zakonshme 1H. Butoni
   Simbolet shfaqet në kolonën TITULLI të preview-t.
@@ -571,6 +577,10 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   `tests/test_ga_assistant*.py`. Identiteti i GA-së lexohet vetëm nga
   `app/services/ga_identity.py` (`GA_USER_EMAIL` / `GA_USERNAME`); mos shto konstante të reja
   `GA_EMAIL` / `GA_USERNAME` nëpër module.
+  Opsioni `include_client_urgent` në `ga_agenda` dhe `GET /api/ga-assistant/agenda`
+  shton `CLIENT_URGENT` në të njëjtin lexim, edhe kur detyra nuk ka GA ose F.
+  Eksportet e Time Table, raportet, `ga_leftovers` dhe `ga_untimed_today` përdorin
+  përzgjedhjen standarde. Kontrollo shenjat e kombinuara, slotin dhe detyrat pa orë.
   Taskat e GA-së nga PrimeFlow, përfshirë ato të krijuara nga Claude, lexohen
   nga i njëjti burim si agjenda. Dita e planifikuar, ora e taskut ose ora e
   vendosur nga Asistentja GA përcaktojnë qelizën. Taskat pa orë përdorin
@@ -1233,7 +1243,11 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   përmes `GET /task-explanations` te API-ja përkatëse e secilit raport.
   M2 Post-Break përdor gjeneruesin e tabelës së seksionit 8. M2 dhe M3 PIKAT
   përdorin rreshtat e raporteve përkatëse dhe zgjidhin arsyet e komentet me
-  të njëjtat rregulla si eksportet. Kontrollo po ashtu «A vazhdojnë detyrat në PM?»
+  të njëjtat rregulla si eksportet. Pyetja e riorganizimit mbetet në nivel
+  raporti. Për vazhdimin në PM, autori dhe koha vijnë nga auditi ose një
+  përgjigje e identifikueshme e Discord. MCP `get_discord_m3_questions` lexon
+  pyetjet sipas datës së raportimit pa ndryshuar gjendjen në Discord.
+  Kontrollo po ashtu «A vazhdojnë detyrat në PM?»
   te M2 PIKAT, komentet manuale bosh, datat historike dhe filtrin e departamentit.
 - M2 në Discord lidh kartën AM të pambyllur me përgjigjen PM për të njëjtën
   detyrë/person/ditë. Vazhdimi AM→PM nuk ndryshon periudhën apo datat e taskut;
@@ -1744,6 +1758,13 @@ e kontrollit nuk zëvendëson verifikimin e deployment-it real në server.
 - 1H Reports: prefikset M1/M2/M3 të pyetjeve shtesë përdoren nga i njëjti
   gjenerues në preview, email dhe eksporte Word, PNG e Text. Common View
   dhe 1H SHTYPI Sot/Nesër i përcaktojnë këto prefikse veçmas.
+  Të premten, pikat 1–3 mbarojnë me (10:00) dhe pikat 4–5 me (14:20)
+  në të tria pamjet dhe daljet përkatëse.
+  Vetëm 1H Reports i filtron sipas slotit të zgjedhur. Pikat 1–3 dalin
+  në 10:00 dhe pikat 4–5 në 14:20, me numrat origjinalë.
+  Të enjten, tri pikat shfaqen me shkronja të mëdha dhe me orët 10:00,
+  11:00 dhe 14:20. 1H Reports shfaq vetëm pikën e slotit të zgjedhur.
+  Common View dhe 1H SHTYPI Sot/Nesër i paraqesin të tria sipas orës.
 
 - Te shiriti i 1H Reports, “Total done” numëron ID-të unike të detyrave
   DONE me orë përfundimi në intervalin e “Total strikes”, edhe kur sloti

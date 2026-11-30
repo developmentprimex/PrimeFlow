@@ -269,6 +269,26 @@ const oneHExtraQuestionNumber = (reportDay: Date, question: string, index: numbe
   return reportCode ? `${reportCode} - ${index + 1}.` : `${index + 1}.`
 }
 
+const oneHExtraQuestionText = (reportDay: Date, question: string, index: number) => {
+  const number = oneHExtraQuestionNumber(reportDay, question, index)
+  const thursdayTimes: Record<string, string> = {
+    "Planifikimi javor short": "10:00",
+    "Emails per missing info, per me vazhdu javen tjeter": "11:00",
+    "Shikohen det qe mbesin vetem per neser (te premten)": "14:20",
+  }
+  const thursdayTime = reportDay.getDay() === 4 ? thursdayTimes[question] : undefined
+  if (thursdayTime) return `${number} ${question.toUpperCase()} (${thursdayTime})`
+  const code = number.split(" ")[0]
+  const fridayTimes: Record<string, string> = { M1: " (10:00)", M2: " (14:20)" }
+  const time = reportDay.getDay() === 5 ? fridayTimes[code] ?? "" : ""
+  return `${number} ${question}${time}`
+}
+
+const oneHExtraChecklistsForDate = (reportDay: Date) => {
+  const checklists = oneHPrintChecklistsForDate(reportDay)
+  return reportDay.getDay() === 4 ? checklists.reverse() : checklists
+}
+
 const getNextWorkingDay = (from: Date) => {
   const next = new Date(from.getFullYear(), from.getMonth(), from.getDate())
   next.setDate(next.getDate() + 1)
@@ -312,7 +332,7 @@ const escapePrintHtml = (value: string) =>
 
 const oneHPrintChecklistsHtml = (reportDay: Date) =>
   `<section class="one-h-print-checklists">${oneHDaySpecificQuestionLabel(reportDay)
-    ? `<div class="one-h-print-checklist-day-label"><strong style="margin-right:12px;font-weight:900;">${escapePrintHtml(oneHDaySpecificQuestionLabel(reportDay))}</strong>${oneHPrintChecklistsForDate(reportDay).flatMap(({ questions }) => questions.filter(({ isExtra }) => isExtra).map(({ question, description }, index) => `<span><strong>${oneHExtraQuestionNumber(reportDay, question, index)} ${escapePrintHtml(question)}</strong>${description ? ` (${escapePrintHtml(description)})` : ""}</span>`)).join(' <strong style="font-size:20px;font-weight:900;line-height:1;vertical-align:-2px;padding:0 5px;"> / </strong> ')}</div>`
+    ? `<div class="one-h-print-checklist-day-label"><strong style="margin-right:12px;font-weight:900;">${escapePrintHtml(oneHDaySpecificQuestionLabel(reportDay))}</strong>${oneHExtraChecklistsForDate(reportDay).flatMap(({ questions }) => questions.filter(({ isExtra }) => isExtra).map(({ question, description }, index) => `<span><strong>${escapePrintHtml(oneHExtraQuestionText(reportDay, question, index))}</strong>${description ? ` (${escapePrintHtml(description)})` : ""}</span>`)).join(' <strong style="font-size:20px;font-weight:900;line-height:1;vertical-align:-2px;padding:0 5px;"> / </strong> ')}</div>`
     : ""}${oneHPrintChecklistsForDate(reportDay).map(
     ({ title, questions }) => {
       const regularQuestions = questions.filter(({ isExtra }) => !isExtra)
@@ -341,12 +361,12 @@ function OneHPrintChecklists({ reportDay }: { reportDay: Date }) {
       {oneHDaySpecificQuestionLabel(reportDay) ? (
         <div className="one-h-print-checklist-day-label">
           <strong style={{ marginRight: 12, fontWeight: 900 }}>{oneHDaySpecificQuestionLabel(reportDay)}</strong>
-          {oneHPrintChecklistsForDate(reportDay).flatMap(({ questions }) =>
+          {oneHExtraChecklistsForDate(reportDay).flatMap(({ questions }) =>
             questions.filter(({ isExtra }) => isExtra).map((question, index) => ({ ...question, number: index }))
           ).map(({ question, description, number }, index) => (
               <React.Fragment key={question}>
                 {index > 0 ? <strong style={{ fontSize: 20, fontWeight: 900, lineHeight: 1, verticalAlign: -2, padding: "0 5px" }}> / </strong> : null}
-                <span><strong>{oneHExtraQuestionNumber(reportDay, question, number)} {question}</strong>
+                <span><strong>{oneHExtraQuestionText(reportDay, question, number)}</strong>
                   {description ? <span className="one-h-print-checklist-description"> ({description})</span> : null}
                 </span>
               </React.Fragment>

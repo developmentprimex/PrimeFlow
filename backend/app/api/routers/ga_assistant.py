@@ -238,6 +238,7 @@ async def agenda(
     end: str = Query(..., description="ISO 8601 end (exclusive)"),
     include_untimed: bool = False,
     include_live_microsoft: bool = True,
+    include_client_urgent: bool = False,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> dict:
@@ -250,7 +251,7 @@ async def agenda(
     last_day = (window_end - timedelta(microseconds=1)).date()
     items, warnings = await svc.collect_items(
         db, user, window_start.date(), last_day, include_microsoft=is_ga_user(user),
-        include_live_microsoft=include_live_microsoft, now=now,
+        include_live_microsoft=include_live_microsoft, now=now, include_client_urgent=include_client_urgent,
     )
     selected = svc.select_agenda(items, window_start, window_end, include_untimed=include_untimed)
     return {
