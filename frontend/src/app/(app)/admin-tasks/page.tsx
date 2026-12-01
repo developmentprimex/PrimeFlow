@@ -3,7 +3,7 @@
 import { NextWorkdayTaskFeedback } from "@/components/next-workday-task-feedback"
 
 import * as React from "react"
-import { isTaskPausedOnDay } from "@/lib/task-pause"
+import { isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
 import { createPortal } from "react-dom"
 import { toast } from "sonner"
@@ -3951,6 +3951,13 @@ export default function AdminTasksPage() {
     }
   }
 
+  const canCompleteGaTaskWithoutComment = (task: Task, actorIsAssignee: boolean) =>
+    Boolean(
+      ganeUserId &&
+      (task.assigned_to === ganeUserId || task.assignees?.some((assignee) => assignee.id === ganeUserId)) &&
+      (actorIsAssignee || user?.role === "ADMIN" || user?.role === "MANAGER")
+    )
+
   const updateTaskStatus = async (
     taskId: string,
     status: string,
@@ -3969,14 +3976,17 @@ export default function AdminTasksPage() {
       user?.id &&
       (task.assigned_to === user.id || task.assignees?.some((assignee) => assignee.id === user.id))
     )
+    const gaCompletion = status === "DONE" && canCompleteGaTaskWithoutComment(task, actorIsAssignee)
     const needsPrivilegedOverride = Boolean(
       status === "DONE" &&
+      !gaCompletion &&
       taskRequiresRlzCompletionComment(task) &&
       (user?.role === "ADMIN" || user?.role === "MANAGER") &&
       !actorIsAssignee
     )
     const needsPersonalComment = Boolean(
       status === "DONE" &&
+      !gaCompletion &&
       taskRequiresRlzCompletionComment(task) &&
       actorIsAssignee &&
       !personalCommentVerified &&
@@ -4002,7 +4012,7 @@ export default function AdminTasksPage() {
       if (completionOverrideReason?.trim()) {
         payload.completion_override_reason = completionOverrideReason.trim()
       }
-      const res = await apiFetch(`/tasks/${taskId}`, {
+      const res = await apiFetch(`/tasks/${taskId}${gaCompletion ? "?from_admin_tasks=true" : ""}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -4213,16 +4223,17 @@ export default function AdminTasksPage() {
       user?.id &&
       (task.assigned_to === user.id || task.assignees?.some((assignee) => assignee.id === user.id))
     )
-    const requiresPersonalComment = Boolean(
-      !isConfirmationAction && actorIsAssignee && taskRequiresRlzCompletionComment(task)
-    )
+    const gaCompletion = canCompleteGaTaskWithoutComment(task, actorIsAssignee)
+    const requiresPersonalComment = !isConfirmationAction && actorIsAssignee &&
+      taskRequiresRlzCompletionComment(task) && !gaCompletion
 
     if (requiresPersonalComment && !nextComment.trim()) {
       setPendingCompletionCommentTaskId(task.id)
       setPendingCompletionComment(nextComment)
       return
     }
-    if (requiresPersonalComment && nextComment.trim() !== previousComment.trim()) {
+    if (!isConfirmationAction && (requiresPersonalComment || gaCompletion) &&
+        nextComment.trim() !== previousComment.trim()) {
       const saved = await saveAllTasksReportTaskComment(
         task.id,
         nextComment,
@@ -7259,7 +7270,7 @@ export default function AdminTasksPage() {
                       ) : null}
                       <TaskOneHMarkerEditor taskId={row.taskId} marker={row.oneHMarker} markerByGa={row.oneHMarkerByGa} markerComment={row.oneHMarkerComment} />
                       <span>{renderCommonMarkedTitle(row.title)}</span>
-                      {rowTask && isTaskPausedOnDay(rowTask, todayIso) && <TaskPauseBadge />}
+                      {rowTask && isTaskPausedOnDay(rowTask, todayIso) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(rowTask, todayIso)} />}
                     </div>
                   </TableCell>
                   <TableCell className="w-[76px] border-r border-slate-200 px-1 py-1 text-center align-middle last:border-r-0">
@@ -7537,7 +7548,7 @@ export default function AdminTasksPage() {
                     <TableCell className={cellClass}>{row?.period || "–"}</TableCell>
                     <TableCell className={`${cellClass} min-w-[160px] whitespace-normal break-words font-medium sm:min-w-[220px]`}>
                       {renderCommonMarkedTitle(row?.title ?? task.title)}
-                      {task.is_paused && <TaskPauseBadge />}
+                      {task.is_paused && <TaskPauseBadge reportLabel={task.pause_label} />}
                     </TableCell>
                     <TableCell className={cellClass}>{row?.systemFrequencyDisplayLabel || "–"}</TableCell>
                     <TableCell className={cellClass}>{row?.kohaBz || "–"}</TableCell>

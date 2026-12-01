@@ -1069,6 +1069,7 @@ export interface DailyRealizationTask {
   current_due_date?: string | null
   current_status: string
   is_paused?: boolean
+  pause_label?: string
   classification: string
   in_original_plan: boolean
   progress_today: number

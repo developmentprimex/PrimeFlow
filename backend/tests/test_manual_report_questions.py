@@ -28,7 +28,7 @@ def test_custom_manual_question_survives_regeneration(kind):
     ):
         merged = asyncio.run(merge_common_view_manual_sections(None, generated, kind, [saved]))
 
-    assert merged == [saved, *generated]
+    assert merged[:2] == [saved, *generated]
     normalize = {
         "morning": normalize_morning_report_sections,
         "after_break": normalize_after_break_report_sections,
@@ -77,7 +77,7 @@ def test_saved_answer_wins_over_persisted_question_template(kind):
         sections = asyncio.run(merge_common_view_manual_sections(
             None, [], kind, [saved], [question]
         ))
-    assert sections == [saved]
+    assert sections[0] == saved
 
 
 def test_editing_an_older_draft_does_not_erase_other_persisted_questions():
@@ -106,8 +106,8 @@ def test_numbered_manual_question_keeps_requested_position(kind):
         "body": "(Ploteso manualisht)",
     }
     sections = normalize([numbered])
-    # M1 keeps its built-in reorganization question at the end of the report.
-    expected_position = 0 if kind in {"morning", "after_break"} else 1
+    # With no preceding custom question, the requested position is clamped.
+    expected_position = 0
     assert sections[expected_position] == numbered
     assert normalize(sections)[expected_position] == numbered
 

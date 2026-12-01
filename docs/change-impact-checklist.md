@@ -98,12 +98,18 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
 
 ## Varësi që nuk duhen harruar
 
+- Në tabelat automatike të detyrave të M1 Start of Day, M2 Post-Break dhe
+  M3 End of Day, kolona TITULLI merr vetëm rreshtin e zgjedhur si titull
+  dhe ruan vijëzimin brenda tij. Kontrollo edhe tabelat e ripërdorura në
+  M1 PIKAT dhe M2 PIKAT, pamjen paraprake, emailin dhe eksportet pas
+  rigjenerimit të raportit.
+
 - **M1 / DET 08:00/DL AM/DUE SOT** përdor përzgjedhjen e M2 Post-Break:
   detyrat 08:00 dhe Deadline Important AM nga fillimi deri te afati, si
-  dhe detyrat e hapura AM/AM-PM me afat sot. Përzgjedhja e përbashkët
-  përjashton detyrat SYS nga kjo tabelë në M1, M2 Post-Break dhe
-  M2 PIKAT PËR RAP. Raportet e ruajtura M2 PIKAT filtrojnë rreshtat SYS gjatë
-  leximit. Rrjedha e pyetjeve Discord M2 përfshin detyrat SYS si më parë.
+  dhe detyrat e hapura AM/AM-PM me afat sot. Detyrat SYS që plotësojnë
+  kushtet e tabelës përfshihen në M1, M2 Post-Break dhe M2 PIKAT PËR RAP,
+  edhe kur rreshtat SYS janë tashmë në një raport të ruajtur M2 PIKAT.
+  Rrjedha e pyetjeve Discord M2 përdor të njëjtën përzgjedhje si më parë.
   Kontrollo tabelën automatike,
   statusin, afatin dhe komentet në ekran, preview, email dhe eksport.
   Filtri DUE DATE ofron Të gjitha, Sot dhe Datat e tjera. Rreshtat 08:00
@@ -329,6 +335,19 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   Lista e shpjegimeve të zakonshme te RLZ dhe M2 ruan opsionet e saj. Për
   bazat ekzistuese, migrimi `0218_weekly_planning_reason` lejon kodin e ri.
 
+- Detyrat e projekteve PCM përdorin dialogun e përbashkët kur Start Date
+  ose Due Date shtyhet nga projekti, Task Details, My View, Common View,
+  planifikuesit, PX Notes ose PX JAV. Kontrollo fazat e projektit, anulimin
+  dhe historikun e shtyrjeve në Realization, raportet M1/M2/M3, PIKAT dhe
+  eksportet përkatëse. Rillogaritja automatike e afateve të VS/VL regjistron
+  arsyen dhe shpjegimin e vet.
+
+- Fast Tasks të caktuara GA-së kërkojnë arsye për shtyrjen e Start Date ose
+  Due Date dhe koment sipas arsyes së zgjedhur. Rregulli i përbashkët vlen
+  nga Admin Tasks, Task Details dhe pamjet e tjera që ruajnë të njëjtën
+  detyrë ose kopjet e saj. Kontrollo dialogun, anulimin dhe arsyen në
+  historik, Realization, M1/M2/M3 dhe PIKAT.
+
 - Done në Finance, Edit në Finance dhe System Task Instances, si dhe Edit te
   All Today në Product Content përdorin përgjigjen e API-së së detyrës për të
   kërkuar komentin e përgjegjësit ose arsyen e përjashtimit të administratorit
@@ -336,6 +355,12 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   të ruajtur dhe gabimet e strukturuara. Mbyllja e detyrave sistemore te My
   View në Development, Graphic Design dhe Product Content shfaq mesazhin e
   API-së si për instancat ashtu edhe për rrjedhën sipas shabllonit.
+  Te Admin Tasks, veprimi Done për detyrat e caktuara GA-së e lejon
+  mbylljen pa koment nga një përgjegjës, administrator ose menaxher.
+  API-ja verifikon caktimin aktual të GA-së dhe zbaton përjashtimin në
+  kërkesën që ndryshon vetëm statusin. Lidhjet BZ me GA dhe konfirmimi
+  i caktuar GA-së nuk llogariten si caktim i detyrës. Statusi DONE
+  vazhdon në rrjedhën e zakonshme të Realization dhe raporteve.
 
 - **BZ M3** te **Reports & Control → Meetings** lexon simbolet M2, M3 dhe M2/3
   të detyrave të planifikuara për datën e raportit dhe lidhjet aktive
@@ -398,7 +423,14 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   Pika 3 liston detyrat aktive 1H pa slot sipas datës dhe përgjegjësit.
   Kontrollon zgjedhjen individuale, slotin e ruajtur për datën dhe slotin
   bazë në këtë radhë. Data e slotit ndjek kalimin e Common View pas 16:00.
-  Common View, 1H Reports dhe M3 End of Day kanë paraqitjet e tyre për 1H pa slot.
+  M3 End of Day, pika 12, përdor përzgjedhjen 1H NO SLOT të SHTYPI Tomorrow
+  për ditën e ardhshme të punës. Kontrollo caktimin dhe heqjen e slotit për
+  atë datë, si edhe preview, emailin dhe eksportet e M3 pas rigjenerimit.
+  Common View dhe 1H Reports kanë paraqitjet e tyre për 1H pa slot.
+  M1 Start of Day ka tabelën «DETYRAT 1H PA SLOT SOT» para riorganizimit.
+  Lexon slotet e datës së raportit dhe përdor përzgjedhjen e SHTYPI Today,
+  duke përfshirë detyrat e përfunduara në atë datë. Kontrollo ekranin,
+  preview, emailin dhe eksportet e M1, si dhe përzgjedhjen e Tomorrow në M3.
   Pika 4 liston punonjësit pa 1H në 10:00, pa detyrë personale me një person
   tjetër në AM dhe pa simbol F në AM, vetëm kur mungojnë të tria. Përdor
   datën e raportit për përzgjedhjet individuale, mungesat tërëditore dhe
@@ -497,6 +529,11 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   `task_daily_rlz_states`. M1 përfshin nga dita e fundit e punës deri në
   datën e raportit. M2 dhe M3 marrin vetëm datën e raportit. Gjenerimi ruan
   datën, personin, titullin, arsyen dhe komentin për secilin regjistrim.
+  Përmbledhja dhe tabela filtrojnë arsyet sipas raportit. M1 ndjek
+  08:00 / DL AM / DUE SOT. M2 merr vetëm detyra AM nga këto kategori.
+  M3 merr 08:00, Deadline dhe Due Sot për gjithë ditën. Për një shtyrje,
+  kontrollo datat që detyra kishte para ndryshimit. Raportet e ruajtura
+  i marrin filtrat e rinj kur rigjenerohen.
   Arsyet e shtyrjeve lexohen edhe nga historiku i detyrës kur shpjegimi
   ditor është zëvendësuar. Ndryshimet e fillimit dhe afatit me të njëjtën
   arsye shfaqen një herë. Regjistrimet ruhen edhe për stafin në mungesë.
@@ -512,6 +549,12 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   nga një rresht për çdo kombinim unik të inicialeve, arsyes dhe detyrës,
   p.sh. `EF: PROBLEM TEKNIK- 1H RAP`. Përmbledhja del edhe në parapamje,
   email dhe eksportet përkatëse, duke ruajtur veçmas përgjigjen manuale.
+  Titujt e detyrave shfaqen si tekst i pastër. Në M3 End of Day,
+  riorganizimi është pika e fundit e redaktueshme edhe kur mungon nga
+  drafti i vjetër. Aliaset e pyetjes bashkohen duke ruajtur përgjigjen.
+  M3 End of Day përdor formularin e përbashkët me BZ M3, KOMENT,
+  NËNNGARKESË, MBINGARKESË, planin dhe shkaktarin. Përgjigjja e vjetër
+  me tekst të lirë lexohet si KOMENT.
 
 - «A KA RIORGANIZIM?» shfaq të gjashta fushat në M2 Post-Break Summary
   (pika e fundit), M1 PIKAT PËR RAP (pika 8) dhe M2 PIKAT PËR RAP (pika 7, në fund).
@@ -596,7 +639,11 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   të pauzës. Kontrollo etiketën në SHTYPI Today/Tomorrow, 1H Reports,
   M1/M2/M3, PIKAT, eksportin Open Tasks dhe klasifikimin ditor në Realization.
   Pauzat e reja ruhen te `tasks.pause_periods`, me datën e fillimit dhe të
-  fundit të përfshirë. Formularët ruajnë `pause_days` veç statusit. Weekly
+  fundit të përfshirë, arsyen dhe komentin. Kur ruhet një pauzë nga formulari,
+  të dyja fushat janë të detyrueshme, edhe për kopjet e PX Notes/PX JAV.
+  Heqja e pauzës ruan sqarimin e ditëve të mëparshme. Raportet dhe eksportet
+  shfaqin arsyen dhe komentin e intervalit që mbulon datën e raportit.
+  Formularët ruajnë `pause_days` veç statusit. Weekly
   Planner, Common View, 1H Reports dhe 1H SHTYPI Today/Tomorrow e lexojnë pauzën për
   datën e rreshtit. Monthly Planner, pamjet ditore të departamenteve dhe
   Realization përdorin të njëjtin interval. Open Tasks dhe eksporti i tij
@@ -844,6 +891,22 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   humb fokusin. Preview, emaili dhe eksportet lexojnë përgjigjet e ruajtura.
   MCP `get_morning_report` lexon të njëjtat tabela përmes
   `GET /api/morning-report/task-feedback?report_date=YYYY-MM-DD`.
+  M3 End of Day shfaq N- DET HV si pikë më vete, pas detyrave personale
+  për GA. Draftet me titullin e vjetër HV TASKS PËR NESËR e shfaqin me emrin e ri.
+  Përfshin detyrat e hapura të Haxhere Spahiut, si përgjegjëse ose te BZ ME,
+  kur Start–Due mbulon ditën e ardhshme të punës ose afati ka kaluar deri
+  atë ditë. Përfshin Fast Tasks, System Tasks dhe projekte, AM dhe PM,
+  edhe kur GA është bashkëpërgjegjës ose te BZ ME. BZ lexohet nga detyra
+  dhe shablloni sistemor. Finance → Nesër dhe Discord përdorin listën e tyre.
+  Kolona GA përdor të njëjtat etiketa si DET DONE TE HV. ASSIGNED GA vlen
+  edhe për kopjet e lidhura. Kur vlejnë të dyja rolet, shfaqen të dyja.
+  Komenti lidhet sipas ID-së së detyrës me M1 dhe planin për nesër.
+  Komenti ditor lexohet nga Daily Report për Haxherën. M3 përdor të njëjtin
+  kontroll VAZHDON? si M1, me ✓ për Po dhe X për Jo. VAZHDON? dhe KOMENT
+  redaktohen në qelizë dhe ruhen te drafti sipas ID-së së detyrës. Vlerat
+  manuale kanë përparësi dhe ruhen gjatë rigjenerimit e dërgimit automatik.
+  Draftet me kolonën e mëparshme ARSYEJA marrin VAZHDON? gjatë rigjenerimit.
+  Kontrollo ekranin e M3, preview, emailin dhe eksportet Word/PNG/Text.
   Për M1 historik të dërguar përdoren rreshtat e ruajtur në draft. Për draftet
   e vjetra, numri dhe kolonat shtesë lexohen nga trupi i tabelës së ruajtur.
   `PATCH` në të njëjtën rrugë ruan të njëjtat fusha për llogarinë GA.

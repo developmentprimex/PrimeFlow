@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from app.services.report_rich_text import (
-    following_struck_title_lines, mark_wrapped_title_lines, marked_note_runs, project_title_strikes, runs_html,
+    mark_wrapped_title_lines, marked_note_runs, project_selected_title_strikes, runs_html,
 )
-from app.services.task_pause import TASK_PAUSE_BACKGROUND, TASK_PAUSE_LABEL, pause_until_on_day
+from app.services.task_pause import TASK_PAUSE_BACKGROUND, TASK_PAUSE_LABEL, pause_label_on_day, pause_until_on_day
 
 from app.services.report_attendance import LEAVE_TABLE_COLUMNS, filter_task_context, filter_report_sections
 from app.services.ga_identity import is_ga_username, resolve_ga_user
@@ -40,7 +40,9 @@ from app.services.calendar_meeting_time import calendar_meeting_time_range, meet
 from app.services.common_leave import parse_common_view_annual_leave
 from app.services.daily_report_logic import business_days_between, planned_range_for_daily_report
 from app.services.daily_rlz_compliance import REASON_LABELS
-from app.services.report_reorganization_reasons import REORGANIZATION_REASONS, load_reorganization_reasons
+from app.services.report_reorganization_reasons import (
+    REORGANIZATION_REASONS, REORGANIZATION_TITLE, is_reorganization_question, load_reorganization_reasons,
+)
 from app.services.meeting_occurrence import meeting_occurs_on_date
 from app.services.meeting_palette import MEETING_TONE_COLORS, meeting_report_tone
 from app.services.microsoft_calendar_sync import is_common_view_visible_meeting
@@ -49,10 +51,16 @@ from app.services.primeflow_report import GmailService, one_h_marker_symbol, rep
 from app.services.system_task_schedule import matches_template_date
 from app.services.task_title_rules import normalize_email_task_title, title_has_eight_am_indicator
 from app.services.task_marker import active_one_h_marker
+from app.services.task_plan_feedback import CONTINUATION_ICONS
 from app.services.task_product_counts import task_product_counts
 
 REPORT_TYPE = "meetings_report"
 HV_DONE_TITLE = "DET DONE TE HV"
+HV_TOMORROW_TITLE = "N- DET HV"
+LEGACY_HV_TOMORROW_TITLE = "HV TASKS PËR NESËR"
+HV_TASK_IDS = "hv_task_ids"
+HV_TASK_EXPLANATIONS = "hv_task_explanations"
+HV_EXPLANATION_COLUMNS = {"continuation": "VAZHDON?", "comment": "KOMENT", "reason": "ARSYEJA"}
 SECTION_TITLES = [
     "A JEMI BRENDA MESATARES ME PROJEKTE?",  # Retired, kept as a legacy key.
     "(GA) ZHV: TIKETAT E STD?",  # Retired, kept as a legacy key.
@@ -86,6 +94,7 @@ DISPLAY_SECTION_TITLES = [
     SECTION_TITLES[5],
     SECTION_TITLES[8],
     SECTION_TITLES[9],
+    HV_TOMORROW_TITLE,
     SECTION_TITLES[13],
     SECTION_TITLES[14],
 ]
@@ -93,6 +102,7 @@ TOMORROW_SYMBOLS_TITLE = SECTION_TITLES[15]
 TOMORROW_SYMBOLS_PENDING = "Tabela shfaqet pas gjenerimit të raportit."
 MANUAL_SECTION_TITLES: set[str] = set()
 SECTION_TITLE_ALIASES = {
+    LEGACY_HV_TOMORROW_TITLE: HV_TOMORROW_TITLE,
     "(GA) ZHV: TIKETAT E STD? RAPORTOHEN NE M3": SECTION_TITLES[1],
     "(GA) TIKETAT E STD DHE TONAT? RAPORTOHEN NE M3": SECTION_TITLES[1],
     "TAKIMET PA KRY (KONTROLLO PLATFORMEN)?": SECTION_TITLES[7],
@@ -145,12 +155,86 @@ def is_tomorrow_symbols_section(section: dict[str, Any]) -> bool:
                for key in ("section_key", "title"))
 
 
+def _split_saved_hv_tomorrow_section(sections: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Normalize saved HV points and promote tables embedded in Personal GA."""
+    has_hv_point = any(
+        canonical_meetings_section_title(section.get("section_key") or section.get("title")) == HV_TOMORROW_TITLE
+        for section in sections
+    )
+    result = []
+    for section in sections:
+        title = canonical_meetings_section_title(section.get("section_key") or section.get("title"))
+        if title == HV_TOMORROW_TITLE:
+            visible_title = section.get("title")
+            if not visible_title or canonical_meetings_section_title(visible_title) == HV_TOMORROW_TITLE:
+                visible_title = HV_TOMORROW_TITLE
+            result.append({**section, "section_key": HV_TOMORROW_TITLE, "title": visible_title})
+            continue
+        if title != SECTION_TITLES[9]:
+            result.append(section)
+            continue
+        lines = (section.get("body") or "").splitlines()
+        caption_index = next((i for i, line in enumerate(lines) if line.strip() == f"{LEGACY_HV_TOMORROW_TITLE}:"), None)
+        block = _ascii_table_block(lines, caption_index + 1) if caption_index is not None else None
+        if block is None:
+            result.append(section)
+            continue
+        table, end = block
+        result.append({**section, "body": _normalize_section([*lines[:caption_index], *lines[end:]])})
+        if not has_hv_point:
+            result.append({"section_key": HV_TOMORROW_TITLE, "title": HV_TOMORROW_TITLE, "body": _normalize_section(table)})
+            has_hv_point = True
+    return result
+
+
 def meetings_sections_for_snapshot(sections: list[dict[str, Any]] | None, snapshot: dict | None) -> list[dict[str, Any]]:
-    visible = without_retired_meetings_sections(sections)
+    visible = with_meetings_reorganization(_split_saved_hv_tomorrow_section(without_retired_meetings_sections(sections)))
     if "tomorrow_symbols_html" in (snapshot or {}):
         return visible
     return [{**section, "title": TOMORROW_SYMBOLS_TITLE, "body": TOMORROW_SYMBOLS_PENDING}
             if is_tomorrow_symbols_section(section) else section for section in visible]
+
+
+def apply_hv_task_explanations(sections: list[dict], snapshot: dict) -> list[dict]:
+    task_ids = snapshot.get(HV_TASK_IDS, [])
+    overrides = snapshot.get(HV_TASK_EXPLANATIONS, {})
+    if not task_ids or not overrides:
+        return sections
+
+    for index, section in enumerate(sections):
+        if canonical_meetings_section_title(section.get("section_key") or section.get("title")) != HV_TOMORROW_TITLE:
+            continue
+        lines = section["body"].splitlines()
+        header_index = next((n for n, line in enumerate(lines) if line.lstrip().startswith("|")), None)
+        if header_index is None:
+            continue
+        header = _parse_ascii_cells(lines[header_index])
+        if not header or header[0] != "NR" or "KOMENT" not in header:
+            continue
+        columns = {field: header.index(label) for field, label in HV_EXPLANATION_COLUMNS.items() if label in header}
+        edits = {}
+        body = lines[:header_index + 1]
+        for line in lines[header_index + 1:]:
+            if line.lstrip().startswith("|"):
+                cells = _parse_ascii_cells(line)
+                number = cells[0]
+                if number:
+                    offset = int(number) - 1 if number.isdecimal() else -1
+                    edits = overrides.get(task_ids[offset], {}) if 0 <= offset < len(task_ids) else {}
+                if edits and len(cells) == len(header):
+                    for field in edits.keys() & columns.keys():
+                        value = edits[field]
+                        if field == "continuation":
+                            value = CONTINUATION_ICONS.get(value, "")
+                        else:
+                            value = " ".join(value.split()).replace("|", "¦") or "-"
+                        cells[columns[field]] = value if number else ""
+                    if not any(cells):
+                        continue
+                    line = "| " + " | ".join(cells) + " |"
+            body.append(line)
+        return [*sections[:index], {**section, "body": "\n".join(body)}, *sections[index + 1:]]
+    return sections
 
 
 async def refresh_meetings_symbols(db: AsyncSession, tomorrow: date, sections: list[dict[str, Any]],
@@ -243,9 +327,29 @@ def _prefer_section_body(current: str, incoming: str) -> str:
     return current
 
 
+def with_meetings_reorganization(
+    sections: list[dict[str, Any]], *, previous: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    from app.services.morning_report import normalize_morning_reorganization_body
+
+    default_body = normalize_morning_reorganization_body("", include_empty_follow_ups=True)
+    body = default_body
+    for section in [*(previous or []), *sections]:
+        if is_reorganization_question(section, closing=True):
+            candidate = normalize_morning_reorganization_body(section.get("body") or "", include_empty_follow_ups=True)
+            if candidate != default_body:
+                body = candidate
+                break
+    return [
+        *(section for section in sections if not is_reorganization_question(section, closing=True)),
+        {"section_key": REORGANIZATION_TITLE, "title": REORGANIZATION_TITLE,
+         "body": body},
+    ]
+
+
 def normalize_meetings_report_sections(sections: list[dict[str, Any]] | None) -> list[dict[str, str]]:
     """Keep saved drafts aligned with the current M3 question list without losing edits."""
-    existing_sections = without_retired_meetings_sections(sections)
+    existing_sections = _split_saved_hv_tomorrow_section(without_retired_meetings_sections(sections))
     by_title: dict[str, dict[str, str]] = {}
     unknown_sections: list[dict[str, str]] = []
     seen_unknown: set[str] = set()
@@ -296,12 +400,14 @@ def normalize_meetings_report_sections(sections: list[dict[str, Any]] | None) ->
     from app.services.meeting_point_manual_sync import order_custom_manual_sections
 
     if not unknown_sections:
-        return order_custom_manual_sections("meetings", ordered)
+        return with_meetings_reorganization(order_custom_manual_sections("meetings", ordered))
     insert_at = 0
     for index, section in enumerate(ordered):
         if section["title"] in MANUAL_SECTION_TITLES:
             insert_at = index + 1
-    return order_custom_manual_sections("meetings", ordered[:insert_at] + unknown_sections + ordered[insert_at:])
+    return with_meetings_reorganization(
+        order_custom_manual_sections("meetings", ordered[:insert_at] + unknown_sections + ordered[insert_at:])
+    )
 
 
 def _local_date(value: datetime | date | None) -> date | None:
@@ -534,6 +640,22 @@ def _completed_tasks_for_report_day(tasks: list[Task], report_day: date) -> list
     ]
 
 
+def _task_bz_with_users(user_ids: set[Any]):
+    return or_(
+        select(TaskAlignmentUser.id).where(
+            TaskAlignmentUser.task_id == Task.id, TaskAlignmentUser.user_id.in_(user_ids),
+        ).exists(),
+        select(SystemTaskTemplateAlignmentUser.template_id).where(
+            SystemTaskTemplateAlignmentUser.template_id == Task.system_template_origin_id,
+            SystemTaskTemplateAlignmentUser.user_id.in_(user_ids),
+        ).exists(),
+    )
+
+
+def _ga_task_role_label(assigned: bool, bz: bool) -> str:
+    return " + ".join(label for label, included in (("ASSIGNED GA", assigned), ("BZ ME GA", bz)) if included) or "—"
+
+
 async def _hv_done_section(db: AsyncSession, report_day: date) -> tuple[str, int]:
     from app.services.after_break_report import _ascii_table
     from app.services.task_reporting_choices import shared_task_assignee_ids
@@ -565,13 +687,7 @@ async def _hv_done_section(db: AsyncSession, report_day: date) -> tuple[str, int
         Task.assigned_to == ga_id,
         select(TaskAssignee.task_id).where(TaskAssignee.task_id == Task.id, TaskAssignee.user_id == ga_id).exists(),
     ) if ga_id is not None else false()
-    bz_with_ga = or_(
-        select(TaskAlignmentUser.id).where(TaskAlignmentUser.task_id == Task.id, TaskAlignmentUser.user_id == ga_id).exists(),
-        select(SystemTaskTemplateAlignmentUser.template_id).where(
-            SystemTaskTemplateAlignmentUser.template_id == Task.system_template_origin_id,
-            SystemTaskTemplateAlignmentUser.user_id == ga_id,
-        ).exists(),
-    ) if ga_id is not None else false()
+    bz_with_ga = _task_bz_with_users({ga_id}) if ga_id is not None else false()
     tasks = (await db.execute(
         select(Task, completions.c.created_at, ga_assigned.label("ga_assigned"), bz_with_ga.label("bz_with_ga"))
         .join(completions, completions.c.entity_id == Task.id)
@@ -589,12 +705,11 @@ async def _hv_done_section(db: AsyncSession, report_day: date) -> tuple[str, int
     rows = []
     for index, (task, completed_at, assigned, bz) in enumerate(tasks, 1):
         assigned = assigned or ga_id in shared_assignees.get(task.id, ())
-        ga_roles = " + ".join(label for label, included in (("ASSIGNED GA", assigned), ("BZ ME GA", bz)) if included)
         rows.append([
             str(index),
             _m3_task_type_label(task),
             _clean_task_title(task.title, is_system_task=_is_system_task(task), marked=True).replace("|", "¦") or "-",
-            ga_roles or "—",
+            _ga_task_role_label(assigned, bz),
             completed_at.astimezone(tz).strftime("%H:%M"),
         ])
     return _normalize_section(_ascii_table(
@@ -1097,8 +1212,11 @@ def _m3_status_table(
     show_all_assignees: bool = False,
     bz_labels_by_task: dict[Any, str] | None = None,
     comments_by_task: dict[Any, str] | None = None,
+    continuation_by_task: dict[Any, str] | None = None,
+    ga_roles_by_task: dict[Any, str] | None = None,
     pause_day: date | None = None,
     escape_ascii_delimiters: bool = False,
+    task_ids_in_order: list[str] | None = None,
 ) -> list[str]:
     columns: list[tuple[str, int]] = [("NR", 2), ("KUSH", 5)]
     if include_department:
@@ -1118,10 +1236,14 @@ def _m3_status_table(
     if include_late_days:
         columns.append(("T/Y/O", 5))
     columns.append(("TITULLI", 64))
+    if ga_roles_by_task is not None:
+        columns.append(("GA", 22))
     if bz_labels_by_task is not None:
         columns.append(("BZ ME", 14))
     if daily_rlz_by_task is not None:
         columns.append(("ARSYEJA", 24))
+    if continuation_by_task is not None:
+        columns.append(("VAZHDON?", 8))
     if daily_rlz_by_task is not None or comments_by_task is not None:
         columns.append(("KOMENT", 36))
 
@@ -1160,10 +1282,14 @@ def _m3_status_table(
         if include_late_days:
             values.append("-")
         values.append(empty_title)
+        if ga_roles_by_task is not None:
+            values.append("—")
         if bz_labels_by_task is not None:
             values.append("-")
         if daily_rlz_by_task is not None:
             values.append("-")
+        if continuation_by_task is not None:
+            values.append("")
         if daily_rlz_by_task is not None or comments_by_task is not None:
             values.append("-")
         rows.append(table_row(values))
@@ -1187,6 +1313,8 @@ def _m3_status_table(
         )
 
     ordered = sorted(tasks, key=sort_key)
+    if task_ids_in_order is not None:
+        task_ids_in_order.extend(str(task.id) for task in ordered)
     for index, task in enumerate(ordered, start=1):
         owner = _task_owners(
             task, names, assignee_ids_by_task,
@@ -1218,8 +1346,8 @@ def _m3_status_table(
         comment_lines = _wrap_fixed_width(comment or "-", 36) if daily_rlz_by_task is not None or comments_by_task is not None else []
         status = _normalize_report_status(task.status) if with_status else None
         padded_titles = _append_status_marker_to_lines(title_lines, status, 64)
-        if pause_day and pause_until_on_day(getattr(task, "pause_periods", None), pause_day):
-            padded_titles[-1] = f"{padded_titles[-1].rstrip()} {TASK_PAUSE_LABEL}"
+        if pause_day and (pause_label := pause_label_on_day(getattr(task, "pause_periods", None), pause_day)):
+            padded_titles[-1] = f"{padded_titles[-1].rstrip()} {pause_label}"
         if include_priority_tone:
             priority_tone = (
                 "eight_am"
@@ -1251,10 +1379,14 @@ def _m3_status_table(
         if include_late_days:
             values.append(_late_days_tyo_label(_late_days(task)))
         values.append(padded_titles[0])
+        if ga_roles_by_task is not None:
+            values.append(ga_roles_by_task.get(task.id, "—"))
         if bz_labels_by_task is not None:
             values.append(bz_labels_by_task.get(task.id, "-"))
         if daily_rlz_by_task is not None:
             values.append(reason_lines[0])
+        if continuation_by_task is not None:
+            values.append(CONTINUATION_ICONS.get(continuation_by_task.get(task.id, ""), ""))
         if comment_lines:
             values.append(comment_lines[0])
         rows.append(table_row(values))
@@ -1282,10 +1414,14 @@ def _m3_status_table(
             if include_late_days:
                 continuation.append("")
             continuation.append(padded_titles[line_index] if line_index < len(padded_titles) else "")
+            if ga_roles_by_task is not None:
+                continuation.append("")
             if bz_labels_by_task is not None:
                 continuation.append("")
             if daily_rlz_by_task is not None:
                 continuation.append(reason_lines[line_index] if line_index < len(reason_lines) else "")
+            if continuation_by_task is not None:
+                continuation.append("")
             if comment_lines:
                 continuation.append(comment_lines[line_index] if line_index < len(comment_lines) else "")
             rows.append(table_row(continuation))
@@ -1310,20 +1446,19 @@ def _clean_task_title(value: str | None, *, is_system_task: bool = False, marked
     text (it is usually the real description) and only strip the markers.
     """
     cleaned = TECHNICAL_TAG.sub("", value or "")
-    candidates = [line.strip() for line in cleaned.splitlines() if line.strip()]
-    title_line = next((line for line in candidates if TITLE_PREFIX.search(line)), "")
-    if not title_line:
-        title_line = next((line for line in candidates if not re.match(r"^\d+\.", line)), "")
-    line_position = cleaned.find(title_line) if title_line else -1
+    candidates = [(index, line.strip()) for index, line in enumerate(cleaned.splitlines()) if line.strip()]
+    selected = next((item for item in candidates if TITLE_PREFIX.search(item[1])), None)
+    if selected is None:
+        selected = next((item for item in candidates if not re.match(r"^\d+\.", item[1])), None)
+    line_index, title_line = selected if selected is not None else (-1, "")
     title_line = DUE_SUFFIX.sub("", title_line)
     title = normalize_email_task_title(
         re.sub(r"\s+", " ", title_line).strip(),
         is_system_task=is_system_task,
     ) or "-"
-    if not marked or not value or "[done]]" not in value.lower():
+    if not marked or line_index < 0:
         return title
-    line_start = cleaned.rfind("\n", 0, line_position) + 1 if line_position >= 0 else -1
-    return " · ".join([project_title_strikes(title, value), *following_struck_title_lines(value, after=line_start)])
+    return project_selected_title_strikes(title, value, line_index)
 
 
 def _empty_aware(lines: list[str]) -> str:
@@ -1355,18 +1490,18 @@ async def _daily_rlz_values_by_task(
     day: date,
     names: dict[Any, str],
     assignee_ids_by_task: dict[Any, set[Any]],
+    *, user_ids: set[Any] | None = None,
 ) -> dict[Any, tuple[str, str]]:
     """Return the day-scoped reason/comment saved in Daily Report My View."""
     task_ids = [task.id for task in tasks]
     if not task_ids:
         return {}
-    states = (
-        await db.execute(
-            select(TaskDailyRlzState)
-            .where(TaskDailyRlzState.task_id.in_(task_ids))
-            .where(TaskDailyRlzState.day_date == day)
-        )
-    ).scalars().all()
+    statement = select(TaskDailyRlzState).where(
+        TaskDailyRlzState.task_id.in_(task_ids), TaskDailyRlzState.day_date == day,
+    )
+    if user_ids is not None:
+        statement = statement.where(TaskDailyRlzState.user_id.in_(user_ids))
+    states = (await db.execute(statement)).scalars().all()
     grouped: dict[Any, list[TaskDailyRlzState]] = {}
     for state in states:
         grouped.setdefault(state.task_id, []).append(state)
@@ -1389,8 +1524,114 @@ async def _daily_rlz_values_by_task(
     return result
 
 
+async def _haxhere_tomorrow_table(
+    db: AsyncSession,
+    tasks: list[Task],
+    names: dict[Any, str],
+    assignee_ids_by_task: dict[Any, set[Any]],
+    department_codes: dict[Any, str],
+    report_day: date,
+    tomorrow: date,
+    *,
+    haxhere_ids: set[Any],
+    task_ids_in_order: list[str] | None = None,
+) -> list[str]:
+    from app.models.morning_report_draft import MorningReportDraft
+    from app.services.morning_report import HV_TASKS_TITLE, TASK_FEEDBACK_OVERRIDES, TASK_FEEDBACK_ROWS
+    from app.services.task_plan_feedback import load_task_plan_feedback
+    from app.services.task_reporting_choices import shared_task_assignee_ids
+
+    bz_task_ids = set()
+    if haxhere_ids and tasks:
+        bz_task_ids = set((await db.scalars(select(Task.id).where(
+            Task.work_staff_filter(), Task.is_active.is_(True),
+            _task_bz_with_users(haxhere_ids),
+        ))).all())
+    selected: list[Task] = []
+    for task in tasks:
+        owners = assignee_ids_by_task.get(task.id, set()) | {task.assigned_to}
+        if (
+            (task.id not in bz_task_ids and owners.isdisjoint(haxhere_ids))
+            or not _is_open(task)
+            or _normalize_report_status(task.status) in {"DONE", "CANCELED", "CANCELLED"}
+        ):
+            continue
+        start, due = _local_date(task.start_date), _local_date(task.due_date)
+        covers_tomorrow = start <= tomorrow <= due if start and due else _task_covers_report_day(task, tomorrow)
+        if covers_tomorrow or (due is not None and due < tomorrow):
+            selected.append(task)
+
+    comments_by_task: dict[Any, str] = {}
+    continuation_by_task: dict[Any, str] = {}
+    ga_roles_by_task: dict[Any, str] = {}
+    if selected:
+        ga_user = await resolve_ga_user(db, work_staff_only=True)
+        if ga_user is not None:
+            ga_id = ga_user.id
+            direct_assignments = {
+                task.id for task in selected
+                if task.assigned_to == ga_id or ga_id in assignee_ids_by_task.get(task.id, ())
+            }
+            shared_assignees = await shared_task_assignee_ids(db, [task for task in selected if task.id not in direct_assignments])
+            ga_bz_ids = set((await db.scalars(select(Task.id).where(
+                Task.id.in_([task.id for task in selected]), _task_bz_with_users({ga_id}),
+            ))).all())
+            ga_roles_by_task = {
+                task.id: _ga_task_role_label(
+                    task.id in direct_assignments or ga_id in shared_assignees.get(task.id, ()),
+                    task.id in ga_bz_ids,
+                ) for task in selected
+            }
+        snapshot = await db.scalar(select(MorningReportDraft.generated_snapshot).where(
+            MorningReportDraft.report_date == report_day,
+        )) or {}
+        saved_rows = {
+            row.get("task_id"): row for row in snapshot.get(TASK_FEEDBACK_ROWS, {}).get(HV_TASKS_TITLE, [])
+        }
+        overrides = snapshot.get(TASK_FEEDBACK_OVERRIDES, {})
+        planned = await load_task_plan_feedback(db, tomorrow, [task.id for task in selected])
+        daily = await _daily_rlz_values_by_task(
+            db, selected, report_day, names, {}, user_ids=haxhere_ids,
+        )
+        for task in selected:
+            _, daily_comment = daily.get(task.id, ("-", "-"))
+            hv_answers = [answer for user_id, answer in planned.get(task.id, {}).items() if user_id in haxhere_ids]
+            actions = {action for action, _ in hv_answers}
+            tomorrow_action = "JO" if "JO" in actions else "PO" if "PO" in actions else ""
+            tomorrow_comment = " / ".join(
+                comment.strip() for _, comment in hv_answers if comment.strip()
+            )
+            saved = saved_rows.get(str(task.id), {})
+            manual = overrides.get(f"{HV_TASKS_TITLE}:{task.id}", {})
+            plan_comment = manual.get("comment", tomorrow_comment or saved.get("comment"))
+            comments = dict.fromkeys(
+                cleaned for value in (plan_comment, daily_comment)
+                if (cleaned := (value or "").strip()) and cleaned != "-"
+            )
+            continuation_by_task[task.id] = manual.get("continuation", tomorrow_action or saved.get("continuation", ""))
+            comments_by_task[task.id] = " / ".join(comments).replace("|", "¦") or "-"
+
+    return _m3_status_table(
+        HV_TOMORROW_TITLE, selected, names, with_status=True, include_department=True,
+        include_am_pm=True, include_type=True, department_codes=department_codes,
+        assignee_ids_by_task=assignee_ids_by_task, comments_by_task=comments_by_task,
+        continuation_by_task=continuation_by_task,
+        ga_roles_by_task=ga_roles_by_task,
+        pause_day=tomorrow, escape_ascii_delimiters=True,
+        task_ids_in_order=task_ids_in_order,
+    )
+
+
+def _tomorrow_one_h_no_slot(tasks: list[Task], common_view: dict[str, Any], tomorrow: date) -> list[Task]:
+    from app.services.tomorrow_print_report import tomorrow_unslotted_one_h_task_ids
+
+    task_ids = tomorrow_unslotted_one_h_task_ids(common_view, tomorrow)
+    return [task for task in tasks if str(task.id) in task_ids]
+
+
 async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> tuple[date, list[dict[str, str]], dict[str, Any]]:
     from app.api.routers.common_view import load_report_common_view
+    from app.services.task_plan_feedback import finance_feedback_user
     from app.services.tomorrow_print_report import render_marked_tomorrow_tasks
 
     generated_at = datetime.now(timezone.utc)
@@ -1452,9 +1693,9 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
         department_id: code
         for department_id, code in (await db.execute(select(Department.id, Department.code))).all()
     }
+    staff = (await db.execute(select(User.id, User.department_id, User.full_name).where(User.work_staff_filter()))).all()
     user_department_codes = {
-        user_id: _m3_department_code_label(department_id, department_codes)
-        for user_id, department_id in (await db.execute(select(User.id, User.department_id).where(User.work_staff_filter()))).all()
+        user.id: _m3_department_code_label(user.department_id, department_codes) for user in staff
     }
     await apply_weekly_planner_task_order(db, report_tasks, assignee_ids_by_task, department_codes)
 
@@ -1487,7 +1728,13 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
         or (task.due_date and _local_time(task.due_date) == "08:00")
     ]
     deadline = [task for task in new_task_review_tasks if task.is_deadline_important]
-    one_h_no_slot = [task for task in tomorrow_tasks if task.is_1h_report and not task.one_h_report_slot]
+    one_h_no_slot = _tomorrow_one_h_no_slot(tasks, common_view, tomorrow)
+    hv_task_ids: list[str] = []
+    haxhere_tomorrow = await _haxhere_tomorrow_table(
+        db, tasks, names, assignee_ids_by_task, department_codes, report_day, tomorrow,
+        haxhere_ids={user.id for user in staff if finance_feedback_user(user)},
+        task_ids_in_order=hv_task_ids,
+    )
     personal_ga = [
         task for task in tasks
         if task.is_personal
@@ -1748,6 +1995,7 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
                 **table_kwargs,
             )
         ),
+        HV_TOMORROW_TITLE: _normalize_section(haxhere_tomorrow[1:]),
         SECTION_TITLES[13]: _normalize_section(
             [
                 *_m3_status_table(
@@ -1803,13 +2051,16 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
     snapshot = {
         "report_day": report_day.isoformat(),
         "tomorrow": tomorrow.isoformat(),
-        REORGANIZATION_REASONS: await load_reorganization_reasons(db, report_day, generated_at),
+        HV_TASK_IDS: hv_task_ids,
+        REORGANIZATION_REASONS: await load_reorganization_reasons(db, report_day, generated_at, report="M3"),
         "leave_table_preserved": True,
         "tomorrow_symbols_html": symbols_html,
         "counts": {section["title"]: section["body"].count("\n- ") + (1 if section["body"].startswith("- ") else 0) for section in sections},
     }
     snapshot["counts"][HV_DONE_TITLE] = hv_done_count
-    return tomorrow, await filter_report_sections(db, sections, report_day, tomorrow=tomorrow), snapshot
+    return tomorrow, await filter_report_sections(
+        db, sections, report_day, tomorrow=tomorrow, preserve_row_numbers_for={HV_TOMORROW_TITLE},
+    ), snapshot
 
 
 def _normalize_report_status(value: str | None) -> str:

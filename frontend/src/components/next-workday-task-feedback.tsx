@@ -21,6 +21,7 @@ type Task = Response & {
   is_system_task: boolean
   is_1h: boolean
   is_paused?: boolean
+  pause_label?: string
 }
 type Plan = { target_date: string; tasks: Task[] }
 
@@ -38,7 +39,7 @@ function FeedbackRow({ task, save, taskCells, readOnly }: {
   const title = getPlainMarkedText(task.title)
   return (
     <TableRow>
-      {taskCells ?? <TableCell>{renderMarkedNoteContent(task.title)} {task.is_paused && <TaskPauseBadge />}</TableCell>}
+      {taskCells ?? <TableCell>{renderMarkedNoteContent(task.title)} {task.is_paused && <TaskPauseBadge reportLabel={task.pause_label} />}</TableCell>}
       <TableCell className={continuation === "PO" ? "bg-green-100 text-green-800" : continuation === "JO" ? "bg-red-100 text-red-800" : ""}>
         <select
           aria-label={`Vazhdon? ${title}`}

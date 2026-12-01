@@ -4,7 +4,7 @@ from app.services.report_reorganization_reasons import (
     REORGANIZATION_REASONS, load_reorganization_reasons, reorganization_comment_lines, reorganization_reason_blocks,
 )
 
-from app.services.task_pause import TASK_PAUSE_BACKGROUND, TASK_PAUSE_LABEL, pause_until_on_day
+from app.services.task_pause import TASK_PAUSE_BACKGROUND, TASK_PAUSE_LABEL, pause_label_on_day
 from app.services.report_attendance import filter_points_payload, load_report_attendance
 
 import html
@@ -153,7 +153,8 @@ def select_task_sections(tasks: list[Any], events: list[Any], day: date, *, post
         base = {"task_id": str(task.id), "title": _clean_task_title(task.title, is_system_task=is_system), "status": status,
                 "am_pm": _m3_am_pm_label(task), "task_type": _m3_task_type_label(task),
                 "progress": task.progress_percentage or 0,
-                "is_paused": bool(pause_until_on_day(getattr(task, "pause_periods", None), day)),
+                "is_paused": bool(pause_label := pause_label_on_day(getattr(task, "pause_periods", None), day)),
+                "pause_label": pause_label,
                 "created_date": semantic_local_day(task.created_at).isoformat() if task.created_at else None,
                 "start_date": current["start_date"].isoformat() if current["start_date"] else None,
                 "due_date": current["due_date"].isoformat() if current["due_date"] else None,
@@ -442,7 +443,7 @@ async def refresh_report(db: AsyncSession, row: M3ReportingPointsReport, now: da
     data = await build_task_data(db, row.report_date)
     data["underload"] = await build_underload_staff(db, row.report_date)
     data["unheld_meetings"] = await build_unheld_meetings(db, row.report_date)
-    data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, row.report_date, now)
+    data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, row.report_date, now, report="M3")
     row.data = data
     realization = await build_realization_capture(db, row.report_date)
     if now.time().replace(tzinfo=None) >= REALIZATION_CAPTURE_TIME:
@@ -600,7 +601,7 @@ def effective_task_comment(row: dict, report: dict, prefix: str) -> str:
 
 def _report_task_title(row: dict) -> str:
     title = _clean_task_title(row.get("title"), is_system_task=True)
-    return f"{title} {TASK_PAUSE_LABEL}" if row.get("is_paused") else title
+    return f"{title} {row.get('pause_label') or TASK_PAUSE_LABEL}" if row.get("is_paused") else title
 
 
 def _delivery_detail_lines(delivery: dict) -> list[tuple[str, str | None]]:

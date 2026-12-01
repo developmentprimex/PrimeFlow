@@ -3,7 +3,7 @@
 import { DailyProjectCoverageNotices } from "@/components/daily-project-coverage-notices"
 import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
-import { isTaskPausedOnDay } from "@/lib/task-pause"
+import { isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
 import { taskResponseError } from "@/lib/task-completion"
 import { MyViewTaskColumns } from "@/components/my-view-task-columns"
 import { CollapsibleTaskTitle } from "@/components/collapsible-task-title"
@@ -1982,7 +1982,7 @@ export default function DepartmentKanban() {
           return <>
             {systemTitleOnly ? null : <TaskMarkerComment comment={task.one_h_marker ? task.one_h_marker_comment : null} taskId={task.id} />}
             {title}
-            {isTaskPausedOnDay(task, selectedAllReportIso) && <TaskPauseBadge />}
+            {isTaskPausedOnDay(task, selectedAllReportIso) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(task, selectedAllReportIso)} />}
             {task.mira_dictation_source && <span className="block text-xs text-muted-foreground">{miraDictationLabel(task.mira_dictation_source)}</span>}
           </>
         }}
@@ -6776,7 +6776,7 @@ export default function DepartmentKanban() {
                                         </span>
                                       ) : null}
                                       <span className="min-w-0 flex-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-                                    {isTaskPausedOnDay(row, selectedAllReportIso) && <TaskPauseBadge />}
+                                    {isTaskPausedOnDay(row, selectedAllReportIso) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(row, selectedAllReportIso)} />}
                                     <TaskMarkerComment taskId={row.taskId} />
                                         {(() => {
                                           const hasMarks = typeof visibleTitle === "string" && visibleTitle.includes("[[")
@@ -8518,7 +8518,7 @@ export default function DepartmentKanban() {
                                           {typeof t.title === "string" && t.title.includes("[[")
                                             ? renderMarkedNoteContent(t.title, t.title)
                                             : t.title}
-                                            {isTaskPausedOnDay(t, selectedAllReportIso) && <TaskPauseBadge />}
+                                            {isTaskPausedOnDay(t, selectedAllReportIso) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(t, selectedAllReportIso)} />}
                                         </div>
                                       </div>
                                     </div>
@@ -9433,7 +9433,7 @@ export default function DepartmentKanban() {
                                   </span>
                                 ) : null}
                                 <span className="whitespace-pre-wrap break-words">
-                                  {isTaskPausedOnDay(row, selectedAllReportIso) && <TaskPauseBadge />}
+                                  {isTaskPausedOnDay(row, selectedAllReportIso) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(row, selectedAllReportIso)} />}
                                   <TaskMarkerComment taskId={row.taskId} />
                                   {(() => {
                                     const hasMarks = typeof row.title === "string" && row.title.includes("[[")
@@ -9562,7 +9562,7 @@ export default function DepartmentKanban() {
                                   </span>
                             ) : null}
                             <span className="whitespace-pre-wrap break-words">
-                                {isTaskPausedOnDay(row, selectedAllReportIso) && <TaskPauseBadge />}
+                                {isTaskPausedOnDay(row, selectedAllReportIso) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(row, selectedAllReportIso)} />}
                                 <TaskMarkerComment taskId={row.taskId} />
                               {(() => {
                                 const hasMarks = typeof row.title === "string" && row.title.includes("[[")

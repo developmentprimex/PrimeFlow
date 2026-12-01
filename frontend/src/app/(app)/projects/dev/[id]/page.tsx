@@ -4,7 +4,7 @@ import { ProjectActivityControl } from "@/components/project-activity"
 
 import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
-import { currentTaskPauseDay, isTaskPausedOnDay } from "@/lib/task-pause"
+import { currentTaskPauseDay, isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
 import { calendarMeetingTimeRange } from "@/lib/calendar-meeting-time"
 import { useParams, useRouter } from "next/navigation"
 
@@ -2395,7 +2395,7 @@ export default function DevelopmentProjectPage() {
                                 })}
                               </SelectContent>
                             </Select>
-                            {isTaskPausedOnDay(task, currentTaskPauseDay()) && <TaskPauseBadge />}
+                            {isTaskPausedOnDay(task, currentTaskPauseDay()) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(task, currentTaskPauseDay())} />}
                           </div>
                           <div className="flex items-center gap-2 text-slate-500">
                             <span className={overdue ? "text-red-600 font-semibold" : undefined}>

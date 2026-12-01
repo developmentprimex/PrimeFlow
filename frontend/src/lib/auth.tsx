@@ -4,6 +4,7 @@ import * as React from "react"
 import { toast } from "sonner"
 import { useTaskPostponement } from "@/components/task-postponement-dialog"
 import { withPostponementExplanation } from "@/lib/task-postponement"
+import { useTaskPauseExplanation, withPauseExplanation } from "@/components/task-pause-explanation"
 import { useTaskReportingChoice } from "@/components/task-reporting-choice-dialog"
 import { slotReminderRequest, withTaskReportingChoice } from "@/lib/task-reporting-choice"
 
@@ -256,6 +257,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const userId = user?.id ?? null
   const { requestExplanation, postponementDialog } = useTaskPostponement(userId)
+  const { requestPauseExplanation, pauseDialog } = useTaskPauseExplanation(userId)
   const { requestChoiceExplanation, reportingChoiceDialog } = useTaskReportingChoice(userId)
 
   React.useEffect(() => {
@@ -675,8 +677,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const canShareRequest = method === "GET" && init.body == null && init.signal == null
       if (!canShareRequest) {
         const send = slotReminderRequest(executeRequest, requestChoiceExplanation)
-        return withPostponementExplanation(
-          path, init, (request) => withTaskReportingChoice(path, request, send, requestChoiceExplanation), requestExplanation,
+        return withPauseExplanation(path, init, request => withPostponementExplanation(
+          path, request, updated => withTaskReportingChoice(path, updated, send, requestChoiceExplanation), requestExplanation,
+        ), requestPauseExplanation,
         )
       }
 
@@ -714,7 +717,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [requestExplanation, requestChoiceExplanation]
+    [requestExplanation, requestChoiceExplanation, requestPauseExplanation]
   )
 
   const prefetchApiFetch = React.useCallback(
@@ -777,6 +780,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     <AuthContext.Provider value={value}>
       {children}
       {postponementDialog}
+      {pauseDialog}
       {reportingChoiceDialog}
       {activeMeetingAlarm ? (
         <div

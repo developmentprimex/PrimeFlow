@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
-import { currentTaskPauseDay, isTaskPausedOnDay } from "@/lib/task-pause"
+import { currentTaskPauseDay, isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
@@ -883,7 +883,7 @@ export default function OpenTasksPage() {
                           </TableCell>
                           <TableCell className="min-w-0 whitespace-normal px-1.5 py-2 align-middle text-[13px] uppercase leading-snug text-slate-700">
                             {statusLabel(task.status)}
-                            {isTaskPausedOnDay(task, pauseDay) && <TaskPauseBadge />}
+                            {isTaskPausedOnDay(task, pauseDay) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(task, pauseDay)} />}
                           </TableCell>
                           <TableCell className="px-1.5 py-2 align-middle text-[13px] text-slate-700" title={assigneeLabel(task)}>
                             {assigneeInitialsLabel(task)}

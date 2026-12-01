@@ -1,4 +1,5 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { getPlainMarkedText } from "@/lib/note-markup"
 
 export type ReorganizationReason = {
   day: string
@@ -11,7 +12,7 @@ export type ReorganizationReason = {
 export function ReorganizationReasonSummary({ reasons }: { reasons?: ReorganizationReason[] | null }) {
   const lines = new Set(reasons?.map(({ person, reason, title }) => {
     const initials = (person.match(/\p{L}+/gu) ?? []).map((part) => Array.from(part)[0]).join("").toUpperCase()
-    return `${initials || "-"}: ${reason.toUpperCase()}- ${title.trim().replace(/\s+/g, " ")}`
+    return `${initials || "-"}: ${reason.toUpperCase()}- ${getPlainMarkedText(title).trim().replace(/\s+/g, " ")}`
   }))
   if (!lines.size) return null
   return (
@@ -52,9 +53,9 @@ export function ReportReorganizationReasons({ reasons }: { reasons?: Reorganizat
             <TableRow key={index}>
               <TableCell className="whitespace-nowrap">{item.day}</TableCell>
               <TableCell className="whitespace-normal">{item.person}</TableCell>
-              <TableCell className="whitespace-normal break-words">{item.title}</TableCell>
+              <TableCell className="whitespace-normal break-words">{getPlainMarkedText(item.title)}</TableCell>
               <TableCell className="whitespace-normal">{item.reason}</TableCell>
-              <TableCell className="whitespace-pre-wrap break-words">{item.comment || "—"}</TableCell>
+              <TableCell className="whitespace-pre-wrap break-words">{getPlainMarkedText(item.comment) || "—"}</TableCell>
             </TableRow>
           ))}
           {!reasons?.length && (

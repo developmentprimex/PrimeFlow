@@ -4,7 +4,9 @@ import * as React from "react"
 import { useReportDate } from "@/lib/report-link-date"
 import { ReportTaskSymbolsPanel } from "@/components/report-task-symbols-panel"
 import { M3TomorrowSymbolsTable } from "@/components/m3-tomorrow-symbols-table"
-import { isClosingReorganizationQuestion, ReorganizationReasonSummary, ReportReorganizationReasons, type ReorganizationReason } from "@/components/report-reorganization-reasons"
+import { isClosingReorganizationQuestion, type ReorganizationReason } from "@/components/report-reorganization-reasons"
+import { MorningReorganization } from "@/components/morning-reorganization"
+import { TaskContinuationSelect } from "@/components/morning-task-feedback"
 import { CalendarDays, CheckCircle2, Clock3, Eye, History, Mail, Pencil, RefreshCw, Save, Send, Settings, ShieldCheck } from "lucide-react"
 import { toast } from "sonner"
 
@@ -13,6 +15,7 @@ import { Badge } from "@/components/ui/badge"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
 import {
   ReportSectionFieldEditor,
   ReportSectionPreview,
@@ -31,6 +34,33 @@ type EditingSection = { index: number; title: string; lines: string[] }
 const MANUAL_PLACEHOLDER = "(Ploteso manualisht)"
 const TOMORROW_SYMBOLS_TITLE = "SHIKO DET ME SIMBOLE NE 1H SHTYPI NESER"
 const HV_DONE_TITLE = "DET DONE TE HV"
+const HV_TOMORROW_TITLE = "N- DET HV"
+type HvExplanationField = "continuation" | "comment" | "reason"
+
+function HvExplanationCell({ label, text, onSave }: {
+  label: string
+  text: string
+  onSave: (value: string) => Promise<boolean>
+}) {
+  const saved = text === "-" ? "" : text.replaceAll("¦", "|")
+  const [edit, setEdit] = React.useState<string | null>(null)
+  return (
+    <Textarea
+      aria-label={label}
+      value={edit ?? saved}
+      rows={1}
+      maxLength={4000}
+      className="min-h-6 min-w-36 resize-y border-slate-400 bg-white/60 px-1 py-0.5 text-xs print:border-0"
+      onChange={(event) => setEdit(event.target.value)}
+      onBlur={() => {
+        if (edit === null || edit === saved) return
+        void onSave(edit).then((ok) => {
+          if (ok) setEdit((current) => current === edit ? null : current)
+        })
+      }}
+    />
+  )
+}
 type ReportSettings = {
   is_active: boolean
   send_time: string
@@ -46,7 +76,11 @@ type Draft = {
   subject: string
   recipients: Recipients
   sections: Section[]
-  generated_snapshot?: { tomorrow_symbols_html?: string; reorganization_reasons?: ReorganizationReason[] } | null
+  generated_snapshot?: {
+    tomorrow_symbols_html?: string
+    reorganization_reasons?: ReorganizationReason[]
+    hv_task_ids?: string[]
+  } | null
   status: string
   sent_at?: string | null
   gmail_message_id?: string | null
@@ -135,6 +169,7 @@ function collapseMeetingsSections(sections: Section[]): Section[] {
     "N- (GA) TAK EXT/TAK INT/BZ ME GA/BLLOK",
     "N- DETYRA 1H PA SLOT?",
     "N- (GA) DET PERSONALISHT?",
+    HV_TOMORROW_TITLE,
     "N- DET PERSONALISHT ME KA/GENTIN?",
     "N- WFC INT ME KA/GENTIN?",
   ]
@@ -182,10 +217,13 @@ function collapseMeetingsSections(sections: Section[]): Section[] {
     const existing = byTitle.get(title)
     if (existing) ordered.push(existing)
   }
-  return orderManualReportSections(
-    [...extras, ...ordered],
+  const reorganization = extras.find(isClosingReorganizationQuestion) ?? {
+    section_key: "A KA RIORGANIZIM?", title: "A KA RIORGANIZIM?", body: "",
+  }
+  return [...orderManualReportSections(
+    [...extras.filter((section) => !isClosingReorganizationQuestion(section)), ...ordered],
     (section) => sectionGroupLabel(section) === "Manual questions",
-  )
+  ), reorganization]
 }
 
 function sectionGroupLabel(section: Section) {
@@ -204,6 +242,7 @@ function sectionGroupLabel(section: Section) {
     "TAK STATUSI?",
     "N- DETYRA 1H PA SLOT?",
     "N- (GA) DET PERSONALISHT?",
+    HV_TOMORROW_TITLE,
     "N- DET PERSONALISHT ME KA/GENTIN?",
     "N- WFC INT ME KA/GENTIN?",
   ]
@@ -319,6 +358,7 @@ export default function MeetingsReportPage() {
   const [editingSection, setEditingSection] = React.useState<EditingSection | null>(null)
   const [history, setHistory] = React.useState<DeliveryHistory[]>([])
   const [loadingHistory, setLoadingHistory] = React.useState(false)
+  const hvSaveQueue = React.useRef(Promise.resolve(true))
 
   const applyDraft = React.useCallback((nextDraft: Draft | null) => {
     if (!nextDraft) {
@@ -404,6 +444,7 @@ export default function MeetingsReportPage() {
     setLoading(true)
     try {
       if (draft) await save(draft)
+      await hvSaveQueue.current
       const res = await apiFetch(`${API}/generate?report_date=${reportDate}`, { method: "POST" })
       if (!res.ok) throw new Error(await responseError(res))
       applyDraft(await res.json())
@@ -420,6 +461,7 @@ export default function MeetingsReportPage() {
     if (!draftToSave) return draftToSave
     setSaving(true)
     try {
+      await hvSaveQueue.current
       const res = await apiFetch(`${API}/${draftToSave.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -436,6 +478,31 @@ export default function MeetingsReportPage() {
     } finally {
       setSaving(false)
     }
+  }
+
+  const saveHvExplanation = (draftId: string, taskId: string, field: HvExplanationField, value: string) => {
+    const request = hvSaveQueue.current.then(async () => {
+      try {
+        const res = await apiFetch(`${API}/${draftId}/hv-explanations/${taskId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ [field]: value }),
+        })
+        if (!res.ok) throw new Error(await responseError(res))
+        const updated: Draft = await res.json()
+        const hvSection = updated.sections.find((section) => section.section_key === HV_TOMORROW_TITLE)
+        if (hvSection) setDraft((current) => current?.id === draftId ? {
+          ...current,
+          sections: current.sections.map((section) => section.section_key === HV_TOMORROW_TITLE ? hvSection : section),
+        } : current)
+        return true
+      } catch (error) {
+        toast.error("Ruajtja dështoi", { description: String(error) })
+        return false
+      }
+    })
+    hvSaveQueue.current = request
+    return request
   }
 
   const previewDraft = async () => {
@@ -554,7 +621,6 @@ export default function MeetingsReportPage() {
 
   if (!canAccess) return <div className="rounded-md border p-8">{REPORT_LABEL} access required.</div>
 
-  const closingReorganizationIndex = draft?.sections.findIndex(isClosingReorganizationQuestion) ?? -1
 
   return (
     <div className="mx-auto max-w-[1480px] space-y-6">
@@ -643,8 +709,10 @@ export default function MeetingsReportPage() {
                 )}
                 {draft.sections.map((section, index) => {
                   const isSymbolsTable = canonicalMeetingsSectionTitle(section.section_key || section.title) === TOMORROW_SYMBOLS_TITLE
+                  const hvTaskIds = section.section_key === HV_TOMORROW_TITLE ? draft.generated_snapshot?.hv_task_ids : undefined
                   const symbolsHtml = isSymbolsTable && draft.generated_snapshot?.tomorrow_symbols_html
                   const isEditing = !isSymbolsTable && editingSection?.index === index
+                  const isReorganization = isClosingReorganizationQuestion(section)
                   return (
                     <React.Fragment key={`${section.title}-${index}`}>
                       {shouldShowSectionGroup(draft.sections, index) ? (
@@ -671,7 +739,7 @@ export default function MeetingsReportPage() {
                             ) : (
                               <h2 className="text-sm font-semibold leading-5">{section.title}</h2>
                             )}
-                            {!isEditing && !isSymbolsTable ? (
+                            {!isEditing && !isSymbolsTable && !isReorganization && !hvTaskIds ? (
                               <div className="flex items-center gap-2">
                                 <Button variant="outline" size="sm" onClick={() => openSectionEditor(index)}><Pencil /> Edit</Button>
                                 {user?.role === "ADMIN" && isCustomManualReportSection(section) ? (
@@ -682,7 +750,24 @@ export default function MeetingsReportPage() {
                           </div>
                         </div>
 
-                        {isEditing ? (
+                        {isReorganization ? (
+                          <MorningReorganization
+                            body={section.body}
+                            reasons={draft.generated_snapshot?.reorganization_reasons ?? null}
+                            discussionLabel="BZ M3"
+                            showAllFollowUps
+                            legacyComment
+                            readOnly={false}
+                            saving={saving}
+                            onChange={(body) => setDraft((current) => current && {
+                              ...current,
+                              sections: current.sections.map((item, position) =>
+                                position === index ? { ...item, body } : item
+                              ),
+                            })}
+                            onSave={() => void save()}
+                          />
+                        ) : isEditing ? (
                           <ReportSectionFieldEditor
                             key={`edit-${index}`}
                             lines={editingSection.lines}
@@ -695,6 +780,25 @@ export default function MeetingsReportPage() {
                         ) : (
                           <ReportSectionPreview
                             body={sectionPreviewText(section.body)}
+                            renderCell={hvTaskIds ? (_label, number, header, text) => {
+                              const taskId = hvTaskIds[Number(number) - 1]
+                              if (!taskId) return null
+                              if (header === "VAZHDON?") {
+                                return <TaskContinuationSelect
+                                  label={`Vazhdon? për detyrën ${number}`}
+                                  value={text === "✓" ? "PO" : text === "X" ? "JO" : ""}
+                                  onChange={(value) => void saveHvExplanation(draft.id, taskId, "continuation", value)}
+                                />
+                              }
+                              const field = header === "ARSYEJA" ? "reason" : header === "KOMENT" ? "comment" : null
+                              if (!field) return null
+                              return <HvExplanationCell
+                                key={`${draft.id}-${taskId}-${field}`}
+                                label={`${header === "ARSYEJA" ? "Arsyeja" : "Koment"} për detyrën ${number}`}
+                                text={text}
+                                onSave={(value) => saveHvExplanation(draft.id, taskId, field, value)}
+                              />
+                            } : undefined}
                             projectColumnWidth={
                               canonicalMeetingsSectionTitle(section.section_key || section.title) ===
                               "DET PA PROGRES PINK (FT DHE PRJK)"
@@ -707,23 +811,10 @@ export default function MeetingsReportPage() {
                             }
                           />
                         )}
-                        {index === closingReorganizationIndex && (
-                          <>
-                            <ReorganizationReasonSummary reasons={draft.generated_snapshot?.reorganization_reasons} />
-                            <ReportReorganizationReasons reasons={draft.generated_snapshot?.reorganization_reasons} />
-                          </>
-                        )}
                       </section>
                     </React.Fragment>
                   )
                 })}
-                {closingReorganizationIndex === -1 && (
-                  <section className="rounded-md border bg-white p-4 shadow-sm">
-                    <h2 className="text-sm font-semibold">{draft.sections.length + 1}. A KA RIORGANIZIM?</h2>
-                    <ReorganizationReasonSummary reasons={draft.generated_snapshot?.reorganization_reasons} />
-                    <ReportReorganizationReasons reasons={draft.generated_snapshot?.reorganization_reasons} />
-                  </section>
-                )}
               </div>
             </>
           ) : (

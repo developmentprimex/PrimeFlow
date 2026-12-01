@@ -45,19 +45,17 @@ def project_title_strikes(display: str, source: str | None, *, first_line_only: 
     return "".join(parts)
 
 
-def following_struck_title_lines(source: str | None, *, after: int) -> list[str]:
+def project_selected_title_strikes(display: str, source: str | None, line_index: int) -> str:
     if not source or "[done]]" not in source.lower():
-        return []
+        return display
     parsed = parse_marked_note_content(source)
-    result = []
-    for match in re.finditer(r"[^\r\n]+", parsed.text):
-        if match.start() <= after or not match.group().strip():
-            continue
-        parts = _title_line_runs(parsed, match.start(), match.end())
-        if any(part.get("strike") for part in parts):
-            fragment = _serialize_strike_runs(parts)
-            result.append(project_title_strikes(re.sub(r"\s+", " ", match.group()).strip(), fragment))
-    return result
+    lines = parsed.text.splitlines(keepends=True)
+    if not parsed.done_ranges or line_index >= len(lines):
+        return display
+    start = sum(len(line) for line in lines[:line_index])
+    end = start + len(lines[line_index].rstrip())
+    fragment = _serialize_strike_runs(_title_line_runs(parsed, start, end))
+    return project_title_strikes(display, fragment)
 
 
 def _title_line_runs(parsed: MarkedText, start: int, end: int) -> list[dict]:

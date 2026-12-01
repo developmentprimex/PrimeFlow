@@ -48,6 +48,7 @@ from app.services.tomorrow_closing_sections import (
 from app.services.after_break_report import NOTE_REFERENCES
 
 
+ONE_H_NO_SLOT_LABEL = "1H NO SLOT"
 TASK_ROWS = (
     ("oneH", "1H 10:00", "10:00"),
     ("oneH", "1H 11:00", "11:00"),
@@ -57,7 +58,7 @@ TASK_ROWS = (
     ("waitingConfirmation", "WFC INT", None),
     ("blocked", "BLL\n14:30 - 16:00\nRAP 16:10", None),
     ("oneH", "1H 16:00", "16:00"),
-    ("oneH", "1H NO SLOT", ""),
+    ("oneH", ONE_H_NO_SLOT_LABEL, ""),
     ("important", "DEADLINE / 08:00", None),
     ("r1", "R1=1H", None),
     ("personal", "P: GA\n08:15 / 13:15", "GA"),
@@ -678,7 +679,7 @@ def _task_title(item: dict[str, Any], *, personal: bool, marked: bool = False) -
     title = _report_text(_first_line(plain))
     status_label = ""
     if item.get("is_paused"):
-        status_label = f" {TASK_PAUSE_LABEL}"
+        status_label = " " + (item.get("pause_label") or TASK_PAUSE_LABEL)
     elif _task_status(item) == "PAUSED":
         status_label = " [STOPPED]"
     if "confirmation_assignee_initials" in item:
@@ -1039,6 +1040,20 @@ def _task_rows(
         )
         rows.append((label, values, bucket == "personal"))
     return rows
+
+
+def unslotted_one_h_rows(
+    payload: dict[str, Any], target_date: date, *, include_completed_today: bool = False,
+) -> list[dict[str, Any]]:
+    rows = _task_rows(
+        payload.get("items") or {}, target_date,
+        include_completed_today=include_completed_today, users=payload.get("users"),
+    )
+    return next((items for label, items, _ in rows if label == ONE_H_NO_SLOT_LABEL), [])
+
+
+def tomorrow_unslotted_one_h_task_ids(payload: dict[str, Any], target_date: date) -> set[str]:
+    return {str(item["task_id"]) for item in unslotted_one_h_rows(payload, target_date) if item.get("task_id")}
 
 
 def render_marked_tomorrow_tasks(payload: dict[str, Any], target_date: date) -> tuple[str, str]:

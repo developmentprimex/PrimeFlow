@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { currentTaskPauseDay, isTaskPausedOnDay } from "@/lib/task-pause"
+import { currentTaskPauseDay, isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
 import { MiraTaskUpdates } from "@/components/mira/task-updates"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
@@ -587,7 +587,7 @@ export default function TaskDetailsPage() {
                 <div className="task-pause-surface flex items-start gap-2 rounded-md text-2xl font-semibold text-slate-900">
                   <TaskOneHMarkerEditor taskId={task.id} marker={shownTaskMarker?.one_h_marker} markerByGa={shownTaskMarker?.one_h_marker_by_ga} markerComment={shownTaskMarker?.one_h_marker_comment} className="mt-1" />
                   <span className="min-w-0"><TaskMarkerComment comment={shownTaskMarker?.one_h_marker_comment} taskId={task.id} />{renderMarkedNoteContent(title || task.title, title || task.title)}</span>
-                  {isTaskPausedOnDay(task, currentTaskPauseDay()) && <TaskPauseBadge />}
+                  {isTaskPausedOnDay(task, currentTaskPauseDay()) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(task, currentTaskPauseDay())} />}
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
                   <span>Status: {statusText}</span>

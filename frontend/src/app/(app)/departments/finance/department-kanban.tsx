@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { TaskPauseBadge } from "@/components/task-pause-field"
-import { isTaskPausedOnDay } from "@/lib/task-pause"
+import { isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
 import { CollapsibleTaskTitle } from "@/components/collapsible-task-title"
 import { TaskOneHMarkerEditor } from "@/components/task-one-h-marker-editor"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
@@ -779,7 +779,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
               <TableCell className="font-semibold text-slate-700">{index + 1}</TableCell>
               <TableCell className="min-w-72 whitespace-normal font-medium text-slate-800">
                 <CollapsibleTaskTitle title={row?.title ?? task.title} renderTitle={renderMarkedNoteContent} />
-                {task.is_paused && <TaskPauseBadge />}
+                {task.is_paused && <TaskPauseBadge reportLabel={task.pause_label} />}
                 {row?.task.mira_dictation_source && <span className="block text-xs text-muted-foreground">{miraDictationLabel(row.task.mira_dictation_source)}</span>}
               </TableCell>
               <TableCell>{row?.systemFrequencyDisplayLabel || "–"}</TableCell>
@@ -967,7 +967,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                           <span className={`inline-block max-w-full rounded px-2 py-1 text-xs font-medium uppercase whitespace-normal [overflow-wrap:anywhere] ${row.statusClassName}`}>
                             {row.status === "PAUSED" ? "Stopped" : row.status === "WAITING_CONFIRMATION" ? "WFC INT" : row.status}
                           </span>
-                          {isTaskPausedOnDay(row.task, todayIso) && <TaskPauseBadge />}
+                          {isTaskPausedOnDay(row.task, todayIso) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(row.task, todayIso)} />}
                         </TableCell>
                         <TableCell className="whitespace-normal [overflow-wrap:anywhere] [&_[data-slot=select-trigger]]:w-full [&_[data-slot=select-trigger]]:px-2">
                           <DailyRlzReasonCell

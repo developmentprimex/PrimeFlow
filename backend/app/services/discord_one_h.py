@@ -23,6 +23,7 @@ from app.models.task_one_h_report_slot import TaskOneHReportSlot
 from app.services.discord_task_tools import plain_text
 from app.services.discord_task_status import settled_for_questions
 from app.services.morning_task_follow_up import FOLLOW_UP_BY_SLOT, discord_follow_up_groups, is_open_follow_up, local_task_day
+from app.services.task_pause import pause_label_on_day
 
 SLOTS = ('10:00', '11:00', '11:50', '14:20', '16:00')
 FOLLOW_UP_ONLY_SLOTS = frozenset({'11:50', '16:00'})
@@ -124,6 +125,7 @@ def snapshot(tasks, at, *, slot='10:00'):
          'start_date': t.get('start_date'),
          'completed_at': t.get('completed_at'),
          'task_type': task_type(t),
+         'pause_label': pause_label_on_day(t.get('pause_periods'), at.date()),
          **({'follow_up': ' / '.join(groups), 'carried_only': FOLLOW_UP_BY_SLOT.get(slot) not in groups}
             if (groups := discord_follow_up_groups(t, at.date(), slot)) else {}),
          'progress_percentage': t.get('progress_percentage'), 'comment': t.get('user_comment'),
@@ -136,6 +138,7 @@ def snapshot(tasks, at, *, slot='10:00'):
 
 def refresh(report, tasks, *, slot=None):
     result = deepcopy(report)
+    report_day = local_task_day(result.get('created_at'))
     result['slot'] = slot or result.get('slot', '10:00')
     result['next_options'] = [] if result['slot'] in FOLLOW_UP_ONLY_SLOTS else next_options(tasks, result['slot'])
     current = {str(t['id']): t for t in tasks}
@@ -150,6 +153,8 @@ def refresh(report, tasks, *, slot=None):
             entry['start_date'] = task.get('start_date')
             entry['completed_at'] = task.get('completed_at')
             entry['task_type'] = task_type(task)
+            if report_day is not None:
+                entry['pause_label'] = pause_label_on_day(task.get('pause_periods'), report_day)
             entry['progress_percentage'] = task.get('progress_percentage')
             entry['comment'] = task.get('user_comment')
     if 'continued_tasks' in result['next']:

@@ -19,7 +19,7 @@ const REORGANIZATION_FIELDS = {
 
 export function MorningReorganization({
   body, reasons, hasAttendanceIssue = false, showAllFollowUps = false, legacyComment = false,
-  showAbsenceCause = true, readOnly, saving = false, saveDisabled, maxLength, onChange, onSave,
+  showAbsenceCause = true, discussionLabel = "BZ M1", readOnly, saving = false, saveDisabled, maxLength, onChange, onSave,
 }: {
   body: string
   reasons?: ReorganizationReason[] | null
@@ -27,6 +27,7 @@ export function MorningReorganization({
   showAllFollowUps?: boolean
   legacyComment?: boolean
   showAbsenceCause?: boolean
+  discussionLabel?: string
   readOnly: boolean
   saving?: boolean
   saveDisabled?: boolean
@@ -69,7 +70,7 @@ export function MorningReorganization({
     <fieldset disabled={saving} className="mt-4 space-y-4">
       <div className="grid items-start gap-4 md:grid-cols-[7rem_minmax(0,1fr)]">
         <label className="grid w-28 gap-2 text-sm font-medium">
-          {discussion}
+          {discussionLabel}
           <span className="flex h-9 items-center justify-between rounded-md border border-input bg-background px-3 has-[:enabled]:cursor-pointer">
             <Checkbox checked={discussionChecked} disabled={readOnly}
               onCheckedChange={(checked) => update(discussion, checked === true ? "PO" : "JO")} />

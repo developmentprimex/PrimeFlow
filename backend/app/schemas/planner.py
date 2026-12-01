@@ -38,6 +38,7 @@ class WeeklyTableProjectTaskEntry(BaseModel):
     # Optional per-day status override (driven by task_daily_progress).
     daily_status: TaskStatus | None = None
     is_paused: bool = False
+    pause_label: str = ""
     created_at: datetime | None = None
     completed_at: datetime | None = None
     daily_products: int | None = None
@@ -79,6 +80,7 @@ class WeeklyTableTaskEntry(BaseModel):
     # Optional per-day status override (driven by task_daily_progress).
     daily_status: TaskStatus | None = None
     is_paused: bool = False
+    pause_label: str = ""
     created_at: datetime | None = None
     completed_at: datetime | None = None
     daily_products: int | None = None

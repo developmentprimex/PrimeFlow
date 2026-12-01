@@ -1,18 +1,16 @@
 from __future__ import annotations
 
 import asyncio
-
-import pytest
-
 import unittest
 import uuid
 from io import BytesIO
 from zipfile import ZipFile
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 from zoneinfo import ZoneInfo
 
+import pytest
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 
@@ -21,6 +19,7 @@ from app.api.routers import meetings_report as meetings_api
 from app.api.routers.meetings_report import DraftUpdate, RecipientsPayload, SectionPayload, router, update_draft
 from app.models.enums import UserRole
 from app.models.meetings_report_draft import MeetingsReportDraft
+from app.models.task import Task
 from app.services import meetings_report_scheduler
 from app.services.meeting_point_manual_sync import (
     is_known_report_title, is_manual_section_title, merge_common_view_manual_sections, section_group_label, with_section_keys,
@@ -28,7 +27,12 @@ from app.services.meeting_point_manual_sync import (
 from app.services.meetings_report import (
     DISPLAY_SECTION_TITLES,
     HV_DONE_TITLE,
+    HV_TASK_EXPLANATIONS,
+    HV_TASK_IDS,
+    HV_TOMORROW_TITLE,
+    LEGACY_HV_TOMORROW_TITLE,
     SECTION_TITLES,
+    apply_hv_task_explanations,
     _completed_tasks_for_report_day,
     _clean_task_title,
     _hv_done_section,
@@ -70,9 +74,157 @@ from app.services.meetings_report import (
 )
 
 
+def test_m3_haxhere_tomorrow_table_carries_m1_and_next_day_feedback(monkeypatch):
+    from app.services import meetings_report as m3, task_plan_feedback, task_reporting_choices
+
+    today = date(2026, 12, 4)
+    tomorrow = today + timedelta(days=3)
+
+    def task(task_id, *, owner="hv", start=today, until=tomorrow, status="TODO", period="AM", **fields):
+        return Task(
+            id=task_id, title=task_id, assigned_to=owner, department_id="fin",
+            start_date=start, due_date=until, status=status, finish_period=period, **fields,
+        )
+
+    tasks = [
+        task("Fast task"),
+        task("System task", system_template_origin_id="template", period="PM"),
+        task("Shared project", owner="other", project_id="project", phase="CHECK", until=tomorrow + timedelta(days=1)),
+        task("Late system", until=today, system_template_origin_id="late-template"),
+        task("Late fast", until=today - timedelta(days=1)),
+        task("HV on task BZ", owner="ga"),
+        task("HV on template BZ", owner="other", system_template_origin_id="bz-template"),
+        task("Future task", start=tomorrow + timedelta(days=1), until=tomorrow + timedelta(days=2)),
+        task("Other Finance", owner="other"),
+        task("Done task", status="DONE", until=today),
+    ]
+    db = SimpleNamespace(
+        scalar=AsyncMock(return_value={"task_feedback_rows": {"HV TASKS": [
+            {"task_id": "Fast task", "comment": "Sqarim nga M1", "continuation": "JO"},
+        ]}}),
+        scalars=AsyncMock(side_effect=[
+            Mock(all=Mock(return_value=["HV on task BZ", "HV on template BZ"])),
+            Mock(all=Mock(return_value=["System task", "Fast task"])),
+        ]),
+    )
+    monkeypatch.setattr(m3, "resolve_ga_user", AsyncMock(return_value=SimpleNamespace(id="ga")))
+    monkeypatch.setattr(task_reporting_choices, "shared_task_assignee_ids", AsyncMock(return_value={"Shared project": {"ga"}}))
+    monkeypatch.setattr(m3, "_daily_rlz_values_by_task", AsyncMock(return_value={
+        "Fast task": ("Varesi", "Shenim ditor"),
+    }))
+    monkeypatch.setattr(task_plan_feedback, "load_task_plan_feedback", AsyncMock(return_value={
+        "System task": {"hv": ("PO", "Koment nga plani per neser")},
+    }))
+    task_ids = []
+    lines = asyncio.run(m3._haxhere_tomorrow_table(
+        db, tasks, {"hv": "Haxhere Spahiu", "other": "Another Person", "ga": "Gane A"},
+        {"Shared project": {"hv", "other"}, "Fast task": {"hv", "ga"}}, {"fin": "FIN"}, today, tomorrow,
+        haxhere_ids={"hv"},
+        task_ids_in_order=task_ids,
+    ))
+    bz_query = str(db.scalars.call_args.args[0])
+    assert "task_alignment_users" in bz_query
+    assert "system_task_template_alignment_users" in bz_query
+    rows = [m3._parse_ascii_cells(line) for line in lines if line.startswith("|")]
+    roles = {task_ids[int(row[0]) - 1]: row[6] for row in rows[1:] if row[0].isdigit()}
+    assert roles["Fast task"] == "ASSIGNED GA + BZ ME GA"
+    assert roles["System task"] == "BZ ME GA"
+    assert roles["Shared project"] == "ASSIGNED GA"
+    assert roles["HV on task BZ"] == "ASSIGNED GA"
+    assert roles["Late fast"] == "—"
+    personal_ga = {"section_key": SECTION_TITLES[9], "title": "Personal GA edited", "body": "PERSONAL GA:\nPrevious text"}
+    ka_genti = {"title": SECTION_TITLES[13], "body": "Personal KA and Genti"}
+    hv_point = {"section_key": HV_TOMORROW_TITLE, "title": HV_TOMORROW_TITLE, "body": "\n".join(lines[1:])}
+    legacy_table = "\n".join([f"{LEGACY_HV_TOMORROW_TITLE}:", *lines[1:]])
+    legacy_personal_ga = {**personal_ga, "body": "\n\n".join([personal_ga["body"], legacy_table])}
+    sections = meetings_sections_for_snapshot([legacy_personal_ga, ka_genti], {})
+    assert sections[:3] == [personal_ga, hv_point, ka_genti]
+    legacy_hv_point = {**hv_point, "section_key": LEGACY_HV_TOMORROW_TITLE, "title": LEGACY_HV_TOMORROW_TITLE}
+    assert meetings_sections_for_snapshot([personal_ga, legacy_hv_point, ka_genti], {}) == sections
+    assert meetings_sections_for_snapshot(sections, {}) == sections
+    assert [section["section_key"] for section in normalize_meetings_report_sections(sections) if section.get("section_key") in {
+        SECTION_TITLES[9], HV_TOMORROW_TITLE, SECTION_TITLES[13],
+    }] == [SECTION_TITLES[9], HV_TOMORROW_TITLE, SECTION_TITLES[13]]
+    assert is_known_report_title("meetings", HV_TOMORROW_TITLE)
+    html = render_html("M3", today, tomorrow, sections)
+    plain_text = render_plain_text("M3", today, tomorrow, sections)
+    assert "2. N- DET HV\n" in plain_text
+    assert "N- DET HV" in html
+    assert LEGACY_HV_TOMORROW_TITLE not in html
+    document = render_section_report_docx("M3", "M3", today, sections, tomorrow=tomorrow)
+    with ZipFile(BytesIO(document)) as archive:
+        word = archive.read("word/document.xml").decode()
+    for content in (
+        "VAZHDON?", "KOMENT", "GA HS", "PM", "Fast task", "System task", "Shared project", "ASSIGNED GA + BZ ME GA",
+        "Late system", "Late fast", "HV on task BZ", "HV on template BZ",
+        "Sqarim nga M1", "Shenim ditor", "Koment nga plani per neser",
+    ):
+        assert content in html
+        assert content in plain_text
+        assert content in word
+    for content in ("Future task", "Other Finance", "Done task"):
+        assert content not in html
+        assert content not in plain_text
+        assert content not in word
+    assert render_section_report_png("M3", "M3", today, sections, tomorrow=tomorrow).startswith(b"\x89PNG")
+    assert "ARSYEJA" not in plain_text
+    assert "│" not in plain_text
+    assert "| X" in plain_text and "| ✓" in plain_text
+
+    edited = apply_hv_task_explanations(sections, {
+        HV_TASK_IDS: task_ids,
+        HV_TASK_EXPLANATIONS: {"Fast task": {"continuation": "PO", "reason": "Arsye e vjetër", "comment": "Koment manual | HV"}},
+    })
+    plain = render_plain_text("M3", today, tomorrow, edited)
+    assert "Arsye e vjetër" not in plain and "| ✓ | Koment manual ¦ HV |" in plain
+    assert "Sqarim nga M1" not in plain and "Shenim ditor" not in plain
+    assert "Koment nga plani per neser" in plain
+
+
+def test_hv_explanations_merge_independent_field_edits(monkeypatch):
+    from app.services import report_attendance
+
+    task_id = uuid.uuid4()
+    date_report = date(2026, 12, 1)
+    row = MeetingsReportDraft(
+        id=uuid.uuid4(), report_date=date_report, tomorrow_date=date_report + timedelta(days=1),
+        generated_snapshot={HV_TASK_IDS: [str(task_id)]},
+        sections=[{"title": HV_TOMORROW_TITLE, "body": "\n".join([
+            "+----+-----+---------+--------+", "| NR | KUSH | VAZHDON? | KOMENT |", "+----+-----+---------+--------+",
+            "| 1 | HS | - | Auto |", "| 2 | GA | - | Another task |", "+----+-----+---------+--------+",
+        ])}],
+    )
+    db = SimpleNamespace(get=AsyncMock(return_value=row), commit=AsyncMock(), refresh=AsyncMock())
+    user = SimpleNamespace(id=uuid.uuid4())
+    monkeypatch.setattr(meetings_api, "_draft", AsyncMock(return_value={}))
+
+    for change in ({"continuation": "JO"}, {"comment": "Koment HV"}, {"comment": ""}):
+        asyncio.run(meetings_api.update_hv_task_explanation(
+            row.id, task_id, meetings_api.HvTaskExplanationUpdate(**change), db, user,
+        ))
+
+    assert row.generated_snapshot[HV_TASK_EXPLANATIONS][str(task_id)] == {"continuation": "JO", "comment": ""}
+    assert "| 1 | HS | X | - |" in row.sections[0]["body"]
+    assert row.updated_by_user_id == user.id
+    assert db.commit.await_count == 3
+    monkeypatch.setattr(report_attendance, "load_report_attendance", AsyncMock(
+        return_value=report_attendance.ReportAttendance(user_ids={"hv"}, labels={"HS"}),
+    ))
+    visible = asyncio.run(report_attendance.filter_report_sections(
+        db, row.sections, date_report, preserve_row_numbers_for={HV_TOMORROW_TITLE},
+    ))
+    assert "| HS" not in visible[0]["body"]
+    assert "| 2 " in visible[0]["body"]
+
+
 def test_m123_reports_preserve_wrapped_task_strikes_in_html_word_and_png():
     day = date(2026, 11, 30)
-    title = _clean_task_title("Project task\n1. [[done]]Send the revised draft to the client[[/done]]", marked=True)
+    title = _clean_task_title(
+        "1. Preface\nDV: [[done]]Send the revised draft to the client[[/done]]\n"
+        "2. [[done]]Check the attachment[[/done]] 10:55 17.11",
+        marked=True,
+    )
+    assert title == "DV: [[done]]Send the revised draft to the client[[/done]]"
     titles = _wrap_fixed_width(title, 20)
     table = ["+----+----------------------+",
              "| NR | TITULLI |",
@@ -88,6 +240,11 @@ def test_m123_reports_preserve_wrapped_task_strikes_in_html_word_and_png():
     assert any(run.font.strike for table in word.tables for row in table.rows
                for cell in row.cells for paragraph in cell.paragraphs for run in paragraph.runs)
     assert render_section_report_png("M3", "M3", day, sections).startswith(b"\x89PNG")
+
+
+def test_task_description_strikes_do_not_appear_in_report_titles():
+    source = "DV: Check the attachment\n1. [[done]]Check the attachment[[/done]] 10:55 17.11"
+    assert _clean_task_title(source, marked=True) == "DV: Check the attachment"
 
 
 class M3TaskDateRangeTests(unittest.TestCase):
@@ -187,7 +344,7 @@ class FakeDraftDb:
     def __init__(self, draft: MeetingsReportDraft) -> None:
         self.draft = draft
 
-    async def get(self, _model, _draft_id):
+    async def get(self, _model, _draft_id, *, with_for_update=False):
         return self.draft
 
     async def commit(self) -> None:
@@ -403,8 +560,13 @@ class MeetingsReportWorkflowTests(unittest.IsolatedAsyncioTestCase):
             last_run_date=None,
         )
         db = SchedulerDb(settings, draft)
-        regenerated = [{"title": "Section", "body": "Fresh auto content"}]
-        build = AsyncMock(return_value=(date(2026, 8, 6), regenerated, {"counts": {}}))
+        task_id = str(uuid.uuid4())
+        draft.generated_snapshot = {HV_TASK_EXPLANATIONS: {task_id: {"comment": "Ruajtur nga M3"}}}
+        regenerated = [
+            {"title": "Section", "body": "Fresh auto content"},
+            {"title": HV_TOMORROW_TITLE, "body": "+----+---------+--------+\n| NR | VAZHDON? | KOMENT |\n| 1 | ✓ | Auto |"},
+        ]
+        build = AsyncMock(return_value=(date(2026, 8, 6), regenerated, {"counts": {}, HV_TASK_IDS: [task_id]}))
         send = AsyncMock(return_value={"id": "gmail-id", "threadId": "thread-id"})
         render_plain = Mock(return_value="plain")
         render_html = Mock(return_value="html")
@@ -426,8 +588,9 @@ class MeetingsReportWorkflowTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(sent)
         build.assert_awaited_once()
-        self.assertEqual(draft.sections, regenerated)
-        self.assertEqual(render_plain.call_args.args[3], regenerated)
+        self.assertEqual(draft.sections[0], regenerated[0])
+        self.assertIn("Ruajtur nga M3", draft.sections[1]["body"])
+        self.assertEqual(render_plain.call_args.args[3][:2], draft.sections)
         self.assertEqual(draft.recipients["to"], ["report@example.com"])
         self.assertEqual(draft.gmail_message_id, "gmail-id")
 
@@ -654,7 +817,7 @@ class MeetingsReportAliasDedupTests(unittest.TestCase):
             {"title": "Edited ticket section", "section_key": SECTION_TITLES[1], "body": ticket_body},
             {"title": SECTION_TITLES[2], "body": "Keep late tasks"},
         ], {})
-        self.assertEqual([section["title"] for section in sections], [SECTION_TITLES[2]])
+        self.assertEqual([section["title"] for section in sections], [SECTION_TITLES[2], "A KA RIORGANIZIM?"])
 
         day, tomorrow = date(2026, 11, 24), date(2026, 11, 25)
         attachments = section_report_attachments("M3", "M3", day, sections, tomorrow=tomorrow)
@@ -676,7 +839,7 @@ class MeetingsReportAliasDedupTests(unittest.TestCase):
 
         self.assertEqual(
             [section["title"] for section in normalized],
-            [SECTION_TITLES[15]],
+            [SECTION_TITLES[15], "A KA RIORGANIZIM?"],
         )
 
     def test_retired_manual_questions_do_not_return_from_sync(self) -> None:
@@ -690,7 +853,7 @@ class MeetingsReportAliasDedupTests(unittest.TestCase):
         with patch("app.services.meeting_point_manual_sync.load_common_view_extra_titles",
                    AsyncMock(return_value=[title, "PIKAT E DITES", SECTION_TITLES[1], SECTION_TITLES[15], "Another point"])):
             merged = asyncio.run(merge_common_view_manual_sections(None, sections, "meetings", original, [legacy, daily, std]))
-        self.assertEqual([section["title"] for section in merged], ["Another point", SECTION_TITLES[15]])
+        self.assertEqual([section["title"] for section in merged], ["Another point", SECTION_TITLES[15], "A KA RIORGANIZIM?"])
 
     def test_common_view_aliases_are_known_auto_not_manual(self) -> None:
         self.assertTrue(is_known_report_title("meetings", "(GA) M3 DET GA MBYLLJA ME HV/OH?"))

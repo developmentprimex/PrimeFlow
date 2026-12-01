@@ -132,6 +132,8 @@ class TaskCreate(BaseModel):
     plan_note_origin_id: uuid.UUID | None = None
     status: TaskStatus | None = None
     pause_days: int | None = Field(default=None, strict=True, ge=1, le=365, exclude=True)
+    pause_reason: str | None = Field(default=None, max_length=120, exclude=True)
+    pause_comment: str | None = Field(default=None, max_length=500, exclude=True)
     priority: TaskPriority | None = None
     finish_period: TaskFinishPeriod | None = None
     phase: ProjectPhaseStatus | None = None
@@ -176,6 +178,8 @@ class TaskUpdate(BaseModel):
     assignees: list[uuid.UUID] | None = None
     status: TaskStatus | None = None
     pause_days: int | None = Field(default=None, strict=True, ge=1, le=365, exclude=True)
+    pause_reason: str | None = Field(default=None, max_length=120, exclude=True)
+    pause_comment: str | None = Field(default=None, max_length=500, exclude=True)
     priority: TaskPriority | None = None
     finish_period: TaskFinishPeriod | None = None
     phase: ProjectPhaseStatus | None = None

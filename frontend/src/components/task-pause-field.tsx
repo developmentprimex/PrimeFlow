@@ -60,14 +60,19 @@ export function TaskPauseField({ value, onChange, until, disabled }: {
   )
 }
 
-export function TaskPauseBadge({ label = "Pauzë", highlightTask = true }: {
+export function TaskPauseBadge({ label = "Pauzë", highlightTask = true, reportLabel }: {
   label?: string
   highlightTask?: boolean
+  reportLabel?: string
 } = {}) {
+  const details = reportLabel?.replace(/^\[Pauzë\]\s*/, "")
   return (
-    <span data-task-pause-badge={highlightTask || undefined} className="task-pause-badge">
-      <Pause size={10} aria-hidden="true" />
-      {label}
-    </span>
+    <>
+      <span data-task-pause-badge={highlightTask || undefined} className="task-pause-badge">
+        <Pause size={10} aria-hidden="true" />
+        {label}
+      </span>
+      {details && <span className="block whitespace-normal break-words text-xs">{details}</span>}
+    </>
   )
 }

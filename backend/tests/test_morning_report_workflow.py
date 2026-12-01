@@ -23,7 +23,7 @@ from app.services import morning_report_scheduler
 from app.services.discord_ga_reactions import GA_REACTIONS_SECTION_KEY
 from app.services.morning_report_scheduler import _due_m1_send_slot
 from app.services.after_break_report import _personal_section
-from app.services.meetings_report import PERSONAL_GA, render_section_report_docx, render_section_report_png
+from app.services.meetings_report import PERSONAL_GA, _section_report_table_rows, render_section_report_docx, render_section_report_png
 from app.services.meeting_point_manual_sync import is_known_report_title, merge_common_view_manual_sections, section_group_label, with_section_keys
 from app.services.morning_report import (
     DISPLAY_SECTION_TITLES,
@@ -59,6 +59,34 @@ from app.services.morning_report import (
     subject_for,
 )
 from app.services.report_section_merge import preserve_manual_sections
+
+
+def test_m1_unslotted_table_matches_today_selection_and_precedes_reorganization():
+    from app.services.morning_report import MORNING_UNSLOTTED_TITLE, _morning_unslotted_table
+
+    day = date(2026, 12, 1)
+    base = {"date": day.isoformat(), "person": "Era Fana", "department_id": "dev",
+            "finish_period": "AM", "status": "TODO", "one_h_report_slot": None}
+    payload = {"items": {"oneH": [
+        {**base, "task_id": "open", "title": "Pa slot"},
+        {**base, "task_id": "done", "title": "Mbyllur sot", "status": "DONE",
+         "completed_at": "2026-12-01T10:01:00+01:00"},
+        {**base, "task_id": "slotted", "title": "Me slot", "one_h_report_slot": "10:00"},
+        {**base, "task_id": "waiting", "title": "Te klienti", "status": "WAITING_CLIENT"},
+        {**base, "task_id": "earlier", "title": "Mbyllur dje", "status": "DONE",
+         "completed_at": "2026-11-30T10:01:00+01:00"},
+        {**base, "task_id": "tomorrow", "title": "Data tjeter", "date": "2026-12-02"},
+    ]}}
+    body, count = _morning_unslotted_table(payload, day, {"dev": "DEV"})
+    assert count == 2
+    _, rows = _section_report_table_rows(body.splitlines())
+    assert [row[1:] for row in rows] == [
+        ["EF", "DEV", "AM", "TODO", "Pa slot"],
+        ["EF", "DEV", "AM", "DONE", "Mbyllur sot"],
+    ]
+    sections = normalize_morning_report_sections([{"title": MORNING_UNSLOTTED_TITLE, "body": body}])
+    assert [section["section_key"] for section in sections[-2:]] == [MORNING_UNSLOTTED_TITLE, REORGANIZATION_TITLE]
+    assert "Mbyllur sot" in render_html("M1", day, sections)
 
 
 class GaHvDvTodayTaskRowsTests(unittest.TestCase):
@@ -104,17 +132,25 @@ class GaHvDvTodayTaskRowsTests(unittest.TestCase):
         unrelated = self._task("Ordinary future", due_date=due)
         system_today = self._task("System due today", system_template_origin_id=uuid.uuid4())
         system_tracked = self._task("Tracked system task", system_task_slot_id=uuid.uuid4(), is_deadline_important=True)
+        system_early = self._task("08:00 System active", system_task_slot_id=uuid.uuid4(), due_date=due)
+        system_future = self._task("08:00 System future", system_task_slot_id=uuid.uuid4(), start_date=due, due_date=due)
         body, count = _morning_follow_up_tables(
-            [early, deadline, today, unrelated, early_today, deadline_today, completed, system_today, system_tracked],
+            [early, deadline, today, unrelated, early_today, deadline_today, completed,
+             system_today, system_tracked, system_early, system_future],
             {}, {}, {}, day,
             {"11:00": {early.id: "EF: Started today", system_tracked.id: "System feedback"}},
         )
-        self.assertEqual(count, 6)
+        self.assertEqual(count, 9)
         for text in ("03.09.2026", "DUE SOT", "IN PROGRESS", "Important AM", "11:00: EF: Started today"):
             self.assertIn(text, body)
         self.assertNotIn(unrelated.title, body)
-        self.assertNotIn(system_today.title, body)
-        self.assertNotIn(system_tracked.title, body)
+        _, rows = _section_report_table_rows(body.splitlines())
+        system_rows = {row[7]: row for row in rows if row[6] == "SYS"}
+        self.assertEqual(set(system_rows), {system_today.title, system_tracked.title, system_early.title})
+        self.assertEqual(system_rows[system_today.title][5], "DUE SOT")
+        self.assertEqual(system_rows[system_tracked.title][5], "DEADLINE")
+        self.assertEqual(system_rows[system_tracked.title][-1], "11:00: System feedback")
+        self.assertEqual(system_rows[system_early.title][5], "08:00")
         sections = normalize_morning_report_sections([{
             "section_key": "manual:old-key", "title": MORNING_FOLLOW_UP_TITLE, "body": body,
         }])
@@ -183,7 +219,7 @@ class GaHvDvTodayTaskRowsTests(unittest.TestCase):
             PHYSICAL_GA_TITLE, SECTION_TITLES[1],
             SECTION_TITLES[0], GA_REACTIONS_SECTION_KEY, comments, SECTION_TITLES[3],
             SECTION_TITLES[4], SECTION_TITLES[5], KA_GENT_QUESTIONS_TITLE, *SECTION_TITLES[7:9],
-            REORGANIZATION_TITLE,
+            "DETYRAT 1H PA SLOT SOT", REORGANIZATION_TITLE,
         ]
         manual = {"title": "Pyetje manuale", "section_key": "manual:custom:1:test", "body": "Manual"}
         saved = [

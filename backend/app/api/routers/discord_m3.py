@@ -164,7 +164,7 @@ async def collect_questions(db, *, now, phase, only_user_id=None, manual=False):
                   if not manual and phase == 'tomorrow' and rules.realization_collection_due(now) else [])
     if phase in {'m3', 'all'}:
         data = await reports.build_task_data(db, day)
-        data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, day, now)
+        data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, day, now, report="M3")
         report.data = {**(report.data or {}), **data}
         report.generated_at = now
         ids = {uuid.UUID(row['task_id']) for section in ('untouched', 'delivery') for row in data.get(section, [])}
@@ -497,7 +497,7 @@ async def answer(question_id: uuid.UUID, value: Answer, db: AsyncSession = Depen
             if value.action in {'done', 'progress', 'postpone'}:
                 data.update(await reports.build_task_data(db, q.day))
                 report.generated_at = q.answered_at
-            data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, q.day, q.answered_at)
+            data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, q.day, q.answered_at, report="M3")
             report.data = data
         if q.kind == 'meeting':
             from app.services.m3_unheld_meetings import build_unheld_meetings

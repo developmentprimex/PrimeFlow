@@ -46,6 +46,7 @@ from app.services.morning_report import (
     morning_task_feedback_table,
     historical_morning_task_feedback,
     MARKER_TASK_SECTIONS,
+    MORNING_UNSLOTTED_TITLE,
     SECTION_TITLES,
     TASK_FEEDBACK_OVERRIDES,
     TASK_FEEDBACK_ROWS,
@@ -153,6 +154,7 @@ async def get_next_workday_feedback(
             "start_date": row["start_date"], "due_date": row["due_date"], "status": row["status"],
             "slot": row["slot"], "is_system_task": row["is_system_task"], "is_1h": row["is_1h"],
             "is_paused": row.get("is_paused", False),
+            "pause_label": row.get("pause_label", ""),
         })
     return {"target_date": target_date, "tasks": tasks}
 
@@ -572,13 +574,15 @@ async def update_draft(
             }
             for section in payload.sections
             if section.section_key not in MARKER_TASK_SECTIONS
+            and canonical_report_section_key("morning", section.section_key or section.title) != MORNING_UNSLOTTED_TITLE
             and canonical_report_section_key("morning", section.section_key or section.title) != GA_PF_COMMENTS_TITLE
             and not is_removed_morning_manual_question(section.title, section.section_key)
         ])
         saved.extend(
             section for section in existing
             if section.get("section_key") in MARKER_TASK_SECTIONS
-            or canonical_report_section_key("morning", section.get("section_key") or section["title"]) == GA_PF_COMMENTS_TITLE
+            or canonical_report_section_key("morning", section.get("section_key") or section["title"])
+            in {GA_PF_COMMENTS_TITLE, MORNING_UNSLOTTED_TITLE}
         )
         previous_questions = custom_manual_questions(existing)
         current_questions = custom_manual_questions(saved)

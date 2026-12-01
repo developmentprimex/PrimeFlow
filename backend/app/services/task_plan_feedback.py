@@ -4,6 +4,8 @@ from app.models.discord_assistant import DiscordLink
 from app.models.discord_m3_question import DiscordM3Question
 from app.models.task_plan_feedback import TaskPlanFeedback
 
+CONTINUATION_ICONS = {"PO": "✓", "JO": "X"}
+
 
 def finance_feedback_user(user):
     return (user.full_name or "").strip().casefold() == "haxhere spahiu"

@@ -26,7 +26,7 @@ function PointNote({ note }: { note: NoteRow }) {
   return email ? <EmailNoteDisclosure title={email.title} sourceUrl={email.sourceUrl} kind={email.kind}>{renderMarkedNoteContent(email.body)}</EmailNoteDisclosure>
     : renderMarkedNoteContent(note.content)
 }
-type TaskRow = { id: string; is_paused?: boolean; title: string; status: string; created_at: string; start_date?: string | null; assignees?: string; department?: string; am_pm?: string; task_type?: string; marker?: string; planned_for?: string }
+type TaskRow = { id: string; is_paused?: boolean; pause_label?: string; title: string; status: string; created_at: string; start_date?: string | null; assignees?: string; department?: string; am_pm?: string; task_type?: string; marker?: string; planned_for?: string }
 export type ReportingPointsReport = {
   id: string; report_date: string; subject: string; status: string
   manual_answers: ManualAnswers
@@ -88,7 +88,7 @@ function GaTaskGrid({ name, rows }: { name: string; rows: GaTaskRow[] }) {
       id: row.task_id,
       fill: row.deadline_important ? "#dc2626" : STATUS_COLORS[row.status] || "#ffffff",
       cells: [index + 1, row.assignees || "—", row.department || "—", row.project || "—", row.am_pm || "—",
-        row.task_type || "—", <TaskOneHMarkerFromLabel key="marker" label={row.marker} />, <strong key="title">{row.title}{row.is_paused && <TaskPauseBadge />}</strong>]
+        row.task_type || "—", <TaskOneHMarkerFromLabel key="marker" label={row.marker} />, <strong key="title">{row.title}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}</strong>]
         .map((cell, column) => <span key={column} style={{ color: row.is_paused ? "inherit" : row.deadline_important ? "white" : "black" }}>{cell}</span>),
     }))} />
 }
@@ -105,7 +105,7 @@ function Created({ rows, kind }: { rows: NoteRow[] | TaskRow[]; kind: "note" | "
     ] : [
       index + 1, (row as TaskRow).assignees || "—", (row as TaskRow).department || "—",
       (row as TaskRow).am_pm || "—", (row as TaskRow).task_type || "—",
-      <strong key="task">{taskTitle((row as TaskRow).title)}{(row as TaskRow).is_paused && <TaskPauseBadge />}</strong>,
+      <strong key="task">{taskTitle((row as TaskRow).title)}{(row as TaskRow).is_paused && <TaskPauseBadge reportLabel={(row as TaskRow).pause_label} />}</strong>,
       <TaskOneHMarkerFromLabel key="marker" label={(row as TaskRow).marker} />,
       (row as TaskRow).planned_for || "—",
       `${reportDate(row.created_at)} ${reportTime(row.created_at)}`,

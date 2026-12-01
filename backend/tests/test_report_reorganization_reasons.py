@@ -14,7 +14,7 @@ from app.services.m3_reporting_points_attachments import export_blocks as m3_exp
 
 
 REASONS = [
-    {"day": "30.11.2026", "person": "Era Fana", "title": "1H RAP", "reason": "Problem teknik", "comment": "<sqarim>"},
+    {"day": "30.11.2026", "person": "Era Fana", "title": "1H [[added]]RAP[[/added]]", "reason": "Problem teknik", "comment": "<sqarim>"},
 ]
 
 
@@ -26,18 +26,33 @@ def test_morning_collects_saved_task_reasons_since_previous_workday():
         for statement in (
             "CREATE TABLE departments (id TEXT, code TEXT, name TEXT)",
             "CREATE TABLE users (id TEXT, full_name TEXT, username TEXT, email TEXT, department_id TEXT)",
-            "CREATE TABLE tasks (id TEXT, title TEXT, assigned_to TEXT)",
+            "CREATE TABLE tasks (id TEXT, title TEXT, assigned_to TEXT, start_date DATETIME, due_date DATETIME, "
+            "finish_period TEXT, is_deadline_important BOOLEAN, system_template_origin_id TEXT, system_task_slot_id TEXT)",
             "CREATE TABLE task_assignees (task_id TEXT, user_id TEXT)",
             'CREATE TABLE audit_logs (id TEXT, entity_id TEXT, actor_user_id TEXT, entity_type TEXT, action TEXT, "before" JSON, "after" JSON, created_at DATETIME)',
             "CREATE TABLE task_daily_rlz_states (task_id TEXT, user_id TEXT, day_date DATE, reason_code TEXT, comment TEXT, created_at DATETIME)",
             "INSERT INTO users VALUES ('u1', 'Ana', 'ana', 'a@example.com', NULL)",
-            "INSERT INTO tasks VALUES ('t1', 'Porosia', 'u1'), ('t2', 'Kontrolli', 'u1')",
+            "INSERT INTO tasks VALUES "
+            "('t1', 'Porosia', 'u1', '2026-11-30', '2026-12-02', 'AM', 0, NULL, NULL), "
+            "('t2', 'Kontrolli', 'u1', '2026-11-30', '2026-11-30', 'AM', 0, NULL, NULL), "
+            "('t3', 'Afati PM', 'u1', '2026-11-30', '2026-12-02', 'PM', 1, NULL, NULL), "
+            "('t4', 'Pa prioritet', 'u1', '2026-11-30', '2026-12-02', 'AM', 0, NULL, NULL), "
+            "('t5', '08:00 Me plan', 'u1', '2026-11-30', '2026-12-02', 'AM', 0, NULL, NULL), "
+            "('t6', 'Sot PM', 'u1', '2026-11-30', '2026-11-30', 'PM', 0, NULL, NULL), "
+            "('t7', '08:00 PM', 'u1', '2026-11-30', '2026-12-02', 'PM', 0, NULL, NULL), "
+            "('t8', 'Afati AM', 'u1', '2026-11-30', '2026-12-02', 'AM', 1, NULL, NULL)",
             "INSERT INTO task_daily_rlz_states VALUES "
             "('t1', 'u1', '2026-11-27', 'TECHNICAL_PROBLEM', 'Serveri u ndal', '2026-11-27 15:00:00'), "
             "('t2', 'u1', '2026-11-30', 'WAITING_CLIENT', NULL, '2026-11-30 07:00:00'), "
             "('t1', 'u1', '2026-11-26', 'ABSENCE', NULL, '2026-11-26 15:00:00'), "
             "('t1', 'u1', '2026-11-30', 'OTHER', 'Pas raportit', '2026-11-30 12:00:00'), "
-            "('t2', 'u1', '2026-11-30', NULL, 'Koment i zakonshëm', '2026-11-30 07:00:00')",
+            "('t2', 'u1', '2026-11-30', NULL, 'Koment i zakonshëm', '2026-11-30 07:00:00'), "
+            "('t3', 'u1', '2026-11-30', 'OTHER', 'PM', '2026-11-30 07:00:00'), "
+            "('t4', 'u1', '2026-11-30', 'OTHER', 'Jashtë filtrit', '2026-11-30 07:00:00'), "
+            "('t5', 'u1', '2026-11-30', 'OTHER', 'AM', '2026-11-30 07:00:00'), "
+            "('t6', 'u1', '2026-11-30', 'OTHER', 'PM', '2026-11-30 07:00:00'), "
+            "('t7', 'u1', '2026-11-30', 'OTHER', 'PM', '2026-11-30 07:00:00'), "
+            "('t8', 'u1', '2026-11-30', 'OTHER', 'AM', '2026-11-30 07:00:00')",
         ):
             connection.exec_driver_sql(statement)
 
@@ -52,15 +67,17 @@ def test_morning_collects_saved_task_reasons_since_previous_workday():
         db.execute.side_effect = connection.execute
         day = date(2026, 11, 30)
         cutoff = datetime(2026, 11, 30, 8, tzinfo=timezone.utc)
-        m1 = asyncio.run(load_reorganization_reasons(db, day, cutoff, morning=True))
-        m2 = asyncio.run(load_reorganization_reasons(db, day, cutoff))
+        m1 = asyncio.run(load_reorganization_reasons(db, day, cutoff, report="M1"))
+        m2 = asyncio.run(load_reorganization_reasons(db, day, cutoff, report="M2"))
+        m3 = asyncio.run(load_reorganization_reasons(db, day, cutoff, report="M3"))
 
-    assert m1 == [
+    assert m1[:2] == [
         {"day": "27.11.2026", "person": "Ana", "title": "Porosia", "reason": "Mori më shumë kohë", "comment": "Matjet"},
         {"day": "27.11.2026", "person": "Ana", "title": "Porosia", "reason": "Problem teknik", "comment": "Serveri u ndal"},
-        {"day": "30.11.2026", "person": "Ana", "title": "Kontrolli", "reason": "Në pritje të klientit", "comment": ""},
     ]
-    assert m2 == m1[2:]
+    assert {item["title"] for item in m1[2:]} == {"Kontrolli", "08:00 Me plan", "Afati AM", "08:00 PM"}
+    assert {item["title"] for item in m2} == {"Kontrolli", "08:00 Me plan", "Afati AM"}
+    assert {item["title"] for item in m3} == {"Kontrolli", "08:00 Me plan", "Afati AM", "Afati PM", "Sot PM", "08:00 PM"}
 
 
 def test_m1_reasons_render_under_reorganization_with_saved_manual_answer():
@@ -96,8 +113,45 @@ def test_m2_and_m3_render_reasons_under_the_existing_question():
     m3_sections = with_reorganization_reasons(closing_sections, REASONS, kind="M3")
     assert len(m3_sections) == 1
     assert "Problem teknik" in meetings_report.render_html("M3", day, date(2026, 12, 1), m3_sections)
-    assert "Plani\nEF: PROBLEM TEKNIK- 1H RAP" in m3_sections[0]["body"]
+    assert "BZ M3: JO\nKOMENT: Plani\n EF: PROBLEM TEKNIK- 1H RAP" in m3_sections[0]["body"]
+    assert "SI BËHET RIORGANIZIMI?:" in m3_sections[0]["body"]
     assert with_reorganization_reasons([], REASONS, kind="M3")[0]["title"] == "A KA RIORGANIZIM?"
+    assert "[[added]]" not in m3_sections[0]["body"]
+
+
+def test_closing_report_recovers_one_editable_reorganization_and_keeps_saved_answer(monkeypatch):
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from app.api.routers import meetings_report as api
+    from app.models.enums import UserRole
+    from app.services import meeting_point_manual_sync as sync
+    from app.services.morning_report import normalize_morning_reorganization_body
+
+    question = {"section_key": "A KA RIORGANIZIM?", "title": "A KA RIORGANIZIM?",
+                "body": normalize_morning_reorganization_body("", include_empty_follow_ups=True)}
+    assert meetings_report.meetings_sections_for_snapshot([], {}) == [question]
+    legacy = {"section_key": "manual:riorganizimneser", "title": "RIORGANIZIM NESËR?", "body": "Plani i ekipit"}
+    other = {"title": "TAK STATUSI?", "body": "0"}
+    expected = {**question, "body": question["body"].replace("KOMENT:", "KOMENT: Plani i ekipit")}
+    normalized = meetings_report.normalize_meetings_report_sections([question, legacy, other])
+    assert normalized[-1] == expected
+    assert sum(section["section_key"] == question["section_key"] for section in normalized) == 1
+    assert sync.is_known_report_title("meetings", legacy["title"])
+    monkeypatch.setattr(sync, "load_common_view_extra_titles", AsyncMock(return_value=[]))
+    regenerated = asyncio.run(sync.merge_common_view_manual_sections(None, [other], "meetings", [expected]))
+    assert regenerated[-1] == expected
+
+    row = SimpleNamespace(sections=[other], status="DRAFT")
+    db = AsyncMock()
+    db.get.return_value = row
+    monkeypatch.setattr(api, "_draft", AsyncMock(return_value={}))
+    asyncio.run(api.update_draft(
+        uuid4(), api.DraftUpdate(sections=[other, expected]), db,
+        SimpleNamespace(id=uuid4(), role=UserRole.STAFF, full_name="Era Fana"),
+    ))
+    assert row.sections[-1] == expected
+    db.commit.assert_awaited_once()
 
 
 @pytest.mark.parametrize(("service", "export_blocks"), [

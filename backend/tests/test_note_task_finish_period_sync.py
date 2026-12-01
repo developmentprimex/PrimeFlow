@@ -1,7 +1,7 @@
 import unittest
 import uuid
 from contextlib import ExitStack
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -41,7 +41,14 @@ class TestNoteTaskFinishPeriodSync(unittest.IsolatedAsyncioTestCase):
                     with self.subTest(source=source, editor=editor, status=next_status):
                         await self._edit_and_check(source, editor, next_status)
 
-    async def _edit_and_check(self, source, editor, next_status):
+    async def test_task_and_note_editors_persist_the_pause_explanation(self):
+        for source, editor in (("GA_KA", "department"), ("GA_KA", "note"), ("PX_JAV", "note")):
+            with self.subTest(source=source, editor=editor):
+                await self._edit_and_check(source, editor, TaskStatus.TODO, pause={
+                    "pause_days": 2, "pause_reason": "Varësi", "pause_comment": "Presim dokumentet.",
+                })
+
+    async def _edit_and_check(self, source, editor, next_status, pause=None):
         note_id, owner_id = uuid.uuid4(), uuid.uuid4()
         task = _task(note_id, owner_id, TaskStatus.TODO)
         task.finish_period = TaskFinishPeriod.AM
@@ -102,13 +109,14 @@ class TestNoteTaskFinishPeriodSync(unittest.IsolatedAsyncioTestCase):
 
             if editor == "department":
                 await tasks.update_task(
-                    task.id, TaskUpdate(finish_period="PM", status=next_status), db, user,
+                    task.id, TaskUpdate(finish_period="PM", status=next_status, **(pause or {})), db, user,
                 )
             else:
                 payload_type = GaNoteTaskBundleUpdate if source == "GA_KA" else PlanNoteTaskBundleUpdate
                 endpoint = router.update_ga_note_task_bundle if source == "GA_KA" else router.update_plan_note_task_bundle
                 await endpoint(note_id, payload_type(assignee_states=[{
                     "assignee_id": owner_id, "status": next_status, "finish_period": "PM",
+                    **(pause or {}),
                 }]), db, user)
 
         self.assertEqual(task.finish_period, "PM")
@@ -117,3 +125,9 @@ class TestNoteTaskFinishPeriodSync(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((daily_row.completed_value, daily_row.total_value, daily_row.completed_delta), (2, 5, 2))
         self.assertTrue(requested_days)
         db.commit.assert_awaited_once()
+        if pause:
+            self.assertEqual(task.pause_periods, [{
+                "from": requested_days[0].isoformat(),
+                "until": (requested_days[0] + timedelta(days=1)).isoformat(),
+                "reason": pause["pause_reason"], "comment": pause["pause_comment"],
+            }])

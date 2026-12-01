@@ -3,7 +3,7 @@
 import { ProjectActivityControl } from "@/components/project-activity"
 
 import * as React from "react"
-import { currentTaskPauseDay, isTaskPausedOnDay } from "@/lib/task-pause"
+import { currentTaskPauseDay, isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
 import { calendarMeetingTimeRange } from "@/lib/calendar-meeting-time"
 import { useParams, useRouter } from "next/navigation"
@@ -2075,6 +2075,8 @@ export default function PcmProjectPage() {
       const isManualDueDate = Boolean(meta?.manual_due_date)
       if (!isManualDueDate && !sameDate(task.due_date, expectedDate)) {
         patch.due_date = expectedDate
+        patch.postponement_reason_code = "OTHER"
+        patch.postponement_comment = "Afati u rillogarit automatikisht sipas datës së fillimit të projektit VS/VL."
       }
       if (dependencyId !== undefined && (task.dependency_task_id || null) !== dependencyId) {
         patch.dependency_task_id = dependencyId
@@ -6696,7 +6698,7 @@ export default function PcmProjectPage() {
                               ) : (
                                 <span className="font-medium text-slate-700">
                                   {index + 1}. {task.ga_note_origin_id ? renderMarkedNoteContent(task.title, task.title) : task.title}
-                                  {isTaskPausedOnDay(task, currentTaskPauseDay()) && <TaskPauseBadge />}
+                                  {isTaskPausedOnDay(task, currentTaskPauseDay()) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(task, currentTaskPauseDay())} />}
                                 </span>
                               )}
                             </div>
@@ -7692,7 +7694,7 @@ export default function PcmProjectPage() {
                               ) : (
                                 <span className="font-medium text-slate-700">
                                   {index + 1}. {task.ga_note_origin_id ? renderMarkedNoteContent(task.title, task.title) : task.title}
-                                  {isTaskPausedOnDay(task, currentTaskPauseDay()) && <TaskPauseBadge />}
+                                  {isTaskPausedOnDay(task, currentTaskPauseDay()) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(task, currentTaskPauseDay())} />}
                                 </span>
                               )}
                             </div>

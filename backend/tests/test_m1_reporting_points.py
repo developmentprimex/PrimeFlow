@@ -616,7 +616,8 @@ def test_generate_reloads_all_automatic_sections_and_preserves_manual_answers(mo
 
         async def execute(self, statement):
             if "task_daily_rlz_states" in str(statement):
-                return Result([("task", DAY, "Ada", "ada", "ada@example.com", task.title, "TECHNICAL_PROBLEM", "Sqarim")])
+                return Result([("task", DAY, "Ada", "ada", "ada@example.com", task.title, "TECHNICAL_PROBLEM", "Sqarim",
+                                DAY, DAY, "AM", False, None, None)])
             if "audit_logs" in str(statement):
                 return Result([])
             result = Result(rows[self.calls % 3])

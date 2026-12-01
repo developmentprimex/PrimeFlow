@@ -683,6 +683,24 @@ test("Task Details preserves unsaved title edits while saving symbols", async ({
   expect(writes[0].body).not.toHaveProperty('title')
 })
 
+test("Task Details requires both pause fields before sending the update", async ({ page }) => {
+  const { writes } = await fixture(page)
+  await page.goto(`/tasks/${taskIds[0]}`)
+  await page.getByRole("button", { name: "Vendos në pauzë", exact: true }).click()
+  await page.getByRole("button", { name: "Save", exact: true }).click()
+  const pause = page.getByRole("dialog", { name: "Vendos detyrën në pauzë" })
+  const save = pause.getByRole("button", { name: "Ruaj pauzën" })
+  await expect(save).toBeDisabled()
+  await pause.getByLabel("Arsyeja").fill("Varësi e jashtme")
+  await expect(save).toBeDisabled()
+  await pause.getByLabel("Komenti").fill("Presim dokumentet.")
+  expect(writes).toHaveLength(0)
+  await save.click()
+  await expect.poll(() => writes[0]?.body).toMatchObject({
+    pause_days: 1, pause_reason: "Varësi e jashtme", pause_comment: "Presim dokumentet.",
+  })
+})
+
 test("WFC INT saves symbols without changing the confirmation status", async ({ page }) => {
   const { tasks, writes } = await fixture(page)
   Object.assign(tasks[0], { status: 'WAITING_CONFIRMATION', confirmation_assignee_id: owners[0].id })

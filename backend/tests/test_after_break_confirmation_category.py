@@ -404,11 +404,12 @@ class UnfinishedPriorityTaskRowsTests(unittest.TestCase):
         ]
         rows = _unfinished_priority_task_rows(tasks, {}, {}, day, cutoff, timezone, include_morning_progress=True)
         by_title = {row[7]: row for row in rows}
-        self.assertEqual(set(by_title), {"08:00 Active", "Important AM", "08:00 Done", "Ordinary due today"})
+        self.assertEqual(set(by_title), {"08:00 Active", "Important AM", "08:00 Done", "Ordinary due today", "Tracked system task"})
         self.assertEqual(by_title["08:00 Active"][8:], ["26.08.2026", "IN PROGRESS"])
         self.assertEqual(by_title["08:00 Done"][9], "DONE")
         self.assertEqual(by_title["Ordinary due today"][8:], ["SOT", "TODO"])
-        self.assertEqual([row[7] for row in rows],
+        self.assertEqual(by_title["Tracked system task"][5:7], ["DEADLINE", "SYS"])
+        self.assertEqual([row[7] for row in rows if row[6] != "SYS"],
                          ["08:00 Active", "Important AM", "Ordinary due today", "08:00 Done"])
 
     def test_m2_priority_table_renames_old_draft_labels_and_keeps_its_key(self) -> None:
@@ -437,7 +438,7 @@ class UnfinishedPriorityTaskRowsTests(unittest.TestCase):
         by_title = {row[7]: row for row in rows}
 
         self.assertEqual({title: row[6] for title, row in by_title.items()}, {
-            "One hour": "1H", "Blocked": "BLL",
+            "System": "SYS", "One hour": "1H", "Blocked": "BLL",
             "Personal": "P", "Project": "PRJK", "Regular fast": "FT",
         })
         self.assertTrue(all(row[5] == "DUE SOT" for row in rows))

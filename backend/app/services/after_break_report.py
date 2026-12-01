@@ -307,14 +307,11 @@ def _unfinished_priority_task_rows(
     department_codes: dict[Any, str] | None = None,
     *, include_task_id: bool = False, include_morning_progress: bool = False,
     follow_up_task_ids: set[str] | None = None,
-    include_system_tasks: bool = False,
 ) -> list[list[str]]:
     """Due-today morning work, with planned priority progress in M2 Post-Break."""
     selected: list[tuple[Task, date, str, str, str]] = []
     for task in tasks:
         is_system_task = _is_system_task(task)
-        if is_system_task and not include_system_tasks:
-            continue
         due_at = _as_timezone(task.due_date, timezone)
         if due_at is None:
             continue
@@ -513,7 +510,6 @@ def _waiting_client_task_rows(
 async def build_unfinished_priority_task_rows(
     db: AsyncSession, report_day: date, *, include_task_id: bool = False,
     include_morning_progress: bool = False,
-    include_system_tasks: bool = False,
     explanation_overrides: dict | None = None, explanation_rows: list | None = None,
 ) -> list[list[str]]:
     """Load unfinished morning work at the configured M2 send cutoff."""
@@ -537,7 +533,6 @@ async def build_unfinished_priority_task_rows(
         department_codes,
         include_task_id=True,
         include_morning_progress=include_morning_progress,
-        include_system_tasks=include_system_tasks,
     )
     if include_task_id:
         return rows
@@ -1594,7 +1589,7 @@ async def build_after_break_report_sections(db: AsyncSession, report_day: date) 
     sections = [sections_by_title[title] for title in DISPLAY_SECTION_TITLES]
     snapshot = {
         "report_day": report_day.isoformat(),
-        REORGANIZATION_REASONS: await load_reorganization_reasons(db, report_day, generated_at),
+        REORGANIZATION_REASONS: await load_reorganization_reasons(db, report_day, generated_at, report="M2"),
         NEW_EMAILS_SNAPSHOT_KEY: mailboxes,
         NOTE_REFERENCES: blue_notes,
         "ga_replies_generated_at": generated_at.isoformat(),

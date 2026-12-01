@@ -27,7 +27,7 @@ def result(rows):
 
 @pytest.mark.parametrize("project_department", ["PCM", " pcm ", "GD", None])
 @pytest.mark.parametrize("field", ["start_date", "due_date"])
-def test_exemption_uses_the_project_department_even_for_cross_department_assignees(project_department, field):
+def test_project_tasks_require_an_explanation_even_for_cross_department_assignees(project_department, field):
     project_id, project_department_id = uuid.uuid4(), uuid.uuid4()
     item = Task(id=uuid.uuid4(), title="Project task", project_id=project_id,
                 department_id=uuid.uuid4(), start_date=datetime(2026, 10, 20, tzinfo=timezone.utc),
@@ -45,12 +45,9 @@ def test_exemption_uses_the_project_department_even_for_cross_department_assigne
         db.execute.side_effect = connection.execute
         call = check_task_postponement_explanation(db, task=item,
             updates={field: datetime(2026, 10, 23, tzinfo=timezone.utc)}, reason_code=None, comment=None)
-        if (project_department or "").strip().upper() == "PCM":
-            assert asyncio.run(call) == {}
-        else:
-            with pytest.raises(HTTPException) as error:
-                asyncio.run(call)
-            assert error.value.detail["code"] == "TASK_POSTPONEMENT_EXPLANATION_REQUIRED"
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(call)
+        assert error.value.detail["code"] == "TASK_POSTPONEMENT_EXPLANATION_REQUIRED"
     engine.dispose()
 
 
@@ -67,7 +64,7 @@ def test_standalone_pcm_tasks_still_require_an_explanation():
 
 @pytest.mark.parametrize("field", ["start_date", "due_date"])
 @pytest.mark.parametrize("phase", ["MEETINGS", "PRODUCT", "CONTROL", "FINAL"])
-def test_pcm_project_date_update_saves_without_dialog_and_keeps_date_history(field, phase):
+def test_pcm_project_date_update_requires_reason_and_records_it(field, phase):
     project = Project(id=uuid.uuid4(), title="TT - AMAZON MONRAVO PHAEA", department_id=uuid.uuid4())
     item = Task(id=uuid.uuid4(), title="KO PLOTESIMI I PRODUKTEVE AMAZON", project_id=project.id,
                 department_id=uuid.uuid4(), assigned_to=uuid.uuid4(), status=TaskStatus.TODO, phase=phase,
@@ -79,7 +76,7 @@ def test_pcm_project_date_update_saves_without_dialog_and_keeps_date_history(fie
     db.add = MagicMock()
 
     async def execute(query):
-        entity = query.column_descriptions[0].get("entity")
+        entity = query.column_descriptions[0].get("entity") if hasattr(query, "column_descriptions") else None
         if entity is Task:
             return result([item])
         if entity is Project:
@@ -94,8 +91,18 @@ def test_pcm_project_date_update_saves_without_dialog_and_keeps_date_history(fie
             stack.enter_context(patch.object(tasks, name, new=AsyncMock(return_value=True)))
         stack.enter_context(patch.object(tasks, "_assignees_for_tasks", new=AsyncMock(return_value={})))
         stack.enter_context(patch.object(tasks, "_task_to_out", return_value=SimpleNamespace()))
-        asyncio.run(tasks.update_task(item.id, TaskUpdate(**{field: new_date}), db,
-                    SimpleNamespace(id=item.assigned_to, role=UserRole.ADMIN)))
+        user = SimpleNamespace(id=item.assigned_to, role=UserRole.ADMIN)
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(tasks.update_task(item.id, TaskUpdate(**{field: new_date}), db, user))
+        assert error.value.detail["code"] == "TASK_POSTPONEMENT_EXPLANATION_REQUIRED"
+        assert error.value.detail["changes"] == [
+            {"field": field, "from": old_date.date().isoformat(), "to": new_date.date().isoformat()},
+        ]
+        assert getattr(item, field) == old_date
+        db.commit.assert_not_awaited()
+        asyncio.run(tasks.update_task(item.id, TaskUpdate(
+            **{field: new_date}, postponement_reason_code="TECHNICAL_PROBLEM", postponement_comment="Aplikacioni nuk punoi",
+        ), db, user))
     assert getattr(item, field) == new_date
     db.commit.assert_awaited_once()
     events = [call.args[0] for call in db.add.call_args_list
@@ -103,19 +110,21 @@ def test_pcm_project_date_update_saves_without_dialog_and_keeps_date_history(fie
     assert len(events) == 1
     assert events[0].before["value"] == old_date.isoformat()
     assert events[0].after["value"] == new_date.isoformat()
+    assert events[0].after["reason_code"] == "TECHNICAL_PROBLEM"
+    assert events[0].after["comment"] == "Aplikacioni nuk punoi"
     if field == "due_date":
         assert item.original_due_date == old_date
-    assert not any("INSERT INTO task_daily_rlz_states" in str(call.args[0]) for call in db.execute.await_args_list)
+    assert any("INSERT INTO task_daily_rlz_states" in str(call.args[0]) for call in db.execute.await_args_list)
 
 
 @pytest.mark.parametrize("source", ["ga", "plan"])
-def test_pcm_project_notes_can_be_postponed_without_explanation(source):
+def test_pcm_project_notes_require_an_explanation_before_postponing(source):
     module, schema, note, item, db = setup(source)
     item.project_id = note.project_id = uuid.uuid4()
     original_execute = db.execute.side_effect
 
     async def execute(query):
-        if query.column_descriptions[0].get("entity") is Project:
+        if hasattr(query, "column_descriptions") and query.column_descriptions[0].get("entity") is Project:
             return result([item.project_id])
         return await original_execute(query)
 
@@ -126,10 +135,20 @@ def test_pcm_project_notes_can_be_postponed_without_explanation(source):
         stack.enter_context(patch.object(module, "_note_out", return_value=note))
         stack.enter_context(patch.object(module, "GaNoteTaskBundleResponse" if source == "ga" else "PlanNoteTaskBundleResponse"))
         stack.enter_context(patch.object(tasks, "_clear_task_planner_exclusions_for_current_plan", new=AsyncMock()))
-        asyncio.run(getattr(module, f"update_{'ga' if source == 'ga' else 'plan'}_note_task_bundle")(
-            note.id, schema(assignee_states=[{"assignee_id": item.assigned_to, "status": "IN_PROGRESS",
-                "start_date": item.start_date, "due_date": "2026-10-26T00:00:00Z"}]), db,
-            SimpleNamespace(id=item.assigned_to, role=UserRole.STAFF)))
+        update = getattr(module, f"update_{'ga' if source == 'ga' else 'plan'}_note_task_bundle")
+        user = SimpleNamespace(id=item.assigned_to, role=UserRole.STAFF, email="owner@example.com")
+        states = [{"assignee_id": item.assigned_to, "status": "IN_PROGRESS",
+                   "start_date": item.start_date, "due_date": "2026-10-26T00:00:00Z"}]
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(update(note.id, schema(assignee_states=states), db, user))
+        assert error.value.detail["postponements"][0]["task_id"] == str(item.id)
+        assert item.due_date.day == 23
+        db.commit.assert_not_awaited()
+        asyncio.run(update(note.id, schema(
+            assignee_states=states, postponement_explanations={
+                str(item.id): {"postponement_reason_code": "WEEKLY_PLANNING", "postponement_comment": ""},
+            },
+        ), db, user))
     assert item.due_date.day == 26
     db.commit.assert_awaited_once()
 

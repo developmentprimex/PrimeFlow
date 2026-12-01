@@ -50,7 +50,9 @@
     ".next-recorder-test/one-h-toolbar/types/**/*.ts",
     ".next-recorder-test/one-h-toolbar/dev/types/**/*.ts",
     ".next-recorder-test/finance-local/types/**/*.ts",
-    ".next-recorder-test/finance-local/dev/types/**/*.ts"
+    ".next-recorder-test/finance-local/dev/types/**/*.ts",
+    ".next-recorder-test/postponements/types/**/*.ts",
+    ".next-recorder-test/postponements/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

@@ -9,6 +9,25 @@ export type TaskFeedback = { continuation: "" | "PO" | "JO"; comment: string }
 export type TaskFeedbackRow = TaskFeedback & { key: string; title: string; owners: string }
 export type TaskFeedbackRows = Record<string, TaskFeedbackRow[]>
 
+export function TaskContinuationSelect({ label, value, onChange }: {
+  label: string
+  value: TaskFeedback["continuation"]
+  onChange: (value: TaskFeedback["continuation"]) => void
+}) {
+  return (
+    <select
+      aria-label={label}
+      className="w-full rounded border border-slate-400 bg-transparent px-1"
+      value={value}
+      onChange={(event) => onChange(event.target.value as TaskFeedback["continuation"])}
+    >
+      <option value="">–</option>
+      <option value="PO" aria-label="Po">✓</option>
+      <option value="JO" aria-label="Jo">X</option>
+    </select>
+  )
+}
+
 function InlineTaskComment({ row, onSave }: {
   row: TaskFeedbackRow
   onSave: (comment: string) => void
@@ -87,16 +106,11 @@ export function MorningTaskFeedback({ body, rows, onSave }: {
       }
       if (header !== "VAZHDON?") return null
       return (
-        <select
-          aria-label={`Vazhdon? ${row.title} (${row.owners})`}
-          className="w-full rounded border border-slate-400 bg-transparent px-1"
+        <TaskContinuationSelect
+          label={`Vazhdon? ${row.title} (${row.owners})`}
           value={row.continuation}
-          onChange={(event) => onSave(row, { continuation: event.target.value as TaskFeedback["continuation"] })}
-        >
-          <option value="">–</option>
-          <option value="PO" aria-label="Po">✓</option>
-          <option value="JO" aria-label="Jo">X</option>
-        </select>
+          onChange={(continuation) => onSave(row, { continuation })}
+        />
       )
     } : undefined}
   />

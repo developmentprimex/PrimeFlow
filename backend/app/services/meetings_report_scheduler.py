@@ -13,6 +13,8 @@ from app.db import SessionLocal
 from app.models.meetings_report_draft import MeetingsReportDraft
 from app.models.meetings_report_settings import MeetingsReportSettings
 from app.services.meetings_report import (
+    HV_TASK_EXPLANATIONS,
+    apply_hv_task_explanations,
     MANUAL_SECTION_TITLES,
     build_meetings_report_sections,
     is_generated_subject,
@@ -85,7 +87,7 @@ async def run_meetings_report_scheduler_once(now: datetime | None = None) -> boo
         if local_now.weekday() not in (settings.weekdays or []):
             return False
         row = (
-            await db.execute(select(MeetingsReportDraft).where(MeetingsReportDraft.report_date == report_day))
+            await db.execute(select(MeetingsReportDraft).where(MeetingsReportDraft.report_date == report_day).with_for_update())
         ).scalar_one_or_none()
         sent_slots = {str(slot) for slot in (getattr(row, "auto_sent_slots", None) or [])}
         delivery_slot = _due_m3_send_slot(local_now, sent_slots)
@@ -103,6 +105,8 @@ async def run_meetings_report_scheduler_once(now: datetime | None = None) -> boo
         existing_sections = row.sections if row is not None else None
         if row is not None:
             sections = preserve_manual_sections(sections, row.sections, MANUAL_SECTION_TITLES)
+            snapshot[HV_TASK_EXPLANATIONS] = (row.generated_snapshot or {}).get(HV_TASK_EXPLANATIONS, {})
+            sections = apply_hv_task_explanations(sections, snapshot)
         from app.services.meeting_point_manual_sync import merge_common_view_manual_sections
 
         sections = await merge_common_view_manual_sections(

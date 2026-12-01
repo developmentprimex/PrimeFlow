@@ -54,7 +54,7 @@ from app.schemas.task import (
 from app.schemas.plan_note import PxJavPlanningBrief
 from pydantic import BaseModel, Field
 from app.services.audit import add_audit_log
-from app.services.task_pause import pause_until_on_day, update_pause_periods
+from app.services.task_pause import pause_until_on_day, update_pause_periods, validate_pause_explanation
 from app.services.notifications import add_notification, notification_task_preview, publish_notification
 from app.services.ko_task_assignee_sync import ensure_ko_user_is_task_assignee
 from app.services.task_daily_progress import (
@@ -70,7 +70,7 @@ from app.services.daily_report_logic import business_days_between, parse_ko_user
 from app.services.daily_realization_baseline import ensure_daily_baselines_for_departments
 from app.services.daily_realization_events import record_task_semantic_events, task_semantic_state
 from app.services.task_postponement import check_task_postponement_explanation, save_postponement_daily_explanation
-from app.services.ga_identity import ga_username
+from app.services.ga_identity import ga_username, resolve_ga_user
 from app.services.project_classification import (
     is_mst_or_tt_project as _is_mst_or_tt_project,
     is_mst_project,
@@ -1336,10 +1336,15 @@ async def _require_rlz_completion_comment(
     user: User,
     actor_is_assignee: bool,
     override_reason: str | None,
+    from_admin_tasks: bool = False,
 ) -> bool:
     """Return True when a manager/admin used an audited exceptional override."""
     if not task.is_active or task.department_id is None:
         return False
+    if from_admin_tasks and (actor_is_assignee or user.role in (UserRole.ADMIN, UserRole.MANAGER)):
+        ga = await resolve_ga_user(db)
+        if ga is not None and await _is_user_assigned_to_task(db, task, ga.id):
+            return False
     comment = (
         await db.execute(
             select(TaskUserComment.comment).where(
@@ -2285,7 +2290,9 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
     completed_at = payload.completed_at
     pause_days = payload.pause_days or (1 if legacy_pause else None)
     _check_task_pause(pause_days, status_value)
-    pause_periods = update_pause_periods(None, _realization_today(), pause_days) if pause_days is not None else None
+    pause_periods = update_pause_periods(
+        None, _realization_today(), pause_days, reason=payload.pause_reason, comment=payload.pause_comment,
+    ) if pause_days is not None else None
     if status_value == TaskStatus.DONE:
         completed_at = completed_at or datetime.now(timezone.utc)
     else:
@@ -2977,15 +2984,18 @@ async def update_task(
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
     slot_reminder: SlotReminderHeader = None,
+    from_admin_tasks: bool = False,
 ) -> TaskOut:
     return await update_task_in_session(
         task_id, payload, db, user, coordinate_reporting=True, slot_reminder=slot_reminder,
+        from_admin_tasks=from_admin_tasks and payload.model_fields_set == {"status"},
     )
 
 
 async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: AsyncSession, user,
                                  *, before_update=None, before_commit=None, return_dto=True,
-                                 coordinate_reporting=False, slot_reminder: str | None = None) -> TaskOut | Task:
+                                 coordinate_reporting=False, slot_reminder: str | None = None,
+                                 from_admin_tasks: bool = False) -> TaskOut | Task:
     """Internal hooks allow a reviewed proposal and the normal task edit to commit together."""
     task = (await db.execute(select(Task).where(Task.id == task_id))).scalar_one_or_none()
     if task is None:
@@ -3003,6 +3013,8 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
         pause_days = payload.pause_days if _payload_has_field(payload, "pause_days") else 1
         payload = payload.model_copy(update={"status": None, "pause_days": pause_days})
     pause_changed = _payload_has_field(payload, "pause_days")
+    if pause_changed:
+        validate_pause_explanation(payload.pause_days, payload.pause_reason, payload.pause_comment)
 
     postponement = await check_task_postponement_explanation(
         db,
@@ -3211,6 +3223,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
                 user=user,
                 actor_is_assignee=True,
                 override_reason=payload.completion_override_reason,
+                from_admin_tasks=from_admin_tasks,
             )
         question_status_override = await _set_question_task_user_completion(
             db,
@@ -3443,6 +3456,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
             user=user,
             actor_is_assignee=actor_is_assignee_for_completion,
             override_reason=payload.completion_override_reason,
+            from_admin_tasks=from_admin_tasks,
         )
         if completion_override_used:
             add_audit_log(
@@ -3988,7 +4002,10 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
 
     if pause_changed or (task.pause_periods and task.status == TaskStatus.DONE and before["status"] != TaskStatus.DONE):
         _check_task_pause(payload.pause_days, task.status)
-        task.pause_periods = update_pause_periods(task.pause_periods, _realization_today(), payload.pause_days)
+        task.pause_periods = update_pause_periods(
+            task.pause_periods, _realization_today(), payload.pause_days,
+            reason=payload.pause_reason, comment=payload.pause_comment,
+        )
 
     after = {
         "title": task.title,

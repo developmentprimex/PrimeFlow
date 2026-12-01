@@ -40,6 +40,8 @@ def prompt(job, page=0):
             text += ' · ✅ ' + label
         if job.get('comment'):
             text += ' · 💬'
+        if pause_label := row.get('pause_label'):
+            text += '\n' + discord.utils.escape_mentions(discord.utils.escape_markdown(pause_label))
         return text
     text = f"<@{job['discord_user_id']}> **{'M3' if kind in {'untouched', 'delivery', 'meeting', 'realization'} else 'NESËR'} · {KINDS[kind]}**\n"
     if kind == 'tomorrow':

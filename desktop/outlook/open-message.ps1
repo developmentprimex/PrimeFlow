@@ -44,6 +44,8 @@ function Open-OutlookMessage([string]$Value) {
         if (-not $item) { $item = Find-Message ($account.DeliveryStore.GetRootFolder()) $filter $inbox.EntryID }
         if (-not $item) { throw 'Mesazhi nuk u gjet në kutinë e konfiguruar në Outlook Classic.' }
         $item.Display($false)
+        $inspector = $item.GetInspector
+        $inspector.Activate()
         return
     }
 
@@ -60,6 +62,8 @@ function Open-OutlookMessage([string]$Value) {
         $item = Find-Message $sharedInbox $filter
         if ($item) {
             $item.Display($false)
+            $inspector = $item.GetInspector
+            $inspector.Activate()
             return
         }
         throw 'Mesazhi nuk u gjet në Inbox-in e përbashkët në Outlook Classic.'

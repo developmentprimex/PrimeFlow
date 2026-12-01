@@ -17,14 +17,16 @@ def actor(interaction):
 
 def prompt(job):
     row = job['snapshot']
+    pause_label = row.get('pause_label')
+    pause_line = '\n' + discord.utils.escape_mentions(discord.utils.escape_markdown(pause_label)) if pause_label else ''
     if job.get('platform_status') and not job.get('task_actionable'):
         choice = ''
         if job.get('platform_answered') and job.get('choice'):
             choice = ('Vazhdon në PM: ' if job['kind'] == 'continuation' else 'Dorëzuar: ') + job['choice'] + '\n'
-        return f"**M2 · {KINDS[job['kind']]}**\n**{row['title']}**\n\n{choice}✅ {job['platform_status']}"[:1900]
+        return f"**M2 · {KINDS[job['kind']]}**\n**{row['title']}**{pause_line}\n\n{choice}✅ {job['platform_status']}"[:1900]
     if job['kind'] in {'delivery', 'continuation'}:
         pm = job['kind'] == 'continuation'
-        text = f"<@{job['discord_user_id']}> **M2 · {'PM' if pm else 'Dorëzimi'}**\n**{row['title']}**"
+        text = f"<@{job['discord_user_id']}> **M2 · {'PM' if pm else 'Dorëzimi'}**\n**{row['title']}**{pause_line}"
         if pm and job.get('postponement', {}).get('status') == 'APPROVED':
             return text + '\n\n✅ **Shtyrja u konfirmua nga Diellza.**'
         if job.get('answered'):
@@ -35,7 +37,7 @@ def prompt(job):
             from app.services.discord_m2_postponements import STATUS_LABELS
             text += '\n' + STATUS_LABELS[job['postponement']['status']]
         return text[:1900]
-    text = f"<@{job['discord_user_id']}> **M2 · {KINDS[job['kind']]}**\n{row['title']}"
+    text = f"<@{job['discord_user_id']}> **M2 · {KINDS[job['kind']]}**\n{row['title']}{pause_line}"
     if job['kind'] == 'unfinished':
         status = job.get('task_status', row.get('status'))
         if row.get('priority_follow_up') and status == 'TODO':

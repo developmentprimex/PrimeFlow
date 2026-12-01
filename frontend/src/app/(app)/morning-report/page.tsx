@@ -35,6 +35,7 @@ type RecipientInputs = { to: string; cc: string; bcc: string }
 type EditingSection = { index: number; title: string; lines: string[] }
 type TaskFeedbackEdits = Record<string, Partial<TaskFeedback>>
 const MORNING_FOLLOW_UP_SECTION = "DET 08:00/DL AM"
+const MORNING_UNSLOTTED_SECTION = "DETYRAT 1H PA SLOT SOT"
 const MANUAL_PLACEHOLDER = "(Ploteso manualisht)"
 const NOTES_SECTION = "(GA) NOTES TE REJA ( NOT DISSCUSED)?"
 const MARKER_TASK_SECTIONS = new Set(["FIZIKISHT ME GA?", "A KA PYTJE/SQARIME ME KA/GENTIN"])
@@ -86,6 +87,7 @@ function sectionGroupLabel(section: Section) {
     GA_PF_COMMENTS_SECTION,
     TASK_FEEDBACK_SECTION,
     MORNING_FOLLOW_UP_SECTION,
+    MORNING_UNSLOTTED_SECTION,
     "DET 08:00/DL AM/DUE SOT",
     "GA TASKS",
     "HV TASKS",
@@ -330,7 +332,8 @@ export default function MorningReportPage() {
           // General saves return the stored sections, while loading M1 refreshes these tables.
           const liveTaskSections = new Map(current.sections.flatMap((section) => {
             const key = section.section_key || section.title
-            return key === TASK_FEEDBACK_SECTION || key === MORNING_FOLLOW_UP_SECTION || MARKER_TASK_SECTIONS.has(key)
+            return key === TASK_FEEDBACK_SECTION || key === MORNING_FOLLOW_UP_SECTION ||
+              key === MORNING_UNSLOTTED_SECTION || MARKER_TASK_SECTIONS.has(key)
               ? [[key, section] as const] : []
           }))
           return {
@@ -750,7 +753,8 @@ export default function MorningReportPage() {
                         ) : null}
                       </div>
                       {canEdit && !isEditing && !isMarkerTaskSection && !isTaskFeedbackSection && !isReorganization &&
-                        sectionKey !== GA_REACTIONS_SECTION && sectionKey !== GA_PF_COMMENTS_SECTION ? (
+                        sectionKey !== GA_REACTIONS_SECTION && sectionKey !== GA_PF_COMMENTS_SECTION &&
+                        sectionKey !== MORNING_UNSLOTTED_SECTION ? (
                         <div className="flex items-center gap-2">
                           <Button variant="outline" size="sm" onClick={() => openSectionEditor(index)}>
                             <Pencil className="h-4 w-4" /> Edit

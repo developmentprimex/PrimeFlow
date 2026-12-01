@@ -304,7 +304,8 @@ async def filter_points_payload(db, payload: dict) -> dict:
     return {**payload, "data": data, **({"realization": realization} if "realization" in payload else {})}
 
 
-async def filter_report_sections(db, sections: list[dict], day: date, *, tomorrow: date | None = None) -> list[dict]:
+async def filter_report_sections(db, sections: list[dict], day: date, *, tomorrow: date | None = None,
+                                 preserve_row_numbers_for: set[str] | None = None) -> list[dict]:
     """Filter saved ASCII report tables too, without rewriting archived documents."""
     from app.services.meetings_report import _ascii_table_block, _merge_ascii_continuation_rows
     policy = await load_report_attendance(db, day)
@@ -338,7 +339,7 @@ async def filter_report_sections(db, sections: list[dict], day: date, *, tomorro
                     if not owner and row[owner_column] not in {"", "-", "—"}:
                         continue
                     row[owner_column] = owner or row[owner_column]
-                    if header[0].upper() == "NR" and "VAZHDON?" not in header:
+                    if header[0].upper() == "NR" and "VAZHDON?" not in header and title not in (preserve_row_numbers_for or ()):
                         row[0] = str(len(kept) + 1)
                     kept.append(row)
                 widths = [max([len(label), 1] + [len(part) for row in kept for part in str(row[i]).splitlines()]) for i, label in enumerate(header)]

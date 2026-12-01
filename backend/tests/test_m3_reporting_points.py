@@ -591,7 +591,8 @@ class CaptureAndWorkflowTests(unittest.IsolatedAsyncioTestCase):
               patch.object(service, "build_realization_capture", new=AsyncMock(return_value={"percent": 71}))):
             db = AsyncMock()
             db.execute.side_effect = [
-                MagicMock(all=lambda: [("task", now.date(), "Arta", "arta", "", "Detyra", "PV", "")]),
+                MagicMock(all=lambda: [("task", now.date(), "Arta", "arta", "", "Detyra", "PV", "",
+                                        now.date(), now.date(), "PM", False, None, None)]),
                 MagicMock(all=lambda: []),
             ]
             await service.refresh_report(db, row, now)

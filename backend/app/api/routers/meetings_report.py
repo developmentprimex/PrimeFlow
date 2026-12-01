@@ -6,6 +6,7 @@ from app.services.report_attendance import filter_report_sections
 
 import uuid
 from datetime import date, datetime
+from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -21,8 +22,12 @@ from app.models.meetings_report_settings import MeetingsReportSettings
 from app.models.enums import UserRole
 from app.models.user import User
 from app.services.meetings_report import (
+    HV_TASK_EXPLANATIONS,
+    HV_TASK_IDS,
+    HV_TOMORROW_TITLE,
     MANUAL_SECTION_TITLES,
     SECTION_TITLES,
+    apply_hv_task_explanations,
     build_meetings_report_sections,
     is_tomorrow_symbols_section,
     meetings_sections_for_snapshot,
@@ -30,6 +35,7 @@ from app.services.meetings_report import (
     refresh_meetings_symbols,
     refresh_saved_leave_table,
     without_retired_meetings_sections,
+    with_meetings_reorganization,
     render_html,
     render_plain_text,
     send_meetings_report,
@@ -67,6 +73,12 @@ class DraftUpdate(BaseModel):
     subject: str | None = Field(default=None, min_length=1, max_length=255)
     recipients: RecipientsPayload | None = None
     sections: list[SectionPayload] | None = None
+
+
+class HvTaskExplanationUpdate(BaseModel):
+    continuation: Literal["", "PO", "JO"] = ""
+    reason: str = Field(default="", max_length=4000)
+    comment: str = Field(default="", max_length=4000)
 
 
 class SettingsPayload(BaseModel):
@@ -179,6 +191,7 @@ async def _draft(db: AsyncSession, row: MeetingsReportDraft, *, refresh_symbols:
         "recipients": normalize_recipients(row.recipients),
         "sections": with_section_keys("meetings", await filter_report_sections(
             db, sections, row.report_date, tomorrow=row.tomorrow_date,
+            preserve_row_numbers_for={HV_TOMORROW_TITLE} if HV_TASK_IDS in (snapshot or {}) else None,
         )),
         "generated_snapshot": snapshot,
         "status": row.status,
@@ -276,7 +289,7 @@ async def get_draft(
     _: User = Depends(require_meetings_report_user),
 ) -> dict:
     row = (
-        await db.execute(select(MeetingsReportDraft).where(MeetingsReportDraft.report_date == report_date))
+        await db.execute(select(MeetingsReportDraft).where(MeetingsReportDraft.report_date == report_date).with_for_update())
     ).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="Draft not found")
@@ -303,11 +316,13 @@ async def generate_draft(
         recipients = await _default_draft_recipients(db)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Generate failed: {exc}") from exc
-    row = (await db.execute(draft_query)).scalar_one_or_none()
+    row = (await db.execute(draft_query.with_for_update())).scalar_one_or_none()
     if create_if_missing and row is not None:
         return await _draft(db, row, refresh_symbols=True)
     if row is not None:
         sections = preserve_manual_sections(sections, row.sections, MANUAL_SECTION_TITLES)
+        snapshot[HV_TASK_EXPLANATIONS] = (row.generated_snapshot or {}).get(HV_TASK_EXPLANATIONS, {})
+        sections = apply_hv_task_explanations(sections, snapshot)
     settings = await _get_or_create_settings(db)
     sections = await merge_common_view_manual_sections(
         db, sections, "meetings", row.sections if row is not None else None,
@@ -356,7 +371,7 @@ async def update_draft(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_meetings_report_user),
 ) -> dict:
-    row = await db.get(MeetingsReportDraft, draft_id)
+    row = await db.get(MeetingsReportDraft, draft_id, with_for_update=True)
     if row is None:
         raise HTTPException(status_code=404, detail="Draft not found")
     can_manage_delivery = _can_edit_meetings_report(user)
@@ -388,6 +403,12 @@ async def update_draft(
         saved = [section for section in saved if not is_tomorrow_symbols_section(section)]
         if automatic is not None:
             saved.insert(position, automatic)
+        if HV_TASK_IDS in (row.generated_snapshot or {}):
+            hv_point = next((section for section in row.sections or []
+                             if (section.get("section_key") or section.get("title")) == HV_TOMORROW_TITLE), None)
+            if hv_point is not None:
+                saved = [hv_point if section.get("section_key") == HV_TOMORROW_TITLE else section for section in saved]
+        saved = with_meetings_reorganization(saved)
         previous_questions = custom_manual_questions(row.sections)
         current_questions = custom_manual_questions(saved)
         if current_questions != previous_questions:
@@ -401,6 +422,30 @@ async def update_draft(
     await db.commit()
     await db.refresh(row)
     return await _draft(db, row, refresh_symbols=True)
+
+
+@router.patch("/{draft_id}/hv-explanations/{task_id}")
+async def update_hv_task_explanation(
+    draft_id: uuid.UUID,
+    task_id: uuid.UUID,
+    payload: HvTaskExplanationUpdate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_meetings_report_user),
+) -> dict:
+    row = await db.get(MeetingsReportDraft, draft_id, with_for_update=True)
+    snapshot = dict(row.generated_snapshot or {}) if row is not None else {}
+    key = str(task_id)
+    if row is None or key not in snapshot.get(HV_TASK_IDS, []):
+        raise HTTPException(status_code=404, detail="Detyra nuk u gjet në këtë draft")
+    overrides = dict(snapshot.get(HV_TASK_EXPLANATIONS, {}))
+    overrides[key] = {**overrides.get(key, {}), **payload.model_dump(exclude_unset=True)}
+    snapshot[HV_TASK_EXPLANATIONS] = overrides
+    row.sections = apply_hv_task_explanations(row.sections, snapshot)
+    row.generated_snapshot = snapshot
+    row.updated_by_user_id = user.id
+    await db.commit()
+    await db.refresh(row)
+    return await _draft(db, row)
 
 
 @router.get("/{draft_id}/preview")

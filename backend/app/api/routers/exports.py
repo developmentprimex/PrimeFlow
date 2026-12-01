@@ -4977,7 +4977,7 @@ async def export_daily_report_xlsx(
     data_row = header_row + 1
     pause_fill = PatternFill("solid", fgColor=TASK_PAUSE_BACKGROUND[1:])
     for idx, row in enumerate(rows, start=1):
-        is_paused = row[5].endswith(f" {TASK_PAUSE_LABEL}")
+        is_paused = f" {TASK_PAUSE_LABEL}" in row[5]
         row_values = row.copy()
         row_values[0] = idx
         status_value = row_values[7] if len(row_values) > 7 else ""

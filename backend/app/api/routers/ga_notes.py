@@ -676,7 +676,7 @@ async def update_ga_note_task_bundle(
     if payload.assignee_states is not None:
         try:
             from app.api.routers.tasks import _check_task_pause, _validate_waiting_confirmation_assignee
-            from app.services.task_pause import update_pause_periods
+            from app.services.task_pause import update_pause_periods, validate_pause_explanation
 
             status_before_by_task_id = {
                 task.id: task.status.value if isinstance(task.status, TaskStatus) else str(task.status)
@@ -699,6 +699,7 @@ async def update_ga_note_task_bundle(
                         "pause_days": item.pause_days or 1,
                     })
                 _check_task_pause(item.pause_days, item.status)
+                validate_pause_explanation(item.pause_days, item.pause_reason, item.pause_comment)
                 execution_items.append(item)
                 if item.status == TaskStatus.WAITING_CONFIRMATION:
                     await _validate_waiting_confirmation_assignee(db, item.confirmation_assignee_id)
@@ -743,7 +744,10 @@ async def update_ga_note_task_bundle(
                 if "pause_days" in item.model_fields_set or (
                     item.status == TaskStatus.DONE and status_before_by_task_id.get(matching_task.id) != TaskStatus.DONE
                 ):
-                    periods = update_pause_periods(matching_task.pause_periods, today, item.pause_days)
+                    periods = update_pause_periods(
+                        matching_task.pause_periods, today, item.pause_days,
+                        reason=item.pause_reason, comment=item.pause_comment,
+                    )
                     if periods != (matching_task.pause_periods or []):
                         matching_task.pause_periods = periods
                         updated_count += 1
@@ -864,7 +868,8 @@ async def update_ga_note_task_bundle(
                 {
                     "assignee_id": str(item.assignee_id),
                     "status": item.status.value,
-                    **({"pause_days": item.pause_days} if "pause_days" in item.model_fields_set else {}),
+                    **({"pause_days": item.pause_days, "pause_reason": item.pause_reason,
+                        "pause_comment": item.pause_comment} if "pause_days" in item.model_fields_set else {}),
                     "start_date": item.start_date.isoformat() if item.start_date else None,
                     "due_date": item.due_date.isoformat() if item.due_date else None,
                     "finish_period": item.finish_period.value if item.finish_period else None,

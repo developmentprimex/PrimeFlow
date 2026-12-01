@@ -177,7 +177,12 @@ def canonical_report_section_key(kind: ReportKind, title: str | None) -> str | N
             canonical_meetings_section_title,
             is_retired_meetings_section_title,
         )
+        from app.services.report_reorganization_reasons import (
+            REORGANIZATION_TITLE, is_reorganization_question,
+        )
 
+        if is_reorganization_question({"title": raw}, closing=True):
+            return REORGANIZATION_TITLE
         if is_retired_meetings_section_title(raw):
             return canonical_meetings_section_title(raw)
         raw = canonical_meetings_section_title(raw)
@@ -403,10 +408,14 @@ async def merge_common_view_manual_sections(
             and not is_after_break_reorganization(section["title"], section.get(SECTION_KEY_FIELD))
         ]
     else:
-        from app.services.meetings_report import is_tomorrow_symbols_section, without_retired_meetings_sections
+        from app.services.meetings_report import (
+            is_tomorrow_symbols_section, with_meetings_reorganization, without_retired_meetings_sections,
+        )
 
         extras = [section for section in without_retired_meetings_sections(extras)
                   if not is_tomorrow_symbols_section(section)]
+        merged = order_custom_manual_sections(kind, _insert_manual_extras(sections, extras, manuals))
+        return with_meetings_reorganization(merged, previous=existing_sections)
     return order_custom_manual_sections(kind, _insert_manual_extras(sections, extras, manuals))
 
 

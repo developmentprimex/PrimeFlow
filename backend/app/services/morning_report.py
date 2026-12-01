@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.common_entry import CommonEntry
 from app.models.department import Department
-from app.services.task_plan_feedback import load_task_plan_feedback
+from app.services.task_plan_feedback import CONTINUATION_ICONS, load_task_plan_feedback
 from app.models.enums import CommonCategory
 from app.models.meeting import Meeting
 from app.models.task import Task
@@ -109,6 +109,7 @@ GA_PF_COMMENTS_TITLE = "(GA) A KA KOMENTE NE PF?"
 NEW_EMAILS_SECTION_TITLE = "EMAILS TE REJA?"
 MORNING_FOLLOW_UP_TITLE = "DET 08:00/DL AM"
 MORNING_FOLLOW_UP_DISPLAY_TITLE = "DET 08:00/DL AM/DUE SOT"
+MORNING_UNSLOTTED_TITLE = "DETYRAT 1H PA SLOT SOT"
 MORNING_FOLLOW_UP_COLUMNS = [*M2_PRIORITY_PROGRESS_COLUMNS[:-3], ("KOMENT", 36)]
 REORGANIZATION_TITLE = "A KA RIORGANIZIM?"
 REORGANIZATION_PLAN_LABEL = "SI BËHET RIORGANIZIMI?"
@@ -134,6 +135,7 @@ SECTION_TITLES = [
     GA_REACTIONS_SECTION_KEY,
     GA_PF_COMMENTS_TITLE,
     MORNING_FOLLOW_UP_TITLE,
+    MORNING_UNSLOTTED_TITLE,
     REORGANIZATION_TITLE,
 ]
 DISPLAY_SECTION_TITLES = [
@@ -148,6 +150,7 @@ DISPLAY_SECTION_TITLES = [
     *SECTION_TITLES[3:6],
     KA_GENT_QUESTIONS_TITLE,
     *SECTION_TITLES[7:9],
+    MORNING_UNSLOTTED_TITLE,
     REORGANIZATION_TITLE,
 ]
 SECTION_DISPLAY_TITLES = {
@@ -170,7 +173,6 @@ GA_TASK_COLUMNS = [*GA_HV_DV_TASK_COLUMNS[:8], ("BZ ME", 14), *GA_HV_DV_TASK_COL
 TASK_FEEDBACK_OVERRIDES = "task_feedback_overrides"
 TASK_FEEDBACK_ROWS = "task_feedback_rows"
 REMOVED_TASK_FEEDBACK_ROWS = "removed_task_feedback_rows"
-CONTINUATION_ICONS = {"PO": "✓", "JO": "X"}
 
 
 def preserve_removed_task_feedback(snapshot: dict, previous: dict | None) -> dict:
@@ -223,6 +225,8 @@ def is_generated_subject(subject: str | None, day: date) -> bool:
 
 
 def _default_body(title: str) -> str:
+    if title == MORNING_UNSLOTTED_TITLE:
+        return _morning_unslotted_table({}, None, {})[0]
     if title == MORNING_FOLLOW_UP_TITLE:
         return _morning_follow_up_tables([], {}, {}, {}, None)[0]
     if title == REORGANIZATION_TITLE:
@@ -976,6 +980,28 @@ def _marker_task_table(
     ))
 
 
+def _morning_unslotted_table(payload: dict, report_day: date | None, department_codes: dict) -> tuple[str, int]:
+    from app.services.tomorrow_print_report import _assignees, _task_period_label, _task_status, _task_title, unslotted_one_h_rows
+
+    items = unslotted_one_h_rows(payload, report_day, include_completed_today=True) if report_day else []
+    codes = {str(key): value for key, value in department_codes.items()}
+    columns = [("NR", 3), ("KUSH", 12), ("DEP", 5), ("AM/PM", 5), ("STATUS", 12), ("TITULLI", 58)]
+    rows = [
+        [str(index), " / ".join(_assignees(item)) or "-", codes.get(str(item.get("department_id"))) or "-",
+         _task_period_label(item), _task_status(item).replace("_", " "),
+         _task_title(item, personal=True).replace("|", "¦")]
+        for index, item in enumerate(items, 1)
+    ]
+    return _normalize_section(_ascii_table(MORNING_UNSLOTTED_TITLE, columns, rows, show_empty_table=True)), len(rows)
+
+
+async def _load_morning_unslotted_table(db: AsyncSession, report_day: date, department_codes: dict) -> tuple[str, int]:
+    from app.api.routers.common_view import load_report_common_view
+
+    payload = await load_report_common_view(db, report_day, freeze_one_h_slots=True)
+    return _morning_unslotted_table(payload, report_day, department_codes)
+
+
 def _morning_follow_up_tables(tasks, names, owners, department_codes, report_day, comments=None):
     comments = comments or {}
     rows = []
@@ -1144,6 +1170,8 @@ async def refresh_morning_task_tables(
         db, tasks, names, assignee_ids_by_task, report_day, department_codes, task_feedback_overrides or {},
     )
     bodies = {GA_HV_DV_TASKS_TITLE: body}
+    if report_day == datetime.now(report_timezone()).date():
+        bodies[MORNING_UNSLOTTED_TITLE], _ = await _load_morning_unslotted_table(db, report_day, department_codes)
     comments = await load_follow_up_comments(db, report_day, FOLLOW_UP_BY_SLOT)
     bodies[MORNING_FOLLOW_UP_TITLE], _ = _morning_follow_up_tables(
         tasks, names, assignee_ids_by_task, department_codes, report_day, comments,
@@ -1448,7 +1476,7 @@ async def build_morning_report_sections(
     pv_count = sum(row[0].isdigit() for row in pv_rows)
     snapshot = {
         "report_day": report_day.isoformat(),
-        REORGANIZATION_REASONS: await load_reorganization_reasons(db, report_day, generated_at, morning=True),
+        REORGANIZATION_REASONS: await load_reorganization_reasons(db, report_day, generated_at, report="M1"),
         NOTE_REFERENCES: blue_notes,
         "ga_replies_generated_at": generated_at.isoformat(),
         "ga_replies_window_version": GA_REPLIES_WINDOW_VERSION,
@@ -1489,6 +1517,9 @@ async def build_morning_report_sections(
     )
     sections.append({"section_key": MORNING_FOLLOW_UP_TITLE, "title": MORNING_FOLLOW_UP_TITLE, "body": follow_up_body})
     snapshot["counts"][MORNING_FOLLOW_UP_TITLE] = follow_up_count
+    unslotted_body, unslotted_count = await _load_morning_unslotted_table(db, report_day, department_codes)
+    sections.append({"title": MORNING_UNSLOTTED_TITLE, "body": unslotted_body})
+    snapshot["counts"][MORNING_UNSLOTTED_TITLE] = unslotted_count
     ordered = await refresh_m1_gmail_section(
         normalize_morning_report_sections(sections), report_day, generated_snapshot=snapshot,
     )

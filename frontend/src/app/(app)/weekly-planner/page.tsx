@@ -60,6 +60,7 @@ type WeeklyTableProjectTaskEntry = {
   status?: string | null
   daily_status?: string | null
   is_paused?: boolean
+  pause_label?: string
   created_at?: string | null
   completed_at?: string | null
   daily_products: number | null
@@ -98,6 +99,7 @@ type WeeklyTableTaskEntry = {
   status?: string | null
   daily_status?: string | null
   is_paused?: boolean
+  pause_label?: string
   created_at?: string | null
   completed_at?: string | null
   daily_products: number | null
@@ -2711,7 +2713,7 @@ export default function WeeklyPlannerPage() {
       return "task-status-todo"
     }
 
-    const buildPrintPauseBadge = (paused?: boolean) => paused ? ` <span class="badge">Pauzë</span>` : ""
+    const buildPrintPauseBadge = (paused?: boolean, reportLabel?: string) => paused ? ` <span class="badge">${escapeHtml(reportLabel || "Pauzë")}</span>` : ""
 
     const buildPrintNewBadge = (createdAt?: string | null) => {
       if (!isTaskNewForWeek(createdAt, data.week_start)) return ""
@@ -2769,7 +2771,7 @@ export default function WeeklyPlannerPage() {
             systemTasks.forEach((task, taskIndex) => {
               const statusClass = getPrintTaskStatusClass(task, dayIso)
               const repeatedTaskClass = getPrintRepeatedTaskClassName(departmentId, user.user_id, task, dayIso)
-              html += `<div class="task-item ${statusClass} ${repeatedTaskClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${escapeHtml(getPlannerTaskDisplayTitle(task))}${buildPrintPauseBadge(task.is_paused)}${buildPrintNewBadge(task.created_at)}</div>`
+              html += `<div class="task-item ${statusClass} ${repeatedTaskClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${escapeHtml(getPlannerTaskDisplayTitle(task))}${buildPrintPauseBadge(task.is_paused, task.pause_label)}${buildPrintNewBadge(task.created_at)}</div>`
             })
             html += `</div>`
           } else {
@@ -2804,7 +2806,7 @@ export default function WeeklyPlannerPage() {
               if (badge) {
                 html += ` <span class="badge ${buildBadgeClass(badge.label)}">${badge.label}</span>`
               }
-              html += buildPrintPauseBadge(task.is_paused)
+              html += buildPrintPauseBadge(task.is_paused, task.pause_label)
               html += buildPrintNewBadge(task.created_at)
               html += `</div>`
             })
@@ -2863,7 +2865,7 @@ export default function WeeklyPlannerPage() {
                 if (badge) {
                   html += ` <span class="badge ${buildBadgeClass(badge.label)}">${badge.label}</span>`
                 }
-                html += buildPrintPauseBadge(task.is_paused)
+                html += buildPrintPauseBadge(task.is_paused, task.pause_label)
                 html += buildPrintNewBadge(task.created_at)
                 html += `</div>`
               })
@@ -2903,7 +2905,7 @@ export default function WeeklyPlannerPage() {
             if (badge) {
               html += ` <span class="badge ${buildBadgeClass(badge.label)}">${badge.label}</span>`
             }
-            html += buildPrintPauseBadge(task.is_paused)
+            html += buildPrintPauseBadge(task.is_paused, task.pause_label)
             html += buildPrintNewBadge(task.created_at)
             html += `</div>`
           })
@@ -2939,7 +2941,7 @@ export default function WeeklyPlannerPage() {
             systemTasks.forEach((task, taskIndex) => {
               const statusClass = getPrintTaskStatusClass(task, dayIso)
               const repeatedTaskClass = getPrintRepeatedTaskClassName(departmentId, user.user_id, task, dayIso)
-              html += `<div class="task-item ${statusClass} ${repeatedTaskClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${escapeHtml(getPlannerTaskDisplayTitle(task))}${buildPrintPauseBadge(task.is_paused)}${buildPrintNewBadge(task.created_at)}</div>`
+              html += `<div class="task-item ${statusClass} ${repeatedTaskClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${escapeHtml(getPlannerTaskDisplayTitle(task))}${buildPrintPauseBadge(task.is_paused, task.pause_label)}${buildPrintNewBadge(task.created_at)}</div>`
             })
             html += `</div>`
           } else {
@@ -2974,7 +2976,7 @@ export default function WeeklyPlannerPage() {
               if (badge) {
                 html += ` <span class="badge ${buildBadgeClass(badge.label)}">${badge.label}</span>`
               }
-              html += buildPrintPauseBadge(task.is_paused)
+              html += buildPrintPauseBadge(task.is_paused, task.pause_label)
               html += buildPrintNewBadge(task.created_at)
               html += `</div>`
             })
@@ -3026,7 +3028,7 @@ export default function WeeklyPlannerPage() {
                 if (badge) {
                   html += ` <span class="badge ${buildBadgeClass(badge.label)}">${badge.label}</span>`
                 }
-                html += buildPrintPauseBadge(task.is_paused)
+                html += buildPrintPauseBadge(task.is_paused, task.pause_label)
                 html += buildPrintNewBadge(task.created_at)
                 html += `</div>`
               })
@@ -3066,7 +3068,7 @@ export default function WeeklyPlannerPage() {
             if (badge) {
               html += ` <span class="badge ${buildBadgeClass(badge.label)}">${badge.label}</span>`
             }
-            html += buildPrintPauseBadge(task.is_paused)
+            html += buildPrintPauseBadge(task.is_paused, task.pause_label)
             html += buildPrintNewBadge(task.created_at)
             html += `</div>`
           })
@@ -4848,7 +4850,7 @@ export default function WeeklyPlannerPage() {
                                                     </button>
                                                   </span>
                                                 <div className="flex shrink-0 items-center gap-1">
-                                                  {task.is_paused && <TaskPauseBadge />}
+                                                  {task.is_paused && <TaskPauseBadge reportLabel={task.pause_label} />}
                                                   {isNewTask && (
                                                     <span className="inline-flex h-4 items-center justify-center rounded-full border border-blue-300 bg-blue-100 px-1 text-[9px] font-semibold tracking-tight text-blue-700">
                                                       NEW
@@ -4946,7 +4948,7 @@ export default function WeeklyPlannerPage() {
                                               </button>
                                             </span>
                                           <div className="flex shrink-0 items-center gap-1">
-                                            {task.is_paused && <TaskPauseBadge />}
+                                            {task.is_paused && <TaskPauseBadge reportLabel={task.pause_label} />}
                                             {isNewTask && (
                                               <span className="inline-flex h-4 items-center justify-center rounded-full border border-blue-300 bg-blue-100 px-1 text-[9px] font-semibold tracking-tight text-blue-700">
                                                 NEW
@@ -5026,7 +5028,7 @@ export default function WeeklyPlannerPage() {
                                           </button>
                                         </span>
                                           <div className="flex shrink-0 items-center gap-1">
-                                            {task.is_paused && <TaskPauseBadge />}
+                                            {task.is_paused && <TaskPauseBadge reportLabel={task.pause_label} />}
                                             {isNewTask && (
                                               <span className="inline-flex h-4 items-center justify-center rounded-full border border-blue-300 bg-blue-100 px-1 text-[9px] font-semibold tracking-tight text-blue-700">
                                                 NEW

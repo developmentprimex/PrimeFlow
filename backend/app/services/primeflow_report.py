@@ -134,6 +134,7 @@ class ReportTask(BaseModel):
     status: str
     marker: str
     is_paused: bool = False
+    pause_label: str = ""
     one_h_marker: str = ""
     strike_count: int | None = None
     slot_strike_count: int | None = None
@@ -155,7 +156,7 @@ class ReportTask(BaseModel):
     def display_title(self) -> tuple[str, list[str]]:
         heading, details = split_task_display(self.title)
         if self.is_paused:
-            heading = f"{heading} {TASK_PAUSE_LABEL}".strip()
+            heading = f"{heading} {self.pause_label or TASK_PAUSE_LABEL}".strip()
         elif self.status == "PAUSED":
             heading = f"{heading} [STOPPED]".strip()
         return heading, details
@@ -617,7 +618,7 @@ def _render_section(title: str, tasks: list[dict[str, Any]]) -> str:
             status = str(task.get("status")).upper()
             title_value = clean_title(str(task.get("task_title") or task.get("title") or task.get("task")))
             if task.get("is_paused"):
-                title_value += f" {TASK_PAUSE_LABEL}"
+                title_value += " " + (task.get("pause_label") or TASK_PAUSE_LABEL)
             description = clean_description(task.get("description") if "description" in task else task.get("note"))
             lines.extend([f"{employee_index}.{task_index} {STATUS_MARKERS[status]} {title_value}", "Përshkrimi:", description])
     if not employee_groups:
@@ -686,6 +687,7 @@ def _document_section(
                 status=str(task.get("status")).upper(),
                 marker=STATUS_MARKERS[str(task.get("status")).upper()],
                 is_paused=bool(task.get("is_paused")),
+                pause_label=task.get("pause_label") or "",
                 one_h_marker=one_h_marker_symbol(task.get("one_h_marker") or task.get("oneHMarker")),
                 strike_count=strike_count,
                 slot_strike_count=slot_strike_count,

@@ -98,7 +98,7 @@ async def collect_questions(db: AsyncSession, *, now: datetime, only_user_id: uu
     if report is None:
         return {'jobs': []}
     data = await data_with_moves(db, day)
-    data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, day, now)
+    data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, day, now, report="M2")
     report.data, report.generated_at = data, now
     links_query = select(DiscordLink).join(User, User.id == DiscordLink.user_id).where(
         DiscordLink.enabled.is_(True), DiscordLink.channel_id.is_not(None),
@@ -435,7 +435,7 @@ async def answer(question_id: uuid.UUID, payload: Answer, db: AsyncSession = Dep
         if question.snapshot.get('continued_from_am'):
             data = await reports.with_am_continuations(db, data, question.day)
         generated_at = datetime.now(timezone.utc)
-        data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, question.day, generated_at)
+        data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, question.day, generated_at, report="M2")
         report.data, report.generated_at = data, generated_at
     report.updated_by = user.id
     report.status, report.last_error = 'DRAFT', None

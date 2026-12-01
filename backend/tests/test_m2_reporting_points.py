@@ -163,7 +163,7 @@ def test_saved_report_excludes_other_days_without_changing_other_sections():
     assert result["data"]["postponed_am"] == [current]
     assert result["data"]["postponed"] == [future]
     assert result["data"]["delivery"] == [future, system]
-    assert result["data"]["unfinished_priority"] == [current]
+    assert result["data"]["unfinished_priority"] == [current, system]
     assert row.data == data
 
 
@@ -466,6 +466,7 @@ class ReportPersistenceTests(unittest.IsolatedAsyncioTestCase):
         rows = [
             ["1", "ER", "GD", "AM", "TODO", "DUE SOT", "PRJK", "ER: Detyre", "SOT", str(uuid.uuid4())],
             ["2", "EF", "DEV", "AM/PM", "IN_PROGRESS", "DEADLINE / 08:00", "1H", "08:00 EF: Test <task>", "SOT", str(uuid.uuid4())],
+            ["3", "EF", "DEV", "AM", "TODO", "DUE SOT", "SYS", "System due today", "SOT", str(uuid.uuid4())],
         ]
         db = AsyncMock()
         db.execute.return_value = MagicMock()
@@ -476,8 +477,7 @@ class ReportPersistenceTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(service.m3, "build_task_data", new=AsyncMock(side_effect=enriched_sections)), \
              patch.object(service, "build_unfinished_priority_task_rows", new=AsyncMock(return_value=rows)) as shared_rows:
             data = await service.build_task_data(db, DAY)
-        shared_rows.assert_awaited_once_with(db, DAY, include_task_id=True, include_morning_progress=False,
-                                           include_system_tasks=False)
+        shared_rows.assert_awaited_once_with(db, DAY, include_task_id=True, include_morning_progress=False)
         assert data["delivery"] == data["postponed"] == []
         assert [row["title"] for row in data["unfinished_priority"]] == [row[7] for row in rows]
         assert data["unfinished_priority"][0]["deadline_important"] is False
@@ -493,11 +493,13 @@ class ReportPersistenceTests(unittest.IsolatedAsyncioTestCase):
         assert all(cell["fill"] == "#dc2626" and cell["eight_am"] for cell in table["rows"][1])
         html = service.render_html(value)
         assert "08:00 EF: Test &lt;task&gt;" in html
+        assert "System due today" in html
         assert "DUE DATE: SOT" in service.render_plain_text(value)
         attachments = service.report_attachments(value)
         word = Document(io.BytesIO(attachments[0][1]))
         assert word.tables[0].rows[2].cells[6].text == priority["title"]
         assert word.tables[0].rows[2].cells[7].text == "SOT"
+        assert word.tables[0].rows[3].cells[5].text == "SYS"
 
     async def test_discord_question_source_adds_planned_morning_rows_to_its_own_list(self):
         today_id, planned_id, done_id = (str(uuid.uuid4()) for _ in range(3))
@@ -515,8 +517,7 @@ class ReportPersistenceTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(service.m3, "build_task_data", AsyncMock(side_effect=enriched_sections)), \
              patch.object(service, "build_unfinished_priority_task_rows", AsyncMock(return_value=rows)) as shared_rows:
             data = await service.build_task_data(db, DAY, include_discord_morning=True)
-        shared_rows.assert_awaited_once_with(db, DAY, include_task_id=True, include_morning_progress=True,
-                                           include_system_tasks=True)
+        shared_rows.assert_awaited_once_with(db, DAY, include_task_id=True, include_morning_progress=True)
         assert [row["task_id"] for row in data["unfinished_priority"]] == [today_id]
         assert [(row["task_id"], row["priority_follow_up"]) for row in data["discord_morning_priority"]] == [
             (today_id, False), (planned_id, True),
@@ -565,7 +566,8 @@ class ReportPersistenceTests(unittest.IsolatedAsyncioTestCase):
         row = M2ReportingPointsReport(id=uuid.uuid4(), report_date=DAY, manual_answers={"reorganization": "Po"}, data={}, status="DRAFT")
         db = AsyncMock()
         db.execute.side_effect = [
-            MagicMock(all=lambda: [("task", DAY, "Ada", "ada", "ada@example.com", "Detyra", "ABSENCE", "")]),
+            MagicMock(all=lambda: [("task", DAY, "Ada", "ada", "ada@example.com", "Detyra", "ABSENCE", "",
+                                    DAY, DAY, "AM", False, None, None)]),
             MagicMock(all=lambda: []),
         ]
         with patch.object(service, "datetime") as clock, patch.object(service, "build_task_data", new=AsyncMock(return_value={"delivery": []})):

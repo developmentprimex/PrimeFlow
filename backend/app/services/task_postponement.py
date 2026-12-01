@@ -1,4 +1,4 @@
-"""Require explanations except for Gane's tasks and tasks in PCM projects."""
+"""Require explanations for date postponements, with an exemption for GA's non-fast tasks."""
 from __future__ import annotations
 
 import uuid
@@ -10,25 +10,13 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.config import settings
-from app.models.department import Department
-from app.models.project import Project
 from app.models.task_daily_rlz_state import TaskDailyRlzState
 from app.models.user import User
 from app.services.daily_realization_events import semantic_local_day
 from app.services.daily_rlz_compliance import REASON_LABELS
 from app.services.daily_realization_explanation import reason_requires_comment
 from app.services.ga_identity import ga_email, ga_username
-
-
-async def _pcm_project_ids(db, tasks) -> set[uuid.UUID]:
-    project_ids = {task.project_id for task in tasks if getattr(task, "project_id", None) is not None}
-    if not project_ids:
-        return set()
-    # Use the project's department: a task may be assigned across departments.
-    return set((await db.execute(
-        select(Project.id).join(Department, Department.id == Project.department_id)
-        .where(Project.id.in_(project_ids), func.upper(func.trim(Department.code)) == "PCM")
-    )).scalars().all())
+from app.services.task_classification import is_fast_task
 
 
 async def _gane_assignee_ids(db, tasks) -> set[uuid.UUID]:
@@ -45,17 +33,14 @@ async def _gane_assignee_ids(db, tasks) -> set[uuid.UUID]:
 
 
 async def check_task_postponement_explanation(db, *, task, updates: dict, reason_code: str | None, comment: str | None) -> dict:
-    exempt_project_ids = await _pcm_project_ids(db, [task]) if updates else set()
     exempt_assignee_ids = await _gane_assignee_ids(db, [task]) if updates else set()
     return require_postponement_explanation(
         task=task, updates=updates, reason_code=reason_code, comment=comment,
-        exempt_project_ids=exempt_project_ids,
         exempt_assignee_ids=exempt_assignee_ids,
     )
 
 
 def require_postponement_explanation(*, task, updates: dict, reason_code: str | None, comment: str | None,
-                                    exempt_project_ids: set[uuid.UUID] | None = None,
                                     exempt_assignee_ids: set[uuid.UUID] | None = None) -> dict:
     changes = []
     for field in ("start_date", "due_date"):
@@ -66,9 +51,8 @@ def require_postponement_explanation(*, task, updates: dict, reason_code: str | 
         return {}
     reason_code, comment = (reason_code or "").strip(), (comment or "").strip()
     if reason_code not in REASON_LABELS or (reason_requires_comment(reason_code) and not comment):
-        if getattr(task, "project_id", None) in (exempt_project_ids or set()):
-            return {}
-        if getattr(task, "assigned_to", None) in (exempt_assignee_ids or set()):
+        is_fast = not getattr(task, "system_task_slot_id", None) and is_fast_task(task)
+        if not is_fast and getattr(task, "assigned_to", None) in (exempt_assignee_ids or set()):
             return {}
         raise HTTPException(status_code=409, detail={
             "code": "TASK_POSTPONEMENT_EXPLANATION_REQUIRED",
@@ -79,7 +63,6 @@ def require_postponement_explanation(*, task, updates: dict, reason_code: str | 
 
 
 def require_note_postponement_explanations(*, tasks, updates_by_assignee: dict, explanations: dict,
-                                         exempt_project_ids: set[uuid.UUID] | None = None,
                                          exempt_assignee_ids: set[uuid.UUID] | None = None) -> dict:
     """Validate the entire bundle before applying any note or execution-state edits."""
     saved, missing = {}, []
@@ -92,7 +75,6 @@ def require_note_postponement_explanations(*, tasks, updates_by_assignee: dict, 
                 task=task, updates=updates_by_assignee[task.assigned_to],
                 reason_code=explanation.postponement_reason_code if explanation else None,
                 comment=explanation.postponement_comment if explanation else None,
-                exempt_project_ids=exempt_project_ids,
                 exempt_assignee_ids=exempt_assignee_ids,
             )
         except HTTPException as error:
@@ -109,11 +91,10 @@ def require_note_postponement_explanations(*, tasks, updates_by_assignee: dict, 
 async def check_note_postponement_explanations(db, **kwargs) -> dict:
     eligible_tasks = [task for task in kwargs["tasks"]
                       if task.is_active and task.assigned_to in kwargs["updates_by_assignee"]]
-    exempt_project_ids = await _pcm_project_ids(db, eligible_tasks)
     exempt_assignee_ids = await _gane_assignee_ids(db, eligible_tasks)
     try:
         return require_note_postponement_explanations(
-            **kwargs, exempt_project_ids=exempt_project_ids, exempt_assignee_ids=exempt_assignee_ids,
+            **kwargs, exempt_assignee_ids=exempt_assignee_ids,
         )
     except HTTPException as error:
         rows = error.detail["postponements"]

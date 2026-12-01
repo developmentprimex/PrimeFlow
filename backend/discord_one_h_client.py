@@ -51,6 +51,8 @@ def card(data, *, user_id=None, join_url=None, requested=None, notice=None, next
         item_id = uuid.UUID(item['id']).hex
         text += f'{ui.icon(item["status"])} **{discord.utils.escape_markdown(ui.heading(item))}**\n'
         text += f'Start: {approvals.date_text(item.get("start_date"))} · Due: {approvals.date_text(item.get("due_date"))}\n'
+        if pause_label := item.get('pause_label'):
+            text += discord.utils.escape_mentions(discord.utils.escape_markdown(pause_label)) + '\n'
         question = discord.utils.escape_markdown(item['question'][:400])
         if follow_up := item.get('follow_up'):
             label = discord.utils.escape_markdown(follow_up.replace('DL AM', 'DEADLINE AM'))

@@ -4,7 +4,7 @@ import { ProjectActivityControl } from "@/components/project-activity"
 
 import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
-import { currentTaskPauseDay, isTaskPausedOnDay } from "@/lib/task-pause"
+import { currentTaskPauseDay, isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
 import { calendarMeetingTimeRange } from "@/lib/calendar-meeting-time"
 import { useParams, useRouter } from "next/navigation"
 
@@ -3955,7 +3955,7 @@ export default function ProjectPage() {
                         <div className="font-medium flex items-center gap-2 flex-wrap">
                           <TaskOneHMarkerEditor taskId={task.id} marker={task.one_h_marker} markerByGa={task.one_h_marker_by_ga} markerComment={task.one_h_marker_comment} />
                           <span className="min-w-0"><TaskMarkerComment comment={task.one_h_marker_comment} taskId={task.id} />{task.title}</span>
-                          {isTaskPausedOnDay(task, currentTaskPauseDay()) && <TaskPauseBadge />}
+                          {isTaskPausedOnDay(task, currentTaskPauseDay()) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(task, currentTaskPauseDay())} />}
                           {task.skill_category ? (
                             <Badge variant="outline" className="text-xs">
                               {SKILL_CATEGORIES.find((category) => category.id === task.skill_category)?.label || task.skill_category}

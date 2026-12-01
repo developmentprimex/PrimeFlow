@@ -15,6 +15,7 @@ from app.services.task_postponement import (
 
 
 @pytest.mark.parametrize("field", ["start_date", "due_date"])
+@pytest.mark.parametrize("fast_task", [True, False])
 @pytest.mark.parametrize("identity", [
     (" GA@PRIMEXEU.COM ", "ga", "GA"),
     ("other@example.com", " Gane.Arifaj ", "GA"),
@@ -23,11 +24,11 @@ from app.services.task_postponement import (
     ("other@example.com", "ga", " Gane Arifaj "),
     ("other@example.com", "other", "Other User"),
 ])
-def test_gane_identity_allows_postponement_and_preserves_voluntary_explanations(field, identity):
+def test_gane_fast_tasks_require_explanations_and_other_ga_tasks_keep_the_exemption(field, identity, fast_task):
     owner_id = uuid.uuid4()
     task = SimpleNamespace(id=uuid.uuid4(), title="Task", assigned_to=owner_id,
                            start_date=date(2026, 10, 20), due_date=date(2026, 10, 20),
-                           project_id=None, is_active=True)
+                           project_id=None if fast_task else uuid.uuid4(), is_active=True)
     engine = create_engine("sqlite://")
     with engine.connect() as connection:
         connection.exec_driver_sql("CREATE TABLE users (id CHAR(32) PRIMARY KEY, email TEXT, username TEXT, full_name TEXT)")
@@ -36,9 +37,14 @@ def test_gane_identity_allows_postponement_and_preserves_voluntary_explanations(
         db.execute.side_effect = connection.execute
         updates = {field: "2026-10-21"}
         call = check_task_postponement_explanation(db, task=task, updates=updates, reason_code=None, comment=None)
-        if identity[1] == "other":
-            with pytest.raises(HTTPException):
+        if fast_task or identity[1] == "other":
+            with pytest.raises(HTTPException) as error:
                 asyncio.run(call)
+            assert error.value.detail["code"] == "TASK_POSTPONEMENT_EXPLANATION_REQUIRED"
+            with pytest.raises(HTTPException):
+                asyncio.run(check_task_postponement_explanation(
+                    db, task=task, updates=updates, reason_code="OTHER", comment=" ",
+                ))
         else:
             assert asyncio.run(call) == {}
             assert asyncio.run(check_note_postponement_explanations(

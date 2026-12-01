@@ -4,7 +4,7 @@ import { taskMarkerLabel, splitTaskMarkers, type TaskMarkerValue } from "@/lib/t
 
 import * as React from "react"
 import { TaskPauseBadge } from "@/components/task-pause-field"
-import { isTaskPausedOnDay } from "@/lib/task-pause"
+import { isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
 import { calendarMeetingTimeRange, formatTimeLabel } from "@/lib/calendar-meeting-time"
 import { getPersonalTaskGroup, type PersonalTaskGroup } from "@/lib/common-personal-task"
 import { checkMeetingAvailability, computeNextOccurrenceDate, type MeetingAvailability } from "@/lib/meeting-creation"
@@ -457,6 +457,7 @@ type InternalMeetingParticipantConflict = {
 }
 type FastTaskItemMeta = {
   isPaused?: boolean
+  pauseLabel?: string
   taskId?: string
   userId?: string
   departmentId?: string
@@ -956,6 +957,7 @@ const commonTaskSortRank = (status?: string | null, isDone?: boolean) => {
 
 type SwimlaneCell = {
   isPaused?: boolean
+  pauseLabel?: string
   title: string
   meetingTimeLabel?: string
   meetingRelation?: "PARA" | "PAS"
@@ -3260,6 +3262,7 @@ export default function CommonViewPage() {
           oneHMarkerByGa: Boolean(item.oneHMarkerByGa ?? item.one_h_marker_by_ga),
           oneHMarkerComment: item.oneHMarkerComment ?? item.one_h_marker_comment ?? null,
           isPaused: item.is_paused === true,
+          pauseLabel: item.pause_label,
           isDeadlineImportant: Boolean(item.isDeadlineImportant ?? item.is_deadline_important),
           dueDate: item.dueDate || item.due_date || null,
           startDate: item.startDate || item.start_date || null,
@@ -3288,6 +3291,7 @@ export default function CommonViewPage() {
           oneHMarkerByGa: Boolean(item.oneHMarkerByGa ?? item.one_h_marker_by_ga),
           oneHMarkerComment: item.oneHMarkerComment ?? item.one_h_marker_comment ?? null,
           isPaused: item.is_paused === true,
+          pauseLabel: item.pause_label,
           isDeadlineImportant: Boolean(item.isDeadlineImportant ?? item.is_deadline_important),
           dueDate: item.dueDate || item.due_date || null,
           startDate: item.startDate || item.start_date || null,
@@ -3316,6 +3320,7 @@ export default function CommonViewPage() {
           oneHMarkerByGa: Boolean(item.oneHMarkerByGa ?? item.one_h_marker_by_ga),
           oneHMarkerComment: item.oneHMarkerComment ?? item.one_h_marker_comment ?? null,
           isPaused: item.is_paused === true,
+          pauseLabel: item.pause_label,
           isDeadlineImportant: Boolean(item.isDeadlineImportant ?? item.is_deadline_important),
           dueDate: item.dueDate || item.due_date || null,
           startDate: item.startDate || item.start_date || null,
@@ -3349,6 +3354,7 @@ export default function CommonViewPage() {
           oneHMarkerByGa: Boolean(item.oneHMarkerByGa ?? item.one_h_marker_by_ga),
           oneHMarkerComment: item.oneHMarkerComment ?? item.one_h_marker_comment ?? null,
           isPaused: item.is_paused === true,
+          pauseLabel: item.pause_label,
           isDeadlineImportant: Boolean(item.isDeadlineImportant ?? item.is_deadline_important),
           dueDate: item.dueDate || item.due_date || null,
           startDate: item.startDate || item.start_date || null,
@@ -3984,6 +3990,7 @@ export default function CommonViewPage() {
                   date: taskDate,
                   note: t.description || undefined,
                   isPaused: isTaskPausedOnDay(t, taskDate),
+                  pauseLabel: taskPauseLabelOnDay(t, taskDate),
                   status: normalizedTaskStatus,
                   isDone: isCommonTaskDone(normalizedTaskStatus, isDone),
                   fastTaskOrder: t.fast_task_order ?? undefined,
@@ -4010,6 +4017,7 @@ export default function CommonViewPage() {
                   note: t.description || undefined,
                   departmentId,
                   isPaused: isTaskPausedOnDay(t, taskDate),
+                  pauseLabel: taskPauseLabelOnDay(t, taskDate),
                   status: normalizedTaskStatus,
                   isDone: isCommonTaskDone(normalizedTaskStatus, isDone),
                   fastTaskOrder: t.fast_task_order ?? undefined,
@@ -4035,6 +4043,7 @@ export default function CommonViewPage() {
                   note: t.description || undefined,
                   departmentId,
                   isPaused: isTaskPausedOnDay(t, taskDate),
+                  pauseLabel: taskPauseLabelOnDay(t, taskDate),
                   status: normalizedTaskStatus,
                   isDone: isCommonTaskDone(normalizedTaskStatus, isDone),
                   fastTaskOrder: t.fast_task_order ?? undefined,
@@ -4061,6 +4070,7 @@ export default function CommonViewPage() {
                   note: t.description || undefined,
                   departmentId,
                   isPaused: isTaskPausedOnDay(t, taskDate),
+                  pauseLabel: taskPauseLabelOnDay(t, taskDate),
                   status: normalizedTaskStatus,
                   isDone: isCommonTaskDone(normalizedTaskStatus, isDone),
                   fastTaskOrder: t.fast_task_order ?? undefined,
@@ -4086,6 +4096,7 @@ export default function CommonViewPage() {
                   note: t.description || undefined,
                   departmentId,
                   isPaused: isTaskPausedOnDay(t, taskDate),
+                  pauseLabel: taskPauseLabelOnDay(t, taskDate),
                   status: normalizedTaskStatus,
                   isDone: false,
                   fastTaskOrder: t.fast_task_order ?? undefined,
@@ -5510,6 +5521,7 @@ export default function CommonViewPage() {
                 oneHMarkerByGa: Boolean(item.oneHMarkerByGa ?? item.one_h_marker_by_ga),
                 oneHMarkerComment: item.oneHMarkerComment ?? item.one_h_marker_comment ?? null,
                 isPaused: item.is_paused === true,
+                pauseLabel: item.pause_label,
                 isDeadlineImportant: Boolean(item.isDeadlineImportant ?? item.is_deadline_important),
                 startDate:
                   typeof item.startDate === "string" ? item.startDate : typeof item.start_date === "string" ? item.start_date : undefined,
@@ -8365,6 +8377,7 @@ export default function CommonViewPage() {
       oneHMarker: x.oneHMarker,
       entryDate: x.date,
       isPaused: x.isPaused,
+      pauseLabel: x.pauseLabel,
       isDeadlineImportant: x.isDeadlineImportant,
       mira_dictation_source: x.mira_dictation_source,
       dueDate: x.dueDate,
@@ -8394,6 +8407,7 @@ export default function CommonViewPage() {
       oneHMarker: x.oneHMarker,
       entryDate: x.date,
       isPaused: x.isPaused,
+      pauseLabel: x.pauseLabel,
       isDeadlineImportant: x.isDeadlineImportant,
       mira_dictation_source: x.mira_dictation_source,
       dueDate: x.dueDate,
@@ -8425,6 +8439,7 @@ export default function CommonViewPage() {
         oneHMarker: x.oneHMarker,
         entryDate: x.date,
         isPaused: x.isPaused,
+        pauseLabel: x.pauseLabel,
         isDeadlineImportant: x.isDeadlineImportant,
         mira_dictation_source: x.mira_dictation_source,
         dueDate: x.dueDate,
@@ -8532,6 +8547,7 @@ export default function CommonViewPage() {
       oneHMarker: x.oneHMarker,
       entryDate: x.date,
       isPaused: x.isPaused,
+      pauseLabel: x.pauseLabel,
       isDeadlineImportant: x.isDeadlineImportant,
       mira_dictation_source: x.mira_dictation_source,
       dueDate: x.dueDate,
@@ -8616,6 +8632,7 @@ export default function CommonViewPage() {
       oneHMarkerComment: entry.oneHMarkerComment,
       entryDate: entry.date,
       isPaused: entry.isPaused,
+      pauseLabel: entry.pauseLabel,
       isDeadlineImportant: entry.isDeadlineImportant,
       mira_dictation_source: entry.mira_dictation_source,
       dueDate: entry.dueDate,
@@ -16760,7 +16777,7 @@ export default function CommonViewPage() {
                                   {hasEightAmIndicator(e.title, e.isSystemTask) ? (
                                     <span className="time-indicator">08:00</span>
                                   ) : null}
-                                  {e.isPaused && <TaskPauseBadge />}
+                                  {e.isPaused && <TaskPauseBadge reportLabel={e.pauseLabel} />}
                                   {renderCommonTaskStatusIndicator(e)}
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
@@ -16837,7 +16854,7 @@ export default function CommonViewPage() {
                                   {hasEightAmIndicator(e.title, e.isSystemTask) ? (
                                     <span className="time-indicator">08:00</span>
                                   ) : null}
-                                  {e.isPaused && <TaskPauseBadge />}
+                                  {e.isPaused && <TaskPauseBadge reportLabel={e.pauseLabel} />}
                                   {renderCommonTaskStatusIndicator(e)}
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
@@ -16885,7 +16902,7 @@ export default function CommonViewPage() {
                                   {hasEightAmIndicator(e.title, e.isSystemTask) ? (
                                     <span className="time-indicator">08:00</span>
                                   ) : null}
-                                  {e.isPaused && <TaskPauseBadge />}
+                                  {e.isPaused && <TaskPauseBadge reportLabel={e.pauseLabel} />}
                                   {renderCommonTaskStatusIndicator(e, true)}
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
@@ -17652,7 +17669,7 @@ export default function CommonViewPage() {
                                     ) : null}
                                     <div className="swimlane-title">
                                       {cell.mira_dictation_source && <span className="block text-xs text-muted-foreground">{miraDictationLabel(cell.mira_dictation_source)}</span>}
-                                      {cell.isPaused && <TaskPauseBadge />}
+                                      {cell.isPaused && <TaskPauseBadge reportLabel={cell.pauseLabel} />}
                                       {!cell.assignees?.length && !cell.assigneeLabels?.length ? taskStatusIndicator : null}
                                       {isFastTaskRowId(row.id) ? <TaskMarkerComment comment={cell.oneHMarkerComment} taskId={cell.taskId} /> : null}
                                       <span className="swimlane-print-title">

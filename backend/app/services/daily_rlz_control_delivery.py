@@ -246,6 +246,8 @@ def _manager_plain(report: dict, report_time: str) -> str:
             if issue_state["slot"]: controls.append("Mungon 1H sloti")
             task_lines = marked_task_plain_lines(task.get("title"), ordinal)
             lines.extend(f"  {line}" for line in task_lines)
+            if pause_label := task.get("pause_label"):
+                lines.append(f"    {pause_label}")
             lines.append(f"    Rezultati {label}{' · BLL' if task.get('is_bllok') else ''}")
             lines.append(
                 f"    Plan {task.get('original_daily_plan') or 'Ekstra'} | Afati {_deadline_display(task)} | "
@@ -406,6 +408,8 @@ def _manager_html(report: dict, report_time: str) -> str:
             source = f'{html.escape(task.get("project_title") or "Pa projekt")} · {_source_label(task.get("source_type"))}'
             if task.get("is_bllok"):
                 source += ' · <span style="color:#2563EB;font-weight:700">BLL</span>'
+            if pause_label := task.get("pause_label"):
+                source += f'<br>{html.escape(pause_label)}'
             task_rows.append(
                 '<tr>'
                 f'<td width="38%" valign="top" style="padding:6px;border-bottom:1px solid #CBD5E1;font:700 11px/1.25 Arial;color:#111827">{marked_task_html(task.get("title"), ordinal)}<div style="margin:4px 0 0 22px;font:400 9px/1.25 Arial;color:#64748B">{source}</div></td>'

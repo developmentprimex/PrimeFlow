@@ -81,7 +81,7 @@ def test_notes_save_explanation_on_the_assignee_task_event_and_daily_state(sourc
         stack.enter_context(patch.object(module, "GaNoteTaskBundleResponse" if source == "ga" else "PlanNoteTaskBundleResponse"))
         stack.enter_context(patch("app.api.routers.tasks._clear_task_planner_exclusions_for_current_plan", new=AsyncMock()))
         response = asyncio.run(getattr(module, f"update_{'ga' if source == 'ga' else 'plan'}_note_task_bundle")(
-            note.id, schema(**body), db, SimpleNamespace(id=item.assigned_to, role=UserRole.STAFF)))
+            note.id, schema(**body), db, SimpleNamespace(id=item.assigned_to, role=UserRole.STAFF, email="owner@example.com")))
     assert item.due_date.day == 26
     events = [call.args[0] for call in db.add.call_args_list if getattr(call.args[0], "action", "") == "task.due_date_changed"]
     assert len(events) == 1

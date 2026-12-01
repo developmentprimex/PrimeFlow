@@ -3,10 +3,14 @@ import importlib.util
 import io
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from fastapi import HTTPException
 
+from app.api.routers import tasks
 from app.api.routers.tasks import _validate_rlz_completion_comment
 from app.models.enums import RealizationPulse, UserRole
 from app.models.realization import RealizationDailyCloseEvent
@@ -85,6 +89,46 @@ class TestOperationalPulse(unittest.TestCase):
             history,
             [RealizationPulse.ACTION_REQUIRED, RealizationPulse.JUSTIFIED, RealizationPulse.ON_PLAN, RealizationPulse.ABOVE_PLAN, RealizationPulse.ON_PLAN],
         )
+
+
+class TestAdminTasksCompletion(unittest.IsolatedAsyncioTestCase):
+    async def test_admin_tasks_skip_comment_only_for_real_ga_assignments(self):
+        ga_id, staff_id = uuid.uuid4(), uuid.uuid4()
+        manager = SimpleNamespace(id=uuid.uuid4(), role=UserRole.MANAGER)
+        task = SimpleNamespace(id=uuid.uuid4(), is_active=True, department_id=uuid.uuid4(), assigned_to=ga_id)
+        db = AsyncMock()
+        db.execute.return_value = MagicMock(scalar_one_or_none=lambda: None)
+        with patch.object(tasks, "resolve_ga_user", AsyncMock(return_value=SimpleNamespace(id=ga_id))):
+            self.assertFalse(await tasks._require_rlz_completion_comment(
+                db, task=task, user=manager, actor_is_assignee=False, override_reason=None,
+                from_admin_tasks=True,
+            ))
+            with self.assertRaises(HTTPException) as error:
+                await tasks._require_rlz_completion_comment(
+                    db, task=task, user=manager, actor_is_assignee=False, override_reason=None,
+                )
+            self.assertEqual(error.exception.detail["code"], "RLZ_COMPLETION_OVERRIDE_REASON_REQUIRED")
+            task.assigned_to = staff_id
+            task.alignment_user_ids = [ga_id]
+            with self.assertRaises(HTTPException) as error:
+                await tasks._require_rlz_completion_comment(
+                    db, task=task, user=manager, actor_is_assignee=False, override_reason=None,
+                    from_admin_tasks=True,
+                )
+            self.assertEqual(error.exception.detail["code"], "RLZ_COMPLETION_OVERRIDE_REASON_REQUIRED")
+
+    async def test_staff_cannot_use_admin_tasks_to_complete_someone_elses_ga_task(self):
+        ga_id = uuid.uuid4()
+        task = SimpleNamespace(id=uuid.uuid4(), is_active=True, department_id=uuid.uuid4(), assigned_to=ga_id)
+        staff = SimpleNamespace(id=uuid.uuid4(), role=UserRole.STAFF)
+        db = AsyncMock()
+        db.execute.return_value = MagicMock(scalar_one_or_none=lambda: None)
+        with self.assertRaises(HTTPException) as error:
+            await tasks._require_rlz_completion_comment(
+                db, task=task, user=staff, actor_is_assignee=False, override_reason=None,
+                from_admin_tasks=True,
+            )
+        self.assertEqual(error.exception.detail["code"], "RLZ_TASK_COMMENT_REQUIRED")
 
 
 class TestCompletionComments(unittest.TestCase):

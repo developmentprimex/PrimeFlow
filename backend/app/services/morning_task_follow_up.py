@@ -97,7 +97,7 @@ async def load_morning_task_rows(db, day, *, frozen_task_ids=(), include_open_ov
         _assignee_names, _effective_task_assignee_ids, _normalize_report_status, apply_weekly_planner_task_order,
     )
     from app.services.task_marker import active_one_h_marker
-    from app.services.task_pause import pause_until_on_day
+    from app.services.task_pause import pause_label_on_day
 
     start = datetime.combine(day, time.min, ZoneInfo(settings.APP_TIMEZONE))
     end = start + timedelta(days=1)
@@ -136,7 +136,8 @@ async def load_morning_task_rows(db, day, *, frozen_task_ids=(), include_open_ov
             "completed_at": task.completed_at.isoformat() if task.completed_at else None,
             "finish_period": task.finish_period, "is_deadline_important": task.is_deadline_important,
             "is_system_task": bool(task.system_template_origin_id or task.system_task_slot_id),
-            "is_paused": bool(pause_until_on_day(task.pause_periods, day)),
+            "is_paused": bool(pause_label := pause_label_on_day(task.pause_periods, day)),
+            "pause_label": pause_label,
             "one_h_marker": active_one_h_marker(task, day),
             "weekly_planner_sort": getattr(task, "_weekly_planner_report_sort", None),
         })

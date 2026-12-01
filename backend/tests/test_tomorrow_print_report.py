@@ -594,6 +594,27 @@ def test_html_table_marks_ga_personal_tasks_for_summary_click_filtering() -> Non
     assert 'data-task-ga-personal="true"' in report_html
 
 
+def test_m3_no_slot_uses_the_effective_tomorrow_slot_and_print_filters() -> None:
+    from types import SimpleNamespace
+
+    from app.services.meetings_report import _tomorrow_one_h_no_slot
+
+    day = date(2026, 12, 2)
+    task = {"date": str(day), "person": "RA", "status": "TODO"}
+    payload = {"items": {"oneH": [
+        {**task, "task_id": "assigned", "title": "Assigned tomorrow", "one_h_report_slot": "10:00"},
+        {**task, "task_id": "cleared", "title": "Cleared tomorrow", "one_h_report_slot": None},
+        {**task, "task_id": "waiting", "title": "Waiting", "status": "WAITING_CLIENT"},
+        {**task, "task_id": "done", "title": "Done", "status": "DONE"},
+        {**task, "task_id": "other-day", "title": "Other day", "date": "2026-12-03"},
+    ]}}
+    tasks = [SimpleNamespace(id=task_id, one_h_report_slot=base_slot) for task_id, base_slot in (
+        ("assigned", None), ("cleared", "11:00"), ("waiting", None), ("done", None), ("other-day", None),
+    )]
+
+    assert _tomorrow_one_h_no_slot(tasks, payload, day) == [tasks[1]]
+
+
 def test_html_table_marks_important_deadline_tasks_for_filtering() -> None:
     report_html = _html_table(
         [("1H 10:00", [
