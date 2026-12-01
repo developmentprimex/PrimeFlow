@@ -1529,14 +1529,20 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
 - Kopjet historike/snapshot-et nuk krahasohen si të dhëna live. SHTYPI Today
   ka kopje të ngrirë në 16:00; ruaj historikun dhe dallimin para/pas cutoff-it.
 - Faqja Krahasimi i planit përdor kopjen e detyrave të
-  Tomorrow të ruajtur automatikisht në 17:00, sipas datës së planifikuar
+  Tomorrow të ruajtur automatikisht në 16:30, sipas datës së planifikuar
   (e premtja ruan të hënën). Kontrollo ruajtjen e vetme edhe me disa procese,
   Regenerate dhe emailin e Tomorrow, gjendjen aktuale para 16:00 dhe krahasimin
   e arkivuar pas 16:00. Mos rindërto një kopje të humbur me të dhënat e reja.
+  Deploy-i kontrollon orën lokale të raportit para migrimeve dhe para rinisjes
+  së backend-it. Kontrolli fillestar para ndaljes së shërbimeve pret nga 15:45
+  deri në 16:03 çdo ditë dhe nga 16:15 deri në 16:33 në ditët e punës.
+  Kontrolli para migrimit ose rinisjes përdor 10 minuta para orarit dhe 3 minuta
+  pas tij. Kontrollo të dyja kopjet kur deploy-i kalon pranë këtyre orareve.
   Kolona “Çfarë ndryshoi” liston fushat që kanë ndryshuar: llojin, slotin,
   AM/PM, përgjegjësin, Due date dhe Start date.
-  Te Plani në 17:00 dhe Sot shfaqen vetëm vlerat e fushave që kanë ndryshuar,
-  nga një rresht për fushë. Përgjegjësit shfaqen te Kush.
+  Kolona e planit shfaq orën e kopjes së ruajtur. Te Plani dhe Sot shfaqen
+  vetëm vlerat e fushave që kanë ndryshuar, nga një rresht për fushë.
+  Përgjegjësit shfaqen te Kush.
   Detyrat DONE përjashtohen nga krahasimi dhe numërimi, edhe kur arkivat e
   vjetra i shënojnë si “Shtuar sot” ose kur mbyllja zhvendos datën a slotin.
   Kryet e tabelës mbetet i dukshëm gjatë scroll-it. Rreshtat ndjekin rendin

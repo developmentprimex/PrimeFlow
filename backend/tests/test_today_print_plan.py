@@ -23,9 +23,11 @@ def item(identity, *, slot="10:00", person="Arta", status="TODO"):
 class PrintPlanTests(unittest.TestCase):
     def test_friday_boundary_saves_mondays_plan(self):
         tz = ZoneInfo("Europe/Tirane")
-        friday = datetime(2026, 11, 27, 16, 59, 59, tzinfo=tz)
+        friday = datetime(2026, 11, 27, 16, 29, 59, tzinfo=tz)
         self.assertEqual(today_print_plan.capture_target(friday), DAY)
-        self.assertIsNone(today_print_plan.capture_target(friday.replace(hour=17, minute=0, second=0)))
+        self.assertIsNone(today_print_plan.capture_target(friday.replace(second=58)))
+        self.assertIsNone(today_print_plan.capture_target(friday.replace(minute=30, second=0)))
+        self.assertIsNone(today_print_plan.capture_target(friday.replace(minute=59)))
         self.assertIsNone(today_print_plan.capture_target(friday.replace(day=28)))
 
     def test_uses_task_id_to_compare_same_title_and_excludes_done_tasks(self):
@@ -118,7 +120,7 @@ class PrintPlanIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(comparison["changes"][0]["current_dates"], {"start_date": "2026-12-01", "due_date": "2026-12-02"})
 
     async def test_capture_persists_monday_under_its_target_date_without_overwriting(self):
-        friday = datetime(2026, 11, 27, 16, 59, 59, tzinfo=ZoneInfo("Europe/Tirane"))
+        friday = datetime(2026, 11, 27, 16, 29, 59, tzinfo=ZoneInfo("Europe/Tirane"))
         db = AsyncMock()
         db.add = MagicMock()
         db.execute.return_value.scalar = MagicMock(return_value=True)
@@ -138,7 +140,7 @@ class PrintPlanIntegrationTests(unittest.IsolatedAsyncioTestCase):
         db.commit.assert_awaited_once()
         row = db.add.call_args.args[0]
         self.assertEqual((row.report_date, row.target_date), (DAY, DAY))
-        self.assertEqual(row.report_payload["saved_at"], "2026-11-27T17:00:00+01:00")
+        self.assertEqual(row.report_payload["saved_at"], "2026-11-27T16:30:00+01:00")
         self.assertEqual(list(row.report_payload["tasks"]), ["original"])
 
     async def test_archived_comparison_uses_the_result_captured_at_16_without_reading_live_tasks(self):

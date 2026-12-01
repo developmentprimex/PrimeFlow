@@ -19,6 +19,7 @@ for (const isGa of [true, false]) {
       return route.fulfill({ json: [] })
     })
     await page.goto("/today-plan-comparison")
+    await expect(page.getByText("Nuk ka plan të ruajtur për këtë datë.")).toBeVisible()
     const sidebar = page.locator("aside nav")
     const comparison = sidebar.getByRole("link", { name: "Krahasimi i planit", exact: true })
     const reports = sidebar.getByRole("button", { name: "Reports & Control", exact: true })
@@ -35,6 +36,7 @@ for (const isGa of [true, false]) {
 test("Today opens the plan comparison page for the selected date", async ({ page }) => {
   const user = { id: "comparison-test", email: "staff@example.test", full_name: "Comparison Test", role: "STAFF", is_active: true }
   const day = "2026-10-23"
+  let savedAt = "2026-10-22T16:30:00+02:00"
   await page.addInitScript(account => {
     localStorage.setItem("primex_access_token", "test-only-browser-token")
     localStorage.setItem("primex_user", JSON.stringify(account))
@@ -58,7 +60,7 @@ test("Today opens the plan comparison page for the selected date", async ({ page
     }
     if (url.pathname === "/api/today-print-report/plan-comparison") {
       expect(url.searchParams.get("report_date")).toBe(day)
-      return route.fulfill({ json: { report_date: day, status: "ready", is_frozen: true, saved_at: "2026-10-22T17:00:00+02:00",
+      return route.fulfill({ json: { report_date: day, status: "ready", is_frozen: true, saved_at: savedAt,
         changes: [{ task_id: "task1", kind: "changed",
           before: { title: "Katalogu", slot: "10:00", period: "AM", assignees: ["Arta Gashi"], sections: ["1H 10:00"] },
           after: { title: "Katalogu", slot: "14:20", period: "PM", assignees: ["Arben Gashi"], sections: ["1H 14:20"], status: "IN_PROGRESS" },
@@ -111,7 +113,7 @@ test("Today opens the plan comparison page for the selected date", async ({ page
   await expect(page).toHaveURL(new RegExp(`/today-plan-comparison\\?date=${day}$`))
   await expect(page.getByRole("heading", { name: "Krahasimi me planin e ruajtur" })).toBeVisible()
   const table = page.getByRole("table", { name: "Krahasimi i detyrave" })
-  await expect(table.getByRole("columnheader")).toContainText(["Nr.", "KUSH", "DETYRA", "ÇFARË NDRYSHOI", "PLANI NË 17:00", "SOT"])
+  await expect(table.getByRole("columnheader")).toContainText(["Nr.", "KUSH", "DETYRA", "ÇFARË NDRYSHOI", "PLANI NË 16:30", "SOT"])
   await expect(page.getByText("6 detyra me ndryshime", { exact: true })).toBeVisible()
   await expect(table.getByRole("rowheader", { name: "Porosia", exact: true })).toHaveCount(0)
   await expect(table.getByRole("rowheader", { name: "Shtuar dhe mbyllur", exact: true })).toHaveCount(0)
@@ -202,9 +204,11 @@ test("Today opens the plan comparison page for the selected date", async ({ page
   await expect(row).toHaveCSS("border-bottom-width", "2px")
   await expect(row).toHaveCSS("border-bottom-color", "rgb(0, 0, 0)")
   const isComparisonRequest = (request: { url(): string }) => new URL(request.url()).pathname.endsWith("/plan-comparison")
+  savedAt = "2026-10-22T17:00:00+02:00"
   const restoredRequest = page.waitForRequest(isComparisonRequest, { timeout: 4000 })
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })))
   expect((await restoredRequest).method()).toBe("GET")
+  await expect(table.getByRole("columnheader", { name: "PLANI NË 17:00" })).toBeVisible()
   await page.getByRole("link", { name: "Kthehu te 1H SHTYPI Today" }).click()
   await expect(page).toHaveURL(new RegExp(`/today-print-report\\?date=${day}$`))
   const reopenedRequest = page.waitForRequest(isComparisonRequest)
