@@ -330,14 +330,23 @@ Pastaj `/mcp` → Authenticate.
 `ga_agenda` përfshin seancat e lidhura TAK INT, fushat `meeting_id` dhe
 `day` për identifikimin e seancës, `transcript_status` dhe
 `related_meeting_id`. Kur një TAK EXT ka disa takime interne të lidhura,
-`related_meeting_ids` i paraqet të gjitha.
+`related_meeting_ids` i paraqet të gjitha. `related_meetings` jep për secilën
+seancë të lidhur `meeting_id`, `day`, `start`, `end` dhe `relation`
+(`before`, `after` ose `null` kur orët e nisjes përputhen).
 
 - `mira_status()` kthen `Idle`, `Joining` ose `Joined`.
-- `mira_start(meeting_id, date)` kërkon nisje manuale për seancën.
+- `mira_start(meeting_id, date, confirm_overlap=false)` kërkon nisje manuale.
+  `status: "conflict"` kthen `meetings` dhe `active`. Përzgjidh një seancë
+  dhe përsërit nisjen me `confirm_overlap: true`. Kur ka takim aktiv,
+  zgjedhja e një seance tjetër kërkon ndalimin e takimit aktiv.
 - `mira_stop(meeting_id, date)` ndal seancën. Pa argumente ndal takimin aktiv.
 - `get_meeting_transcript(meeting_id, date)` vetëm lexon statusin
-  (`none`, `recording`, `processing`, `ready`), folësit, orët, tekstin,
-  përmbledhjen, vendimet dhe veprimet. Shënon edhe transkriptin e pjesshëm.
+  (`none`, `recording`, `processing`, `ready`, `failed`), të njëjtat vlera
+  si `ga_agenda.transcript_status`. `lines` përmban `speaker`, `at` (ISO 8601)
+  dhe `text`. Gjatë regjistrimit dhe përpunimit, segmentet e përfunduara
+  kthehen me `partial: true`. `actions` ka `text`, `owner` dhe `due`
+  (`YYYY-MM-DD` ose `null`). `recording_notice_at` është ora ISO e mesazhit
+  njoftues Discord, ose `null` për regjistrimet pa atë metadatë.
 
 Përdor UUID-në e PrimeFlow dhe datën `YYYY-MM-DD`. Këto mjete përdorin
 autorizimin e GA-së ose të administratorit.

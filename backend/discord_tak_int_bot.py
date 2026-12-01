@@ -61,15 +61,19 @@ class TakIntBot(AIAgentBot):
         group = app_commands.Group(name="tak-int", description="Kontrollo regjistrimin TAK INT")
 
         @group.command(name="fillo", description="Fillo regjistrimin për një takim intern")
-        async def start(interaction: discord.Interaction, meeting_id: str, data: str):
+        async def start(interaction: discord.Interaction, meeting_id: str, data: str, konfirmo: bool = False):
             await interaction.response.defer(ephemeral=True, thinking=True)
             try:
                 require_control(interaction)
                 result = await self.bridge(PREFIX + "/tak-int/manual/start", {
                     **identity(interaction), "meeting_id": str(uuid.UUID(meeting_id)),
-                    "date": date.fromisoformat(data).isoformat(),
+                    "date": date.fromisoformat(data).isoformat(), "confirm_overlap": konfirmo,
                 })
-                await interaction.followup.send(f"TAK INT · {result['status']}", ephemeral=True)
+                message = f"TAK INT · {result['status']}"
+                if result["status"] == "conflict":
+                    choices = "\n".join(f"{item['title']} · {item['meeting_id']}" for item in result["meetings"])
+                    message = f"{result['message']}\n{choices}\nPër nisje të zgjedhur përdor konfirmo: true."[:1900]
+                await interaction.followup.send(message, ephemeral=True)
             except Exception as exc:
                 await interaction.followup.send(self.error_message(exc), ephemeral=True)
 
@@ -79,7 +83,7 @@ class TakIntBot(AIAgentBot):
             try:
                 require_control(interaction)
                 result = await self.bridge(PREFIX + "/tak-int/manual/stop", identity(interaction))
-                message = "Kërkesa për ndalim u dërgua." if result["status"] != "Idle" else "TAK INT është i lirë."
+                message = result.get("message") or ("Kërkesa për ndalim u dërgua." if result["status"] != "Idle" else "TAK INT është i lirë.")
                 await interaction.followup.send(message, ephemeral=True)
             except Exception as exc:
                 await interaction.followup.send(self.error_message(exc), ephemeral=True)

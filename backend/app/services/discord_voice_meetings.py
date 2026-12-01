@@ -163,6 +163,8 @@ async def start_session(db, actor):
 async def transition_session(db, session_id, payload, target):
     row = await worker_row(db, session_id, payload)
     if target == 'LISTENING' and row.status == 'STARTING':
+        if row.recorder == 'tak_int' and not row.recording_notice_at:
+            raise HTTPException(409, 'Njoftimi i regjistrimit TAK INT mungon.')
         row.status, row.started_at = target, now()
     elif target == 'DISCONNECTED' and row.recorder == 'tak_int' and row.stop_authorized:
         row.stopped_at = row.stopped_at or now()

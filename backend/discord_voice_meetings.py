@@ -104,6 +104,8 @@ class MeetingCaptureCoordinator:
                         'Mira Takime Interne po regjistron dhe transkripton këtë takim. '
                         'Transkripti dhe shënimet ruhen te takimi në PrimeFlow.',
                         allowed_mentions=discord.AllowedMentions.none())
+                    await self.bot.bridge(PREFIX+f"/{row['id']}/recording-notice",
+                                          {**worker, 'at': active['notice'].created_at.isoformat()})
                 else:
                     await channel.send(f'{recorder_label} po merr shënime për këtë takim. Nuk do të flasë.',allowed_mentions=discord.AllowedMentions.none())
                 if active['finishing'] or self.active is not active:raise ValueError('Nisja e takimit u anulua.')

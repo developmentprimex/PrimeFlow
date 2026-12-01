@@ -6,7 +6,7 @@ from app.db import get_db
 from app.api.routers.discord_assistant import require_bot
 from app.schemas.discord_voice_meeting import VoiceActor, VoiceStart, Worker, Finish, Interrupt, SegmentMeta, DeliveryAck
 from app.schemas.discord_voice_meeting import ControlScope, DeliveryClaim, MeetingQuestion
-from app.schemas.discord_voice_meeting import VoiceRecorder
+from app.schemas.discord_voice_meeting import RecordingNotice, VoiceRecorder
 from app.services import discord_voice_meetings as service
 from app.services import tak_int_recordings
 
@@ -18,6 +18,7 @@ router = APIRouter(dependencies=[Depends(require_bot)])
 class TakIntControl(VoiceActor):
     meeting_id: uuid.UUID | None = None
     date: Date | None = None
+    confirm_overlap: bool = False
 
 
 @router.post('/tak-int/plan')
@@ -34,7 +35,9 @@ async def tak_int_manual(action: str, payload: TakIntControl, db: AsyncSession =
     _, user = await control_identity(db, payload)
     ensure_assistant_user(user)
     if action == 'start' and payload.meeting_id and payload.date:
-        state = await tak_int_recordings.manual_start(db, payload.meeting_id, payload.date, datetime.now(timezone.utc))
+        state = await tak_int_recordings.manual_start(
+            db, payload.meeting_id, payload.date, datetime.now(timezone.utc), confirm_overlap=payload.confirm_overlap,
+        )
     elif action == 'stop' and bool(payload.meeting_id) == bool(payload.date):
         state = await tak_int_recordings.manual_stop(db, payload.meeting_id, payload.date)
     else:
@@ -70,6 +73,16 @@ async def authorize_stop(session_id: uuid.UUID, payload: VoiceActor, db: AsyncSe
 @router.post('/{session_id}/listening')
 async def listening(session_id: uuid.UUID, payload: Worker, db: AsyncSession = Depends(get_db)):
     return await service.transition_session(db, session_id, payload, 'LISTENING')
+
+
+@router.post('/{session_id}/recording-notice')
+async def recording_notice(session_id: uuid.UUID, payload: RecordingNotice, db: AsyncSession = Depends(get_db)):
+    session = await service.worker_row(db, session_id, payload)
+    if session.recorder != tak_int_recordings.RECORDER or session.status != "STARTING" or session.stop_authorized:
+        raise HTTPException(409, "Regjistrimi TAK INT nuk është në nisje.")
+    session.recording_notice_at = session.recording_notice_at or payload.at
+    await db.commit()
+    return {"recording_notice_at": session.recording_notice_at.isoformat()}
 
 @router.post('/{session_id}/heartbeat')
 async def heartbeat(session_id: uuid.UUID, payload: Worker, db: AsyncSession = Depends(get_db)):

@@ -55,6 +55,10 @@ class MiraOccurrence(BaseModel):
     date: Date
 
 
+class MiraStart(MiraOccurrence):
+    confirm_overlap: bool = False
+
+
 @router.get("/mira/status")
 async def mira_status(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     ensure_assistant_user(user)
@@ -62,9 +66,13 @@ async def mira_status(db: AsyncSession = Depends(get_db), user: User = Depends(g
 
 
 @router.post("/mira/start")
-async def mira_start(payload: MiraOccurrence, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def mira_start(payload: MiraStart, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     ensure_assistant_user(user)
-    result = await tak_int_recordings.manual_start(db, payload.meeting_id, payload.date, datetime.now(timezone.utc))
+    result = await tak_int_recordings.manual_start(
+        db, payload.meeting_id, payload.date, datetime.now(timezone.utc), confirm_overlap=payload.confirm_overlap,
+    )
+    if result["status"] == "conflict":
+        return result
     _audit(db, user, payload.meeting_id, "MIRA_START", {"date": payload.date.isoformat()})
     await db.commit()
     return result
@@ -75,6 +83,8 @@ async def mira_stop(payload: MiraOccurrence | None = None, db: AsyncSession = De
                     user: User = Depends(get_current_user)):
     ensure_assistant_user(user)
     result = await tak_int_recordings.manual_stop(db, payload.meeting_id, payload.date) if payload else await tak_int_recordings.manual_stop(db)
+    if result["status"] == "conflict":
+        return result
     _audit(db, user, payload.meeting_id if payload else _audit_id("tak_int"), "MIRA_STOP",
            {"date": payload.date.isoformat()} if payload else {})
     await db.commit()

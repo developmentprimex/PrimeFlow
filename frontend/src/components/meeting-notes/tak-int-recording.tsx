@@ -9,13 +9,15 @@ import { useAuth } from "@/lib/auth"
 import { readError, type MeetingDetail } from "@/lib/meeting-notes"
 
 type Transcript = {
-  status: "none" | "recording" | "processing" | "ready"
-  lines: { speaker: string; time: string; text: string }[]
+  status: "none" | "recording" | "processing" | "ready" | "failed"
+  lines: { speaker: string; at?: string; time?: string; text: string }[]
   summary: string[]
   decisions: string[]
-  actions: string[]
+  actions: ({ text: string; owner: string | null; due: string | null } | string)[]
   open_points: string[]
   partial: boolean
+  can_retry?: boolean
+  recording_notice_at?: string | null
   error: string | null
 }
 
@@ -26,7 +28,11 @@ const labels = {
   recording: "Duke regjistruar",
   processing: "Duke përgatitur transkriptin",
   ready: "Transkripti gati",
+  failed: "Regjistrimi dështoi",
 }
+
+type ConflictMeeting = { meeting_id: string; title: string; day: string; start: string }
+type RecordingConflict = { message: string; meetings: ConflictMeeting[]; active?: { meeting_id: string; date: string } }
 
 export function TakIntRecording({ detail, day, onLinkChanged }: {
   detail: MeetingDetail
@@ -39,6 +45,7 @@ export function TakIntRecording({ detail, day, onLinkChanged }: {
   const [error, setError] = React.useState("")
   const [busy, setBusy] = React.useState(false)
   const [joining, setJoining] = React.useState(false)
+  const [conflict, setConflict] = React.useState<RecordingConflict | null>(null)
   const [editing, setEditing] = React.useState(false)
   const [query, setQuery] = React.useState("")
   const [options, setOptions] = React.useState<ExternalMeeting[]>([])
@@ -90,15 +97,19 @@ export function TakIntRecording({ detail, day, onLinkChanged }: {
     return () => { abort.abort(); window.clearTimeout(timer) }
   }, [apiFetch, editing, meeting.id, query])
 
-  const control = async (action: "start" | "stop") => {
+  const control = async (action: "start" | "stop", target?: { id: string; day: string }) => {
     setBusy(true)
     try {
       const response = await apiFetch(`/ga-assistant/mira/${action}`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ meeting_id: meeting.id, date: day }),
+        body: JSON.stringify({ meeting_id: target?.id || meeting.id, date: target?.day || day,
+          ...(action === "start" && target ? { confirm_overlap: true } : {}) }),
       })
       if (!response.ok) throw new Error(await readError(response, "Veprimi nuk u krye."))
-      setJoining(action === "start")
+      const result = await response.json()
+      if (result.status === "conflict") { setConflict(result); return }
+      setConflict(null)
+      setJoining(action === "start" && (!target || target.id === meeting.id))
       if (action === "stop") toast.success("Kërkesa për ndalim u dërgua.")
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Veprimi nuk u krye.")
@@ -122,7 +133,7 @@ export function TakIntRecording({ detail, day, onLinkChanged }: {
 
   const state = transcript?.status
   const active = joining || state === "recording"
-  const canStart = day === detail.today && state === "none" && !transcript?.error
+  const canStart = day === detail.today && (state === "none" || transcript?.can_retry)
     && !["held", "canceled"].includes(detail.sessions.find((session) => session.date === day)?.status ?? "")
 
   return <section className="space-y-3 rounded-lg border p-3">
@@ -147,19 +158,39 @@ export function TakIntRecording({ detail, day, onLinkChanged }: {
       <span className="text-sm text-muted-foreground" role="status">{joining ? "Duke u lidhur" : state ? labels[state] : error ? "" : "Duke ngarkuar"}</span>
       {detail.can_control_tak_int && (active || canStart) && <Button type="button" size="sm" variant={active ? "outline" : "default"} disabled={busy} onClick={() => void control(active ? "stop" : "start")}>{active ? "Ndalo Mira" : "Fillo Mira"}</Button>}
     </div>}
+    {conflict && <div className="space-y-2 text-sm" role="status">
+      <p>{conflict.message}</p>
+      <div className="flex flex-wrap gap-2">
+        {conflict.active ? <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => {
+          const active = conflict.active
+          if (active) void control("stop", { id: active.meeting_id, day: active.date })
+        }}>Ndalo takimin aktiv</Button> : conflict.meetings.map((item) =>
+          <Button key={item.meeting_id} type="button" size="sm" variant="outline" disabled={busy}
+            onClick={() => void control("start", { id: item.meeting_id, day: item.day })}>
+            {item.title} · {new Date(item.start).toLocaleTimeString("sq-AL", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Belgrade" })}
+          </Button>)}
+      </div>
+    </div>}
     {(error || transcript?.error || transcript?.partial) && <p className="text-sm text-muted-foreground">{error || transcript?.error || "Transkripti mund të jetë i pjesshëm."}</p>}
     {ready && transcript && <>
-      {([["Përmbledhja", transcript.summary], ["Vendimet", transcript.decisions], ["Veprimet", transcript.actions], ["Pikat e hapura", transcript.open_points]] as const).map(([label, lines]) => lines.length > 0 && <div key={label} className="space-y-1">
+      {([["Përmbledhja", transcript.summary], ["Vendimet", transcript.decisions],
+        ["Veprimet", transcript.actions.map((action) => typeof action === "string" ? action : [action.text, action.owner, action.due].filter(Boolean).join(" · "))],
+        ["Pikat e hapura", transcript.open_points]] as const).map(([label, lines]) => lines.length > 0 && <div key={label} className="space-y-1">
         <h3 className="text-sm font-medium">{label}</h3>
         <ul className="list-disc pl-5 text-sm">{lines.map((line, index) => <li key={index}>{line}</li>)}</ul>
       </div>)}
-      <details>
+    </>}
+    {transcript?.recording_notice_at && <p className="text-xs text-muted-foreground">
+      Njoftimi në Discord · <time dateTime={transcript.recording_notice_at}>
+        {new Date(transcript.recording_notice_at).toLocaleString("sq-AL", { timeZone: "Europe/Belgrade" })}
+      </time>
+    </p>}
+    {!!transcript?.lines.length && <details>
         <summary className="cursor-pointer text-sm font-medium">Shfaq transkriptin</summary>
         <ol className="divide-y text-sm">{transcript.lines.map((line, index) => <li key={index} className="space-y-1 py-2">
-          <div className="flex items-baseline gap-2"><time dateTime={line.time} className="text-xs text-muted-foreground">{new Date(line.time).toLocaleTimeString("sq-AL", { timeZone: "Europe/Belgrade" })}</time><strong>{line.speaker}</strong></div>
+          <div className="flex items-baseline gap-2"><time dateTime={line.at || line.time} className="text-xs text-muted-foreground">{new Date(line.at || line.time || "").toLocaleTimeString("sq-AL", { timeZone: "Europe/Belgrade" })}</time><strong>{line.speaker}</strong></div>
           <p>{line.text}</p>
         </li>)}</ol>
-      </details>
-    </>}
+      </details>}
   </section>
 }

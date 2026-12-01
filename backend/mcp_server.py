@@ -3175,7 +3175,8 @@ async def ga_agenda(start: str, end: str, include_untimed: bool = False,
     out unless include_untimed=true (then the untimed open items of the covered days are added).
     For report polling pass include_live_microsoft=false to use the local data, including
     synced PrimeFlow meetings, instead of live Outlook and To Do. Tasks expose symbols and
-    daypart. Tasks include attributed comments. Meetings expose type, join_url, notes_url, held, transcript_status and related_meeting_id.
+    daypart. Tasks include attributed comments. Meetings expose transcript_status (none, recording, processing,
+    ready, failed), related_meeting_ids and related_meetings with occurrence dates, times and relation.
     Set include_client_urgent=true to add tasks marked !!! (CLIENT_URGENT), even without GA or F.
     """
     params = {"start": start, "end": end, "include_untimed": include_untimed}
@@ -3193,15 +3194,16 @@ async def mira_status() -> Any:
 
 
 @_tool(read_only=False, destructive=False, idempotent=True)
-async def mira_start(meeting_id: str, date: str) -> Any:
-    """Request recording for this PrimeFlow TAK INT occurrence (UUID and YYYY-MM-DD)."""
+async def mira_start(meeting_id: str, date: str, confirm_overlap: bool = False) -> Any:
+    """Start a TAK INT occurrence. If status is conflict, select a listed meeting and retry with confirm_overlap=true."""
     return await _request("POST", "/api/ga-assistant/mira/start",
-                          json={"meeting_id": str(UUID(meeting_id)), "date": _parse_date_arg(date)})
+                          json={"meeting_id": str(UUID(meeting_id)), "date": _parse_date_arg(date),
+                                "confirm_overlap": confirm_overlap})
 
 
 @_tool(read_only=False, destructive=False, idempotent=True)
 async def mira_stop(meeting_id: str | None = None, date: str | None = None) -> Any:
-    """Stop the selected TAK INT occurrence, or stop the active recorder when both values are omitted."""
+    """Stop the selected occurrence, or omit both values to stop the active recorder. A conflict lists the meetings."""
     if (meeting_id is None) != (date is None):
         raise ValueError("Supply both meeting_id and date, or omit both.")
     body = {"meeting_id": str(UUID(meeting_id)), "date": _parse_date_arg(date)} if meeting_id else None
@@ -3210,7 +3212,7 @@ async def mira_stop(meeting_id: str | None = None, date: str | None = None) -> A
 
 @_tool(read_only=True)
 async def get_meeting_transcript(meeting_id: str, date: str) -> Any:
-    """Read the TAK INT transcript, summary, decisions and open actions for one PrimeFlow occurrence."""
+    """Read the TAK INT transcript, including partial lines during recording. Status: none, recording, processing, ready, failed."""
     return await _request("GET", f"/api/ga-assistant/mira/transcript/{UUID(meeting_id)}",
                           params={"date": _parse_date_arg(date)})
 

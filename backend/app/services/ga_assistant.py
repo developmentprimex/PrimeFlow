@@ -199,6 +199,7 @@ class AgendaItem:
     transcript_status: str = "none"
     related_meeting_id: str | None = None
     related_meeting_ids: list[str] = field(default_factory=list)
+    related_meetings: list[dict] = field(default_factory=list)
     meeting_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -246,7 +247,8 @@ class AgendaItem:
             "assignees": self.assignees,
             "linked_ids": self.linked_ids,
             **({"transcript_status": self.transcript_status, "related_meeting_id": self.related_meeting_id,
-                "related_meeting_ids": self.related_meeting_ids, "meeting_id": self.meeting_id}
+                "related_meeting_ids": self.related_meeting_ids, "related_meetings": self.related_meetings,
+                "meeting_id": self.meeting_id}
                if self.kind == KIND_MEETING else {}),
         }
 
@@ -541,6 +543,7 @@ async def collect_meeting_items(db: AsyncSession, owner: User, day_from: date, d
         return []
     meeting_ids = [meeting.id for meeting in meetings]
     linked_internals = {}
+    linked_externals = {}
     transcripts = {}
     if include_tak_int_links:
         external_ids = [meeting.id for meeting in meetings if meeting.meeting_type == "external"]
@@ -548,10 +551,16 @@ async def collect_meeting_items(db: AsyncSession, owner: User, day_from: date, d
             Meeting.related_external_meeting_id, Meeting.paired_external_meeting_id, Meeting.pre_external_meeting_id,
         )
         if external_ids:
-            for internal_id, external_id in (await db.execute(select(Meeting.id, external_link).where(
+            for internal, external_id in (await db.execute(select(Meeting, external_link).where(
                 Meeting.meeting_type == "internal", external_link.in_(external_ids),
             ).order_by(Meeting.starts_at, Meeting.id))).all():
-                linked_internals.setdefault(external_id, []).append(str(internal_id))
+                if is_common_view_visible_meeting(internal):
+                    linked_internals.setdefault(external_id, []).append(internal)
+        linked_external_ids = {meeting.external_meeting_id for meeting in meetings if meeting.external_meeting_id}
+        if linked_external_ids:
+            linked_externals = {meeting.id: meeting for meeting in (await db.execute(select(Meeting).where(
+                Meeting.id.in_(linked_external_ids), Meeting.meeting_type == "external",
+            ))).scalars().all() if is_common_view_visible_meeting(meeting)}
         transcripts = await tak_int_recordings.transcript_statuses(db, meeting_ids, day_from, day_to)
     statuses = {
         (row.meeting_id, row.occurrence_date): row.status
@@ -588,9 +597,13 @@ async def collect_meeting_items(db: AsyncSession, owner: User, day_from: date, d
             status = statuses.get((meeting.id, day)) or ""
             key = f"{PREFIX_MEETING}{meeting.id}@{day.isoformat()}"
             meeting_type = "INT" if meeting.meeting_type == "internal" else "EXT"
-            related_ids = linked_internals.get(meeting.id, [])
+            related = linked_internals.get(meeting.id, [])
+            related_ids = [str(item.id) for item in related]
             if include_tak_int_links and meeting_type == "INT" and meeting.external_meeting_id:
                 related_ids = [str(meeting.external_meeting_id)]
+                external = linked_externals.get(meeting.external_meeting_id)
+                related = [external] if external else []
+            related_details = related_occurrences(related, day, start, tz)
             transcript_state = transcripts.get((meeting.id, day), "none")
             items.append(
                 AgendaItem(
@@ -613,6 +626,7 @@ async def collect_meeting_items(db: AsyncSession, owner: User, day_from: date, d
                     transcript_status=transcript_state,
                     related_meeting_id=related_ids[0] if len(related_ids) == 1 else None,
                     related_meeting_ids=related_ids,
+                    related_meetings=related_details,
                     join_url=_teams_join_url(meeting.meeting_url),
                     notes_url=(
                         frontend_url(f"/meetings/{meeting.id}?date={day.isoformat()}")
@@ -622,6 +636,25 @@ async def collect_meeting_items(db: AsyncSession, owner: User, day_from: date, d
             )
         day += timedelta(days=1)
     return items
+
+
+def related_occurrences(meetings, day, current_start, tz):
+    results = []
+    for meeting in meetings:
+        if not meeting.starts_at:
+            continue
+        recurring = meeting.recurrence_type in ("weekly", "monthly", "yearly")
+        related_day = day if recurring else meeting.starts_at.astimezone(tz).date()
+        if recurring and related_day < meeting.starts_at.astimezone(tz).date():
+            continue
+        probe = datetime.combine(related_day, time(12), tzinfo=tz)
+        interval = meeting_occurrence_window(meeting, probe)
+        if interval:
+            start, end = (value.astimezone(tz) for value in interval)
+            relation = "before" if start < current_start else "after" if start > current_start else None
+            results.append({**tak_int_recordings.occurrence_info(meeting, related_day, (start, end)),
+                            "relation": relation})
+    return sorted(results, key=lambda item: (item["start"], item["meeting_id"]))
 
 
 async def collect_microsoft_items(

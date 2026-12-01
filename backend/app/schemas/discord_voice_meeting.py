@@ -1,6 +1,6 @@
 import uuid
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 VoiceRecorder = Literal['primary', 'ai_agent', 'px_jav_short', 'tak_int']
 
@@ -36,6 +36,9 @@ class MeetingQuestion(StrictModel):
 class Worker(StrictModel):
     capture_token: str = Field(min_length=32, max_length=128)
     instance_id: uuid.UUID
+
+class RecordingNotice(Worker):
+    at: AwareDatetime
 
 class Finish(Worker):
     segment_count: int = Field(ge=0)

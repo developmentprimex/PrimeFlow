@@ -18,6 +18,7 @@ from app.services.meeting_scheduler import meeting_occurrence_window
 RECORDER = "tak_int"
 JOIN_WINDOW = timedelta(minutes=3)
 ACTIVE = ("STARTING", "LISTENING")
+CONTROL_LOCK = text("SELECT pg_advisory_xact_lock(hashtext('primeflow:tak-int:manual'))")
 
 
 def configured() -> bool:
@@ -38,6 +39,34 @@ def window(meeting: Meeting, day: date):
     if result and meeting.starts_at and day >= local_day(meeting.starts_at):
         return result
     return None
+
+
+def occurrence_info(meeting, day, occurrence):
+    start, end = occurrence
+    return {"meeting_id": str(meeting.id), "title": meeting.title, "day": day.isoformat(),
+            "start": start.isoformat(), "end": end.isoformat()}
+
+
+async def overlapping_occurrences(db, day, interval):
+    start, end = interval
+    midnight = datetime.combine(day, time.min, tzinfo=ZoneInfo(settings.APP_TIMEZONE))
+    rows = (await db.scalars(select(Meeting).where(
+        Meeting.meeting_type == "internal", Meeting.is_training.is_(False),
+        Meeting.starts_at < end,
+        or_(Meeting.starts_at >= midnight, Meeting.recurrence_type.in_(("weekly", "monthly", "yearly"))),
+    ))).all()
+    matches = []
+    for meeting in rows:
+        occurrence = window(meeting, day)
+        if (occurrence and occurrence[0] < end and occurrence[1] > start
+                and await occurrence_status(db, meeting.id, day) not in ("held", "canceled")):
+            matches.append(occurrence_info(meeting, day, occurrence))
+    return sorted(matches, key=lambda item: (item["start"], item["meeting_id"]))
+
+
+def conflict(meetings, active=None):
+    return {"status": "conflict", "message": "Takimet mbivendosen. Zgjidh takimin manualisht.",
+            "meetings": meetings, "active": active}
 
 
 async def occurrence_status(db, meeting_id, day):
@@ -91,7 +120,7 @@ async def status(db):
     return {"status": "Idle", "meeting_id": None, "date": None}
 
 
-async def manual_start(db, meeting_id, day, now):
+async def manual_start(db, meeting_id, day, now, *, confirm_overlap=False):
     if not configured():
         raise HTTPException(503, "Regjistruesi TAK INT nuk është konfiguruar.")
     meeting = await get_occurrence(db, meeting_id, day)
@@ -99,10 +128,21 @@ async def manual_start(db, meeting_id, day, now):
     if (not occurrence or day != local_day(now) or now >= occurrence[1]
             or await occurrence_status(db, meeting_id, day) in ("held", "canceled")):
         raise HTTPException(409, "Ky takim nuk mund të regjistrohet tani.")
-    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext('primeflow:tak-int:manual'))"))
+    await db.execute(CONTROL_LOCK)
     state = await status(db)
     if state["meeting_id"] and (state["meeting_id"], state["date"]) != (str(meeting_id), day.isoformat()):
-        raise HTTPException(409, "Mira është e rezervuar për një takim tjetër.")
+        choices = await overlapping_occurrences(db, day, occurrence)
+        active_day = date.fromisoformat(state["date"])
+        active_meeting = await db.get(Meeting, uuid.UUID(state["meeting_id"]))
+        active_window = window(active_meeting, active_day) if active_meeting else None
+        if active_window and not any(item["meeting_id"] == state["meeting_id"] and item["day"] == state["date"]
+                                     for item in choices):
+            choices.append(occurrence_info(active_meeting, active_day, active_window))
+        return {**conflict(choices, state), "message": "Mira është e rezervuar për një takim tjetër."}
+    if not state["meeting_id"] and not confirm_overlap:
+        choices = await overlapping_occurrences(db, day, occurrence)
+        if len(choices) > 1:
+            return conflict(choices)
     row = await reserve(db, meeting_id, day)
     if row.voice_session_id:
         session = await db.get(DiscordVoiceMeeting, row.voice_session_id)
@@ -119,13 +159,23 @@ async def manual_start(db, meeting_id, day, now):
     return await status(db)
 
 
-async def manual_stop(db, meeting_id=None, day=None):
+async def manual_stop(db, meeting_id=None, day=None, *, now=None):
+    now = now or datetime.now(timezone.utc)
+    await db.execute(CONTROL_LOCK)
+    state = await status(db)
     if meeting_id is None:
-        state = await status(db)
         if state["meeting_id"] is None:
+            today = local_day(now)
+            choices = await overlapping_occurrences(db, today, (now, now + timedelta(microseconds=1)))
+            if len(choices) > 1:
+                return conflict(choices)
             return state
         meeting_id, day = uuid.UUID(state["meeting_id"]), date.fromisoformat(state["date"])
-    await get_occurrence(db, meeting_id, day)
+    meeting = await get_occurrence(db, meeting_id, day)
+    if state["meeting_id"] and (state["meeting_id"], state["date"]) != (str(meeting_id), day.isoformat()):
+        occurrence = window(meeting, day)
+        choices = await overlapping_occurrences(db, day, occurrence) if occurrence else []
+        return {**conflict(choices, state), "message": "Mira po regjistron një takim tjetër. Zgjidh takimin aktiv për ta ndalur."}
     row = await reserve(db, meeting_id, day)
     row.stop_requested = True
     if row.voice_session_id:
@@ -169,6 +219,8 @@ async def worker_plan(db, now):
     if len(candidates) != 1:
         return None
     meeting = candidates[0]
+    if len(await overlapping_occurrences(db, day, window(meeting, day))) > 1:
+        return None
     row = await reserve(db, meeting.id, day)
     return plan(row, meeting) if await can_start(db, row, meeting, now) else None
 
@@ -196,6 +248,8 @@ async def claim(db, actor, now):
     meeting = await db.get(Meeting, row.meeting_id) if row else None
     if not meeting or not await can_start(db, row, meeting, now):
         raise HTTPException(409, "Rezervimi i TAK INT nuk është më aktiv.")
+    if not row.manual_requested and len(await overlapping_occurrences(db, row.occurrence_date, window(meeting, row.occurrence_date))) > 1:
+        raise HTTPException(409, "Takimet mbivendosen. Zgjidh takimin manualisht.")
     return row, meeting
 
 
@@ -210,13 +264,15 @@ async def should_stop(db, session, now):
             or await occurrence_status(db, row.meeting_id, row.occurrence_date) in ("held", "canceled"))
 
 
-def transcript_status(session_status):
+def transcript_status(session_status, stopped_at=None):
     if session_status in ACTIVE:
-        return "recording"
+        return "processing" if stopped_at else "recording"
     if session_status in ("FINALIZING", "INTERRUPTED"):
         return "processing"
     if session_status in ("READY", "SAVED"):
         return "ready"
+    if session_status == "FAILED":
+        return "failed"
     return "none"
 
 
@@ -227,31 +283,35 @@ async def transcript_statuses(db, meeting_ids, day_from=None, day_to=None):
     ).where(TakIntRecording.meeting_id.in_(meeting_ids))
     if day_from is not None:
         query = query.where(TakIntRecording.occurrence_date >= day_from, TakIntRecording.occurrence_date <= day_to)
-    return {(meeting_id, day): "processing" if stopped and state in ACTIVE else transcript_status(state)
+    return {(meeting_id, day): transcript_status(state, stopped)
             for meeting_id, day, state, stopped in (await db.execute(query)).all()}
 
 
 async def transcript(db, meeting, day):
     row = await occurrence_row(db, meeting.id, day)
     session = await db.get(DiscordVoiceMeeting, row.voice_session_id) if row and row.voice_session_id else None
-    state = transcript_status(session.status) if session else "none"
-    if session and state == "recording" and session.stopped_at:
-        state = "processing"
+    state = transcript_status(session.status, session.stopped_at) if session else "none"
     summary = (session.quick_summary or {}) if state == "ready" else {}
     segments = []
-    if state == "ready":
+    if session:
         for segment in (await db.scalars(select(DiscordVoiceSegment).where(
             DiscordVoiceSegment.session_id == session.id, DiscordVoiceSegment.status == "DONE",
             DiscordVoiceSegment.transcript.is_not(None),
         ).order_by(DiscordVoiceSegment.start_ms, DiscordVoiceSegment.sequence))).all():
             started = session.started_at or session.created_at
+            at = (started + timedelta(milliseconds=segment.start_ms)).isoformat()
             segments.append({"speaker": segment.speaker_name, "speaker_id": segment.speaker_id,
-                             "time": (started + timedelta(milliseconds=segment.start_ms)).isoformat(),
+                             "at": at, "time": at,
                              "start_ms": segment.start_ms, "end_ms": segment.end_ms, "text": segment.transcript})
     return {"meeting_id": str(meeting.id), "date": day.isoformat(), "status": state,
             "related_meeting_id": str(meeting.external_meeting_id) if meeting.external_meeting_id else None,
             "client_id": str(meeting.client_id) if meeting.client_id else None, "client_name": meeting.client_name,
             "project_id": str(meeting.project_id) if meeting.project_id else None, "lines": segments,
             "summary": summary.get("discussion", []), "decisions": summary.get("decisions", []),
-            "actions": summary.get("actions", []), "open_points": summary.get("open_points", []),
-            "partial": bool(session and session.partial), "error": session.error if session else None}
+            "actions": [item if isinstance(item, dict) else {"text": item, "owner": None, "due": None}
+                        for item in summary.get("actions", [])],
+            "open_points": summary.get("open_points", []),
+            "recording_notice_at": session.recording_notice_at.isoformat() if session and session.recording_notice_at else None,
+            "partial": state in ("recording", "processing") or bool(session and session.partial),
+            "can_retry": bool(state == "failed" and session.started_at is None and not row.stop_requested),
+            "error": session.error if session else None}
