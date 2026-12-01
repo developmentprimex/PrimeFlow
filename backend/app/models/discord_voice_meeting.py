@@ -71,6 +71,15 @@ class DiscordVoiceSegment(Base):
     __table_args__ = (UniqueConstraint('session_id', 'sequence', name='uq_voice_segment_sequence'),)
 
 
+class MiraMeetingTaskComments(Base):
+    __tablename__ = 'mira_meeting_task_comments'
+
+    meeting_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey('discord_voice_meetings.id', ondelete='CASCADE'), primary_key=True,
+    )
+    proposals: Mapped[list] = mapped_column(JSONB, nullable=False)
+
+
 from sqlalchemy import exists, or_  # noqa: E402
 from sqlalchemy.orm import column_property  # noqa: E402
 from app.models.ga_note import GaNote  # noqa: E402

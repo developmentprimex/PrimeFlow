@@ -3,6 +3,7 @@
 import * as React from "react"
 import { currentTaskPauseDay, isTaskPausedOnDay } from "@/lib/task-pause"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
+import { MiraTaskUpdates } from "@/components/mira/task-updates"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
 import { toast } from "sonner"
 
@@ -687,6 +688,11 @@ export default function TaskDetailsPage() {
                   <BoldOnlyEditor value={description} onChange={setDescription} />
                 )}
               </div>
+
+              {!!task.mira_updates?.length && <section aria-label="Komente nga Mira">
+                <h2 className="text-sm font-semibold">Komente nga Mira</h2>
+                <MiraTaskUpdates updates={task.mira_updates} showDate />
+              </section>}
 
               {isFastTask(task) ? (
                 <div className="grid gap-4 md:grid-cols-2">

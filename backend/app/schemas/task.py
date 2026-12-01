@@ -18,6 +18,13 @@ class TaskAssigneeOut(BaseModel):
     full_name: str | None = None
 
 
+class MiraTaskUpdate(BaseModel):
+    id: str
+    date: date
+    comment: str
+    source_url: str
+
+
 class TaskOut(BaseModel):
     id: uuid.UUID
     title: str
@@ -71,6 +78,7 @@ class TaskOut(BaseModel):
     fast_task_order: int | None = None
     is_active: bool
     user_comment: str | None = None
+    mira_updates: list[MiraTaskUpdate] = Field(default_factory=list)
     alignment_user_ids: list[uuid.UUID] | None = None
     created_at: datetime
     updated_at: datetime

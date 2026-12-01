@@ -9,10 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, require_manager_or_admin
 from app.db import get_db
 from app.models.mira_host import MiraKnowledgeItem
+from app.models.discord_voice_meeting import MiraMeetingTaskComments
 from app.services import mira_host as host
 from app.services import discord_voice_meetings as notetaker
 from app.services import mira_meeting_catalog as catalog
 from app.services.mira_note_groups import grouped_notes
+from app.services import mira_task_comments
 
 router = APIRouter()
 Category = Literal["STRUKTURA", "RREGULLORE", "DEFINIME", "PROCESE", "TJETER"]
@@ -55,6 +57,10 @@ class MeetingTitlePatch(BaseModel):
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 
+class MeetingTaskCommentSave(BaseModel):
+    task_id: uuid.UUID
+
+
 def knowledge_row(row: MiraKnowledgeItem) -> dict:
     return {"id": str(row.id), "title": row.title, "category": row.category, "content_text": row.content_text,
             "source": row.source, "file_name": row.file_name, "is_active": row.is_active, "sort_order": row.sort_order,
@@ -80,6 +86,42 @@ async def meeting_catalog(limit: int = Query(default=30, ge=1, le=100), offset: 
 async def catalog_meeting(source: Literal["discord", "host", "desktop"], meeting_id: uuid.UUID,
         db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     return await catalog.meeting_detail(db, user, source, meeting_id)
+
+
+@router.get('/meeting-catalog/discord/{meeting_id}/task-comments')
+async def meeting_task_comments(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_db),
+        user=Depends(get_current_user)):
+    meeting = await mira_task_comments.get_meeting(db, meeting_id, user)
+    record = await db.get(MiraMeetingTaskComments, meeting_id)
+    return await mira_task_comments.present(db, meeting, record, user)
+
+
+@router.get('/task-comments')
+async def list_mira_task_comments(status: Literal['all', 'pending', 'saved'] = 'all',
+        offset: int = Query(default=0, ge=0), limit: int = Query(default=30, ge=1, le=100),
+        db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    return await mira_task_comments.list_comments(db, user, status=status, offset=offset, limit=limit)
+
+
+@router.post('/meeting-catalog/discord/{meeting_id}/task-comments')
+async def analyze_meeting_task_comments(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_db),
+        user=Depends(get_current_user)):
+    return await mira_task_comments.analyze(db, meeting_id, user)
+
+
+@router.get('/meeting-catalog/discord/{meeting_id}/task-comments/tasks')
+async def search_meeting_comment_tasks(meeting_id: uuid.UUID,
+        query: str = Query(min_length=2, max_length=100), db: AsyncSession = Depends(get_db),
+        user=Depends(get_current_user)):
+    meeting = await mira_task_comments.get_meeting(db, meeting_id, user)
+    return [mira_task_comments.candidate_card(task) for task in
+            await mira_task_comments.candidates(db, meeting, user, search=query.strip())]
+
+
+@router.post('/meeting-catalog/discord/{meeting_id}/task-comments/{proposal_id}')
+async def save_meeting_task_comment(meeting_id: uuid.UUID, proposal_id: str, payload: MeetingTaskCommentSave,
+        db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    return await mira_task_comments.save(db, meeting_id, proposal_id, payload.task_id, user)
 
 
 @router.patch('/meeting-catalog/discord/{meeting_id}/title', response_model=MeetingTitlePatch)

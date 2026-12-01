@@ -674,6 +674,13 @@ async def daily_report(
                 ):
                     setattr(state, field, bool(requirement.get(field)))
     policy = await load_report_attendance(db, day)
+    from app.services.mira_task_comments import comments_for_tasks
+    from app.schemas.task import MiraTaskUpdate
+
+    mira_updates = await comments_for_tasks(db, {
+        item.task.id for item in [*tasks_today, *tasks_overdue, *system_today, *system_overdue]
+    }, day, day)
+
     def present_items(items):
         result = []
         if user_id and policy.excludes(user_id):
@@ -687,7 +694,8 @@ async def daily_report(
                 owner_ids.add(task.assigned_to)
             if policy.all_users or ((original or task.assigned_to) and not owner_ids):
                 continue
-            visible_task = task.model_copy(update={"assignees": present, "assigned_to": task.assigned_to if not policy.excludes(task.assigned_to) else next(iter(owner_ids), None)})
+            visible_task = task.model_copy(update={"assignees": present, "assigned_to": task.assigned_to if not policy.excludes(task.assigned_to) else next(iter(owner_ids), None),
+                "mira_updates": [MiraTaskUpdate.model_validate(update) for update in mira_updates.get(task.id, ())]})
             result.append(item.model_copy(update={"task": visible_task}))
         return result
     return DailyReportResponse(

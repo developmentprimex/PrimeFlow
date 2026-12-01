@@ -950,3 +950,25 @@ Nga `mira-kontrolli`, shtyp “Fillo” te paneli PX JAV SHORT ose përdor
 `/px-jav-short fillo`. Ndalo me “Përfundo” ose `/px-jav-short mbaro`.
 Paneli hap javën përkatëse në Weekly Planner Short. Kolona “Nga transkripti”
 shfaq diskutimet sipas pyetjes, me lidhje te segmenti burimor.
+
+## Mira Takime Interne
+
+Boti lidhet me kanalin zanor TAK INT në PrimEx Server. Procesi niset manualisht
+dhe boti hyn me mikrofonin dhe dëgjimin të çaktivizuar. I duhen lejet
+`View Channel` dhe `Connect` te TAK INT.
+
+Ruaje token-in e aplikacionit si `DISCORD_TAK_INT_BOT_TOKEN` në skedarin privat
+`backend/discord-voice/.env`. Nga rrënja e projektit, nise me:
+
+```powershell
+node --env-file=backend/discord-voice/.env backend/discord-voice/tak-int.mjs
+```
+
+Prova e lidhjes përfundon kur procesi shfaq `Mira Takime Interne joined TAK INT.`
+Përdor `Ctrl+C` për ta shkëputur.
+
+Në serverin Windows, detyra `PrimeFlow-MiraTakimeInterne` niset sipas kërkesës
+dhe lexon token-in nga `C:\PrimeFlowOps\MiraTakimeInterne\.env`. Për ta
+ndërruar token-in, ndalo detyrën, zëvendëso vlerën e
+`DISCORD_TAK_INT_BOT_TOKEN` në atë skedar dhe nise detyrën përsëri.
+Gjendja e lidhjes shkruhet në `voice.log` në të njëjtën dosje.

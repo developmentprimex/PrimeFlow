@@ -91,6 +91,7 @@ from app.services.daily_realization_approval import (
 )
 from app.services.daily_realization_baseline import ensure_daily_baseline
 from app.services.daily_realization_live import build_live_daily_realization, local_day
+from app.services.mira_task_comments import comments_for_tasks
 from app.services.realization_access import (
     can_approve_realization,
     can_lock_realization,
@@ -1508,6 +1509,7 @@ async def _weekly_response(
             )
         ).scalars().all()
     } if visible_task_ids else {}
+    mira_updates = await comments_for_tasks(db, visible_task_ids, period.start_date, period.end_date)
     for row in visible:
         for timeline_item in daily_by_user.get(row.user_id, []):
             for task in timeline_item.get("tasks") or []:
@@ -1516,6 +1518,8 @@ async def _weekly_response(
                 except (TypeError, ValueError):
                     task_uuid = None
                 daily_comment = task.get("daily_report_comment")
+                task["mira_updates"] = [update for update in mira_updates.get(task_uuid, ())
+                    if update["date"] == timeline_item.get("date")]
                 task["user_comment"] = (
                     daily_comment
                     if daily_comment is not None
@@ -1569,6 +1573,7 @@ async def _weekly_response(
             except (TypeError, ValueError):
                 task_uuid = None
             daily_comment = task.get("daily_report_comment")
+            task["mira_updates"] = mira_updates.get(task_uuid, [])
             task["user_comment"] = (
                 daily_comment
                 if daily_comment is not None
@@ -2126,6 +2131,12 @@ async def get_daily_realization(
         db, department_id=department_id, day=day,
         user_id=user_id, exceptions_only=exceptions_only,
     )
+    live_tasks = [task for person in response.live.get("people", []) for task in person["tasks"]]
+    task_ids = {task["task_id"] for task in live_tasks}
+    comments = {str(task_id): updates for task_id, updates in
+        (await comments_for_tasks(db, task_ids, day, day)).items()}
+    for task in live_tasks:
+        task["mira_updates"] = comments.get(str(task["task_id"]), [])
     response.live["can_confirm_tasks"] = can_confirm_realization_task(user)
     live_by_user = {
         str(person.get("user_id")): person

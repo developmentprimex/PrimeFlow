@@ -36,6 +36,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { BoldOnlyEditor } from "@/components/bold-only-editor"
 import { DailyRlzCommentField, DailyRlzReasonCell, DailyRlzSaveButton, dailyRlzStateByTask } from "@/components/daily-rlz-panel"
 import { DailyReportMeetingsTable } from "@/components/daily-report-meetings-table"
+import { MiraTaskUpdates } from "@/components/mira/task-updates"
 import { DevelopmentMeetingAnswer, DevelopmentMeetingReorganization, useDevelopmentMeetingReport } from "@/components/development-m1-report"
 import { MeetingCanceledBadge } from "@/components/meeting-canceled-badge"
 import { useCanceledMeetings } from "@/lib/use-canceled-meetings"
@@ -3380,6 +3381,12 @@ export default function DepartmentKanban() {
     }
     return map
   }, [dailyReportFastTasks, dailyReportProjectTasks, todaySystemTasks])
+  const dailyMiraUpdatesByTaskId = React.useMemo(() => {
+    const reports = [dailyReport, ...allUsersDailyReports.values()]
+    return new Map(reports.flatMap(report => report ? [
+      ...report.tasks_today, ...report.tasks_overdue, ...report.system_today, ...report.system_overdue,
+    ].flatMap(({ task }) => task.mira_updates?.length ? [[task.id, task.mira_updates] as const] : []) : []))
+  }, [dailyReport, allUsersDailyReports])
   const dailyReportStartDateByTaskId = React.useMemo(() => {
     const map = new Map<string, string>()
     for (const task of dailyReportFastTasks) {
@@ -8187,6 +8194,7 @@ export default function DepartmentKanban() {
                                   state={row.taskId ? dailyRlzStateByTask(dailyReport).get(row.taskId) : null}
                                   onSaved={refreshDailyReport}
                                 />
+                                <MiraTaskUpdates updates={row.taskId ? dailyMiraUpdatesByTaskId.get(row.taskId) : undefined} />
                               </td>
                             </tr>
                           )
@@ -11675,6 +11683,7 @@ export default function DepartmentKanban() {
                             </td>
                             <td className="border border-slate-900 px-2 py-2 align-top">
                               <div className="h-4 w-full border-b border-slate-400" />
+                              <MiraTaskUpdates updates={row.taskId ? dailyMiraUpdatesByTaskId.get(row.taskId) : undefined} />
                             </td>
                             <td className="border border-slate-900 px-2 py-2 align-top uppercase">
                               {row.userInitials}
@@ -11807,6 +11816,7 @@ export default function DepartmentKanban() {
                         </td>
                         <td className="border border-slate-900 px-2 py-2 align-top">
                           <div className="h-4 w-full border-b border-slate-400" />
+                          <MiraTaskUpdates updates={row.taskId ? dailyMiraUpdatesByTaskId.get(row.taskId) : undefined} />
                         </td>
                       </tr>
                     ))

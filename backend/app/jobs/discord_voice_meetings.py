@@ -9,7 +9,7 @@ from app.models.user import User
 from app.services import discord_voice_meetings as service
 from app.services.discord_voice_meetings import now
 from app.services import discord_voice_openai as provider
-from app.services import mira_memory
+from app.services import mira_memory, mira_task_comments
 from app.services.mira_development_name import meeting_title
 from app.services import mira_voice_dictation, weekly_planner_short_transcript as planner_short
 from app.services.weekly_planner_short_agenda import RESULT_KEY
@@ -144,7 +144,14 @@ async def process_voice_meetings():
             # The passive 1H recorder saves its original notes before generating
             # the independent Notetaker summary.
             quick_lease = service.reserve_quick_summary(current) if verbatim and not smart_notes else None
+            prepare_task_comments = current.recorder == 'ai_agent' and not error
             await db.commit();stats['failed' if error else 'ready']+=1
         if quick_lease:
             await service.generate_saved_quick_summary(sid, quick_lease, sessions=SessionLocal)
+        if prepare_task_comments:
+            try:
+                async with SessionLocal() as db:
+                    await mira_task_comments.prepare_finished_meeting(db, sid)
+            except Exception as exc:
+                log.warning('MIRA_DIAGNOSTIC meeting=%s stage=task_comments error=%s', sid, type(exc).__name__)
     return stats
