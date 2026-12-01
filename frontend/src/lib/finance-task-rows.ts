@@ -1,5 +1,14 @@
 type TaskDates = { startDateIso: string; dueDateIso: string }
 
+type SystemOccurrenceRow = {
+  task: {
+    department_id?: string | null
+    system_template_origin_id?: string | null
+    origin_run_at?: string | null
+  }
+  assigneeIds: string[]
+}
+
 type TemplateAlignment = {
   alignment_user_ids?: string[] | null
   alignment_roles?: string[] | null
@@ -35,4 +44,25 @@ export function financeTaskAlignment(
 
 export function financeTaskMatchesPerson(row: { assigneeIds: string[]; alignment: { userIds: string[] } }, userId: string) {
   return row.assigneeIds.includes(userId) || row.alignment.userIds.includes(userId)
+}
+
+function systemOccurrenceKey(task: SystemOccurrenceRow["task"]) {
+  if (!task.system_template_origin_id || !task.origin_run_at) return null
+  return `${task.system_template_origin_id}:${task.origin_run_at}`
+}
+
+export function financeRowsWithoutOtherDepartmentCopies<T extends SystemOccurrenceRow>(
+  rows: T[], financeDepartmentId: string, viewerId: string,
+) {
+  const ownOccurrences = new Set(rows
+    .filter(({ task, assigneeIds }) => task.department_id === financeDepartmentId && assigneeIds.includes(viewerId))
+    .map(({ task }) => systemOccurrenceKey(task))
+    .filter((key) => key !== null))
+
+  return rows.filter(({ task, assigneeIds }) => {
+    if (!task.department_id || task.department_id === financeDepartmentId) return true
+    if (!assigneeIds.length || assigneeIds.includes(viewerId)) return true
+    const key = systemOccurrenceKey(task)
+    return key === null || !ownOccurrences.has(key)
+  })
 }

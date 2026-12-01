@@ -30,7 +30,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useAuth } from "@/lib/auth"
 import { formatDateDMY, toDateInputValue } from "@/lib/dates"
 import { renderMarkedNoteContent } from "@/lib/note-markup"
-import { financeTaskAlignment, financeTaskMatchesDates, financeTaskMatchesPerson, financeUserInitials as initials } from "@/lib/finance-task-rows"
+import { financeRowsWithoutOtherDepartmentCopies, financeTaskAlignment, financeTaskMatchesDates, financeTaskMatchesPerson, financeUserInitials as initials } from "@/lib/finance-task-rows"
 import type { DailyReportResponse, Department, SystemTaskOut, SystemTaskTemplate, Task, User } from "@/lib/types"
 import { weeklyPlanStatusBgClass } from "@/lib/weekly-plan-status"
 import { updateTaskWithCompletion } from "@/lib/task-completion"
@@ -272,6 +272,8 @@ function rowPriorityRank(row: RowView) {
 export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
   const { apiFetch, user } = useAuth()
   const canConfirmTomorrow = user?.full_name?.trim().toLowerCase() === "haxhere spahiu"
+  const username = user?.username?.trim().toLowerCase()
+  const haxhereId = (username ? username === "haxhere.spahiu" : canConfirmTomorrow) ? user?.id : undefined
   const [department, setDepartment] = React.useState<Department | null>(null)
   const [tasks, setTasks] = React.useState<Task[]>([])
   const [users, setUsers] = React.useState<User[]>([])
@@ -496,9 +498,17 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
       })
   }, [systemTasksByTemplateId, tasks, user?.id, user?.role, users, usersById])
 
+  const financeDepartmentId = department?.id
+  const visibleFinanceRows = React.useMemo(
+    () => haxhereId && financeDepartmentId
+      ? financeRowsWithoutOtherDepartmentCopies(rows, financeDepartmentId, haxhereId)
+      : rows,
+    [financeDepartmentId, haxhereId, rows],
+  )
+
   const selectableUsers = React.useMemo(() => {
     const ids = new Set<string>()
-    for (const row of rows) {
+    for (const row of visibleFinanceRows) {
       for (const id of row.assigneeIds) ids.add(id)
       for (const id of row.alignment.userIds) ids.add(id)
     }
@@ -506,7 +516,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
     return users
       .filter((entry) => ids.has(entry.id))
       .sort((a, b) => (userLabel(a) || a.email).localeCompare(userLabel(b) || b.email))
-  }, [rows, users])
+  }, [users, visibleFinanceRows])
 
   React.useEffect(() => {
     if (selectedUserId === ALL_USERS_VALUE) return
@@ -515,7 +525,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
   }, [selectableUsers, selectedUserId])
 
   const filteredRows = React.useMemo(() => {
-    const visibleRows = rows.filter((row) => {
+    const visibleRows = visibleFinanceRows.filter((row) => {
       if (
         !dateFrom && !dateTo && row.task.system_template_origin_id &&
         row.occurrenceDateIso &&
@@ -548,7 +558,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
     if (!showDone) return openRows
     const doneRows = visibleRows.filter((row) => row.status === "DONE")
     return [...openRows, ...doneRows]
-  }, [currentWeekEndIso, dateFrom, dateTo, rows, selectedUserId, showDone, todayIso, viewFilter])
+  }, [currentWeekEndIso, dateFrom, dateTo, selectedUserId, showDone, todayIso, viewFilter, visibleFinanceRows])
 
   const selectedUserLabel = React.useMemo(() => {
     if (selectedUserId === ALL_USERS_VALUE) return "All people"

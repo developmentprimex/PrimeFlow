@@ -868,6 +868,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Finance merr pjesë vetëm në BZ. Excel përdor rreshtat e filtruar dhe
   kolonat BZ ME, KOHA BZ dhe përgjegjësit, me rregullin e pranisë së eksportit.
   Kolona BZ ME paraqet inicialet në Finance dhe Excel.
+  Në llogarinë e Haxheres, kur Finance ka një instancë të caktuar asaj,
+  tabela dhe Excel-i i saj fshehin instancat e të njëjtit shabllon dhe
+  të së njëjtës datë-orë përsëritjeje të caktuara personave të tjerë në
+  departamente të tjera. Kontrollo rastin me Olsën në Product Content
+  dhe një detyrë ku Haxherja merr pjesë vetëm në BZ pa instancë të saj.
   Eksporti Excel i Finance vendos **USER** menjëherë pas **BZ ME**. **Admin Tasks**
   përdor të njëjtën API për Excel dhe e ka kolonën **USER** në fund.
   Kolona Asg dhe Excel përfshijnë përgjegjësit e kopjeve aktive të lidhura
