@@ -25,7 +25,8 @@ from app.api.routers.meeting_recordings import load_recording
 from app.config import settings
 from app.db import get_db
 from app.models.ga_note_attachment import GaNoteAttachment
-from app.models.meeting import Meeting
+from app.models.enums import UserRole
+from app.models.meeting import Meeting, MeetingParticipant
 from app.models.meeting_client import MeetingClient
 from app.models.meeting_note import MeetingNote, MeetingNoteAttachment
 from app.models.meeting_occurrence_status import MeetingOccurrenceStatus
@@ -39,6 +40,8 @@ from app.services.meeting_clients import resolve_meeting_client
 from app.services.ga_note_creation import build_ga_note
 from app.services.meeting_occurrence import meeting_occurs_on_date
 from app.services.meeting_participants import manual_participant_ids, meeting_to_out
+from app.services.ga_identity import is_ga_user
+from app.services import tak_int_recordings
 from app.services.microsoft_calendar_sync import is_common_view_visible_meeting
 
 router = APIRouter()
@@ -415,6 +418,8 @@ async def meeting_detail(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_d
         select(MeetingNote.occurrence_date).where(MeetingNote.meeting_id == meeting.id).distinct()
     )).scalars().all()
     days.update(note_days)
+    if meeting.meeting_type == "internal":
+        days.update(day for _, day in await tak_int_recordings.transcript_statuses(db, [meeting.id]))
     statuses = {
         row.occurrence_date: row.status
         for row in (await db.execute(
@@ -440,13 +445,35 @@ async def meeting_detail(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_d
     ]
     participants = await manual_participant_ids(db, [meeting.id])
     project = await db.get(Project, meeting.project_id) if meeting.project_id else None
+    external = await db.get(Meeting, meeting.external_meeting_id) if meeting.external_meeting_id else None
+    can_edit = user.role in (UserRole.ADMIN, UserRole.MANAGER) or meeting.created_by == user.id
+    can_control = user.role == UserRole.ADMIN or is_ga_user(user)
     return {
         "meeting": meeting_to_out(meeting, participant_ids=participants.get(meeting.id, [])).model_dump(mode="json"),
         "kind": _meeting_kind(meeting),
         "project": {"id": project.id, "title": getattr(project, "title", None) or getattr(project, "name", None)} if project else None,
         "sessions": sessions,
         "today": today,
+        "related_external_meeting": ({"id": external.id, "title": external.title} if external else None),
+        "can_edit_meeting": can_edit,
+        "can_control_tak_int": can_control and tak_int_recordings.configured(),
     }
+
+
+@router.get("/meetings/{meeting_id}/tak-int-transcript")
+async def meeting_tak_int_transcript(meeting_id: uuid.UUID, session: date, db: AsyncSession = Depends(get_db),
+                                     user=Depends(get_current_user)):
+    meeting = await tak_int_recordings.get_occurrence(db, meeting_id, session)
+    allowed = (user.role in (UserRole.ADMIN, UserRole.MANAGER) or is_ga_user(user)
+               or user.id == meeting.created_by or user.department_id == meeting.department_id)
+    if not allowed:
+        allowed = bool(await db.scalar(select(MeetingParticipant.id).where(
+            MeetingParticipant.meeting_id == meeting_id, MeetingParticipant.user_id == user.id,
+            MeetingParticipant.assignment_source == "manual",
+        ).limit(1)))
+    if not allowed:
+        raise HTTPException(403, "Nuk ke qasje te transkripti i këtij takimi.")
+    return await tak_int_recordings.transcript(db, meeting, session)
 
 
 @router.patch("/meetings/{meeting_id}/training")

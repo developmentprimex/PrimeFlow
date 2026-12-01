@@ -62,6 +62,30 @@ from app.api.routers.microsoft import resolve_redirect_uri
 router = APIRouter()
 
 
+async def _find_related_external(db: AsyncSession, meeting_id: uuid.UUID) -> Meeting:
+    meeting = await db.get(Meeting, meeting_id)
+    if meeting is None or meeting.meeting_type != "external" or not is_common_view_visible_meeting(meeting):
+        raise HTTPException(404, "Takimi ekstern nuk u gjet.")
+    return meeting
+
+
+@router.get("/{meeting_id}/related-external-options")
+async def related_external_options(meeting_id: uuid.UUID, query: str = "", db: AsyncSession = Depends(get_db),
+                                   user: User = Depends(get_current_user)):
+    internal = await db.get(Meeting, meeting_id)
+    if not internal or internal.meeting_type != "internal":
+        raise HTTPException(404, "Takimi intern nuk u gjet.")
+    ensure_meeting_editor(user, internal)
+    statement = select(Meeting).where(Meeting.meeting_type == "external")
+    if query.strip():
+        value = query.strip()[:200]
+        statement = statement.where(or_(Meeting.title.icontains(value, autoescape=True),
+                                        Meeting.client_name.icontains(value, autoescape=True)))
+    rows = (await db.scalars(statement.order_by(Meeting.starts_at.desc().nulls_last()).limit(30))).all()
+    return [{"id": item.id, "title": item.title, "client_name": item.client_name, "starts_at": item.starts_at}
+            for item in rows if is_common_view_visible_meeting(item)]
+
+
 def _occurrence_status_out(row: MeetingOccurrenceStatus) -> MeetingOccurrenceStatusOut:
     return MeetingOccurrenceStatusOut(
         id=row.id,
@@ -263,6 +287,11 @@ async def create_meeting(
     if payload.all_participants and requested_meeting_type != "internal":
         raise HTTPException(status_code=400, detail="ALL participants is available for internal meetings")
     paired_external: Meeting | None = None
+    related_external = None
+    if payload.related_external_meeting_id is not None:
+        if requested_meeting_type != "internal" or payload.paired_external_meeting_id is not None:
+            raise HTTPException(422, "Zgjidh një lidhje me TAK EXT vetëm për një TAK INT.")
+        related_external = await _find_related_external(db, payload.related_external_meeting_id)
     if payload.paired_external_meeting_id is not None:
         if requested_meeting_type != "internal":
             raise HTTPException(
@@ -368,10 +397,11 @@ async def create_meeting(
         )
 
     client = await resolve_meeting_client(db, client_id=payload.client_id, client_name=payload.client_name, actor_id=user.id)
+    external_context = related_external or paired_external
     meeting = Meeting(
         title=payload.title,
-        client_id=client.id if client else None,
-        client_name=client.name if client else None,
+        client_id=client.id if client else external_context.client_id if external_context else None,
+        client_name=client.name if client else external_context.client_name if external_context else None,
         platform=payload.platform,
         starts_at=payload.starts_at,
         ends_at=payload.ends_at,
@@ -384,8 +414,11 @@ async def create_meeting(
         department_id=payload.department_id,
         project_id=payload.project_id,
         paired_external_meeting_id=payload.paired_external_meeting_id,
+        related_external_meeting_id=payload.related_external_meeting_id,
         created_by=user.id,
     )
+    if external_context and not meeting.project_id and meeting.department_id == external_context.department_id:
+        meeting.project_id = external_context.project_id
     db.add(meeting)
     await db.flush()  # Flush to get the meeting ID
 
@@ -526,6 +559,15 @@ async def update_meeting(
 
     # Get fields that were explicitly set in the request
     payload_dict = payload.model_dump(exclude_unset=True)
+    related_external = None
+    if "related_external_meeting_id" in payload_dict:
+        if (payload.meeting_type or meeting.meeting_type) != "internal":
+            raise HTTPException(422, "Vetëm një TAK INT mund të lidhet me TAK EXT.")
+        if meeting.paired_external_meeting_id or meeting.pre_external_meeting_id:
+            raise HTTPException(409, "Ky takim ka një lidhje të krijuar nga takimi ekstern.")
+        if payload.related_external_meeting_id:
+            related_external = await _find_related_external(db, payload.related_external_meeting_id)
+        meeting.related_external_meeting_id = payload.related_external_meeting_id
 
     calendar_fields = {"title", "platform", "starts_at", "ends_at"}
     if meeting.calendar_imported and meeting.microsoft_event_id and calendar_fields.intersection(payload_dict):
@@ -575,6 +617,7 @@ async def update_meeting(
         meeting.meeting_type = payload.meeting_type
         if meeting.meeting_type != "internal":
             meeting.all_participants = False
+            meeting.related_external_meeting_id = None
     if "recurrence_type" in payload_dict:
         # If recurrence_type is None/null, clear all recurrence fields
         meeting.recurrence_type = payload.recurrence_type
@@ -596,6 +639,11 @@ async def update_meeting(
             meeting.project_id = payload.project_id
         else:
             meeting.project_id = None
+    if related_external:
+        if not meeting.client_id and not meeting.client_name:
+            meeting.client_id, meeting.client_name = related_external.client_id, related_external.client_name
+        if "project_id" not in payload_dict and not meeting.project_id and meeting.department_id == related_external.department_id:
+            meeting.project_id = related_external.project_id
     
     # Update participants if provided
     if "participant_ids" in payload_dict:

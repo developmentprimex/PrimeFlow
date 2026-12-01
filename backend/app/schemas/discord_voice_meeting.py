@@ -2,7 +2,7 @@ import uuid
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
-VoiceRecorder = Literal['primary', 'ai_agent', 'px_jav_short']
+VoiceRecorder = Literal['primary', 'ai_agent', 'px_jav_short', 'tak_int']
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -16,11 +16,12 @@ class VoiceActor(StrictModel):
 class VoiceStart(VoiceActor):
     recorder: VoiceRecorder = 'primary'
     # Discord interaction ID, or a scheduled 1H / AI Agent slot with an optional retry suffix.
-    request_id: str = Field(pattern=r'^(\d{1,32}|auto(1h|ai)-\d{12}(-\d)?)$')
+    request_id: str = Field(pattern=r'^(\d{1,32}|auto(1h|ai)-\d{12}(-\d)?|[0-9a-f]{32})$')
     instance_id: uuid.UUID
     capture_token: str = Field(min_length=32, max_length=128)
     title: str = Field(min_length=1, max_length=200)
     department_id: uuid.UUID | None = None
+    tak_int_recording_id: uuid.UUID | None = None
 
 class ControlScope(StrictModel):
     guild_id: str = Field(pattern=r'^\d{1,32}$')

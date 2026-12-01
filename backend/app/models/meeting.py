@@ -55,6 +55,16 @@ class Meeting(Base):
         unique=True,
         index=True,
     )
+    related_external_meeting_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("meetings.id", name="fk_meetings_related_external", ondelete="SET NULL"), index=True,
+    )
+
+    @property
+    def external_meeting_id(self) -> uuid.UUID | None:
+        if self.meeting_type != "internal":
+            return None
+        return self.related_external_meeting_id or self.paired_external_meeting_id or self.pre_external_meeting_id
+
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

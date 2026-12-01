@@ -201,6 +201,16 @@ module.exports = {
     },
     {
       ...apiProcess,
+      name: "primeflow-discord-tak-int",
+      args: "discord_tak_int_bot.py",
+      env: {
+        ...sharedEnv,
+        PRIMEFLOW_API_BASE_URL: "http://127.0.0.1:18080",
+        DISCORD_TAK_INT_ENV_FILE: process.env.DISCORD_TAK_INT_ENV_FILE ?? "C:\\PrimeFlowOps\\MiraTakimeInterne\\.env",
+      },
+    },
+    {
+      ...apiProcess,
       name: "primeflow-kujtesa",
       args: "integrations/kujtesa/primeflow_bot.py",
       restart_delay: 5000,

@@ -152,6 +152,7 @@ jobs:
                   $primary = $processes | Where-Object { $_.name -eq 'primeflow-discord' }
                   $agent = $processes | Where-Object { $_.name -eq 'primeflow-discord-ai-agent' }
                   $planner = $processes | Where-Object { $_.name -eq 'primeflow-discord-px-jav-short' }
+                  $takInt = $processes | Where-Object { $_.name -eq 'primeflow-discord-tak-int' }
                   $gateway = 'http://127.0.0.1:18080'
                   $primaryStatus = Get-Content -LiteralPath (Join-Path $primary.pm2_env.pm_cwd '.discord-worker-status.json') -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
                   $workerPid = [int]$primaryStatus.pid
@@ -163,8 +164,13 @@ jobs:
                   $plannerConfig = if ($env:DISCORD_PX_JAV_SHORT_ENV_FILE) { $env:DISCORD_PX_JAV_SHORT_ENV_FILE } else { 'C:\PrimeFlowOps\MiraPxJavShort\.env' }
                   $plannerReady = -not (Test-Path -LiteralPath $plannerConfig) -or
                     ($planner.pm2_env.status -eq 'online' -and $planner.pm2_env.PRIMEFLOW_API_BASE_URL -eq $gateway)
+                  $takIntConfig = if ($env:DISCORD_TAK_INT_ENV_FILE) { $env:DISCORD_TAK_INT_ENV_FILE } else { 'C:\PrimeFlowOps\MiraTakimeInterne\.env' }
+                  $takIntEnabled = (Test-Path -LiteralPath $takIntConfig) -and
+                    (Select-String -LiteralPath $takIntConfig -Pattern '^\s*DISCORD_TAK_INT_ENABLED\s*=\s*["'']?true["'']?\s*$' -Quiet)
+                  $takIntReady = -not $takIntEnabled -or
+                    ($takInt.pm2_env.status -eq 'online' -and $takInt.pm2_env.PRIMEFLOW_API_BASE_URL -eq $gateway)
                   $miraRestart = -not ($primary.pm2_env.status -eq 'online' -and
-                    $primary.pm2_env.PRIMEFLOW_API_BASE_URL -eq $gateway -and $primaryOwnsWorker -and $agentReady -and $plannerReady)
+                    $primary.pm2_env.PRIMEFLOW_API_BASE_URL -eq $gateway -and $primaryOwnsWorker -and $agentReady -and $plannerReady -and $takIntReady)
                 } catch {
                   Write-Host 'Mira readiness could not be verified. Using the guarded restart.'
                 }

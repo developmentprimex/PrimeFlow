@@ -66,6 +66,7 @@ class MeetingOut(BaseModel):
     all_participants: bool = False
     paired_external_meeting_id: uuid.UUID | None = None
     pre_external_meeting_id: uuid.UUID | None = None
+    related_external_meeting_id: uuid.UUID | None = None
 
 
 class MeetingCreateOut(MeetingOut):
@@ -89,6 +90,7 @@ class MeetingCreate(MeetingClientIdentification):
     create_internal_meeting: bool | None = None
     internal_starts_at: datetime | None = None
     paired_external_meeting_id: uuid.UUID | None = None
+    related_external_meeting_id: uuid.UUID | None = None
     allow_one_h_conflict: bool = False
 
 
@@ -103,6 +105,7 @@ class MeetingUpdate(BaseModel):
     recurrence_days_of_week: list[int] | None = None
     recurrence_days_of_month: list[int] | None = None
     project_id: uuid.UUID | None = None
+    related_external_meeting_id: uuid.UUID | None = None
     participant_ids: list[uuid.UUID] | None = None
 
 

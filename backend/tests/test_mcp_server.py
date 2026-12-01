@@ -231,6 +231,9 @@ class TestNewTaskViewTools(unittest.IsolatedAsyncioTestCase):
         async def fake_request(method: str, path: str, **kwargs):
             if path == "/api/tasks":
                 return list(self.tasks)
+            if path == "/api/tasks/comment-entries":
+                self.assertEqual(kwargs["json"], {"task_ids": ["aaaa"]})
+                return {}
             if path == "/api/users":
                 return self.users
             raise AssertionError(path)

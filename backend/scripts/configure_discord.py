@@ -15,6 +15,7 @@ KEYS = (
     "MIRA_MEMORY_ENABLED", "MIRA_HOST_ENABLED", "MIRA_HOST_BOT_TOKEN", "MIRA_HOST_MODEL",
     "DISCORD_AI_AGENT_VOICE_CHANNEL_ID", "DISCORD_AI_AGENT_BOT_USER_ID",
     "DISCORD_PX_JAV_SHORT_VOICE_CHANNEL_ID",
+    "DISCORD_TAK_INT_ENABLED", "DISCORD_TAK_INT_VOICE_CHANNEL_ID", "DISCORD_TAK_INT_OWNER_DISCORD_ID",
     "DISCORD_MEETING_CONTROL_CHANNEL_ID",
     "MIRA_NOTES_OPENAI_API_KEY", "MIRA_HOST_OPENAI_API_KEY", "KUJTESA_OPENAI_API_KEY",
     "KUJTESA_HOST_ENABLED", "KUJTESA_HOST_MODEL", "KUJTESA_HOST_VOICE",
@@ -52,7 +53,8 @@ def build_config(env: dict | os._Environ) -> dict[str, str]:
     if values["DISCORD_MEETING_VOICE_CHANNEL_ID"] and not re.fullmatch(r"\d{17,20}", values["DISCORD_MEETING_VOICE_CHANNEL_ID"]):
         raise ValueError("DISCORD_MEETING_VOICE_CHANNEL_ID must be a numeric Discord voice channel ID.")
     for key in ('DISCORD_AI_AGENT_VOICE_CHANNEL_ID', 'DISCORD_AI_AGENT_BOT_USER_ID', 'DISCORD_MEETING_CONTROL_CHANNEL_ID',
-                'DISCORD_PX_JAV_SHORT_VOICE_CHANNEL_ID'):
+                'DISCORD_PX_JAV_SHORT_VOICE_CHANNEL_ID', 'DISCORD_TAK_INT_VOICE_CHANNEL_ID',
+                'DISCORD_TAK_INT_OWNER_DISCORD_ID'):
         if values[key] and not re.fullmatch(r'\d{17,20}', values[key]):
             raise ValueError(key + ' must be a numeric Discord ID.')
     voice_enabled = boolean(values["DISCORD_MEETING_NOTES_ENABLED"] or "false", "DISCORD_MEETING_NOTES_ENABLED")
@@ -61,6 +63,11 @@ def build_config(env: dict | os._Environ) -> dict[str, str]:
     if voice_enabled and not values["MIRA_NOTES_OPENAI_API_KEY"]:
         raise ValueError("DISCORD_MEETING_NOTES_ENABLED requires MIRA_NOTES_OPENAI_API_KEY.")
     values["DISCORD_MEETING_NOTES_ENABLED"] = str(voice_enabled).lower()
+    tak_int_enabled = boolean(values["DISCORD_TAK_INT_ENABLED"] or "false", "DISCORD_TAK_INT_ENABLED")
+    if tak_int_enabled and not all((voice_enabled, values["DISCORD_TAK_INT_VOICE_CHANNEL_ID"],
+                                   values["DISCORD_TAK_INT_OWNER_DISCORD_ID"], values["DISCORD_MEETING_CONTROL_CHANNEL_ID"])):
+        raise ValueError("TAK INT requires voice recording, its Discord channel and owner, and mira-kontrolli.")
+    values["DISCORD_TAK_INT_ENABLED"] = str(tak_int_enabled).lower()
     values["DISCORD_VOICE_NODE_BINARY"] = values["DISCORD_VOICE_NODE_BINARY"] or "node"
     values["MIRA_MEMORY_ENABLED"] = str(boolean(values["MIRA_MEMORY_ENABLED"] or "false", "MIRA_MEMORY_ENABLED")).lower()
     host_enabled = boolean(values["MIRA_HOST_ENABLED"] or "false", "MIRA_HOST_ENABLED")
@@ -132,6 +139,14 @@ def main() -> int:
             value = dotenv_values(planner_path, interpolate=False).get(key)
             if not source.get(key) and value:
                 source[key] = value
+        tak_int_path = Path(source.get('DISCORD_TAK_INT_ENV_FILE', r'C:\PrimeFlowOps\MiraTakimeInterne\.env'))
+        if tak_int_path.is_file():
+            from dotenv import dotenv_values
+
+            private = dotenv_values(tak_int_path, interpolate=False)
+            for key in ('DISCORD_TAK_INT_ENABLED', 'DISCORD_TAK_INT_VOICE_CHANNEL_ID', 'DISCORD_TAK_INT_OWNER_DISCORD_ID'):
+                if not source.get(key) and private.get(key):
+                    source[key] = private[key]
         values = build_config(source)
         write_config(args.env_file, values)
     except ValueError as exc:

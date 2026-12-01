@@ -50,6 +50,9 @@ export type MeetingDetail = {
   meeting: Meeting
   kind: MeetingKind
   project: { id: string; title: string | null } | null
+  related_external_meeting: { id: string; title: string } | null
+  can_edit_meeting: boolean
+  can_control_tak_int: boolean
   sessions: MeetingSession[]
   today: string
 }

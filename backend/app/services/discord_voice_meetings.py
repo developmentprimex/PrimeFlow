@@ -95,6 +95,10 @@ async def start_session(db, actor):
         raise HTTPException(503, 'Shënimet e takimeve nuk janë aktivizuar.')
     from app.services.discord_meeting_control import is_control, control_identity, validate_voice, audit
     shared = is_control(actor)
+    if actor.recorder == 'tak_int' and (not shared or actor.tak_int_recording_id is None):
+        raise HTTPException(403, 'TAK INT kërkon rezervim të një takimi intern.')
+    if actor.recorder != 'tak_int' and actor.tak_int_recording_id is not None:
+        raise HTTPException(422, 'Rezervimi mund të përdoret vetëm nga TAK INT.')
     if actor.recorder == 'px_jav_short' and not shared:
         raise HTTPException(403, 'Përdor panelin PX JAV SHORT te mira-kontrolli.')
     link, user = await control_identity(db, actor) if shared else await bridge.identity(db, actor)
@@ -110,6 +114,8 @@ async def start_session(db, actor):
         raise HTTPException(409, f'Në kanalin zanor Zhvillim përdor /{COMMAND} fillo.')
     if recorder == 'primary' and settings.DISCORD_PX_JAV_SHORT_VOICE_CHANNEL_ID == actor.voice_channel_id:
         raise HTTPException(409, f'Për PX JAV SHORT përdor /{PX_JAV_SHORT_COMMAND} fillo te mira-kontrolli.')
+    if recorder == 'primary' and settings.DISCORD_TAK_INT_VOICE_CHANNEL_ID == actor.voice_channel_id:
+        raise HTTPException(409, 'Për TAK INT përdor Mira Takime Interne.')
     # Each recorder has its own reservation, worker secret and session ID.
     lock_key = int.from_bytes(hashlib.sha256(('voice:' + actor.guild_id + ':' + recorder).encode()).digest()[:8], 'big', signed=True)
     await db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': lock_key})
@@ -122,6 +128,13 @@ async def start_session(db, actor):
         Meeting.status.in_(['STARTING', 'LISTENING'])))).scalar_one_or_none()
     if active:
         raise HTTPException(409, 'Ky bot po merr shënime në një takim tjetër.')
+    reservation = None
+    if recorder == 'tak_int':
+        if user.role != UserRole.ADMIN:
+            raise HTTPException(403, 'Pronar i regjistruesit TAK INT duhet të jetë administrator.')
+        from app.services import tak_int_recordings
+        reservation, scheduled_meeting = await tak_int_recordings.claim(db, actor, now())
+        actor.department_id, actor.title = scheduled_meeting.department_id, scheduled_meeting.title
     department = actor.department_id or user.department_id
     if department:
         ensure_department_access(user, department)
@@ -138,6 +151,9 @@ async def start_session(db, actor):
         title=title[:200],
         status='STARTING', partial=False, stop_authorized=False, heartbeat_at=now())
     db.add(row)
+    if reservation is not None:
+        await db.flush()
+        reservation.voice_session_id = row.id
     if shared:
         audit(db, row, user, actor, 'START')
     await db.commit()
@@ -148,10 +164,15 @@ async def transition_session(db, session_id, payload, target):
     row = await worker_row(db, session_id, payload)
     if target == 'LISTENING' and row.status == 'STARTING':
         row.status, row.started_at = target, now()
+    elif target == 'DISCONNECTED' and row.recorder == 'tak_int' and row.stop_authorized:
+        row.stopped_at = row.stopped_at or now()
     elif target == 'INTERRUPTED' and row.status in ('STARTING', 'LISTENING', 'FINALIZING'):
         row.status, row.partial, row.error, row.stopped_at = target, True, 'Dëgjimi u ndërpre.', now()
     elif target not in ('HEARTBEAT', row.status):
         raise HTTPException(409, 'Gjendja e takimit ka ndryshuar.')
+    if target == 'HEARTBEAT' and row.recorder == 'tak_int' and row.status in ('STARTING', 'LISTENING'):
+        from app.services import tak_int_recordings
+        row.stop_authorized = row.stop_authorized or await tak_int_recordings.should_stop(db, row, now())
     row.heartbeat_at = now()
     await db.commit()
     return view(row)
@@ -184,6 +205,8 @@ async def save_notes(db, actor, session_id):
     row, user = await authorize_session(db, actor, session_id, operation='save')
     if row.recorder == 'px_jav_short':
         raise HTTPException(409, 'Shënimet e PX JAV SHORT hapen te Weekly Planner Short.')
+    if row.recorder == 'tak_int':
+        raise HTTPException(409, 'Transkripti ruhet te takimi intern.')
     if row.saved_note_id:
         return view(row)
     if row.saved_at:
@@ -300,7 +323,7 @@ async def ack_delivery(db,session_id,payload):
 
 
 def meeting_record_query():
-    return select(Meeting).where(Meeting.status.in_(mira_memory.RECORD_STATUSES))
+    return select(Meeting).where(Meeting.status.in_(mira_memory.RECORD_STATUSES), Meeting.recorder != 'tak_int')
 
 
 def reserve_quick_summary(row):

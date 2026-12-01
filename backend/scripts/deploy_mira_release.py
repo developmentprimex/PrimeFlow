@@ -21,9 +21,11 @@ PROCESSES = {
     "primeflow-discord": ".discord-worker-status.json",
     "primeflow-discord-ai-agent": ".discord-ai-agent-status.json",
     "primeflow-discord-px-jav-short": ".discord-px-jav-short-status.json",
+    "primeflow-discord-tak-int": ".discord-tak-int-status.json",
 }
 AGENT_CONFIG = Path(r"C:\PrimeFlowOps\MiraAIAgent\.env")
 PLANNER_ROLE = "primeflow-discord-px-jav-short"
+TAK_INT_ROLE = "primeflow-discord-tak-int"
 PLANNER_CONFIG = Path(r"C:\PrimeFlowOps\MiraPxJavShort\.env")
 SHA = re.compile(r"[a-f0-9]{40}")
 
@@ -99,6 +101,8 @@ class Deployment:
             imports = "import discord_bot, discord_ai_agent_bot"
             if PLANNER_ROLE in roles:
                 imports += ", discord_px_jav_short_bot"
+            if TAK_INT_ROLE in roles:
+                imports += ", discord_tak_int_bot"
             subprocess.run([str(python), "-c", imports], cwd=backend, check=True)
             deployment_env = json.dumps({"APP_BUILD_SHA": build, "PRIMEFLOW_API_BASE_URL": "http://127.0.0.1:18080",
                                          "PRIMEFLOW_MIRA_RELEASE_PROBE": "1" if probe else "",
@@ -138,7 +142,8 @@ class Deployment:
                                       self.legacy_env.read_bytes(), running, probe=False)
         self.legacy_env.unlink(missing_ok=True)
         config = BACKEND / ".env"
-        enabled = dotenv_values(config).get("DISCORD_ASSISTANT_ENABLED") == "true"
+        values = dotenv_values(config)
+        enabled = values.get("DISCORD_ASSISTANT_ENABLED") == "true"
         roles = []
         if enabled:
             roles.append("primeflow-discord")
@@ -146,6 +151,16 @@ class Deployment:
                 roles.append("primeflow-discord-ai-agent")
             if Path(os.environ.get("DISCORD_PX_JAV_SHORT_ENV_FILE", PLANNER_CONFIG)).is_file():
                 roles.append(PLANNER_ROLE)
+            if values.get("DISCORD_TAK_INT_ENABLED") == "true":
+                legacy_state = subprocess.check_output(
+                    ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                     "(Get-ScheduledTask -TaskName 'PrimeFlow-MiraTakimeInterne' "
+                     "-ErrorAction SilentlyContinue).State"],
+                    text=True,
+                ).strip()
+                if legacy_state and legacy_state != "Disabled":
+                    raise RuntimeError("Disable the legacy Mira Takime Interne task before activating recording.")
+                roles.append(TAK_INT_ROLE)
         candidate = self.stage(os.environ["GITHUB_SHA"], "candidate", config.read_bytes(), roles, probe=True)
         write_json(self.plan, {"previous": previous, "candidate": candidate, "switching": False})
 

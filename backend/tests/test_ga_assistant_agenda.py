@@ -205,3 +205,25 @@ def test_agenda_can_skip_live_graph_without_losing_local_items(monkeypatch):
     assert {value["id"] for value in cached.json()["items"]} == {"pf_meeting:m", "tt:r", "dc:d"}
     assert cached.json()["warnings"] == []
     assert {value["id"] for value in live.json()["items"]} == {"pf_meeting:m", "tt:r", "dc:d", "ms_event:e"}
+
+
+def test_agenda_returns_comments_from_each_copy_of_the_selected_task(monkeypatch):
+    from app.api.routers import ga_assistant as routes
+
+    task_id, copy_id, empty_id = uuid4(), uuid4(), uuid4()
+    owner = SimpleNamespace(id=uuid4(), username=routes.settings.GA_USERNAME)
+    items = [
+        svc.AgendaItem(f"pf_task:{task_id}", "primeflow", svc.KIND_GA_TASK, "Task", DAY, start=at(8),
+                       comment="Legacy", comment_task_ids=[task_id, copy_id]),
+        svc.AgendaItem(f"pf_task:{empty_id}", "primeflow", svc.KIND_GA_TASK, "Other", DAY, start=at(9),
+                       comment_task_ids=[empty_id]),
+    ]
+    comment = {"author": {"name": "Arta Berisha", "initials": "AB"},
+               "at": at(7).isoformat(), "text": "Nga kopja", "source": "task"}
+    monkeypatch.setattr(svc, "collect_items", AsyncMock(return_value=(items, [])))
+    loader = AsyncMock(return_value={copy_id: [comment]})
+    monkeypatch.setattr(routes, "load_task_comment_entries", loader)
+    result = asyncio.run(routes.agenda(start=DAY.isoformat(), end="2026-11-20", db=None, user=owner))
+    loader.assert_awaited_once_with(None, [task_id, copy_id, empty_id])
+    assert result["items"][0]["comment"] == "Legacy"
+    assert [item["comments"] for item in result["items"]] == [[comment], []]

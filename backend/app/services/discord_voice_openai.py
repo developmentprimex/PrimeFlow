@@ -338,9 +338,11 @@ def checked_quick_summary(text, *, max_words=QUICK_WORD_LIMIT):
 
 
 async def summarize_meeting(title, segments, *, meeting_date=None, cache=None, checkpoint=None, memory=None,
-                            scope: CredentialScope = 'notes', brief=False, quick=False):
+                            scope: CredentialScope = 'notes', brief=False, quick=False, open_actions_only=False):
     cache=dict(cache or {})
     final_system = QUICK_SYSTEM if quick else BRIEF_SYSTEM if brief else FINAL_SYSTEM
+    if quick and open_actions_only:
+        final_system += '\nTe actions përfshi vetëm veprime që mbetën për t’u bërë në fund të takimit.'
     max_words = QUICK_WORD_LIMIT
     if quick and sum(len(QUICK_WORD_PATTERN.findall(segment.get('text', '')))
             for segment in segments) >= COMPLEX_TRANSCRIPT_WORDS:

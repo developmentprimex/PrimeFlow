@@ -66,6 +66,20 @@ class AssistantProfileTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(tools["ga_item_remove_from_day"].annotations.destructiveHint)
         self.assertFalse(tools["ga_item_postpone"].annotations.destructiveHint)
 
+    async def test_tasks_today_keeps_attributed_comments_in_person_groups(self) -> None:
+        task_id = "11111111-1111-1111-1111-111111111111"
+        other_id = "22222222-2222-2222-2222-222222222222"
+        comment = {"author": {"name": "Arta Berisha", "initials": "AB"},
+                   "at": "2026-12-01T08:00:00+00:00", "text": "Nga raporti", "source": "m2"}
+        tasks = [{"id": task_id, "title": "Task one", "status": "TODO"},
+                 {"id": other_id, "title": "Task two", "status": "TODO"}]
+        with patch.object(self.server, "_request", AsyncMock(side_effect=[tasks, {task_id: [comment]}])) as request, \
+                patch.object(self.server, "_users_by_id", AsyncMock(return_value={})):
+            response = await self.server.get_tasks_today(day_date="2026-12-01")
+        request.assert_awaited_with("POST", "/api/tasks/comment-entries", json={"task_ids": [task_id, other_id]})
+        rows = response["people"][0]["tasks"]
+        self.assertEqual([task["comments"] for task in rows], [[comment], []])
+
     async def test_calls_use_the_callers_token_not_the_service_account(self) -> None:
         caller = self.server.mcp._token_verifier  # noqa: SLF001 - the profile's verifier
         self.assertIsNotNone(caller)

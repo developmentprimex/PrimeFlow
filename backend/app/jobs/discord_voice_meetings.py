@@ -61,11 +61,12 @@ async def process_voice_meetings():
             cache, meeting_date = row.summary_progress or {}, row.started_at or row.created_at
             stopped=row.stopped_at or row.created_at
             planning = row.recorder == 'px_jav_short'
-            verbatim = planning or row.recorder == 'ai_agent' or (
+            internal = row.recorder == 'tak_int'
+            verbatim = planning or internal or row.recorder == 'ai_agent' or (
                 row.recorder == 'primary' and (service.is_scheduled(row)
                     or row.voice_channel_id == settings.DISCORD_1H_VOICE_CHANNEL_ID)
             )
-            smart_notes = planning or row.recorder == 'ai_agent' or not verbatim
+            smart_notes = planning or internal or row.recorder == 'ai_agent' or not verbatim
             memory=None
             if settings.MIRA_MEMORY_ENABLED and not verbatim:
                 # Notes never wait on memory: without a snapshot they are written as before.
@@ -89,6 +90,8 @@ async def process_voice_meetings():
                 if planning:
                     planner_matches = await planner_short.match_discussion(parts, cache, checkpoint)
                     draft = '\n'.join(f"{item['point']}. {item['summary']}" for item in planner_matches)
+                elif internal:
+                    draft = None
                 else:
                     draft=await provider.summarize_meeting(title,parts,cache=cache,checkpoint=checkpoint,**options)
             except ValueError:
@@ -106,15 +109,18 @@ async def process_voice_meetings():
                 sid,exc,getattr(exc,'status',None),retry)
             draft=None;error='Përmbledhja dështoi. Transkripti i marrë mbetet i ruajtur.'
         quick_summary = None
-        if smart_notes and not planning and draft and not retry:
+        if smart_notes and not planning and (draft or internal) and not retry:
             try:
                 generated = await provider.summarize_meeting(title, parts, meeting_date=meeting_date,
-                    cache=cache, checkpoint=checkpoint, quick=True)
+                    cache=cache, checkpoint=checkpoint, quick=True, **({"open_actions_only": True} if internal else {}))
                 if isinstance(generated, dict):
                     quick_summary = generated
             except ValueError as exc:
                 log.warning('MIRA_DIAGNOSTIC meeting=%s stage=quick_notes error=%s', sid, exc)
-        if verbatim and not retry:
+                if internal:
+                    retry = getattr(exc, 'transient', False) and now() - stopped < SUMMARY_RETRY_FOR
+                    error = 'Përmbledhja dështoi. Transkripti mbetet i ruajtur.'
+        if verbatim and not internal and not retry:
             draft = provider.transcript_notes(title, parts, meeting_date=meeting_date, summary=draft, partial=partial)
             error = None
         async with SessionLocal() as db:
@@ -123,11 +129,13 @@ async def process_voice_meetings():
             if retry:
                 current.lease_until=now()+SUMMARY_RETRY_AFTER
                 await db.commit();stats['retrying']+=1;continue
-            current.status='FAILED' if error else 'READY';current.error=error
+            current.status='FAILED' if error and not internal else 'READY';current.error=error
             current.draft_text=draft;current.partial=partial;current.lease_until=None
             if quick_summary is not None:
                 current.quick_summary = quick_summary
-            current.memory_status='PENDING' if settings.MIRA_MEMORY_ENABLED and not planning else 'SKIPPED'
+            current.memory_status='PENDING' if settings.MIRA_MEMORY_ENABLED and not (planning or internal) else 'SKIPPED'
+            if internal:
+                current.delivered_at = now()
             if planning:
                 current.summary_progress = {**cache, RESULT_KEY: planner_matches}
             if service.is_scheduled(current) and not error:

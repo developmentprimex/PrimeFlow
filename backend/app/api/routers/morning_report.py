@@ -605,8 +605,19 @@ async def _apply_task_feedback(db, row, edits: dict[str, TaskFeedbackEdit], user
     for key, edit in edits.items():
         fields = edit.model_dump(exclude_none=True)
         if fields:
+            previous = overrides.get(key, {})
+            comment_metadata = {}
+            if "comment" in fields:
+                comment_metadata = {
+                    "comment_author_name": getattr(user, "full_name", None) or getattr(user, "username", None),
+                    "comment_by": initials if initials != "-" else None,
+                    "comment_updated_at": updated_at,
+                }
+            elif "comment" in previous and "comment_updated_at" not in previous:
+                comment_metadata = {"comment_by": previous.get("updated_by"),
+                                    "comment_updated_at": previous.get("updated_at")}
             overrides[key] = {
-                **overrides.get(key, {}), **fields, "updated_by": initials if initials != "-" else None,
+                **previous, **fields, **comment_metadata, "updated_by": initials if initials != "-" else None,
                 "updated_at": updated_at,
             }
     sections = await refresh_morning_task_tables(

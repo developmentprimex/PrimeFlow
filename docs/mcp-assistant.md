@@ -325,3 +325,25 @@ Pastaj `/mcp` → Authenticate.
 
 **claude.ai:** Settings → Connectors → Add custom connector → URL
 `https://mcp-flow.primexeu.com/mcp`. Lidhu si GA dhe zgjidh “Lejo”.
+### Mira Takime Interne
+
+`ga_agenda` përfshin seancat e lidhura TAK INT, fushat `meeting_id` dhe
+`day` për identifikimin e seancës, `transcript_status` dhe
+`related_meeting_id`. Kur një TAK EXT ka disa takime interne të lidhura,
+`related_meeting_ids` i paraqet të gjitha.
+
+- `mira_status()` kthen `Idle`, `Joining` ose `Joined`.
+- `mira_start(meeting_id, date)` kërkon nisje manuale për seancën.
+- `mira_stop(meeting_id, date)` ndal seancën. Pa argumente ndal takimin aktiv.
+- `get_meeting_transcript(meeting_id, date)` vetëm lexon statusin
+  (`none`, `recording`, `processing`, `ready`), folësit, orët, tekstin,
+  përmbledhjen, vendimet dhe veprimet. Shënon edhe transkriptin e pjesshëm.
+
+Përdor UUID-në e PrimeFlow dhe datën `YYYY-MM-DD`. Këto mjete përdorin
+autorizimin e GA-së ose të administratorit.
+# Komentet e detyrave
+
+`ga_agenda` dhe `get_tasks_today` kthejnë `comments` për secilën detyrë.
+Çdo hyrje ka `author: {name, initials}`, `at` në ISO 8601, `text` dhe
+`source` nga `ga`, `m1`, `m2`, `m3`, `1h` ose `task`. Kur burimi nuk
+ka ruajtur autorin ose kohën, fusha përkatëse kthehet `null`.
