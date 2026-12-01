@@ -77,23 +77,23 @@ def test_print_marks_only_the_paused_day_and_keeps_the_work_status():
     assert f"background-color:{TASK_PAUSE_BACKGROUND}" not in resumed_html
 
 
-def test_pause_requires_reason_and_comment_and_keeps_each_days_explanation():
+def test_pause_requires_comment_and_keeps_historical_reasons():
     first, second = date(2026, 11, 25), date(2026, 11, 26)
-    for reason, comment in ((" ", "Koment"), ("Arsye", " ")):
+    for comment in (None, " "):
         with pytest.raises(HTTPException) as error:
-            update_pause_periods(None, first, 2, reason=reason, comment=comment)
+            update_pause_periods(None, first, 2, reason="Arsye", comment=comment)
         assert error.value.status_code == 422
     initial = update_pause_periods(None, first, 4, reason="  Varësi  ", comment="Presim dokumentet.")
-    updated = update_pause_periods(initial, second, 1, reason="Rishikim", comment="Verifikojmë listën.")
+    updated = update_pause_periods(initial, second, 1, comment=" Verifikojmë listën. ")
     assert task_title_with_pause("Detyra", updated, first) == "Detyra [Pauzë] Arsyeja: Varësi · Komenti: Presim dokumentet."
-    assert task_title_with_pause("Detyra", updated, second) == "Detyra [Pauzë] Arsyeja: Rishikim · Komenti: Verifikojmë listën."
+    assert task_title_with_pause("Detyra", updated, second) == "Detyra [Pauzë] Komenti: Verifikojmë listën."
     assert task_title_with_pause("Detyra", updated, date(2026, 11, 27)) == "Detyra"
     assert task_title_with_pause("Detyra", [{"from": str(first), "until": str(first)}], first) == "Detyra [Pauzë]"
 
 
 def test_one_h_and_print_reports_show_pause_explanation_from_the_selected_day():
     day = date(2026, 11, 25)
-    label = "[Pauzë] Arsyeja: Varësi · Komenti: Presim <dokumentet>."
+    label = "[Pauzë] Komenti: Presim <dokumentet>."
     task = {"task_id": "task-1", "title": "Test task", "person": "GA", "status": "IN_PROGRESS",
             "one_h_report_slot": "10:00", "one_h_marker": "FLAG", "date": str(day),
             "is_paused": True, "pause_label": label}

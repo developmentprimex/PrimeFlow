@@ -455,8 +455,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 - EM PX EU lexon Inbox-in e Gmail për intervalin e M1 me `gmail.readonly`. Një
   administrator autorizon llogarinë `primex.eu@gmail.com`. Hapja ose rifreskimi
   i tabelës në pikën 5 ruan një PX Note për çdo mesazh të përzgjedhur me prefiksin
-  `EM PX EU:`. Kërkimi i Gmail-it përjashton njoftimet Discord me subjektin
-  “mentioned you in”. PX Notes, Excel dhe listat e shënimeve në raportet e
+  `EM PX EU:`. INFO PX, IT, HF, PX EU dhe Gmail-i i etiketuar përjashtojnë
+  njoftimet e dërguara nga Discord me subjektin “mentioned you in” përpara
+  leximit të trupit të email-it. PX Notes, Excel dhe listat e shënimeve në raportet e
   rigjeneruara filtrojnë edhe njoftimet e importuara më herët sipas dërguesit
   dhe subjektit origjinal. Kontrollo gjithashtu Development M1, M2 dhe M3,
   të cilat përdorin të njëjtin lexim të shënimeve.
@@ -646,10 +647,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   të pauzës. Kontrollo etiketën në SHTYPI Today/Tomorrow, 1H Reports,
   M1/M2/M3, PIKAT, eksportin Open Tasks dhe klasifikimin ditor në Realization.
   Pauzat e reja ruhen te `tasks.pause_periods`, me datën e fillimit dhe të
-  fundit të përfshirë, arsyen dhe komentin. Kur ruhet një pauzë nga formulari,
-  të dyja fushat janë të detyrueshme, edhe për kopjet e PX Notes/PX JAV.
+  fundit të përfshirë dhe komentin. Formulari dhe API-ja kërkojnë vetëm
+  komentin, edhe për kopjet e PX Notes/PX JAV.
   Heqja e pauzës ruan sqarimin e ditëve të mëparshme. Raportet dhe eksportet
-  shfaqin arsyen dhe komentin e intervalit që mbulon datën e raportit.
+  shfaqin komentin e intervalit që mbulon datën e raportit dhe arsyen kur
+  ajo është ruajtur.
   Formularët ruajnë `pause_days` veç statusit. Weekly
   Planner, Common View, 1H Reports dhe 1H SHTYPI Today/Tomorrow e lexojnë pauzën për
   datën e rreshtit. Monthly Planner, pamjet ditore të departamenteve dhe

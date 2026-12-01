@@ -45,7 +45,7 @@ class TestNoteTaskFinishPeriodSync(unittest.IsolatedAsyncioTestCase):
         for source, editor in (("GA_KA", "department"), ("GA_KA", "note"), ("PX_JAV", "note")):
             with self.subTest(source=source, editor=editor):
                 await self._edit_and_check(source, editor, TaskStatus.TODO, pause={
-                    "pause_days": 2, "pause_reason": "Varësi", "pause_comment": "Presim dokumentet.",
+                    "pause_days": 2, "pause_comment": "Presim dokumentet.",
                 })
 
     async def _edit_and_check(self, source, editor, next_status, pause=None):
@@ -129,5 +129,5 @@ class TestNoteTaskFinishPeriodSync(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(task.pause_periods, [{
                 "from": requested_days[0].isoformat(),
                 "until": (requested_days[0] + timedelta(days=1)).isoformat(),
-                "reason": pause["pause_reason"], "comment": pause["pause_comment"],
+                "comment": pause["pause_comment"],
             }])

@@ -34,7 +34,9 @@ class ReportNoteAttachmentsTests(IsolatedAsyncioTestCase):
         client = SimpleNamespace(**{
             **vars(imported), "id": uuid4(), "email_metadata": {"subject": subject, "sender": "client@example.test"},
         })
-        notes = [imported, legacy, client]
+        other_inboxes = [SimpleNamespace(**{**vars(imported), "id": uuid4(), "knowledge_type": origin, "content": f"{prefix}: 08:00 PRIMEX SERVER"})
+                         for origin, prefix in (("INFO_PX_MAIL", "EM INFO PX"), ("IT_MAIL", "EM IT"), ("HF_MAIL", "EM HF"), ("GMAIL", "EM GMAIL"))]
+        notes = [imported, legacy, *other_inboxes, client]
         db = AsyncMock()
         db.execute.return_value = SimpleNamespace(all=lambda: [(note, None, None) for note in notes])
         with patch.object(notes_api, "_note_out", side_effect=lambda note: SimpleNamespace(

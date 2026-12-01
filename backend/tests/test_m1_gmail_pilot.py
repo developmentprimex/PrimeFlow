@@ -1,9 +1,43 @@
 import asyncio
+import json
 from datetime import date, datetime, timezone
 from unittest.mock import AsyncMock
 
-from app.services import morning_report
+import httpx
+
+from app.services import m1_gmail_pilot, morning_report
 from app.services.m1_gmail_pilot import GmailMessage
+
+
+def test_labeled_gmail_checks_sender_and_subject_before_fetching_the_body(monkeypatch, tmp_path):
+    credentials = tmp_path / "credentials.json"
+    credentials.write_text(json.dumps(dict(client_id="test", client_secret="test", refresh_token="test")))
+    monkeypatch.setattr(m1_gmail_pilot, "_BODY_CREDENTIALS", credentials)
+    requested_bodies = []
+
+    def respond(request):
+        endpoint = request.url.path.rsplit("/", 1)[-1]
+        if endpoint == "token":
+            return httpx.Response(200, json={"access_token": "test"})
+        if endpoint == "profile":
+            return httpx.Response(200, json={"emailAddress": m1_gmail_pilot._MAILBOX})
+        if endpoint == "labels":
+            return httpx.Response(200, json={"labels": [{"name": m1_gmail_pilot._LABEL, "id": "label"}]})
+        if endpoint == "messages":
+            return httpx.Response(200, json={"messages": [{"id": "mention"}, {"id": "client"}]})
+        if request.url.params["format"] == "full":
+            requested_bodies.append(endpoint)
+            return httpx.Response(200, json={"payload": {"mimeType": "text/plain", "body": {"data": "SGVsbG8"}}})
+        sender = "notifications@discord.com" if endpoint == "mention" else "client@example.test"
+        return httpx.Response(200, json={"internalDate": "1795427400000", "payload": {"headers": [
+            {"name": "Subject", "value": "Someone mentioned you in PrimEx"}, {"name": "From", "value": sender},
+        ]}})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(m1_gmail_pilot.httpx, "AsyncClient", lambda **_: client)
+    messages = asyncio.run(m1_gmail_pilot.read_labeled_gmail_messages(include_body=True))
+    assert [(message.id, message.body) for message in messages] == [("client", "Hello")]
+    assert requested_bodies == ["client"]
 
 
 def test_m1_gmail_rows_are_refreshed_without_duplication_and_rendered(monkeypatch):

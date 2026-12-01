@@ -37,8 +37,12 @@ def test_graph_reads_inbox_directly_in_report_timezone():
     def respond(request):
         assert request.method == "GET"
         assert request.headers["Authorization"] == "Bearer sample"
-        assert request.url.path.endswith("/mailFolders/inbox/messages")
         assert request.headers["Prefer"] == 'outlook.body-content-type="text", IdType="ImmutableId"'
+        if request.url.path.endswith("/me/messages/mail-1"):
+            assert request.url.params["$select"] == "body"
+            return httpx.Response(200, json={"body": {"contentType": "text", "content": "The email body"}})
+        assert request.url.path.endswith("/mailFolders/inbox/messages")
+        assert "body" not in request.url.params["$select"].split(",")
         assert "2026-11-22T23:00:00Z" in request.url.params["$filter"]
         assert "webLink" in request.url.params["$select"].split(",")
         assert "2026-11-23T23:00:00Z" in request.url.params["$filter"]
@@ -47,7 +51,9 @@ def test_graph_reads_inbox_directly_in_report_timezone():
             "webLink": "https://outlook.office.com/mail/deeplink/read/mail-1",
             "internetMessageId": "<mail-1@example.test>",
             "from": {"emailAddress": {"name": "Sender", "address": "sender@example.test"}},
-            "body": {"contentType": "text", "content": "The email body"},
+        }, {
+            "id": "notice", "subject": "A user mentioned you in PrimEx Server", "receivedDateTime": "2026-11-23T09:51:00Z",
+            "from": {"emailAddress": {"name": "Discord", "address": "notifications@discord.com"}},
         }]})
 
     async def read():

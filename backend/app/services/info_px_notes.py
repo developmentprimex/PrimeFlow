@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.integrations.microsoft_mail import Mailbox
 from app.models.ga_note import GaNote
-from app.services.px_note_email import format_email_title, internet_message_id, original_email_url
+from app.services.px_note_email import format_email_title, internet_message_id, is_discord_mention_email, original_email_url
 
 
 class MailboxNoteDraft(BaseModel):
@@ -86,6 +86,7 @@ async def _draft_note(client: httpx.AsyncClient, subject: str, body: str) -> Mai
 
 async def save_mailbox_notes(db: AsyncSession, messages: list[dict], mailbox: Mailbox) -> bool:
     """Save newly imported notes and return whether every message was handled."""
+    messages = [message for message in messages if not is_discord_mention_email(message.get("subject"), message.get("sender"))]
     if not messages:
         return True
 

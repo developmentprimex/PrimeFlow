@@ -128,6 +128,8 @@ def test_gmail_excludes_discord_mentions_before_loading_their_body():
             assert "/messages/notice/" not in path
             return httpx.Response(200, json={"data": "TWVzc2FnZSBib2R5"})
         message_id = path.rsplit("/", 1)[-1]
+        if message_id == "notice":
+            assert request.url.params["format"] == "metadata"
         sender = "Client <sales@example.test>" if message_id == "client" else "Discord <notifications@discord.com>"
         subject = "Discord account security alert" if message_id == "security" else "LaurentHoxhaa mentioned you in PrimEx Server"
         return httpx.Response(200, json={"internalDate": timestamp, "labelIds": ["INBOX"], "payload": {

@@ -16,6 +16,8 @@ from zoneinfo import ZoneInfo
 import httpx
 from bs4 import BeautifulSoup
 
+from app.services.px_note_email import is_discord_mention_email
+
 
 _CREDENTIALS = Path(gettempdir()) / "primeflow-m1-gmail-pilot" / "credentials.json"
 _BODY_CREDENTIALS = _CREDENTIALS.with_name("body-credentials.json")
@@ -158,20 +160,19 @@ async def read_labeled_gmail_messages(*, include_body: bool = False) -> list[Gma
                 if message_id in seen:
                     continue
                 seen.add(message_id)
-                if include_body:
-                    message = await get(f"messages/{message_id}", format="full", fields="internalDate,payload")
-                else:
-                    message = await get(
-                        f"messages/{message_id}", format="metadata",
-                        metadataHeaders=["Subject", "From"], fields="internalDate,payload(headers)",
-                    )
+                path = f"messages/{quote(message_id, safe='')}"
+                message = await get(path, format="metadata", metadataHeaders=["Subject", "From"],
+                                    fields="internalDate,payload(headers)")
                 received_at = datetime.fromtimestamp(int(message["internalDate"]) / 1000, timezone.utc)
                 payload = message.get("payload", {})
                 headers = {
                     header["name"].casefold(): header["value"]
                     for header in payload.get("headers", [])
                 }
+                if is_discord_mention_email(headers.get("subject"), headers.get("from")):
+                    continue
                 if include_body:
+                    payload = (await get(path, format="full", fields="payload")).get("payload") or {}
                     await fetch_gmail_body_parts(get, message_id, payload)
                 rows.append(GmailMessage(
                     message_id, headers.get("subject", ""), headers.get("from", ""), received_at,

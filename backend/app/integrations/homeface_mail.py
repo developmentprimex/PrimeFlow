@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup
 
 from app.integrations.microsoft_mail import Mailbox
+from app.services.px_note_email import is_discord_mention_email
 
 
 NOTE_ORIGIN = "HF_MAIL"
@@ -65,17 +66,24 @@ def read_inbox(
         if status != "OK":
             raise ValueError("The HOMEFACE inbox could not be searched.")
         for uid in (candidates[0] or b"").split():
-            status, metadata = inbox.uid("FETCH", uid, "(INTERNALDATE)")
+            status, metadata = inbox.uid("FETCH", uid, "(INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])")
             if status != "OK":
                 raise ValueError("The HOMEFACE message date could not be read.")
             raw_date = next(
-                (match[1] for item in metadata if isinstance(item, bytes) and (match := _INTERNAL_DATE.search(item))),
+                (match[1] for item in metadata if (head := item[0] if isinstance(item, tuple) else item)
+                 and isinstance(head, bytes) and (match := _INTERNAL_DATE.search(head))),
                 None,
             )
             if raw_date is None:
                 continue
             received = datetime.strptime(raw_date.decode("ascii").strip(), "%d-%b-%Y %H:%M:%S %z").astimezone(tz)
             if not start <= received <= end:
+                continue
+            raw_headers = next((item[1] for item in metadata if isinstance(item, tuple)), None)
+            if raw_headers is None:
+                continue
+            headers = BytesParser(policy=policy.default).parsebytes(raw_headers, headersonly=True)
+            if is_discord_mention_email(str(headers.get("Subject") or ""), str(headers.get("From") or "")):
                 continue
             status, data = inbox.uid("FETCH", uid, "(BODY.PEEK[])")
             if status != "OK":
@@ -84,10 +92,14 @@ def read_inbox(
             if raw_message is None:
                 continue
             message = BytesParser(policy=policy.default).parsebytes(raw_message)
+            subject = str(message.get("Subject") or "(Pa subjekt)")
+            sender = str(message.get("From") or "-")
+            if is_discord_mention_email(subject, sender):
+                continue
             rows.append({
                 "id": f"{validity[-1].decode('ascii')}:{uid.decode('ascii')}",
-                "subject": str(message.get("Subject") or "(Pa subjekt)"),
-                "sender": str(message.get("From") or "-"),
+                "subject": subject,
+                "sender": sender,
                 "received_at": received.strftime("%H:%M"),
                 "received_datetime": received.isoformat(),
                 "body": _message_body(message),

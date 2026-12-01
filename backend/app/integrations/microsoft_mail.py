@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from app.config import settings
+from app.services.px_note_email import is_discord_mention_email
 
 
 SCOPES = "offline_access User.Read Mail.Read"
@@ -124,19 +126,17 @@ async def read_inbox(
     end_operator = "le" if window is not None else "lt"
     filter_by_date = f"receivedDateTime ge {start_query} and receivedDateTime {end_operator} {end_query}"
     params = {
-        "$select": "id,subject,from,receivedDateTime,body,webLink,internetMessageId",
+        "$select": "id,subject,from,receivedDateTime,webLink,internetMessageId",
         "$filter": filter_by_date,
         "$orderby": "receivedDateTime desc",
         "$top": "50",
     }
-    rows = []
-    url = f"{GRAPH_URL}/me/mailFolders/inbox/messages"
-    async for message in _collection(client, url, token, params):
-        sender = (message.get("from") or {}).get("emailAddress") or {}
-        sender_name, sender_address = sender.get("name"), sender.get("address")
-        received_at = datetime.fromisoformat(message["receivedDateTime"]).astimezone(tz)
-        if not start <= received_at <= end or (window is None and received_at == end):
-            continue
+    rows: list[dict] = []
+    pending: list[dict] = []
+
+    async def with_body(row: dict) -> dict:
+        message_url = f"{GRAPH_URL}/me/messages/{quote(row['id'], safe='')}"
+        message = await _get(client, message_url, token, params={"$select": "body"})
         body = message.get("body") or {}
         content = body.get("content") or ""
         if (body.get("contentType") or "").casefold() == "html":
@@ -144,16 +144,31 @@ async def read_inbox(
             for tag in soup(["head", "script", "style", "template"]):
                 tag.decompose()
             content = soup.get_text("\n", strip=True)
-        rows.append({
+        return {**row, "body": content}
+
+    url = f"{GRAPH_URL}/me/mailFolders/inbox/messages"
+    async for message in _collection(client, url, token, params):
+        sender = (message.get("from") or {}).get("emailAddress") or {}
+        sender_name, sender_address = sender.get("name"), sender.get("address")
+        subject = message.get("subject") or "(Pa subjekt)"
+        if is_discord_mention_email(subject, sender_address):
+            continue
+        received_at = datetime.fromisoformat(message["receivedDateTime"]).astimezone(tz)
+        if not start <= received_at <= end or (window is None and received_at == end):
+            continue
+        pending.append({
             "id": message["id"],
-            "subject": message.get("subject") or "(Pa subjekt)",
+            "subject": subject,
             "sender": f"{sender_name} <{sender_address}>" if sender_name and sender_address else (
                 sender_name or sender_address or "-"
             ),
             "received_at": received_at.strftime("%H:%M"),
             "received_datetime": received_at.isoformat(),
-            "body": content,
             **({"original_email_url": message["webLink"]} if message.get("webLink") else {}),
             **({"internet_message_id": message["internetMessageId"]} if message.get("internetMessageId") else {}),
         })
+        if len(pending) == 8:
+            rows.extend(await asyncio.gather(*(with_body(row) for row in pending)))
+            pending.clear()
+    rows.extend(await asyncio.gather(*(with_body(row) for row in pending)))
     return rows

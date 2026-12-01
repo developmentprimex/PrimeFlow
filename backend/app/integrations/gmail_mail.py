@@ -116,8 +116,10 @@ async def read_inbox(
             if message_id in seen:
                 continue
             seen.add(message_id)
+            path = f"messages/{quote(message_id, safe='')}"
             message = await get(
-                f"messages/{quote(message_id, safe='')}", format="full", fields="internalDate,labelIds,payload,threadId",
+                path, format="metadata", metadataHeaders=["Subject", "From", "Message-ID"],
+                fields="internalDate,labelIds,payload(headers),threadId",
             )
             received_at = datetime.fromtimestamp(int(message["internalDate"]) / 1000, timezone.utc).astimezone(tz)
             if not start <= received_at <= end or "INBOX" not in message.get("labelIds", []):
@@ -128,6 +130,7 @@ async def read_inbox(
             sender = headers.get("from") or "-"
             if is_discord_mention_email(subject, sender):
                 continue
+            payload = (await get(path, format="full", fields="payload")).get("payload") or {}
             await fetch_gmail_body_parts(get, message_id, payload)
             thread_id = message.get("threadId")
             original_url = (

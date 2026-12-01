@@ -42,13 +42,13 @@ def legacy_email(content: str) -> tuple[str, str, str] | None:
 def is_discord_mention_email(subject: str | None, sender: str | None) -> bool:
     address = parseaddr(sender or "")[1].casefold()
     domain = address.rpartition("@")[2]
-    return "@" in address and domain in DISCORD_MAIL_DOMAINS and (
-        f" {DISCORD_MENTION_SUBJECT} " in " ".join((subject or "").casefold().split())
-    )
+    normalized_subject = " ".join((subject or "").casefold().split())
+    return bool(address and domain in DISCORD_MAIL_DOMAINS and
+                f" {DISCORD_MENTION_SUBJECT} " in f" {normalized_subject} ")
 
 
 def is_discord_mention_note(note) -> bool:
-    if getattr(note, "knowledge_type", None) != PX_EU_NOTE_ORIGIN:
+    if getattr(note, "knowledge_type", None) not in EMAIL_NOTE_ORIGINS:
         return False
     metadata = getattr(note, "email_metadata", None) or {}
     subject, sender = metadata.get("subject"), metadata.get("sender")

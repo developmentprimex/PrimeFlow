@@ -692,7 +692,7 @@ async def update_plan_note_task_bundle(
                         "pause_days": item.pause_days or 1,
                     })
                 _check_task_pause(item.pause_days, item.status)
-                validate_pause_explanation(item.pause_days, item.pause_reason, item.pause_comment)
+                validate_pause_explanation(item.pause_days, item.pause_comment)
                 execution_items.append(item)
                 if item.status == TaskStatus.WAITING_CONFIRMATION:
                     await _validate_waiting_confirmation_assignee(db, item.confirmation_assignee_id)

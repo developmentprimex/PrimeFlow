@@ -3014,7 +3014,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
         payload = payload.model_copy(update={"status": None, "pause_days": pause_days})
     pause_changed = _payload_has_field(payload, "pause_days")
     if pause_changed:
-        validate_pause_explanation(payload.pause_days, payload.pause_reason, payload.pause_comment)
+        validate_pause_explanation(payload.pause_days, payload.pause_comment)
 
     postponement = await check_task_postponement_explanation(
         db,

@@ -120,8 +120,7 @@ def _px_notes_only(rows: list[dict]) -> list[dict]:
         if row.get("source") != "PX Notes":
             continue
         preview = row.get("email_preview") or {}
-        if (preview.get("title", "").startswith("EM PX EU:")
-                and is_discord_mention_email(preview.get("subject"), preview.get("sender"))):
+        if is_discord_mention_email(preview.get("subject"), preview.get("sender")):
             continue
         notes.append(row)
     return notes

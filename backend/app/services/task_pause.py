@@ -36,16 +36,16 @@ def task_title_with_pause(title: str, periods: list[dict[str, str]] | None, day:
     return f"{title} {pause_label}" if pause_label else title
 
 
-def validate_pause_explanation(days: int | None, reason: str | None, comment: str | None) -> None:
-    if days is not None and (not (reason or "").strip() or not (comment or "").strip()):
-        raise HTTPException(422, detail="Plotëso arsyen dhe komentin e pauzës.")
+def validate_pause_explanation(days: int | None, comment: str | None) -> None:
+    if days is not None and not (comment or "").strip():
+        raise HTTPException(422, detail="Plotëso komentin e pauzës.")
 
 
 def update_pause_periods(
     periods: list[dict[str, str]] | None, day: date, days: int | None,
     *, reason: str | None = None, comment: str | None = None,
 ) -> list[dict[str, str]]:
-    validate_pause_explanation(days, reason, comment)
+    validate_pause_explanation(days, comment)
     day_key = day.isoformat()
     previous_day = (day - timedelta(days=1)).isoformat()
     history = [
@@ -53,8 +53,10 @@ def update_pause_periods(
         for period in periods or [] if period["from"] < day_key
     ]
     if days is not None:
+        reason = (reason or "").strip()
         history.append({
             "from": day_key, "until": (day + timedelta(days=days - 1)).isoformat(),
-            "reason": (reason or "").strip(), "comment": (comment or "").strip(),
+            "comment": (comment or "").strip(),
+            **({"reason": reason} if reason else {}),
         })
     return history
