@@ -88,6 +88,9 @@ from app.services.meetings_report import (
     send_section_report,
 )
 from app.services.report_section_merge import preserve_keyed_line
+from app.services.report_reorganization_reasons import (
+    REASONS_SEPARATOR, REORGANIZATION_REASONS, load_reorganization_reasons,
+)
 from app.services.m1_gmail_pilot import read_m1_gmail_messages
 from app.services.primeflow_report import one_h_marker_symbol, report_timezone
 from app.services.morning_task_follow_up import FOLLOW_UP_BY_SLOT, load_follow_up_comments
@@ -514,6 +517,7 @@ def morning_has_absence_or_delay(sections: list[dict[str, str]]) -> bool:
 
 def visible_morning_reorganization_fields(body: str, has_attendance_issue: bool) -> list[str]:
     # Saved answers retain their values when a follow-up is temporarily hidden.
+    body, separator, reasons_table = body.partition(REASONS_SEPARATOR)
     fields = re.split(r"\n(?=\S)", normalize_morning_reorganization_body(body))
     fields_by_label = {field.partition(":")[0]: field for field in fields}
     needs_plan = has_attendance_issue or any(
@@ -529,6 +533,8 @@ def visible_morning_reorganization_fields(body: str, has_attendance_issue: bool)
             fields.remove(saved)
         elif show and saved is None:
             fields.append(f"{label}:")
+    if separator:
+        fields.append(separator.lstrip("\n") + reasons_table)
     return fields
 
 
@@ -1442,6 +1448,7 @@ async def build_morning_report_sections(
     pv_count = sum(row[0].isdigit() for row in pv_rows)
     snapshot = {
         "report_day": report_day.isoformat(),
+        REORGANIZATION_REASONS: await load_reorganization_reasons(db, report_day, generated_at, morning=True),
         NOTE_REFERENCES: blue_notes,
         "ga_replies_generated_at": generated_at.isoformat(),
         "ga_replies_window_version": GA_REPLIES_WINDOW_VERSION,

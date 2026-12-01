@@ -12,11 +12,13 @@ import httpx
 from app.config import settings
 from app.integrations.microsoft_mail import Mailbox
 from app.services.m1_gmail_pilot import extract_gmail_text, fetch_gmail_body_parts
+from app.services.px_note_email import (
+    DISCORD_MAIL_DOMAINS, DISCORD_MENTION_SUBJECT, PX_EU_NOTE_ORIGIN, is_discord_mention_email,
+)
 
 
 SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 API_URL = "https://gmail.googleapis.com/gmail/v1/users/me"
-PX_EU_NOTE_ORIGIN = "PX_EU_MAIL"
 
 
 def mailbox_for_px_eu() -> Mailbox:
@@ -92,9 +94,11 @@ async def read_inbox(
     if end < start:
         return []
     # Gmail searches by whole seconds. Filter exact timestamps before reading bodies.
+    discord_senders = " ".join(f"from:{domain}" for domain in DISCORD_MAIL_DOMAINS)
+    exclude_mentions = f'-({{{discord_senders}}} subject:"{DISCORD_MENTION_SUBJECT}")'
     params = {
         "labelIds": "INBOX",
-        "q": f"after:{int(start.timestamp()) - 1} before:{int(end.timestamp()) + 1}",
+        "q": f"after:{int(start.timestamp()) - 1} before:{int(end.timestamp()) + 1} {exclude_mentions}",
         "maxResults": 50,
         # Keep a field returned for an empty search so Gmail sends JSON instead of HTTP 204.
         "fields": "messages(id),nextPageToken,resultSizeEstimate",
@@ -120,6 +124,10 @@ async def read_inbox(
                 continue
             payload = message.get("payload") or {}
             headers = {header["name"].casefold(): header["value"] for header in payload.get("headers", [])}
+            subject = headers.get("subject") or "(Pa subjekt)"
+            sender = headers.get("from") or "-"
+            if is_discord_mention_email(subject, sender):
+                continue
             await fetch_gmail_body_parts(get, message_id, payload)
             thread_id = message.get("threadId")
             original_url = (
@@ -129,8 +137,8 @@ async def read_inbox(
             )
             rows.append({
                 "id": message_id,
-                "subject": headers.get("subject") or "(Pa subjekt)",
-                "sender": headers.get("from") or "-",
+                "subject": subject,
+                "sender": sender,
                 "received_at": received_at.strftime("%H:%M"),
                 "received_datetime": received_at.isoformat(),
                 "body": extract_gmail_text(payload),

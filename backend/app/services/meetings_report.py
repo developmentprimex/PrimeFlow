@@ -40,6 +40,7 @@ from app.services.calendar_meeting_time import calendar_meeting_time_range, meet
 from app.services.common_leave import parse_common_view_annual_leave
 from app.services.daily_report_logic import business_days_between, planned_range_for_daily_report
 from app.services.daily_rlz_compliance import REASON_LABELS
+from app.services.report_reorganization_reasons import REORGANIZATION_REASONS, load_reorganization_reasons
 from app.services.meeting_occurrence import meeting_occurs_on_date
 from app.services.meeting_palette import MEETING_TONE_COLORS, meeting_report_tone
 from app.services.microsoft_calendar_sync import is_common_view_visible_meeting
@@ -1392,6 +1393,7 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
     from app.api.routers.common_view import load_report_common_view
     from app.services.tomorrow_print_report import render_marked_tomorrow_tasks
 
+    generated_at = datetime.now(timezone.utc)
     tomorrow = next_working_day(report_day)
     week_start = _week_start(report_day)
     common_view = await load_report_common_view(db, tomorrow)
@@ -1801,6 +1803,7 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
     snapshot = {
         "report_day": report_day.isoformat(),
         "tomorrow": tomorrow.isoformat(),
+        REORGANIZATION_REASONS: await load_reorganization_reasons(db, report_day, generated_at),
         "leave_table_preserved": True,
         "tomorrow_symbols_html": symbols_html,
         "counts": {section["title"]: section["body"].count("\n- ") + (1 if section["body"].startswith("- ") else 0) for section in sections},
@@ -3091,13 +3094,18 @@ def _is_priority_progress_table(header: list[str]) -> bool:
     return "PROGRESI" in header and "DUE DATE" in header
 
 
-def _eight_am_progress_tone(header: list[str], row: list[str], tone: str, type_index: int | None) -> str:
-    if tone != "eight-am" or not _is_priority_progress_table(header):
+def _priority_progress_tone(header: list[str], row: list[str], tone: str, type_index: int | None) -> str:
+    if tone not in {"deadline", "eight-am"} or not _is_priority_progress_table(header):
+        return tone
+    index = header.index("PROGRESI")
+    progress = row[index].split(" · ", 1)[0] if index < len(row) else ""
+    if _normalize_report_status(progress) == "DONE":
+        return "eight-am:done" if tone == "eight-am" else "done"
+    if tone == "deadline":
         return tone
     if type_index is not None and type_index < len(row) and "DEADLINE" in row[type_index].upper():
         return "eight-am:deadline"
-    index = header.index("PROGRESI")
-    if index < len(row) and (status := _table_tone_from_status(row[index].split(" · ", 1)[0])):
+    if status := _table_tone_from_status(progress):
         return f"eight-am:{status}"
     return tone
 
@@ -3331,7 +3339,7 @@ def _render_ascii_table_html(lines: list[str], tone: str = "", caption: str = ""
             row_tone = tone
         if title_index is not None and len(row) > title_index and TASK_PAUSE_LABEL in row[title_index]:
             row_tone = "eight-am:paused" if row_tone == "eight-am" and highlight_priority_progress else "paused"
-        row_tones.append(_eight_am_progress_tone(header, row, row_tone, type_index))
+        row_tones.append(_priority_progress_tone(header, row, row_tone, type_index))
         highlighted_meeting_rows.append(is_highlighted_meeting)
         cleaned_body_rows.append(row)
     body_rows = cleaned_body_rows
@@ -3881,7 +3889,7 @@ def _section_report_table_model(lines: list[str], tone: str = "") -> tuple[list[
             row_tone = tone
         if title_index is not None and TASK_PAUSE_LABEL in row[title_index]:
             row_tone = "eight-am:paused" if row_tone == "eight-am" and highlight_priority_progress else "paused"
-        row_tones.append(_eight_am_progress_tone(header, row, row_tone, type_index))
+        row_tones.append(_priority_progress_tone(header, row, row_tone, type_index))
         if status_index is not None:
             row = [cell for index, cell in enumerate(row) if index != status_index]
         cleaned_rows.append(row)

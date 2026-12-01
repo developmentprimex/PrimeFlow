@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.services.report_reorganization_reasons import REORGANIZATION_REASONS, with_reorganization_reasons
+
 import asyncio
 import logging
 from datetime import datetime
@@ -104,12 +106,15 @@ async def run_after_break_report_scheduler_once(now: datetime | None = None) -> 
             row.sections = sections
             row.generated_snapshot = snapshot
 
-        plain_text = render_plain_text(row.subject, row.report_date, row.sections)
-        html_body = render_html(row.subject, row.report_date, row.sections)
+        delivery_sections = with_reorganization_reasons(
+            row.sections, (row.generated_snapshot or {}).get(REORGANIZATION_REASONS), kind="M2",
+        )
+        plain_text = render_plain_text(row.subject, row.report_date, delivery_sections)
+        html_body = render_html(row.subject, row.report_date, delivery_sections)
         try:
             message = await send_after_break_report(
                 row.subject, recipients, plain_text, html_body,
-                report_day=row.report_date, sections=row.sections,
+                report_day=row.report_date, sections=delivery_sections,
             )
         except Exception as exc:
             row.status = "DRAFT"

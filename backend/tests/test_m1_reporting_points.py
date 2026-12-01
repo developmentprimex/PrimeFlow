@@ -615,6 +615,10 @@ def test_generate_reloads_all_automatic_sections_and_preserves_manual_answers(mo
         calls = 0
 
         async def execute(self, statement):
+            if "task_daily_rlz_states" in str(statement):
+                return Result([("task", DAY, "Ada", "ada", "ada@example.com", task.title, "TECHNICAL_PROBLEM", "Sqarim")])
+            if "audit_logs" in str(statement):
+                return Result([])
             result = Result(rows[self.calls % 3])
             self.calls += 1
             return result

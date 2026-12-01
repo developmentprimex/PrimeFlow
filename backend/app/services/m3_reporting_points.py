@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from app.services.report_reorganization_reasons import (
+    REORGANIZATION_REASONS, load_reorganization_reasons, reorganization_comment_lines, reorganization_reason_blocks,
+)
+
 from app.services.task_pause import TASK_PAUSE_BACKGROUND, TASK_PAUSE_LABEL, pause_until_on_day
 from app.services.report_attendance import filter_points_payload, load_report_attendance
 
@@ -438,6 +442,7 @@ async def refresh_report(db: AsyncSession, row: M3ReportingPointsReport, now: da
     data = await build_task_data(db, row.report_date)
     data["underload"] = await build_underload_staff(db, row.report_date)
     data["unheld_meetings"] = await build_unheld_meetings(db, row.report_date)
+    data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, row.report_date, now)
     row.data = data
     realization = await build_realization_capture(db, row.report_date)
     if now.time().replace(tzinfo=None) >= REALIZATION_CAPTURE_TIME:
@@ -678,7 +683,11 @@ def delivery_summary(report: dict) -> str:
 def reporting_point_answer(report: dict, key: str) -> str:
     if key == "underload" and "underload" in report.get("data", {}):
         return ", ".join(row["person"] for row in report["data"]["underload"]) or "Asnjë person në nënngarkesë."
-    return report.get("manual_answers", {}).get(key) or "Pa pergjigje"
+    answer = report.get("manual_answers", {}).get(key) or ""
+    if key == "reorganization":
+        summary = reorganization_comment_lines(report.get("data", {}).get(REORGANIZATION_REASONS))
+        answer = "\n".join(part for part in (answer, *summary) if part)
+    return answer or "Pa pergjigje"
 
 
 def render_html(report: dict) -> str:
@@ -827,9 +836,18 @@ def render_html(report: dict) -> str:
             realization_html += "</table>"
     else:
         realization_html = "<p>Vlera e realizimit merret ne 16:15. Nuk ka vlere te ruajtur per kete date.</p>"
+    reasons = reorganization_reason_blocks(report.get("data", {}).get(REORGANIZATION_REASONS))
+    reasons_html = ""
+    if reasons:
+        heading, reason_table = reasons
+        headers = "".join(f"<th style='{cell_style}'>{_cell(label)}</th>" for _, label, _ in reason_table["columns"])
+        rows = "".join("<tr>" + "".join(
+            f"<td style='{cell_style};white-space:pre-wrap'>{_cell(cell['text'])}</td>" for cell in row
+        ) + "</tr>" for row in reason_table["rows"])
+        reasons_html = f"<h4>{_cell(heading['text'])}</h4><table style='border-collapse:collapse'><tr>{headers}</tr>{rows}</table>"
     return ("<!doctype html><html><head><meta charset='utf-8'></head><body style='font-family:Arial,sans-serif;color:#0f172a'>"
             + f"<h1>{M3_TITLE}</h1><p>Data: {_cell(report['report_date'])}</p>"
-            + manual(("underload", "overload", "reorganization"))
+            + manual(("underload", "overload", "reorganization")) + reasons_html
             + "".join(table(key) for key in ("postponed", "postponed_today", "untouched", "same_day"))
             + meeting_html
             + table("delivery")
@@ -840,6 +858,11 @@ def render_plain_text(report: dict) -> str:
     lines = [M3_TITLE, report["report_date"]]
     for key in ("underload", "overload", "reorganization"):
         lines += [MANUAL_POINTS[key], reporting_point_answer(report, key)]
+    reasons = reorganization_reason_blocks(report.get("data", {}).get(REORGANIZATION_REASONS))
+    if reasons:
+        heading, reason_table = reasons
+        lines.append(heading["text"])
+        lines.extend(" | ".join(cell["text"] for cell in row) for row in reason_table["rows"])
     for key in ("postponed", "postponed_today", "untouched", "same_day", "unheld_meetings", "delivery", "realization"):
         if key == "unheld_meetings":
             lines.append(MEETING_TITLE)

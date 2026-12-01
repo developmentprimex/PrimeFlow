@@ -27,6 +27,7 @@ import { useAuth } from "@/lib/auth"
 import { DAILY_RLZ_REASONS } from "@/lib/daily-rlz-ui"
 import { addManualReportSection, isCustomManualReportSection, ManualReportQuestionAdd, ManualReportQuestionDelete } from "@/components/manual-report-question-add"
 import { MorningReorganization, REORGANIZATION_SECTION } from "@/components/morning-reorganization"
+import type { ReorganizationReason } from "@/components/report-reorganization-reasons"
 
 type Section = { section_key?: string; title: string; body: string }
 type TaskExplanation = { row_number: string; task_id: string; title: string; assignees: string; reason: string; comment: string; continued_only?: boolean }
@@ -50,7 +51,7 @@ type Draft = {
   recipients: Recipients
   sections: Section[]
   unfinished_task_explanations?: TaskExplanation[]
-  generated_snapshot?: { new_email_mailboxes?: Partial<Record<ReportMailboxSource, MailResult>> } | null
+  generated_snapshot?: { new_email_mailboxes?: Partial<Record<ReportMailboxSource, MailResult>>; reorganization_reasons?: ReorganizationReason[] } | null
   note_attachments?: ReportNoteAttachments
   note_emails?: NoteEmailPreviews
   note_email_headings?: NoteEmailHeadings
@@ -767,6 +768,7 @@ export default function AfterBreakReportPage() {
                     {isReorganization ? (
                       <MorningReorganization
                         body={section.body}
+                        reasons={draft.generated_snapshot?.reorganization_reasons ?? null}
                         showAllFollowUps
                         readOnly={!canEdit}
                         saving={saving}

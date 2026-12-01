@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.services.report_reorganization_reasons import REORGANIZATION_REASONS, with_reorganization_reasons
+
 from app.services.report_attendance import filter_report_sections
 from app.services.report_note_attachments import compact_report_note_html, section_note_controls
 from app.services.report_task_explanations import reorganization_question
@@ -484,6 +486,9 @@ async def preview_draft(
     sections = await apply_waiting_client_task_table(db, sections, row.report_date)
     sections = await filter_report_sections(db, sections, row.report_date)
     note_controls = await section_note_controls(db, sections, SECTION_TITLES[9], row.generated_snapshot)
+    sections = with_reorganization_reasons(
+        sections, (row.generated_snapshot or {}).get(REORGANIZATION_REASONS), kind="M2",
+    )
     return {
         "plain_text": render_plain_text(row.subject, row.report_date, sections),
         "html": compact_report_note_html(render_html(row.subject, row.report_date, sections), note_controls["note_emails"]),
@@ -518,13 +523,16 @@ async def send_draft(
     sections = await apply_waiting_client_task_table(db, sections, row.report_date)
     sections = await filter_report_sections(db, sections, row.report_date)
     row.sections = sections
+    sections = with_reorganization_reasons(
+        sections, (row.generated_snapshot or {}).get(REORGANIZATION_REASONS), kind="M2",
+    )
     plain_text = render_plain_text(row.subject, row.report_date, sections)
     html_body = render_html(row.subject, row.report_date, sections)
     try:
         _validate_gmail_config()
         message = await send_after_break_report(
             row.subject, recipients, plain_text, html_body,
-            report_day=row.report_date, sections=row.sections,
+            report_day=row.report_date, sections=sections,
         )
     except Exception as exc:
         row.last_error = str(exc)[:2000]

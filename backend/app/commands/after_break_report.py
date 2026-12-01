@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.services.report_reorganization_reasons import REORGANIZATION_REASONS, with_reorganization_reasons
+
 import argparse
 import asyncio
 import json
@@ -56,15 +58,18 @@ async def main() -> None:
         sections = await apply_unfinished_priority_task_table(
             db, sections, row.report_date, explanation_overrides=(row.generated_snapshot or {}).get(UNFINISHED_EXPLANATION_OVERRIDES),
         )
-        plain_text = render_plain_text(row.subject, row.report_date, sections)
+        delivery_sections = with_reorganization_reasons(
+            sections, (row.generated_snapshot or {}).get(REORGANIZATION_REASONS), kind="M2",
+        )
+        plain_text = render_plain_text(row.subject, row.report_date, delivery_sections)
         if args.send:
             message = await send_after_break_report(
                 row.subject,
                 await configured_recipients(),
                 plain_text,
-                render_html(row.subject, row.report_date, sections),
+                render_html(row.subject, row.report_date, delivery_sections),
                 report_day=row.report_date,
-                sections=sections,
+                sections=delivery_sections,
             )
             row.sections = sections
             row.status = "SENT"

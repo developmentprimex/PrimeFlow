@@ -5,6 +5,8 @@ and task values as the email, without converting through an ASCII table.
 """
 from __future__ import annotations
 
+from app.services.report_reorganization_reasons import REORGANIZATION_REASONS, reorganization_reason_blocks
+
 import io
 import os
 import re
@@ -118,6 +120,7 @@ def export_blocks(report: dict) -> list[dict]:
     text(f"Data: {report['report_date']}")
     for key in ("underload", "overload", "reorganization"):
         manual(key)
+    blocks.extend(reorganization_reason_blocks(report.get("data", {}).get(REORGANIZATION_REASONS)))
     for key in ("postponed", "postponed_today", "untouched", "same_day"):
         tasks(key)
     text(MEETING_TITLE, 2)

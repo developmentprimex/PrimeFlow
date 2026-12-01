@@ -1,6 +1,8 @@
 """Person-specific M3 collection and direct, audited next-day planning actions."""
 from __future__ import annotations
 
+from app.services.report_reorganization_reasons import REORGANIZATION_REASONS, load_reorganization_reasons
+
 from app.services.report_attendance import load_report_attendance
 
 import uuid
@@ -162,6 +164,7 @@ async def collect_questions(db, *, now, phase, only_user_id=None, manual=False):
                   if not manual and phase == 'tomorrow' and rules.realization_collection_due(now) else [])
     if phase in {'m3', 'all'}:
         data = await reports.build_task_data(db, day)
+        data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, day, now)
         report.data = {**(report.data or {}), **data}
         report.generated_at = now
         ids = {uuid.UUID(row['task_id']) for section in ('untouched', 'delivery') for row in data.get(section, [])}
@@ -489,9 +492,13 @@ async def answer(question_id: uuid.UUID, value: Answer, db: AsyncSession = Depen
         await update_report_answers(db, report, q)
         if q.kind == 'realization':
             report.updated_by = user.id
-        if q.kind == 'untouched' and value.action in {'done', 'progress', 'postpone'}:
-            report.data = {**(report.data or {}), **await reports.build_task_data(db, q.day)}
-            report.generated_at = q.answered_at
+        if q.kind == 'untouched':
+            data = dict(report.data or {})
+            if value.action in {'done', 'progress', 'postpone'}:
+                data.update(await reports.build_task_data(db, q.day))
+                report.generated_at = q.answered_at
+            data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, q.day, q.answered_at)
+            report.data = data
         if q.kind == 'meeting':
             from app.services.m3_unheld_meetings import build_unheld_meetings
             report.data = {**(report.data or {}), 'unheld_meetings': await build_unheld_meetings(db, q.day)}

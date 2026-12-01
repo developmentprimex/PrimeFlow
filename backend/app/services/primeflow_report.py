@@ -641,6 +641,7 @@ def _document_section(
     strike_counts: dict[str, int] | None = None,
     *,
     follow_up_comments: dict[str, str] | None = None,
+    prioritize_due_on: date | None = None,
 ) -> ReportSection:
     employees = []
     for employee, employee_tasks in _group_tasks_by_employee(tasks):
@@ -696,6 +697,16 @@ def _document_section(
             name=employee_initials(employee),
             tasks=report_tasks,
         ))
+    if prioritize_due_on is not None:
+        due_today, other_dates = [], []
+        for employee in employees:
+            due_tasks = [task for task in employee.tasks if task.due_date == prioritize_due_on]
+            other_tasks = [task for task in employee.tasks if task.due_date != prioritize_due_on]
+            if due_tasks:
+                due_today.append(ReportEmployee(name=employee.name, tasks=due_tasks))
+            if other_tasks:
+                other_dates.append(ReportEmployee(name=employee.name, tasks=other_tasks))
+        employees = due_today + other_dates
     return ReportSection(title=title, employees=employees, morning_follow_up=follow_up_comments is not None)
 
 
@@ -976,8 +987,11 @@ def build_report_document(
             )
             for title, tasks in definitions
         ] + [
-            _document_section(title, tasks, title_overrides, description_overrides,
-                              department_codes, strike_counts, follow_up_comments=morning_follow_up_comments or {})
+            _document_section(
+                title, tasks, title_overrides, description_overrides, department_codes, strike_counts,
+                follow_up_comments=morning_follow_up_comments or {},
+                prioritize_due_on=None if meeting_follow_ups_only else report_day,
+            )
             for title, tasks in follow_up_sections
         ],
         board_reminders=_board_reminder_questions(report_day),

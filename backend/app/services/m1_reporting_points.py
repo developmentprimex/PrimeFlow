@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from app.services.report_reorganization_reasons import (
+    REORGANIZATION_REASONS, load_reorganization_reasons, reorganization_comment_lines, reorganization_reason_blocks,
+)
+
 from app.services.task_pause import TASK_PAUSE_BACKGROUND, TASK_PAUSE_LABEL, pause_until_on_day
 from app.services.report_attendance import filter_points_payload, filter_report_sections, load_report_attendance
 
@@ -18,7 +22,9 @@ from app.models.department import Department
 from app.models.enums import CommonCategory, GaNoteStatus
 from app.models.ga_note import GaNote
 from app.services.gmail_px_notes import GMAIL_NOTE_ORIGIN, sync_gmail_px_notes
-from app.services.px_note_email import email_preview, email_preview_text, is_email_note_content
+from app.services.px_note_email import (
+    email_preview, email_preview_text, is_discord_mention_email, is_discord_mention_note, is_email_note_content,
+)
 from app.models.plan_note import PlanNote
 from app.models.m1_reporting_points import M1ReportingPointsReport
 from app.models.morning_report_draft import MorningReportDraft
@@ -109,7 +115,16 @@ def _entry_details(description: str | None, category: str) -> dict:
 
 
 def _px_notes_only(rows: list[dict]) -> list[dict]:
-    return [row for row in rows if row.get("source") == "PX Notes"]
+    notes = []
+    for row in rows:
+        if row.get("source") != "PX Notes":
+            continue
+        preview = row.get("email_preview") or {}
+        if (preview.get("title", "").startswith("EM PX EU:")
+                and is_discord_mention_email(preview.get("subject"), preview.get("sender"))):
+            continue
+        notes.append(row)
+    return notes
 
 
 def _newest_notes_first(rows: list[dict]) -> list[dict]:
@@ -168,6 +183,7 @@ def select_sections(entries, ga_notes, _plan_notes, tasks, day: date, *, now: da
                 and not (getattr(note, "knowledge_type", None) == GMAIL_NOTE_ORIGIN
                          and getattr(note, "is_discussed", False))
                 and not is_mira_note(note)
+                and not is_discord_mention_note(note)
                 and getattr(note, "status", GaNoteStatus.OPEN) != GaNoteStatus.CLOSED):
             author = users.get(getattr(note, "created_by", None))
             email = email_preview(note)
@@ -360,6 +376,7 @@ async def build_data(db: AsyncSession, day: date, now: datetime | None = None) -
     data["captured_until"] = cutoff.isoformat()
     data["task_order_version"] = 1
     data["note_author_version"] = 1
+    data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, day, cutoff, morning=True)
     data.update(await build_ga_task_data(db, day, cutoff))
     return data
 
@@ -525,13 +542,17 @@ def export_blocks(report: dict) -> list[dict]:
         blocks.append({"kind": "text", "text": title, "level": 2})
         if key == "reorganization":
             answers = report.get("manual_answers", {})
+            reasons = report.get("data", {}).get(REORGANIZATION_REASONS)
             form = answers.get(REORGANIZATION_FORM_KEY)
             if not form:
                 legacy = answers.get(key) or ""
                 form = reorganization_form_body({**reorganization_form_values(""), "comment": legacy})
             for field, value in reorganization_form_values(form).items():
                 label = REORGANIZATION_FORM_LABELS[field]
+                if field == "comment":
+                    value = "\n".join(part for part in (value, *reorganization_comment_lines(reasons)) if part)
                 blocks.append({"kind": "text", "text": f"{label}: {value}" if value else f"{label}:", "level": 0})
+            blocks.extend(reorganization_reason_blocks(reasons))
         elif key == "postponed":
             postponed = report.get("data", {}).get(key) or []
             if not postponed:

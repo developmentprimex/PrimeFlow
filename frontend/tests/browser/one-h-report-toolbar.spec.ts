@@ -493,7 +493,7 @@ test("M2 filters due dates, colors 08:00 by status and saves task explanations b
         ["NR", "KUSH", "STATUS", "LLOJI", "TITULLI", "DUE DATE", "PROGRESI", "ARSYEJA", "KOMENT"],
         ["1", "EF", "IN_PROGRESS", "08:00", "Test task", "SOT", "IN PROGRESS", task.reason, task.comment],
         ["2", "RA", "TODO", "DEADLINE / 08:00", "Deadline this week", "27.11.2026", "TODO", "-", "-"],
-        ["3", "DV", "DONE", "08:00", "Deadline next week", "04.12.2026", "DONE", "-", "-"],
+        ["3", "DV", "DONE", "DEADLINE", "Deadline next week", "04.12.2026", "DONE", "-", "-"],
         ["4", "EF", "IN_PROGRESS", "08:00", "Continued task", "SOT", "IN PROGRESS", continued.reason, continued.comment]) },
       { section_key: ga, title: ga, body: [
         table("TODO", ["NR", "KUSH", "LLOJI", "TITULLI", "BZ ME"], ["1", "GA", "SYS", "Long task title", "OH"]),
@@ -621,7 +621,7 @@ test("M1 preserves edits and refreshed symbol tables when saving report details"
       body: [
         "DET 08:00/DL AM/DUE SOT:", "+---+",
         "| NR | KUSH | LLOJI | STATUS | TITULLI | DUE DATE | PROGRESI | KOMENT |", "+---+",
-        "| 5 | GA | 08:00 | DONE | Completed early task | SOT | DONE | - |", "+---+",
+        "| 5 | GA | DEADLINE / 08:00 | DONE | Completed early task | SOT | DONE | - |", "+---+",
         "| 2 | GA | 08:00 | TODO | Later priority | 24.11.2026 | TODO | - |", "+---+",
         "| 1 | GA | DEADLINE / 08:00 | IN_PROGRESS | Morning priority | SOT | IN PROGRESS | - |", "+---+",
         "| 3 | GA | DEADLINE | TODO | Deadline next week | 24.11.2026 | TODO | - |", "+---+",
@@ -657,6 +657,7 @@ test("M1 preserves edits and refreshed symbol tables when saving report details"
   const laterPriority = page.getByRole("row").filter({ hasText: "Later priority" })
   const dueFilter = page.getByRole("combobox", { name: "Filtro sipas datës së afatit" })
   await expect(morningPriority).toHaveClass(/bg-red-600/)
+  await expect(page.getByRole("row").filter({ hasText: "Completed early task" })).toHaveClass(/bg-green-100/)
   await expect(page.getByRole("row").filter({ hasText: /Morning priority|Later priority|Deadline today|Deadline next week/ }))
     .toHaveText([/Morning priority/, /Later priority/, /Deadline today/, /Deadline next week/])
   await expect(laterPriority).toHaveClass(/bg-pink-200/)
@@ -959,9 +960,15 @@ print(json.dumps(dict(html='<html><body>'+table+'</body></html>',done_id=ids[6],
 `], { cwd: backend, encoding: "utf8", env: { ...process.env, PYTHONIOENCODING: "utf-8" } }))
 }
 
-async function openPrintReport(page: Page, legacy = false, today = true) {
+async function openPrintReport(page: Page, {
+  legacy = false, today = true, live = false, embedded = false, ga = false,
+} = {}) {
   const fixture = printFixture(legacy)
-  const user = { id: "22222222-2222-4222-8222-222222222222", full_name: "Test owner", email: "owner@example.com", role: "STAFF", is_active: true }
+  if (live) {
+    fixture.html = fixture.html.replace("<body>", '<body><div style="height:1800px"></div>')
+      .replace("</body>", '<div style="height:900px"></div></body>')
+  }
+  const user = { id: "22222222-2222-4222-8222-222222222222", full_name: "Test owner", email: ga ? "ga@primexeu.com" : "owner@example.com", role: embedded ? "ADMIN" : "STAFF", is_active: true }
   await page.addInitScript(({ user }) => {
     localStorage.setItem("primex_access_token", "test-only-browser-token")
     localStorage.setItem("primex_user", JSON.stringify(user))
@@ -970,13 +977,16 @@ async function openPrintReport(page: Page, legacy = false, today = true) {
     const pathname = new URL(route.request().url()).pathname
     if (pathname === "/api/auth/me") return route.fulfill({ json: user })
     if (pathname.includes("marker-comments")) return route.fulfill({ json: { items: [], unread_count: 0 } })
-    if (pathname.endsWith("/freeze-status")) return route.fulfill({ json: { report_date: "2026-10-23", is_frozen: true, freeze_ready: true } })
+    if (pathname.endsWith("/freeze-status")) return route.fulfill({ json: { report_date: "2026-10-23", is_frozen: !live, freeze_ready: !live } })
     if (pathname.endsWith("/generate") || pathname.endsWith("/snapshot")) return route.fulfill({ json: {
-      ...fixture, subject: "SHTYPI test", report_date: "2026-10-23", target_date: "2026-10-23", snapshot_id: "test", generated_at: "2026-10-23T11:00:00Z", is_frozen: true,
+      ...fixture, subject: "SHTYPI test", report_date: "2026-10-23", target_date: "2026-10-23", snapshot_id: "test", generated_at: "2026-10-23T11:00:00Z", is_frozen: !live,
     } })
     return route.fulfill({ json: [] })
   })
-  await page.goto(today ? "/today-print-report" : "/tomorrow-print-report")
+  await page.goto(embedded ? "/admin-tasks" : today ? "/today-print-report" : "/tomorrow-print-report")
+  if (embedded && !today) {
+    await page.getByRole("group", { name: "Select 1H SHTYPI report day" }).getByRole("button", { name: "Tomorrow", exact: true }).click()
+  }
   const frame = page.frameLocator('iframe[title$="generated email"]')
   await expect(frame.locator('td[data-task-id]:visible')).toHaveCount(8)
   return { frame, fixture }
@@ -1301,7 +1311,7 @@ test("Done with no completed tasks hides empty groups and can be reset", async (
 
 for (const legacy of [false, true]) {
   test(`SHTYPI Today: Done filters paired cells and switches with Strikes (${legacy ? "legacy frozen" : "current"})`, async ({ page }, testInfo) => {
-    const { frame, fixture } = await openPrintReport(page, legacy)
+    const { frame, fixture } = await openPrintReport(page, { legacy })
     const totals = frame.locator("[data-report-filters-group]")
     const strikeTotal = "Total strikes: 2 · 10:00–11:00"
     const doneTotal = legacy ? "Total done: —" : "Total done: 1 · 10:00–11:00"
@@ -1329,8 +1339,55 @@ for (const legacy of [false, true]) {
 }
 
 test("SHTYPI Tomorrow keeps the filters limited to pages which already have Strikes", async ({ page }) => {
-  const { frame } = await openPrintReport(page, false, false)
+  const { frame } = await openPrintReport(page, { today: false })
   await expect(frame.getByTestId("shtypi-done-total")).toHaveCount(0)
   await expect(page.getByRole("button", { name: "Vetëm Done", exact: true })).toHaveCount(0)
   await expect(page.getByRole("button", { name: "Vetëm detyrat me strikes > 0", exact: true })).toHaveCount(0)
+})
+
+for (const [today, embedded] of [[true, false], [false, false], [true, true], [false, true]]) {
+  test(`SHTYPI ${today ? "Today" : "Tomorrow"}${embedded ? " in Admin Tasks" : ""} shows the symbols beside a scrolled task`, async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 640 })
+    const { frame } = await openPrintReport(page, { today, live: true, embedded })
+    const marker = frame.getByRole("button", { name: "Task marker", exact: true }).first()
+    await marker.scrollIntoViewIfNeeded()
+    const before = await marker.boundingBox()
+    const scrollTop = await page.evaluate(() => document.querySelector('iframe[title$="generated email"]')!.getBoundingClientRect().top)
+    expect(scrollTop).toBeLessThan(-1000)
+    await marker.click()
+
+    const picker = page.getByRole("dialog", { name: "Simbolet (maksimumi 2)" })
+    await expect(picker).toBeVisible({ timeout: 2000 })
+    const currentTop = await page.evaluate(() => document.querySelector('iframe[title$="generated email"]')!.getBoundingClientRect().top)
+    expect(Math.abs(currentTop - scrollTop)).toBeLessThan(2)
+    const box = (await picker.boundingBox())!
+    expect(box.y).toBeGreaterThanOrEqual(0)
+    expect(box.y + box.height).toBeLessThanOrEqual(640)
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(1100)
+    expect(Math.min(Math.abs(box.y - before!.y - before!.height), Math.abs(box.y + box.height - before!.y))).toBeLessThan(20)
+    await page.keyboard.press("Escape")
+    await expect(picker).toHaveCount(0)
+    await expect(marker).toBeFocused()
+  })
+}
+
+test("SHTYPI saves a GA symbol directly and keeps the saved comment", async ({ page }) => {
+  const { frame, fixture } = await openPrintReport(page, { live: true, ga: true })
+  const cell = frame.locator(`td[data-task-id="${fixture.strike_id}"]`)
+  const comment = "Komenti ekzistues"
+  await cell.evaluate((element, text) => { element.dataset.taskMarkerComment = text }, comment)
+  await page.route(`**/api/tasks/${fixture.strike_id}/one-h-marker`, route => route.fulfill({ json: {
+    one_h_marker: "KA", one_h_marker_by_ga: true, one_h_marker_comment: comment,
+  } }))
+  const request = page.waitForRequest(req => req.method() === "PATCH" && req.url().endsWith(`/${fixture.strike_id}/one-h-marker`), { timeout: 5000 })
+  await cell.getByRole("button", { name: "Task marker", exact: true }).click()
+  const picker = page.getByRole("dialog", { name: "Simbolet (maksimumi 2)" })
+  await picker.getByRole("checkbox", { name: "KA", exact: true }).check()
+  await picker.getByRole("button", { name: "Ruaj", exact: true }).click()
+  expect((await request).postDataJSON()).toEqual({ one_h_marker: "KA", one_h_marker_comment: comment })
+  await expect(page.getByPlaceholder("Write an optional comment...")).toHaveCount(0)
+  await expect(cell.locator('[data-task-marker-symbol="KA"]')).toBeVisible()
+  await cell.getByRole("button", { name: "View task comment" }).click()
+  await expect(page.getByPlaceholder("Write an optional comment...")).toHaveValue(comment)
 })

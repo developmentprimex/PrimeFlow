@@ -27,6 +27,7 @@ from app.services.audit import add_audit_log
 from app.services.daily_rlz_compliance import REASON_DEFINITIONS, REASON_LABELS
 from app.services.primeflow_report import report_timezone
 from app.services.morning_task_follow_up import task_model_groups
+from app.services.report_reorganization_reasons import REORGANIZATION_REASONS, load_reorganization_reasons
 
 router = APIRouter(dependencies=[Depends(require_bot)])
 
@@ -97,6 +98,7 @@ async def collect_questions(db: AsyncSession, *, now: datetime, only_user_id: uu
     if report is None:
         return {'jobs': []}
     data = await data_with_moves(db, day)
+    data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, day, now)
     report.data, report.generated_at = data, now
     links_query = select(DiscordLink).join(User, User.id == DiscordLink.user_id).where(
         DiscordLink.enabled.is_(True), DiscordLink.channel_id.is_not(None),
@@ -432,7 +434,9 @@ async def answer(question_id: uuid.UUID, payload: Answer, db: AsyncSession = Dep
         data = await data_with_moves(db, question.day)
         if question.snapshot.get('continued_from_am'):
             data = await reports.with_am_continuations(db, data, question.day)
-        report.data, report.generated_at = data, datetime.now(timezone.utc)
+        generated_at = datetime.now(timezone.utc)
+        data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, question.day, generated_at)
+        report.data, report.generated_at = data, generated_at
     report.updated_by = user.id
     report.status, report.last_error = 'DRAFT', None
     await update_report_answers(db, report, question)

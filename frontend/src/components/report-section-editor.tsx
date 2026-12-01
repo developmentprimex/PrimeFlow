@@ -325,6 +325,10 @@ function renderKeyedLine(text: string, className = "px-3 py-2") {
   )
 }
 
+function isDoneProgress(progress?: string) {
+  return ["DONE", "COMPLETED", "COMPLETE"].includes(progress?.split(" · ", 1)[0].trim().toUpperCase() ?? "")
+}
+
 function rowTone(label: string, cells: string[], headers: string[], colorEightAmByStatus = false) {
   const normalizedLabel = label.toUpperCase()
   const statusIndex = headers.findIndex((header) => normalizeHeader(header) === "STATUS")
@@ -338,12 +342,15 @@ function rowTone(label: string, cells: string[], headers: string[], colorEightAm
   const resolvedStatus = (titleStatus || statusValue).toUpperCase().replace(/_/g, " ")
   const typeIndex = headers.findIndex((header) => normalizeHeader(header) === "TYPE")
   const typeValue = typeIndex >= 0 ? cells[typeIndex]?.trim().toUpperCase() : ""
-  // Priority report treatments are table/type semantics and must win over
-  // ordinary task status colors.
   const eightAm = priorityTone === "EIGHT_AM" || typeValue.includes("08:00") || normalizedLabel.includes("08:00 TASKS")
+  const deadline = priorityTone === "DEADLINE" || typeValue.includes("DEADLINE") || normalizedLabel.includes("TASKS WITH DEADLINE")
+  const progressIndex = headers.indexOf("PROGRESI")
+  if (colorEightAmByStatus && progressIndex >= 0 && (deadline || eightAm) && isDoneProgress(cells[progressIndex])) {
+    return "bg-green-100"
+  }
   if (colorEightAmByStatus && eightAm && typeValue.includes("DEADLINE")) return "bg-red-600 text-white"
   if (eightAm && !colorEightAmByStatus) return "bg-white text-slate-950"
-  if (!eightAm && (priorityTone === "DEADLINE" || typeValue.includes("DEADLINE") || normalizedLabel.includes("TASKS WITH DEADLINE"))) return "bg-red-600 text-white"
+  if (!eightAm && deadline) return "bg-red-600 text-white"
   if (resolvedStatus === "LATE") return "bg-red-100"
   const productsIndex = headers.findIndex((header) => normalizeHeader(header) === "PRODUCTS")
   const productsValue = productsIndex >= 0 ? cells[productsIndex] || "" : ""
@@ -825,14 +832,12 @@ export function ReportSectionPreview({
     const hasPriorityTaskTypes = dataRows.some((row) => priorityTaskTypeRank(row.headers, row.cells) < 3)
     const progressColumnIndex = rows[0].headers.indexOf("PROGRESI")
     const dueTodayFirst = canFilterDueDate && progressColumnIndex >= 0
-    const isDone = (progress?: string) =>
-      ["DONE", "COMPLETED", "COMPLETE"].includes(progress?.split(" · ", 1)[0].trim().toUpperCase() ?? "")
     const orderedDataRows = (hasPriorityTaskTypes || dueTodayFirst) && !canFilterWfeAge
       ? [...dataRows].sort((left, right) => {
           const leftRank = priorityTaskTypeRank(left.headers, left.cells)
           const rightRank = priorityTaskTypeRank(right.headers, right.cells)
           if (dueTodayFirst) {
-            const completionOrder = Number(isDone(left.cells[progressColumnIndex])) - Number(isDone(right.cells[progressColumnIndex]))
+            const completionOrder = Number(isDoneProgress(left.cells[progressColumnIndex])) - Number(isDoneProgress(right.cells[progressColumnIndex]))
             if (completionOrder !== 0) return completionOrder
             // Both 08:00 labels belong to the same group.
             const groupOrder = (leftRank < 2 ? 0 : leftRank) - (rightRank < 2 ? 0 : rightRank)

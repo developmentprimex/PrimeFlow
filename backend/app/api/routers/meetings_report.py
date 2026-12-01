@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.services.report_reorganization_reasons import REORGANIZATION_REASONS, with_reorganization_reasons
+
 from app.services.report_attendance import filter_report_sections
 
 import uuid
@@ -412,6 +414,9 @@ async def preview_draft(
         raise HTTPException(status_code=404, detail="Draft not found")
     sections, snapshot = await _draft_content(db, row, refresh_symbols=True)
     sections = await filter_report_sections(db, sections, row.report_date, tomorrow=row.tomorrow_date)
+    sections = with_reorganization_reasons(
+        sections, (row.generated_snapshot or {}).get(REORGANIZATION_REASONS), kind="M3",
+    )
     return {
         "plain_text": render_plain_text(row.subject, row.report_date, row.tomorrow_date, sections),
         "html": render_html(row.subject, row.report_date, row.tomorrow_date, sections,
@@ -433,6 +438,9 @@ async def send_draft(
         raise HTTPException(status_code=400, detail="Add at least one To recipient before sending")
     sections, snapshot = await _draft_content(db, row, refresh_symbols=True)
     sections = await filter_report_sections(db, sections, row.report_date, tomorrow=row.tomorrow_date)
+    sections = with_reorganization_reasons(
+        sections, (row.generated_snapshot or {}).get(REORGANIZATION_REASONS), kind="M3",
+    )
     plain_text = render_plain_text(row.subject, row.report_date, row.tomorrow_date, sections)
     html_body = render_html(row.subject, row.report_date, row.tomorrow_date, sections,
                             tomorrow_symbols_html=(snapshot or {}).get("tomorrow_symbols_html"))

@@ -164,11 +164,12 @@ def test_task_type_differences_compare_only_linked_copies(monkeypatch, report_da
     assert run() == []
 
 
-def test_slot_difference_requires_reason_and_keeps_the_first_assignees_slot(monkeypatch):
+@pytest.mark.parametrize("email", ["staff@example.org", "ga@primexeu.com"])
+def test_slot_difference_requires_reason_and_keeps_the_first_assignees_slot(monkeypatch, email):
     first, second = uuid4(), uuid4()
     task = SimpleNamespace(id=uuid4(), title="Detyra e përbashkët", assigned_to=first, is_active=True,
                            one_h_report_slot=None, one_h_marker=None)
-    actor = SimpleNamespace(id=second, full_name="Punonjësi i dytë")
+    actor = SimpleNamespace(id=second, full_name="Punonjësi i dytë", email=email)
     owners = {task.id: {first, second}}
     monkeypatch.setattr(choices, "choice_members", AsyncMock(return_value=(owners, {first: "Endi Hyseni", second: "Punonjësi i dytë"})))
     monkeypatch.setattr(choices, "slot_values", AsyncMock(return_value={}))
@@ -221,6 +222,30 @@ def test_marker_removal_from_one_copy_warns_and_display_applies_explicit_null(mo
     }, second)
     assert dto.one_h_marker is None
     assert dto.one_h_report_slot is None
+
+
+@pytest.mark.parametrize("marker", ["KA", None])
+def test_ga_can_change_a_conflicting_marker_without_a_reason(monkeypatch, marker):
+    first, second = uuid4(), uuid4()
+    sibling = SimpleNamespace(id=uuid4(), assigned_to=first, is_active=True, one_h_marker="M2")
+    task = SimpleNamespace(id=uuid4(), assigned_to=second, is_active=True, one_h_marker="M3", title="Dorëzimi")
+    actor = SimpleNamespace(id=uuid4(), email="ga@primexeu.com")
+    monkeypatch.setattr(choices, "choice_members", AsyncMock(return_value=(
+        {sibling.id: {first}, task.id: {second}}, {first: "Kolegu", second: "Përgjegjësi"},
+    )))
+    monkeypatch.setattr(choices, "personal_choices", AsyncMock(return_value={}))
+    db = Mock()
+
+    personal = asyncio.run(choices.record_choice(
+        db, task, [sibling, task], actor, field="marker", value=marker, day=DAY,
+        marker_comment="Komenti ekzistues", marker_by_ga=marker is not None,
+    ))
+
+    assert personal is False
+    audit = db.add.call_args.args[0]
+    assert audit.after["value"] == marker and audit.after["reason"] == ""
+    assert audit.after["marker_comment"] == "Komenti ekzistues"
+    assert sibling.one_h_marker == "M2"
 
 
 def test_changing_one_copy_requires_a_reason_for_the_other_task_type(monkeypatch):

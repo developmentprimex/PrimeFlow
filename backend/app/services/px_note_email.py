@@ -1,17 +1,21 @@
 """Compact email-backed PX Notes and read the original without altering notes."""
 
 import re
+from email.utils import parseaddr
 from urllib.parse import urlsplit
 
 
+PX_EU_NOTE_ORIGIN = "PX_EU_MAIL"
 _PREFIXES = {
     "INFO_PX_MAIL": "EM INFO PX",
     "IT_MAIL": "EM IT",
     "HF_MAIL": "EM HF",
-    "PX_EU_MAIL": "EM PX EU",
+    PX_EU_NOTE_ORIGIN: "EM PX EU",
     "GMAIL": "EM GMAIL",
 }
 EMAIL_NOTE_ORIGINS = tuple(_PREFIXES)
+DISCORD_MAIL_DOMAINS = ("discord.com", "m.discord.com", "discordapp.com")
+DISCORD_MENTION_SUBJECT = "mentioned you in"
 _MAIL_WEB_HOSTS = {
     "outlook.office.com", "outlook.office365.com", "outlook.live.com", "outlook.cloud.microsoft",
     "mail.google.com", "mail.yandex.com", "mail.yandex.ru", "mail.ya.ru",
@@ -33,6 +37,24 @@ def legacy_email(content: str) -> tuple[str, str, str] | None:
     subject = match["subject"] if match["subject"] is not None else match["gmail_subject"]
     sender = match["sender"] if match["sender"] is not None else match["gmail_sender"]
     return subject, sender, content[match.end():].lstrip("\r\n")
+
+
+def is_discord_mention_email(subject: str | None, sender: str | None) -> bool:
+    address = parseaddr(sender or "")[1].casefold()
+    domain = address.rpartition("@")[2]
+    return "@" in address and domain in DISCORD_MAIL_DOMAINS and (
+        f" {DISCORD_MENTION_SUBJECT} " in " ".join((subject or "").casefold().split())
+    )
+
+
+def is_discord_mention_note(note) -> bool:
+    if getattr(note, "knowledge_type", None) != PX_EU_NOTE_ORIGIN:
+        return False
+    metadata = getattr(note, "email_metadata", None) or {}
+    subject, sender = metadata.get("subject"), metadata.get("sender")
+    if not (subject and sender) and (original := legacy_email(note.content or "")):
+        subject, sender = subject or original[0], sender or original[1]
+    return is_discord_mention_email(subject, sender)
 
 
 def format_email_title(prefix: str, label: str) -> str:

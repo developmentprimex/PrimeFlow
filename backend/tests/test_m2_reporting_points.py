@@ -563,11 +563,17 @@ class ReportPersistenceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_refresh_preserves_reorganization_and_per_task_answers(self):
         row = M2ReportingPointsReport(id=uuid.uuid4(), report_date=DAY, manual_answers={"reorganization": "Po"}, data={}, status="DRAFT")
+        db = AsyncMock()
+        db.execute.side_effect = [
+            MagicMock(all=lambda: [("task", DAY, "Ada", "ada", "ada@example.com", "Detyra", "ABSENCE", "")]),
+            MagicMock(all=lambda: []),
+        ]
         with patch.object(service, "datetime") as clock, patch.object(service, "build_task_data", new=AsyncMock(return_value={"delivery": []})):
             clock.now.return_value = datetime(2026, 10, 6, 10, tzinfo=timezone.utc)
-            await service.refresh_report(AsyncMock(), row)
+            await service.refresh_report(db, row)
         assert row.manual_answers == {"reorganization": "Po"}
-        assert row.data == {"delivery": []}
+        assert row.data["delivery"] == []
+        assert row.data["reorganization_reasons"][0]["reason"] == "Mungesë"
 
 
     async def test_saving_answers_merges_and_rejects_task_from_another_report(self):
@@ -615,6 +621,7 @@ class ReportPersistenceTests(unittest.IsolatedAsyncioTestCase):
         row = M2ReportingPointsReport(id=uuid.uuid4(), report_date=DAY, manual_answers={"reorganization": "Po"},
                                       data={}, status="SENT", sent_at=sent_at, gmail_message_id="old-message")
         db = AsyncMock()
+        db.execute.return_value = MagicMock(all=lambda: [])
         with patch.object(api, "datetime") as clock, patch.object(service, "datetime") as service_clock, \
              patch.object(api, "locked_report", new=AsyncMock(return_value=row)), patch.object(api, "add_audit_log"), \
              patch.object(service, "build_task_data", new=AsyncMock(return_value={"unfinished_priority": [{"title": "Detyre e re"}]})):

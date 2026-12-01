@@ -111,3 +111,34 @@ def test_gmail_retries_a_temporary_failure_then_returns_an_empty_inbox(monkeypat
 
     assert asyncio.run(read()) == []
     assert len(pause) == 1
+
+
+def test_gmail_excludes_discord_mentions_before_loading_their_body():
+    day = date(2026, 11, 30)
+    tz = ZoneInfo("Europe/Tirane")
+    timestamp = str(int(datetime.combine(day, datetime.min.time(), tz).timestamp() * 1000))
+    hits = []
+
+    def respond(request):
+        path = request.url.path
+        if path.endswith("/messages"):
+            hits.append(request.url.params["q"])
+            return httpx.Response(200, json={"messages": [{"id": key} for key in ("notice", "client", "security")]})
+        if path.endswith("/attachments/body"):
+            assert "/messages/notice/" not in path
+            return httpx.Response(200, json={"data": "TWVzc2FnZSBib2R5"})
+        message_id = path.rsplit("/", 1)[-1]
+        sender = "Client <sales@example.test>" if message_id == "client" else "Discord <notifications@discord.com>"
+        subject = "Discord account security alert" if message_id == "security" else "LaurentHoxhaa mentioned you in PrimEx Server"
+        return httpx.Response(200, json={"internalDate": timestamp, "labelIds": ["INBOX"], "payload": {
+            "mimeType": "text/plain", "body": {"attachmentId": "body"},
+            "headers": [{"name": "Subject", "value": subject}, {"name": "From", "value": sender}],
+        }})
+
+    async def read():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            return await gmail_mail.read_inbox(client, "sample", day, tz)
+
+    assert [row["id"] for row in asyncio.run(read())] == ["client", "security"]
+    assert 'subject:"mentioned you in"' in hits[0]
+    assert '-(' in hits[0] and 'from:discord.com' in hits[0]

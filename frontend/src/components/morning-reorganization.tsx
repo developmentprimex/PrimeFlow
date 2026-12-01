@@ -5,6 +5,7 @@ import { Save } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Textarea } from "@/components/ui/textarea"
+import { ReorganizationReasonSummary, ReportReorganizationReasons, type ReorganizationReason } from "@/components/report-reorganization-reasons"
 
 export const REORGANIZATION_SECTION = "A KA RIORGANIZIM?"
 const REORGANIZATION_FIELDS = {
@@ -17,10 +18,11 @@ const REORGANIZATION_FIELDS = {
 } as const
 
 export function MorningReorganization({
-  body, hasAttendanceIssue = false, showAllFollowUps = false, legacyComment = false,
+  body, reasons, hasAttendanceIssue = false, showAllFollowUps = false, legacyComment = false,
   showAbsenceCause = true, readOnly, saving = false, saveDisabled, maxLength, onChange, onSave,
 }: {
   body: string
+  reasons?: ReorganizationReason[] | null
   hasAttendanceIssue?: boolean
   showAllFollowUps?: boolean
   legacyComment?: boolean
@@ -55,8 +57,12 @@ export function MorningReorganization({
   const answerField = (label: string) => (
     <label className="grid gap-2 text-sm font-medium">
       {label}
-      <Textarea value={fields[label] ?? ""} onChange={(event) => update(label, event.target.value)}
-        rows={2} readOnly={readOnly} maxLength={maxLength} />
+      <span className={label === comment && reasons?.length ? "block rounded-md border border-input" : undefined}>
+        <Textarea value={fields[label] ?? ""} onChange={(event) => update(label, event.target.value)}
+          className={label === comment && reasons?.length ? "rounded-b-none border-0 border-b shadow-none" : undefined}
+          rows={2} readOnly={readOnly} maxLength={maxLength} />
+        {label === comment && <ReorganizationReasonSummary reasons={reasons} />}
+      </span>
     </label>
   )
   return (
@@ -89,6 +95,7 @@ export function MorningReorganization({
       </div>
       {needsPlan ? answerField(plan) : null}
       {showAbsenceCause && (showAllFollowUps || hasAttendanceIssue) ? answerField(cause) : null}
+      {reasons !== undefined && <ReportReorganizationReasons reasons={reasons} />}
       {!readOnly && onSave ? (
         <Button type="button" variant="outline" size="sm" disabled={saveDisabled} onClick={onSave}>
           <Save className="h-4 w-4" /> Ruaj

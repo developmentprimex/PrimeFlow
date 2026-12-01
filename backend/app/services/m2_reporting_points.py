@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from app.services.report_reorganization_reasons import (
+    REORGANIZATION_REASONS, load_reorganization_reasons, reorganization_comment_lines, reorganization_reason_blocks,
+)
+
 from app.services.task_pause import TASK_PAUSE_LABEL, pause_until_on_day
 from app.services.report_attendance import filter_points_payload
 
@@ -192,7 +196,9 @@ async def refresh_report(db: AsyncSession, row: M2ReportingPointsReport, now: da
     now = (now or datetime.now(report_timezone())).astimezone(report_timezone())
     if row.report_date != now.date():
         raise ValueError("Raportet historike perdorin te dhenat e ruajtura te asaj dite.")
-    row.data = await build_task_data(db, row.report_date)
+    data = await build_task_data(db, row.report_date)
+    data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, row.report_date, now)
+    row.data = data
     row.generated_at = now
 
 
@@ -329,7 +335,13 @@ def export_blocks(report):
             blocks.append({"kind": "table", "columns": columns, "rows": rendered})
     blocks.append({"kind": "text", "text": MANUAL_POINTS["reorganization"], "level": 2})
     body = report.get("manual_answers", {}).get("reorganization") or ""
-    blocks.extend({"kind": "text", "text": field, "level": 0} for field in reorganization_export_fields(body))
+    reasons = report.get("data", {}).get(REORGANIZATION_REASONS)
+    summary = reorganization_comment_lines(reasons)
+    for field in reorganization_export_fields(body):
+        if summary and field.startswith("KOMENT:"):
+            field = "\n".join([field, *summary])
+        blocks.append({"kind": "text", "text": field, "level": 0})
+    blocks.extend(reorganization_reason_blocks(reasons))
     return blocks
 
 

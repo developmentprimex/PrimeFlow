@@ -116,8 +116,11 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   Në tabelat e progresit të M1 dhe M2 Post-Break, detyrat DONE dalin pas
   detyrave të tjera në ekran dhe në daljet e raportit. Renditja sipas
   prioritetit dhe afatit zbatohet brenda secilit grup.
-  Në M1 dhe M2 Post-Break rreshtat me të dyja etiketat marrin ngjyrën e
-  DEADLINE në ekran, preview, email, Word dhe PNG. Pauza ruan ngjyrën gri.
+  Në tabelat e progresit të M1 dhe M2 Post-Break, rreshtat DEADLINE dhe
+  DEADLINE / 08:00 janë të gjelbër kur progresi është DONE dhe të kuq kur
+  detyra është ende e hapur. Kjo zbatohet në ekran, preview, email, Word
+  dhe PNG. Etiketa 08:00 ruan kornizën e kuqe, qeliza SOT ruan të kuqen
+  dhe pauza ruan ngjyrën gri.
   M1 ruan përgjigjen manuale te **A KA RIORGANIZIM?** gjatë rigjenerimit.
   Në 1H Reports shfaqen detyrat e slotit të zgjedhur dhe detyrat e tjera
   me strike, kalim statusi ose përfundim brenda intervalit të atij sloti.
@@ -151,6 +154,9 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   në preview, email dhe eksportet Word/PNG/Text, përfshirë detyrat e bartura.
   Kur afati përputhet me datën e raportit, qeliza shfaq SOT me sfond të kuq.
   Eksporti Text shfaq etiketën SOT.
+  Në secilën tabelë të 1H Reports, detyrat me afat SOT shfaqen në krye në
+  preview, email dhe eksportet e reja. Brenda grupit SOT dhe grupit të
+  datave të tjera ruhet rendi i punonjësve dhe i detyrave.
   KOMENT shfaq përgjigjet e ruajtura nga Discord për të njëjtën detyrë,
   datë dhe slot, përfshirë përgjigjet e kartave të zakonshme 1H. Butoni
   Simbolet shfaqet në kolonën TITULLI të preview-t.
@@ -168,6 +174,11 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   Kolonat ORA, AUTORI dhe LLOJI kanë gjerësi të kufizuar në HTML/Word/PNG.
   Autorët dhe personat të cilëve u përgjigjen shfaqen me iniciale, duke
   përdorur emrin në PrimeFlow kur llogaria Discord është e lidhur.
+  Rreshti i përgjigjes shfaq poshtë saj tekstin dhe emrat e skedarëve të
+  mesazhit origjinal nga i njëjti kanal ose temat e tij publike. Intervali
+  zbatohet mbi orën e përgjigjes. Origjinali mund të jetë më i hershëm.
+  Kontrollo kontekstin në preview, email dhe eksporte të reja. Shkarkimet
+  nga historiku përdorin përmbajtjen e snapshot-it të ruajtur.
   Përmendjet brenda mesazheve shfaqen me iniciale ose si @përdorues Discord
   kur llogaria nuk identifikohet.
   Hap skedarin në preview përdor pamjen e bashkëngjitjeve të M1/M2.
@@ -403,7 +414,12 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
 
 - EM PX EU lexon Inbox-in e Gmail për intervalin e M1 me `gmail.readonly`. Një
   administrator autorizon llogarinë `primex.eu@gmail.com`. Hapja ose rifreskimi
-  i tabelës në pikën 5 ruan një PX Note për çdo mesazh me prefiksin `EM PX EU:`.
+  i tabelës në pikën 5 ruan një PX Note për çdo mesazh të përzgjedhur me prefiksin
+  `EM PX EU:`. Kërkimi i Gmail-it përjashton njoftimet Discord me subjektin
+  “mentioned you in”. PX Notes, Excel dhe listat e shënimeve në raportet e
+  rigjeneruara filtrojnë edhe njoftimet e importuara më herët sipas dërguesit
+  dhe subjektit origjinal. Kontrollo gjithashtu Development M1, M2 dhe M3,
+  të cilat përdorin të njëjtin lexim të shënimeve.
   Verifiko filtrin Email në PX Notes, shënimet
   në M1, M2 Post-Break, M1 PIKAT, 1H Reports, SHTYPI Tomorrow, Excel të PX Notes
   dhe përjashtimin nga API-ja publike. Tabela burimore shfaqet në ekranin e M1.
@@ -472,6 +488,29 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   ose një mungesë/vonesë nga tabelat e M1 hap pyetjen «SI BËHET RIORGANIZIMI?».
   Mungesa/vonesa hap edhe fushën e shkaktarit. Rigjenerimi ruan përgjigjet
   e datës dhe paraqitja në preview, email, Word dhe PNG ndjek të njëjtat kushte.
+
+- Tabela «ARSYET E DETYRAVE» te riorganizimi në M1 Start of Day, M2
+  Post-Break, M3 End of Day dhe M1/M2/M3 PIKAT PËR RAP lexon arsyet e
+  ruajtura nga My View/Daily Report (Development, Graphic Design, Product
+  Content dhe Finance), shtyrjet dhe përgjigjet Discord që ruhen në
+  `task_daily_rlz_states`. M1 përfshin nga dita e fundit e punës deri në
+  datën e raportit. M2 dhe M3 marrin vetëm datën e raportit. Gjenerimi ruan
+  datën, personin, titullin, arsyen dhe komentin për secilin regjistrim.
+  Arsyet e shtyrjeve lexohen edhe nga historiku i detyrës kur shpjegimi
+  ditor është zëvendësuar. Ndryshimet e fillimit dhe afatit me të njëjtën
+  arsye shfaqen një herë. Regjistrimet ruhen edhe për stafin në mungesë.
+  Kontrollo ruajtjen e përgjigjeve manuale pas rigjenerimit, mungesën e
+  dublimit kur M3 ka një pyetje manuale për riorganizim, preview-n, emailin
+  manual dhe automatik, dhe eksportet Word/PNG/Excel sipas raportit.
+  Dërgimi i PIKAT për ditën aktuale rifreskon të dhënat, duke përfshirë edhe
+  arsyet që janë ruajtur pas hapjes së preview-së.
+  Faqet e raporteve e mbajnë tabelën të mbyllur si parazgjedhje. Shenja +
+  e hap dhe − e mbyll. Kur hapet pa rreshta, mesazhi dallon draftet e
+  ruajtura pa të dhënat e arsyeve.
+  Të gjashtë raportet shtojnë te komenti ose përgjigjja e riorganizimit
+  nga një rresht për çdo kombinim unik të inicialeve, arsyes dhe detyrës,
+  p.sh. `EF: PROBLEM TEKNIK- 1H RAP`. Përmbledhja del edhe në parapamje,
+  email dhe eksportet përkatëse, duke ruajtur veçmas përgjigjen manuale.
 
 - «A KA RIORGANIZIM?» shfaq të gjashta fushat në M2 Post-Break Summary
   (pika e fundit), M1 PIKAT PËR RAP (pika 8) dhe M2 PIKAT PËR RAP (pika 7, në fund).
@@ -1803,6 +1842,15 @@ e kontrollit nuk zëvendëson verifikimin e deployment-it real në server.
   kur simbolet ndryshojnë dhe kontrolli shfaq `⋯ ▾` me ngjyrë neutrale; hover-i
   tregon personat dhe simbolet e tyre. Kontrollet React dhe përzgjedhësi në
   preview SHTYPI Today/Tomorrow shfaqin dy simbolet si etiketa të ndara pa `+`.
+  Përzgjedhësi i simboleve të SHTYPI hapet pranë butonit në dritaren e faqes
+  dhe qëndron brenda pjesës së dukshme të saj. Kontrollo Today, Tomorrow dhe
+  të dyja pamjet e integruara te Admin Tasks kur raporti është i rrëshqitur.
+  Në SHTYPI dhe te redaktuesi i përbashkët, GA ruan simbolet drejtpërdrejt.
+  Komenti ekzistues ruhet dhe mund të redaktohet nga butoni i komentit.
+  Për GA, API-ja ruan zgjedhjen e simbolit edhe kur ndryshon nga zgjedhja e
+  një kolegu. Dialogu i arsyetimit vazhdon të zbatohet për stafin. Kontrollo
+  që ndryshimet e slotit dhe llojit të detyrës përdorin rregullat ekzistuese,
+  ndërsa dallimi i simbolit mbetet i regjistruar për Discord Task Deliveries.
   Teksti i printimit/raporteve ruan formatin e vet. Inicialet mbeten
   në kartë. Deduplikimi i raporteve të printimit mbetet sipas simboleve;
   printimi nga shfletuesi shfaq vlerat individuale pa kontrollet.

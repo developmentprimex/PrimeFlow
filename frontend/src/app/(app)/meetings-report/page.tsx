@@ -4,6 +4,7 @@ import * as React from "react"
 import { useReportDate } from "@/lib/report-link-date"
 import { ReportTaskSymbolsPanel } from "@/components/report-task-symbols-panel"
 import { M3TomorrowSymbolsTable } from "@/components/m3-tomorrow-symbols-table"
+import { isClosingReorganizationQuestion, ReorganizationReasonSummary, ReportReorganizationReasons, type ReorganizationReason } from "@/components/report-reorganization-reasons"
 import { CalendarDays, CheckCircle2, Clock3, Eye, History, Mail, Pencil, RefreshCw, Save, Send, Settings, ShieldCheck } from "lucide-react"
 import { toast } from "sonner"
 
@@ -45,7 +46,7 @@ type Draft = {
   subject: string
   recipients: Recipients
   sections: Section[]
-  generated_snapshot?: { tomorrow_symbols_html?: string } | null
+  generated_snapshot?: { tomorrow_symbols_html?: string; reorganization_reasons?: ReorganizationReason[] } | null
   status: string
   sent_at?: string | null
   gmail_message_id?: string | null
@@ -553,6 +554,8 @@ export default function MeetingsReportPage() {
 
   if (!canAccess) return <div className="rounded-md border p-8">{REPORT_LABEL} access required.</div>
 
+  const closingReorganizationIndex = draft?.sections.findIndex(isClosingReorganizationQuestion) ?? -1
+
   return (
     <div className="mx-auto max-w-[1480px] space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b pb-5">
@@ -704,10 +707,23 @@ export default function MeetingsReportPage() {
                             }
                           />
                         )}
+                        {index === closingReorganizationIndex && (
+                          <>
+                            <ReorganizationReasonSummary reasons={draft.generated_snapshot?.reorganization_reasons} />
+                            <ReportReorganizationReasons reasons={draft.generated_snapshot?.reorganization_reasons} />
+                          </>
+                        )}
                       </section>
                     </React.Fragment>
                   )
                 })}
+                {closingReorganizationIndex === -1 && (
+                  <section className="rounded-md border bg-white p-4 shadow-sm">
+                    <h2 className="text-sm font-semibold">{draft.sections.length + 1}. A KA RIORGANIZIM?</h2>
+                    <ReorganizationReasonSummary reasons={draft.generated_snapshot?.reorganization_reasons} />
+                    <ReportReorganizationReasons reasons={draft.generated_snapshot?.reorganization_reasons} />
+                  </section>
+                )}
               </div>
             </>
           ) : (

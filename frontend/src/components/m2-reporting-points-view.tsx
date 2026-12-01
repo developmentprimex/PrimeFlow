@@ -1,5 +1,7 @@
 "use client"
 
+import type { ReorganizationReason } from "@/components/report-reorganization-reasons"
+
 import * as React from "react"
 import { TaskPauseBadge } from "@/components/task-pause-field"
 import { Textarea } from "@/components/ui/textarea"
@@ -22,7 +24,7 @@ export type UnfinishedPriorityRow = {
 export type ReportingPointsReport = {
   id: string; report_date: string; subject: string; status: string
   discord_delivery_slot?: DeliverySlot
-  manual_answers: ManualAnswers; data: { unfinished_priority?: UnfinishedPriorityRow[]; postponed?: TaskRow[]; postponed_am?: TaskRow[]; ga_progress?: TaskRow[]; delivery?: TaskRow[]; pm_due_today?: TaskRow[]; pm_continuation?: TaskRow[] }
+  manual_answers: ManualAnswers; data: { reorganization_reasons?: ReorganizationReason[]; unfinished_priority?: UnfinishedPriorityRow[]; postponed?: TaskRow[]; postponed_am?: TaskRow[]; ga_progress?: TaskRow[]; delivery?: TaskRow[]; pm_due_today?: TaskRow[]; pm_continuation?: TaskRow[] }
   generated_at: string | null; sent_at: string | null; last_error: string | null
 }
 
@@ -180,7 +182,8 @@ export function M2ReportingPointsView({ report, answers, disabled, onAnswerChang
     </section>
     <section className="space-y-3" aria-labelledby="m2-reorganization">
       <h2 id="m2-reorganization" className="text-lg font-bold">{MANUAL_POINTS.reorganization}</h2>
-      <MorningReorganization body={answers.reorganization || ""} showAllFollowUps legacyComment readOnly={disabled}
+      <MorningReorganization body={answers.reorganization || ""} reasons={report.data.reorganization_reasons ?? null}
+        showAllFollowUps legacyComment readOnly={disabled}
         maxLength={10000} onChange={(body) => onAnswerChange("reorganization", body)} />
     </section>
   </div>

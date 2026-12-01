@@ -17,7 +17,7 @@ from app.models.user import User
 from app.services.audit import add_audit_log
 from app.services.meetings_report import _m3_task_type_label
 from app.services.task_date_window import common_view_task_date_window_filter
-from app.services.task_marker import one_h_marker_label, visible_one_h_marker_comment
+from app.services.task_marker import marker_is_by_ga, one_h_marker_label, visible_one_h_marker_comment
 from app.services.task_marker_comment_title import update_comment_in_title
 
 ENTITY = "task_reporting_choice"
@@ -255,13 +255,14 @@ def _save_choice(db, task, user, field, day, owner, value, previous, values, nam
     }
     key = sha256(json.dumps([str(task.id), str(user.id), details], sort_keys=True).encode()).hexdigest()
     reason = str((confirmation or {}).get("reason") or "").strip()
-    if peers and ((confirmation or {}).get("key") != key or not reason or len(reason) > 2000):
+    ga_marker_edit = field == "marker" and marker_is_by_ga(getattr(user, "email", None))
+    if peers and not ga_marker_edit and ((confirmation or {}).get("key") != key or not reason or len(reason) > 2000):
         raise HTTPException(409, {"code": "TASK_REPORTING_CHOICE_REASON_REQUIRED", "key": key,
                                   "confirmation_field": confirmation_field or field, **details})
     if personal or peers or field == "task_type":
         add_audit_log(db=db, actor_user_id=user.id, entity_type=ENTITY, entity_id=task.id, action=field,
                       before={"value": previous}, after={
-                          **details, "reason": reason if peers else "", "personal": personal, "task_id": str(task.id),
+                          **details, "reason": reason if peers and not ga_marker_edit else "", "personal": personal, "task_id": str(task.id),
                           "marker_comment": marker_comment, "marker_by_ga": marker_by_ga,
                           "actor": getattr(user, "full_name", None) or getattr(user, "username", None) or names[owner],
                       })

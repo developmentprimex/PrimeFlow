@@ -10,7 +10,7 @@ import type { Task } from "@/lib/types"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { TaskMarkerSelect } from "@/components/task-marker-select"
-import { taskMarkerLabel } from "@/lib/task-markers"
+import { isGaMarkerUser, taskMarkerLabel } from "@/lib/task-markers"
 import { saveTaskMarkerComment, type TaskMarkerUpdate } from "@/lib/task-marker-updates"
 import { Textarea } from "@/components/ui/textarea"
 
@@ -29,6 +29,7 @@ export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", 
   className?: string
 }) {
   const { apiFetch, user } = useAuth()
+  const isGa = isGaMarkerUser(user?.email)
   const comments = useMarkerComments()
   const [value, setValue] = React.useState<TaskMarker | typeof NONE>(marker || NONE)
   const [byGa, setByGa] = React.useState(Boolean(markerByGa))
@@ -116,7 +117,7 @@ export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", 
     if ((!taskId && !noteId) || saving) return
     const previous = { value, byGa, comment }
     setValue(next)
-    setByGa(Boolean(next !== NONE && user?.email?.trim().toLowerCase() === "ga@primexeu.com"))
+    setByGa(next !== NONE && isGa)
     setComment(nextComment)
     setSaving(true)
     try {
@@ -153,8 +154,8 @@ export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", 
   const chooseMarker = async (nextValue: string) => {
     try {
       const savedComment = await currentComment()
-      if (nextValue === NONE) { void updateMarker(NONE, savedComment); return }
-      const next = nextValue as TaskMarker
+      const next = nextValue as TaskMarker | typeof NONE
+      if (next === NONE || isGa) { void updateMarker(next, savedComment); return }
       setPendingMarker(next); setDraftComment(savedComment); setCommentOpen(true)
     } catch { toast.error("Could not load the current task comment") }
   }

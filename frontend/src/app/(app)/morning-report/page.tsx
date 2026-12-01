@@ -11,6 +11,7 @@ import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { MorningReorganization, REORGANIZATION_SECTION } from "@/components/morning-reorganization"
+import type { ReorganizationReason } from "@/components/report-reorganization-reasons"
 import { MorningTaskFeedback, TASK_FEEDBACK_SECTION, type TaskFeedback, type TaskFeedbackRow, type TaskFeedbackRows } from "@/components/morning-task-feedback"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -58,7 +59,7 @@ type Draft = {
   note_attachments?: ReportNoteAttachments
   note_emails?: NoteEmailPreviews
   note_email_headings?: NoteEmailHeadings
-  generated_snapshot?: { ga_replies_generated_at?: string }
+  generated_snapshot?: { ga_replies_generated_at?: string; reorganization_reasons?: ReorganizationReason[] }
   task_feedback_rows?: TaskFeedbackRows
   status: string
   sent_at?: string | null
@@ -764,6 +765,7 @@ export default function MorningReportPage() {
                     {isReorganization ? (
                       <MorningReorganization
                         body={section.body}
+                        reasons={draft.generated_snapshot?.reorganization_reasons ?? null}
                         hasAttendanceIssue={draft.has_absence_or_delay}
                         readOnly={!canEdit}
                         saving={saving}

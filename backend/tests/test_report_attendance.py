@@ -225,8 +225,11 @@ def test_saved_points_hide_solo_tasks_and_trim_shared_tasks_in_every_section(mon
             {"task_id": "two", "assignees": "EF RA", "title": "Shared"}]
     report = {"report_date": str(DAY), "subject": code, "data": {
         key: deepcopy(rows) for key in ("tasks", "untouched", "delivery", "unfinished_priority", "postponed", "pm_continuation")}}
+    reasons = [{"person": USERS[0].full_name, "title": "Absent", "reason": "Mungesë"}]
+    report["data"]["reorganization_reasons"] = reasons
     before = deepcopy(report)
     filtered = asyncio.run(service.filter_points_payload(None, report))
+    assert filtered["data"].pop("reorganization_reasons") == reasons
     assert all(rows == [{"task_id": "two", "assignees": "RA", "title": "Shared"}] for rows in filtered["data"].values())
     assert report == before
 

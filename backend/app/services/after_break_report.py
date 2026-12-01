@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from app.services.report_reorganization_reasons import (
+    REORGANIZATION_REASONS, load_reorganization_reasons,
+)
+
 from app.services.task_pause import task_title_with_pause
 
 from app.services.report_attendance import filter_task_context, filter_report_sections
@@ -92,7 +96,9 @@ from app.services.ga_identity import resolve_ga_user
 from app.services.daily_realization_events import postponement_explanation_from_events
 from app.services.morning_task_follow_up import FOLLOW_UP_BY_SLOT, load_follow_up_comments, task_model_groups
 from app.services.primeflow_report import report_timezone
-from app.services.px_note_email import EMAIL_NOTE_ORIGINS, email_preview, email_preview_text, is_email_note_content
+from app.services.px_note_email import (
+    EMAIL_NOTE_ORIGINS, email_preview, email_preview_text, is_discord_mention_note, is_email_note_content,
+)
 from app.services.report_inboxes import MailSource, REPORT_INBOX_SOURCES, read_report_inbox, report_mailbox
 
 REPORT_TYPE = "after_break_report"
@@ -1220,7 +1226,7 @@ async def load_blue_notes(
         await sync_gmail_px_notes()
     if created_from is not None:
         statement = statement.where(GaNote.created_at >= created_from)
-    notes = (await db.execute(statement)).scalars().all()
+    notes = [note for note in (await db.execute(statement)).scalars().all() if not is_discord_mention_note(note)]
     if not notes:
         return []
 
@@ -1588,6 +1594,7 @@ async def build_after_break_report_sections(db: AsyncSession, report_day: date) 
     sections = [sections_by_title[title] for title in DISPLAY_SECTION_TITLES]
     snapshot = {
         "report_day": report_day.isoformat(),
+        REORGANIZATION_REASONS: await load_reorganization_reasons(db, report_day, generated_at),
         NEW_EMAILS_SNAPSHOT_KEY: mailboxes,
         NOTE_REFERENCES: blue_notes,
         "ga_replies_generated_at": generated_at.isoformat(),

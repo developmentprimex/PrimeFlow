@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.services.report_reorganization_reasons import REORGANIZATION_REASONS, with_reorganization_reasons
+
 import argparse
 import asyncio
 import json
@@ -61,15 +63,18 @@ async def main() -> None:
             )
             sections = await refresh_morning_leave_table(db, sections, row.report_date, row.generated_snapshot)
 
-        plain_text = render_plain_text(row.subject, row.report_date, sections)
+        delivery_sections = with_reorganization_reasons(
+            sections, (row.generated_snapshot or {}).get(REORGANIZATION_REASONS), kind="M1",
+        )
+        plain_text = render_plain_text(row.subject, row.report_date, delivery_sections)
         if args.send:
             message = await send_morning_report(
                 row.subject,
                 await configured_recipients(),
                 plain_text,
-                render_html(row.subject, row.report_date, sections),
+                render_html(row.subject, row.report_date, delivery_sections),
                 report_day=row.report_date,
-                sections=sections,
+                sections=delivery_sections,
             )
             row.sections = sections
             row.status = "SENT"

@@ -1,5 +1,7 @@
 "use client"
 
+import type { ReorganizationReason } from "@/components/report-reorganization-reasons"
+
 import type { ReactNode } from "react"
 import { MorningTaskFeedback, type TaskFeedback, type TaskFeedbackRow, type TaskFeedbackRows } from "@/components/morning-task-feedback"
 import { EmailNoteDisclosure, NoteEmailPreview, splitManualEmailNote } from "@/components/note-email-preview"
@@ -29,7 +31,7 @@ export type ReportingPointsReport = {
   id: string; report_date: string; subject: string; status: string
   manual_answers: ManualAnswers
   discord_delivery_slot?: DeliverySlot
-  data: { captured_until?: string; absences?: AttendanceRow[]; delays?: AttendanceRow[]; notes?: NoteRow[]; tasks?: TaskRow[]; ga_progress?: GaTaskRow[]; delivery?: GaTaskRow[]; postponed?: GaTaskRow[]; morning_task_body?: string; morning_task_draft_id?: string; morning_task_rows?: TaskFeedbackRows }
+  data: { reorganization_reasons?: ReorganizationReason[]; captured_until?: string; absences?: AttendanceRow[]; delays?: AttendanceRow[]; notes?: NoteRow[]; tasks?: TaskRow[]; ga_progress?: GaTaskRow[]; delivery?: GaTaskRow[]; postponed?: GaTaskRow[]; morning_task_body?: string; morning_task_draft_id?: string; morning_task_rows?: TaskFeedbackRows }
   generated_at: string | null; sent_at: string | null; last_error: string | null
 }
 
@@ -161,7 +163,8 @@ export function M1ReportingPointsView({ report, answers, disabled, onAnswerChang
     </Point>
     <Point id="m1-reorganization" title={`9. ${REORGANIZATION_SECTION}`}>
       <div className="px-5 pb-5">
-        <MorningReorganization body={answers.reorganization_form ?? answers.reorganization ?? ""} showAllFollowUps legacyComment
+        <MorningReorganization body={answers.reorganization_form ?? answers.reorganization ?? ""}
+          reasons={report.data.reorganization_reasons ?? null} showAllFollowUps legacyComment
           readOnly={disabled} maxLength={10000} onChange={(body) => onAnswerChange("reorganization_form", body)} />
       </div>
     </Point>

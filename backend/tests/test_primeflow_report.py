@@ -1021,6 +1021,44 @@ class PrimeFlowReportTests(unittest.TestCase):
             {"DET 08:00 · PROGRESI": ["overdue"], "DET DL AM · PROGRESI": ["overdue"]},
         )
 
+    def test_progress_tables_put_tasks_due_on_the_report_date_first(self):
+        from PIL import ImageDraw
+
+        day = date(2026, 7, 28)
+        common = {
+            "date": day.isoformat(), "start_date": "2026-07-24", "status": "TODO",
+            "is_deadline_important": True, "finish_period": "AM",
+        }
+        rows = [
+            ("later-a", "Anisa Test", "08:00 A Later", "2026-07-29"),
+            ("today-a", "Anisa Test", "08:00 B Today", "2026-07-28"),
+            ("overdue-b", "Besa Test", "08:00 C Overdue", "2026-07-27"),
+            ("today-b", "Besa Test", "08:00 D Today", "2026-07-28"),
+        ]
+        data = {"morning_follow_up_tasks": [
+            {**common, "task_id": task_id, "person": person, "title": title, "due_date": due}
+            for task_id, person, title, due in rows
+        ]}
+        document = build_report_document(data, day, "10:00", slot_activity_task_ids=set())
+        sections = [section for section in document.sections if section.morning_follow_up]
+        self.assertEqual([section.title for section in sections], ["DET 08:00 · PROGRESI", "DET DL AM · PROGRESI"])
+        for section in sections:
+            self.assertEqual(
+                [(person.name, task.task_id) for person in section.employees for task in person.tasks],
+                [("AT", "today-a"), ("BT", "today-b"), ("AT", "later-a"), ("BT", "overdue-b")],
+            )
+        ordered_titles = ["08:00 B Today", "08:00 D Today", "08:00 A Later", "08:00 C Overdue"]
+        xml = zipfile.ZipFile(io.BytesIO(render_docx(document))).read("word/document.xml").decode()
+        for output in (render_html(document), render_plain_text(document), xml):
+            early, deadline = output.split("DET 08:00 · PROGRESI", 1)[1].split("DET DL AM · PROGRESI", 1)
+            for table in (early, deadline):
+                positions = [table.index(title) for title in ordered_titles]
+                self.assertEqual(positions, sorted(positions))
+        with patch.object(ImageDraw.ImageDraw, "text", autospec=True, side_effect=ImageDraw.ImageDraw.text) as draw:
+            render_png(document)
+        drawn_titles = [call.args[2] for call in draw.call_args_list if call.args[2] in ordered_titles]
+        self.assertEqual(drawn_titles[:8], ordered_titles * 2)
+
     def test_follow_up_reader_can_include_answers_from_regular_discord_cards(self):
         from app.services.morning_task_follow_up import load_follow_up_comments
 

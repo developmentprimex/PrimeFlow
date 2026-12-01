@@ -224,7 +224,7 @@ def _undiscussed_px_notes_statement():
 async def load_undiscussed_notes(*, show_full_mira_notes: bool = False) -> list[ReportUndiscussedNote]:
     """Load the PX Notes rows that still need discussion in the 1H report."""
     from app.services.gmail_px_notes import sync_gmail_px_notes
-    from app.services.px_note_email import email_preview, email_preview_text
+    from app.services.px_note_email import email_preview, email_preview_text, is_discord_mention_note
 
     # Keep the legacy request option compatible; Mira notes are always excluded.
     await sync_gmail_px_notes()
@@ -232,7 +232,7 @@ async def load_undiscussed_notes(*, show_full_mira_notes: bool = False) -> list[
         rows = (await db.execute(_undiscussed_px_notes_statement())).all()
     notes = []
     for note, full_name, username, email in rows:
-        if is_mira_note(note):
+        if is_mira_note(note) or is_discord_mention_note(note):
             continue
         email_source = email_preview(note)
         content = email_preview_text(email_source) if email_source else clean_description(note.content)
@@ -345,7 +345,7 @@ async def _staff_discord_messages(
         select(message.created_at, func.coalesce(author_user.full_name, message.author_name),
                message.content, message.attachments, message.reply_to_message_id,
                func.coalesce(original_user.full_name, original.author_name), message.parent_channel_id,
-               message.guild_id, message.channel_id, message.id)
+               message.guild_id, message.channel_id, message.id, original.content, original.attachments)
         .select_from(message)
         .outerjoin(original, and_(
             original.id == func.coalesce(message.reply_to_message_id, message.channel_id),
@@ -364,8 +364,9 @@ async def _staff_discord_messages(
     messages = (await db.execute(statement)).all()
     mention_ids = {
         (message_guild, user_id)
-        for _, _, content, _, _, _, _, message_guild, _, _ in messages
-        for user_id in DISCORD_USER_MENTION.findall(content)
+        for _, _, content, _, _, _, _, message_guild, _, _, original_content, _ in messages
+        for text in (content, original_content or "")
+        for user_id in DISCORD_USER_MENTION.findall(text)
     }
     mentions = {}
     if mention_ids:
@@ -379,22 +380,31 @@ async def _staff_discord_messages(
         ga_id = (settings.GA_DISCORD_USER_ID or "").strip()
         if ga_id:
             mentions.update({(guild, user_id): "GA" for guild, user_id in mention_ids if user_id == ga_id})
-    rows = []
-    for created_at, author, content, attachments, reply_id, original_author, parent_channel, message_guild, channel, message_id in messages:
+
+    def format_message(content: str, attachments: list[dict], message_guild: str) -> str:
         content = DISCORD_USER_MENTION.sub(
             lambda match: "@" + mentions.get((message_guild, match[1]), "përdorues Discord"), content,
         )
         attachment_names = ", ".join(item["name"] for item in attachments if item.get("name"))
-        body = "\n".join(part for part in (
+        return "\n".join(part for part in (
             content.strip(), f"Skedarë — {attachment_names}" if attachment_names else "",
         ) if part)
+
+    rows = []
+    for row in messages:
+        (created_at, author, content, attachments, reply_id, original_author, parent_channel,
+         message_guild, channel, message_id, original_content, original_attachments) = row
+        body = format_message(content, attachments, message_guild)
         if not body:
             continue
         kind = "Koment"
-        if original_author:
-            kind = f"Përgjigje për {_discord_report_initials(original_author)}"
-        elif reply_id or parent_channel:
-            kind = "Përgjigje"
+        if reply_id or parent_channel:
+            kind = f"Përgjigje për {_discord_report_initials(original_author)}" if original_author else "Përgjigje"
+            original_body = format_message(original_content or "", original_attachments or [], message_guild)
+            if original_body:
+                body += f"\nMesazhi origjinal: {original_body}"
+            elif original_content is None:
+                body += "\nMesazhi origjinal nuk gjendet në arkiv."
         rows.append((created_at.astimezone(start.tzinfo).strftime("%H:%M"), _discord_report_initials(author), kind, body))
         if file_sources is not None and attachments and all(value.isdecimal() for value in (message_guild, channel, message_id)):
             file_sources[len(rows)] = (len(attachments), f"https://discord.com/channels/{message_guild}/{channel}/{message_id}")

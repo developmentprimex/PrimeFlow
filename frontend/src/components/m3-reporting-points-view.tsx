@@ -1,5 +1,7 @@
 "use client"
 
+import { ReorganizationReasonSummary, ReportReorganizationReasons, type ReorganizationReason } from "@/components/report-reorganization-reasons"
+
 import * as React from "react"
 import { DiscordDeliveryDetails, type DiscordDelivery } from "@/components/discord-delivery-details"
 import { Badge } from "@/components/ui/badge"
@@ -70,6 +72,7 @@ export type ReportingPointsReport = {
   manual_answers: ManualAnswers
   discord_delivery_slot?: DeliverySlot
   data: Partial<Record<"postponed" | "postponed_today" | "untouched" | "same_day" | "ga_postponed" | "delivery", TaskRow[]>> & {
+    reorganization_reasons?: ReorganizationReason[]
     unheld_meetings?: UnheldMeetingRow[]
     underload?: { user_id: string; person: string }[]
   }
@@ -370,6 +373,7 @@ export function M3ReportingPointsView({ report, answers, onAnswerChange, disable
     <Label htmlFor={`point-${key}`} className="text-sm leading-6">{MANUAL_POINTS[key]}</Label>
     <Textarea id={`point-${key}`} value={answers[key] || ""} onChange={(event) => onAnswerChange(key, event.target.value)}
       placeholder="Shkruaj përgjigjen…" disabled={disabled} maxLength={10000} autoResize className="min-h-24" />
+    {key === "reorganization" && <ReorganizationReasonSummary reasons={data.reorganization_reasons} />}
   </div>
   return <div className="space-y-10">
     <section className="space-y-5" aria-labelledby="m3-points-title">
@@ -392,6 +396,7 @@ export function M3ReportingPointsView({ report, answers, onAnswerChange, disable
           )}
         </div>
         {manual("overload")}{manual("reorganization")}
+        <ReportReorganizationReasons reasons={data.reorganization_reasons} />
       </div>
       <Point title="1. DET QË JANË SHTY NGA KJO JAVË NË JAVËN TJETËR / BRENDA JAVËS" note={<>Shtyrjet e bëra gjatë ditës. <span className="rounded bg-green-100 px-1 py-0.5 text-green-900">Brenda javës: OK.</span>{" "}<span className="rounded bg-red-100 px-1 py-0.5 text-red-900">Për të premten ose javën tjetër: RREZIK.</span></>} rows={data.postponed || []} kind="postponed" />
       <Point title="DET QË JANË SHTYER SOT AM DHE PM" note="Detyrat që para shtyrjes ishin të planifikuara për ditën e raportit (brenda intervalit Start–Due). Shtyrjet ndahen sipas orës së ndryshimit: para 12:00 dhe nga 12:00." rows={data.postponed_today || []} kind="postponed" splitPeriods />

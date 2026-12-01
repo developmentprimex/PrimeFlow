@@ -42,7 +42,7 @@ from app.schemas.ga_note import (
 )
 from app.services.ga_note_creation import build_ga_note
 from app.services.gmail_px_notes import GMAIL_NOTE_ORIGIN, sync_gmail_px_notes
-from app.services.px_note_email import email_preview, email_title_from_content, legacy_email
+from app.services.px_note_email import email_preview, email_title_from_content, is_discord_mention_note, legacy_email
 from app.services.audit import add_audit_log
 from app.services.daily_realization_baseline import ensure_daily_baselines_for_departments
 from app.services.daily_realization_events import record_task_semantic_events, task_semantic_state
@@ -413,9 +413,12 @@ async def list_ga_notes(
         rows = (await db.execute(
             stmt.add_columns(User.full_name, User.username).outerjoin(User, User.id == GaNote.created_by)
         )).all()
-        return [_note_out(note).model_copy(update={"author": full_name or username}) for note, full_name, username in rows]
+        return [
+            _note_out(note).model_copy(update={"author": full_name or username})
+            for note, full_name, username in rows if not is_discord_mention_note(note)
+        ]
     notes = (await db.execute(stmt)).scalars().all()
-    return [_note_out(n) for n in notes]
+    return [_note_out(note) for note in notes if not is_discord_mention_note(note)]
 
 
 @router.post("", response_model=GaNoteOut, status_code=status.HTTP_201_CREATED)

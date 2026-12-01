@@ -82,7 +82,7 @@ from app.services.note_markup import parse_marked_note_content
 from app.services.ga_identity import resolve_ga_user
 from app.services.mira_development_name import meeting_note_heading
 from app.services.report_note_visibility import append_mira_dictation_label
-from app.services.px_note_email import email_preview, email_preview_text
+from app.services.px_note_email import email_preview, email_preview_text, is_discord_mention_note
 from app.services.task_reporting_choices import shared_task_assignee_ids
 
 
@@ -7428,7 +7428,7 @@ async def export_ga_notes_xlsx(
         if user.department_id:
             stmt = stmt.where(GaNote.department_id == user.department_id)
     
-    notes = (await db.execute(stmt)).scalars().all()
+    notes = [note for note in (await db.execute(stmt)).scalars().all() if not is_discord_mention_note(note)]
 
     note_ids = [n.id for n in notes]
     plan_department_id = department_id

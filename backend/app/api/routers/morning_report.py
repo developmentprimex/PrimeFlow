@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.services.report_reorganization_reasons import REORGANIZATION_REASONS, with_reorganization_reasons
+
 from app.services.report_attendance import filter_report_sections, load_report_attendance
 from app.services.discord_ga_reactions import refresh_ga_reaction_section
 from app.services.discord_ga_replies import refresh_m1_section
@@ -647,6 +649,9 @@ async def preview_draft(
     sections = await refresh_morning_leave_table(db, sections, row.report_date, row.generated_snapshot)
     sections = await filter_report_sections(db, sections, row.report_date)
     note_controls = await section_note_controls(db, sections, SECTION_TITLES[3], row.generated_snapshot)
+    sections = with_reorganization_reasons(
+        sections, (row.generated_snapshot or {}).get(REORGANIZATION_REASONS), kind="M1",
+    )
     return {
         "plain_text": render_plain_text(row.subject, row.report_date, sections),
         "html": compact_report_note_html(render_html(row.subject, row.report_date, sections), note_controls["note_emails"]),
@@ -683,6 +688,9 @@ async def send_draft(
     sections = await refresh_morning_leave_table(db, sections, row.report_date, row.generated_snapshot)
     sections = await filter_report_sections(db, sections, row.report_date)
     row.sections = sections
+    sections = with_reorganization_reasons(
+        sections, (row.generated_snapshot or {}).get(REORGANIZATION_REASONS), kind="M1",
+    )
     plain_text = render_plain_text(row.subject, row.report_date, sections)
     html_body = render_html(row.subject, row.report_date, sections)
     try:

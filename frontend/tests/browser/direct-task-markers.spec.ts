@@ -7,8 +7,8 @@ const owners = ["First Owner", "Second Owner"].map((name, i) => ({
 }))
 const taskIds = ["55555555-5555-4555-8555-555555555555", "66666666-6666-4666-8666-666666666666"]
 
-async function fixture(page: Page, group: "oneH" | "personal" | "blocked" = "oneH", sharedRecord = false) {
-  const user = { ...owners[0], role: "ADMIN" }
+async function fixture(page: Page, group: "oneH" | "personal" | "blocked" = "oneH", sharedRecord = false, email = owners[0].email) {
+  const user = { ...owners[0], role: "ADMIN", email }
   const tasks = owners.map((owner, i) => ({
     id: taskIds[i], task_id: taskIds[i], assigned_to: owner.id, assignees: [owner],
     title: group === "personal" ? "GA: Shared task" : "Shared task", task_title: "Shared task", status: "TODO", priority: "NORMAL",
@@ -594,6 +594,23 @@ test("An individual symbol difference shows the colleague's value and requires a
   expect(writes[0].body.reporting_choice_confirmations).toEqual({
     marker: { key: "test-conflict", reason: "Dorëzimi im është në fund të ditës." },
   })
+  expect(tasks[0].one_h_marker).toBe("M2")
+})
+
+test("GA saves a symbol for one assignee without opening the comment dialog", async ({ page }) => {
+  const { tasks, writes } = await fixture(page, "oneH", false, "ga@primexeu.com")
+  tasks[0].one_h_marker = "M2"
+  const group = await openGroup(page)
+  await group.getByRole("button", { name: "Sipas personit", exact: true }).click()
+  const editor = group.locator(`[data-task-marker-id="${taskIds[1]}"]`)
+  await editor.getByRole("button", { name: "Task symbols (maximum 2)", exact: true }).click()
+  const picker = page.getByRole("dialog", { name: "Simbolet", exact: true })
+  await picker.getByRole("checkbox", { name: "KA", exact: true }).check()
+  await picker.getByRole("button", { name: "Ruaj", exact: true }).click()
+  await expect.poll(() => writes).toEqual([{
+    id: taskIds[1], body: { one_h_marker: "KA", one_h_marker_comment: "Keep this comment" },
+  }])
+  await expect(page.getByRole("dialog", { name: "Task comment", exact: true })).toHaveCount(0)
   expect(tasks[0].one_h_marker).toBe("M2")
 })
 

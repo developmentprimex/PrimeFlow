@@ -1,6 +1,6 @@
 "use client"
 
-import { taskMarkerLabel, splitTaskMarkers, openTaskMarkerPicker, type TaskMarkerValue } from "@/lib/task-markers"
+import { taskMarkerLabel, splitTaskMarkers, openTaskMarkerPicker, isGaMarkerUser, type TaskMarkerValue } from "@/lib/task-markers"
 
 import * as React from "react"
 import Link from "next/link"
@@ -772,7 +772,12 @@ export function PrintReportPage({
 
       select.addEventListener("click", async event => {
         event.preventDefault(); event.stopPropagation()
-        const next = await openTaskMarkerPicker(document, cell.dataset.taskMarker || "")
+        markerModalCleanupRef.current?.()
+        const controller = new AbortController()
+        const closePicker = () => controller.abort()
+        markerModalCleanupRef.current = closePicker
+        const next = await openTaskMarkerPicker(select, cell.dataset.taskMarker || "", controller.signal)
+        if (markerModalCleanupRef.current === closePicker) markerModalCleanupRef.current = null
         if (next === null || next === (cell.dataset.taskMarker || "")) return
         select.value = next
         select.dispatchEvent(new Event("change"))
@@ -863,7 +868,7 @@ export function PrintReportPage({
         const previousComment = cell.dataset.taskMarkerComment || ""
         select.disabled = true
         try {
-          const nextComment = nextValue
+          const nextComment = nextValue && !isGaMarkerUser(user?.email)
             ? await openMarkerCommentModal(previousComment)
             : previousComment
           if (nextValue && nextComment === null) {
@@ -933,7 +938,7 @@ export function PrintReportPage({
       else content.prepend(markerControl)
     })
     applyPreviewMarkerFilter()
-  }, [apiFetch, applyPreviewMarkerFilter, loadSnapshot, preview?.is_frozen, selectedReportDate, today])
+  }, [apiFetch, applyPreviewMarkerFilter, loadSnapshot, preview?.is_frozen, selectedReportDate, today, user?.email])
 
   React.useEffect(() => {
     applyPreviewMarkerFilter()
@@ -1105,6 +1110,7 @@ export function PrintReportPage({
       <iframe
         ref={previewFrameRef}
         onLoad={() => {
+          markerModalCleanupRef.current?.()
           // Apply the compact layout to previously saved report HTML as well.
           previewFrameRef.current?.contentDocument?.querySelectorAll<HTMLElement>('[data-task-marker-comment="true"]').forEach((comment) => {
             comment.style.maxWidth = "min(100%, 150px)"

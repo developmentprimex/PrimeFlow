@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.services.report_reorganization_reasons import REORGANIZATION_REASONS, with_reorganization_reasons
+
 import asyncio
 import logging
 from datetime import datetime, time
@@ -125,13 +127,16 @@ async def run_meetings_report_scheduler_once(now: datetime | None = None) -> boo
             row.sections = sections
             row.generated_snapshot = snapshot
 
-        plain_text = render_plain_text(row.subject, row.report_date, row.tomorrow_date, row.sections)
-        html_body = render_html(row.subject, row.report_date, row.tomorrow_date, row.sections,
+        delivery_sections = with_reorganization_reasons(
+            row.sections, (row.generated_snapshot or {}).get(REORGANIZATION_REASONS), kind="M3",
+        )
+        plain_text = render_plain_text(row.subject, row.report_date, row.tomorrow_date, delivery_sections)
+        html_body = render_html(row.subject, row.report_date, row.tomorrow_date, delivery_sections,
                                 tomorrow_symbols_html=snapshot.get("tomorrow_symbols_html"))
         try:
             message = await send_meetings_report(
                 row.subject, recipients, plain_text, html_body,
-                db=db, report_day=row.report_date, tomorrow=row.tomorrow_date, sections=row.sections,
+                db=db, report_day=row.report_date, tomorrow=row.tomorrow_date, sections=delivery_sections,
             )
         except Exception as exc:
             row.status = "DRAFT"

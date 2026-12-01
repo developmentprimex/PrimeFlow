@@ -24,8 +24,8 @@ def test_discord_window_is_channel_scoped_and_does_not_duplicate_slot_boundary()
     start = delivery.strike_interval_start(DAY, "11:00")
     end = delivery.strike_interval_end(DAY, "11:00")
     db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [
-        (start.replace(minute=20), "Laurent Hoxha", "Pyetje <test>", [], None, None, None, "42", "50", "51"),
-        (end, "GA", "Përgjigje", [], "12", "Laurent Hoxha", None, "42", "50", "52"),
+        (start.replace(minute=20), "Laurent Hoxha", "Pyetje <test>", [], None, None, None, "42", "50", "51", None, None),
+        (end, "GA", "Përgjigje", [], "12", "Laurent Hoxha", None, "42", "50", "52", "Pyetja", []),
     ])))
     with patch.object(delivery.settings, "DISCORD_GUILD_ID", "42"):
         rows = asyncio.run(delivery._staff_discord_messages(db, DAY, "11:00"))
@@ -39,7 +39,7 @@ def test_discord_window_is_channel_scoped_and_does_not_duplicate_slot_boundary()
         assert "ga_discord_channel_messages.created_at >=" in str(db.execute.await_args.args[0].compile())
     assert rows == [
         ("10:20", "LH", "Koment", "Pyetje <test>"),
-        ("11:00", "GA", "Përgjigje për LH", "Përgjigje"),
+        ("11:00", "GA", "Përgjigje për LH", "Përgjigje\nMesazhi origjinal: Pyetja"),
     ]
 
 
@@ -75,7 +75,7 @@ def test_report_only_instance_loads_discord_archive_by_channel_without_guild_set
     document = build_report_document({"items": {}}, DAY, "10:00")
     opened = delivery.strike_interval_start(DAY, "10:00")
     db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [
-        (opened, "Stafi", "Mesazh nga arkivi", [{"name": "Foto.png"}], None, None, None, "42", "50", "51"),
+        (opened, "Stafi", "Mesazh nga arkivi", [{"name": "Foto.png"}], None, None, None, "42", "50", "51", None, None),
     ])))
     with patch.object(delivery.settings, "DISCORD_GUILD_ID", None):
         report = asyncio.run(delivery.with_staff_discord_messages(db, document))
@@ -92,7 +92,7 @@ def test_discord_report_renders_user_mentions_as_initials_without_raw_ids():
     opened = delivery.strike_interval_start(DAY, "10:00")
     db = SimpleNamespace(execute=AsyncMock(side_effect=[
         SimpleNamespace(all=lambda: [
-            (opened, "Stafi", "Për <@123> dhe <@!456>, me <@789>.", [], None, None, None, "42", "50", "51"),
+            (opened, "Stafi", "Për <@123> dhe <@!456>, me <@789>.", [], None, None, None, "42", "50", "51", None, None),
         ]),
         SimpleNamespace(all=lambda: [("42", "123", "Laurent Hoxha")]),
     ]))
@@ -101,6 +101,36 @@ def test_discord_report_renders_user_mentions_as_initials_without_raw_ids():
     assert rows[0][3] == "Për @LH dhe @GA, me @përdorues Discord."
     lookup = db.execute.await_args.args[0].compile()
     assert [("42", "123"), ("42", "456"), ("42", "789")] in lookup.params.values()
+
+
+def test_discord_report_quotes_the_original_message_under_a_reply():
+    document = build_report_document({"items": {}}, DAY, "10:00")
+    opened = delivery.strike_interval_start(DAY, "10:00")
+    db = SimpleNamespace(execute=AsyncMock(side_effect=[
+        SimpleNamespace(all=lambda: [
+            (opened, "PGM", "Shikoje edhe njëherë", [], "12", "OH", None, "42", "50", "51",
+             "Për <@456>: produktet te kolona G <test>", [{"name": "Lista.xlsx"}]),
+            (opened, "GA", "U krye", [], "13", None, None, "42", "50", "52", None, None),
+        ]),
+        SimpleNamespace(all=lambda: []),
+    ]))
+    with patch.object(delivery.settings, "GA_DISCORD_USER_ID", "456"):
+        report = asyncio.run(delivery.with_staff_discord_messages(db, document))
+    assert report.staff_discord_messages == [
+        ("08:00", "PGM", "Përgjigje për OH",
+         "Shikoje edhe njëherë\nMesazhi origjinal: Për @GA: produktet te kolona G <test>\nSkedarë — Lista.xlsx"),
+        ("08:00", "GA", "Përgjigje", "U krye\nMesazhi origjinal nuk gjendet në arkiv."),
+    ]
+    quote = "Mesazhi origjinal: Për @GA: produktet te kolona G"
+    assert f"Shikoje edhe njëherë<br>{quote} &lt;test&gt;" in render_html(report)
+    assert f"{quote} &lt;test&gt;" in render_html(delivery._regular_recipient_document(report))
+    snapshot = ReportDocument.model_validate_json(report.model_dump_json())
+    assert f"{quote} <test>" in render_plain_text(snapshot)
+    xml = zipfile.ZipFile(io.BytesIO(render_docx(snapshot))).read("word/document.xml").decode()
+    assert f"{quote} &lt;test&gt;" in xml
+    with patch.object(ImageDraw.ImageDraw, "text", autospec=True, side_effect=ImageDraw.ImageDraw.text) as draw:
+        render_png(snapshot)
+    assert f"{quote} <test>" in [call.args[2] for call in draw.call_args_list]
 
 
 def test_staff_attachment_refresh_is_scoped_to_the_report_window_and_archived_author():

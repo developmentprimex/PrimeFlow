@@ -6,9 +6,10 @@ from uuid import uuid4
 
 from fastapi import Response
 
+from app.api.routers import ga_notes as notes_api
 from app.api.routers.ga_notes import get_ga_note_email
 from app.services import after_break_report, morning_report
-from app.services.m1_reporting_points import _newest_notes_first
+from app.services.m1_reporting_points import _newest_notes_first, _px_notes_only
 from app.services.meetings_report import _section_report_table_rows
 from app.services.morning_report import SECTION_TITLES, _notes_section
 from app.services.primeflow_report import ReportDocument
@@ -17,6 +18,39 @@ from app.services.report_note_attachments import NOTE_REFERENCES, match_note_row
 
 
 class ReportNoteAttachmentsTests(IsolatedAsyncioTestCase):
+    async def test_px_notes_and_reports_hide_existing_discord_notification_imports(self):
+        now = datetime(2026, 11, 30, 10, tzinfo=timezone.utc)
+        subject = "LaurentHoxhaa mentioned you in PrimEx Server"
+        discord = "Discord <notifications@m.discord.com>"
+        imported = SimpleNamespace(
+            id=uuid4(), knowledge_type="PX_EU_MAIL", content="EM PX EU: 08:00 PRIMEX SERVER",
+            email_metadata={"subject": subject, "sender": discord},
+            created_at=now, created_by=None, is_discussed=False,
+        )
+        legacy = SimpleNamespace(**{
+            **vars(imported), "id": uuid4(), "email_metadata": None,
+            "content": f"EM PX EU - {subject}\nDërguesi: {discord}\n\nNjoftim.",
+        })
+        client = SimpleNamespace(**{
+            **vars(imported), "id": uuid4(), "email_metadata": {"subject": subject, "sender": "client@example.test"},
+        })
+        notes = [imported, legacy, client]
+        db = AsyncMock()
+        db.execute.return_value = SimpleNamespace(all=lambda: [(note, None, None) for note in notes])
+        with patch.object(notes_api, "_note_out", side_effect=lambda note: SimpleNamespace(
+            model_copy=lambda **_: note.id,
+        )):
+            assert await notes_api.list_ga_notes(sync_mailbox=False, db=db, user=SimpleNamespace()) == [client.id]
+
+        db.execute.side_effect = [
+            SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: notes)),
+            SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [])),
+        ]
+        references = await after_break_report.load_blue_notes(db, created_before=now)
+        assert [note_id for note_id, _ in references] == [str(client.id)]
+        saved = [{"id": str(note.id), "source": "PX Notes", "email_preview": email_preview(note)} for note in notes]
+        assert _px_notes_only(saved) == [saved[-1]]
+
     async def test_new_reports_load_ordinary_notes_before_email_notes(self):
         now = datetime(2026, 11, 24, 10, tzinfo=timezone.utc)
         notes = [

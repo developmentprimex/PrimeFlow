@@ -280,11 +280,17 @@ async def filter_export_rows(db, rows, day: date | None = None):
 
 
 async def filter_points_payload(db, payload: dict) -> dict:
+    from app.services.report_reorganization_reasons import REORGANIZATION_REASONS
+
     policy = await load_report_attendance(db, date.fromisoformat(payload["report_date"]))
     if not policy.user_ids and not policy.all_users:
         return payload
     data = {}
     for key, rows in payload.get("data", {}).items():
+        # Absence from today's roster does not erase a saved task explanation.
+        if key == REORGANIZATION_REASONS:
+            data[key] = rows
+            continue
         data[key] = [filtered for row in rows if (filtered := policy.item(row)) is not None] if (
             isinstance(rows, list) and any(isinstance(row, dict) and (row.get("task_id") or row.get("assignees")
                 or row.get("person") or row.get("author")) for row in rows)

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.services.report_reorganization_reasons import REORGANIZATION_REASONS, with_reorganization_reasons
+
 import argparse
 import asyncio
 import json
@@ -52,18 +54,21 @@ async def main() -> None:
             db, sections, section_title=SECTION_TITLES[4], report_day=row.report_date,
             leave_day=row.tomorrow_date, snapshot=row.generated_snapshot,
         )
-        plain_text = render_plain_text(row.subject, row.report_date, row.tomorrow_date, sections)
+        delivery_sections = with_reorganization_reasons(
+            sections, (row.generated_snapshot or {}).get(REORGANIZATION_REASONS), kind="M3",
+        )
+        plain_text = render_plain_text(row.subject, row.report_date, row.tomorrow_date, delivery_sections)
         if args.send:
             message = await send_meetings_report(
                 row.subject,
                 await configured_recipients(),
                 plain_text,
-                render_html(row.subject, row.report_date, row.tomorrow_date, sections,
+                render_html(row.subject, row.report_date, row.tomorrow_date, delivery_sections,
                             tomorrow_symbols_html=(row.generated_snapshot or {}).get("tomorrow_symbols_html")),
                 db=db,
                 report_day=row.report_date,
                 tomorrow=row.tomorrow_date,
-                sections=sections,
+                sections=delivery_sections,
             )
             row.status = "SENT"
             row.sent_at = datetime.now(report_timezone())

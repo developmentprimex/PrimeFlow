@@ -2,9 +2,14 @@ import asyncio
 import uuid
 import unittest
 from datetime import date, datetime
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
+
+from bs4 import BeautifulSoup
+from docx import Document
+from PIL import Image
 
 from app.services.after_break_report import (
     DISPLAY_SECTION_TITLES,
@@ -30,7 +35,9 @@ from app.services.after_break_report import (
     render_html,
     render_plain_text,
 )
-from app.services.meetings_report import _render_ascii_table_html, _table_tone_from_label
+from app.services.meetings_report import (
+    _render_ascii_table_html, _table_tone_from_label, render_section_report_docx, render_section_report_png,
+)
 from app.services.meeting_point_manual_sync import is_known_report_title, merge_common_view_manual_sections, section_group_label, with_section_keys
 from app.services.discord_ga_replies import GA_REPLIES_SECTION_TITLE
 from app.services.discord_ga_reactions import GA_REACTIONS_SECTION_TITLE
@@ -585,6 +592,34 @@ class UnfinishedPriorityTaskRowsTests(unittest.TestCase):
         self.assertEqual(html.count('class="todo"'), 1)
         self.assertIn("DUE DATE", html)
         self.assertIn("SOT", html)
+
+    def test_priority_progress_shows_done_deadlines_in_green(self) -> None:
+        lines = _ascii_table(
+            M2_PRIORITY_PROGRESS_TITLE,
+            [("NR", 3), ("LLOJI", 20), ("TITULLI", 28), ("DUE DATE", 12), ("PROGRESI", 20)],
+            [
+                ["1", "DEADLINE", "Completed deadline", "27.11.2026", "DONE"],
+                ["2", "DEADLINE / 08:00", "Completed 08:00 deadline", "SOT", "DONE · U krye"],
+                ["3", "DEADLINE / 08:00", "Open deadline", "27.11.2026", "IN PROGRESS"],
+            ],
+        )
+        table = BeautifulSoup(_render_ascii_table_html(lines), "html.parser")
+        rows = {row.find_all("td")[2].get_text(strip=True): row for row in table.select("tr.done, tr.deadline")}
+        self.assertEqual(rows["Completed deadline"]["bgcolor"], "#d4ffe1")
+        combined = rows["Completed 08:00 deadline"]
+        self.assertEqual(combined["bgcolor"], "#d4ffe1")
+        self.assertIn("border-top:3px solid #dc2626", combined.find_all("td")[0]["style"])
+        self.assertEqual(combined.find_all("td")[3]["bgcolor"], "#DC2626")
+        self.assertEqual(rows["Open deadline"]["bgcolor"], "#dc2626")
+
+        day = date(2026, 11, 24)
+        sections = [{"title": M2_PRIORITY_PROGRESS_TITLE, "body": "\n".join(lines)}]
+        document = Document(BytesIO(render_section_report_docx("M2", "M2", day, sections)))
+        word_rows = {row.cells[2].text: row for table in document.tables for row in table.rows if len(row.cells) == 5}
+        for title in ("Completed deadline", "Completed 08:00 deadline"):
+            self.assertIn('w:fill="d4ffe1"', word_rows[title].cells[2]._tc.xml.lower())
+        with Image.open(BytesIO(render_section_report_png("M2", "M2", day, sections))) as image:
+            self.assertIn((212, 255, 225), set(image.convert("RGB").getdata()))
 
 
 class DoneAmTaskRowsTests(unittest.TestCase):

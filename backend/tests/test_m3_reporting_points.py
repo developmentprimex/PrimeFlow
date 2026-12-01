@@ -589,7 +589,13 @@ class CaptureAndWorkflowTests(unittest.IsolatedAsyncioTestCase):
               patch.object(service, "build_underload_staff", new=AsyncMock(return_value=[{"person": "Arta"}])),
               patch.object(service, "build_unheld_meetings", new=AsyncMock(return_value=[])),
               patch.object(service, "build_realization_capture", new=AsyncMock(return_value={"percent": 71}))):
-            await service.refresh_report(AsyncMock(), row, now)
+            db = AsyncMock()
+            db.execute.side_effect = [
+                MagicMock(all=lambda: [("task", now.date(), "Arta", "arta", "", "Detyra", "PV", "")]),
+                MagicMock(all=lambda: []),
+            ]
+            await service.refresh_report(db, row, now)
+        self.assertEqual(row.data["reorganization_reasons"][0]["reason"], "PV")
         self.assertEqual(row.manual_answers, {"ga_reorganization": "Jo"})
         self.assertEqual(row.data["underload"], [{"person": "Arta"}])
         self.assertEqual(row.realization, {"percent": 71})
@@ -603,7 +609,9 @@ class CaptureAndWorkflowTests(unittest.IsolatedAsyncioTestCase):
               patch.object(service, "build_underload_staff", new=AsyncMock(return_value=[])),
               patch.object(service, "build_unheld_meetings", new=AsyncMock(return_value=[])),
               patch.object(service, "build_realization_capture", new=AsyncMock(return_value={"percent": 25.6}))):
-            await service.refresh_report(AsyncMock(), row, now)
+            db = AsyncMock()
+            db.execute.return_value = MagicMock(all=lambda: [])
+            await service.refresh_report(db, row, now)
         self.assertEqual(row.realization, {"percent": 25.6})
         self.assertIsNone(row.realization_captured_at)
 
@@ -651,6 +659,7 @@ class CaptureAndWorkflowTests(unittest.IsolatedAsyncioTestCase):
                                       data={}, status="SENT", sent_at=sent_at, gmail_message_id="old-message",
                                       realization={"percent": 62}, realization_captured_at=sent_at)
         db = AsyncMock()
+        db.execute.return_value = MagicMock(all=lambda: [])
         with patch.object(api, "datetime") as clock, patch.object(service, "datetime") as service_clock, \
              patch.object(api, "locked_report", new=AsyncMock(return_value=row)), patch.object(api, "add_audit_log"), \
              patch.object(service, "build_task_data", new=AsyncMock(return_value={"untouched": []})), \
