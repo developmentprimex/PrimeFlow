@@ -3,6 +3,7 @@
 import * as React from "react"
 import { WeeklyRealizationTable, weeklyMetrics } from "./components/WeeklyRealizationTable"
 import { RealizationProposalNotice } from "@/components/realization-proposal-notice"
+import { MiraTaskUpdates } from "@/components/mira/task-updates"
 import { RealizationWeeklyDiamonds } from "@/components/realization-weekly-diamonds"
 import { DailyRealizationView } from "./components/DailyRealizationView"
 import { MonthlyRealizationView } from "./components/MonthlyRealizationView"
@@ -272,6 +273,7 @@ function DayTaskCard({
       {task.rlz_impact === "PINK_ACTION_REQUIRED" ? (
         <p className="mt-2 rounded-md bg-rose-700 px-2 py-1 text-[10px] font-bold text-white">PINK · ndikon me ? derisa të ketë progres ose arsye të aprovuar</p>
       ) : null}
+      <MiraTaskUpdates updates={task.mira_updates} />
     </div>
   )
 }

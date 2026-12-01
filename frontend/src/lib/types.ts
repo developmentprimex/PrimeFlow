@@ -313,7 +313,15 @@ export interface PxJavPlanningBrief {
   sq?: string | null
 }
 
+export interface MiraTaskUpdate {
+  id: string
+  date: string
+  comment: string
+  source_url: string
+}
+
 export interface Task {
+  mira_updates?: MiraTaskUpdate[]
   pause_until?: string | null
   pause_periods?: import("./task-pause").TaskPausePeriod[]
   id: string
@@ -863,6 +871,7 @@ export interface RealizationPeriod {
 }
 
 export interface RealizationTaskFact {
+  mira_updates?: MiraTaskUpdate[]
   adjustment_status?: string | null
   manager_decision?: DailyRealizationManagerDecision | null
   timeline?: DailyRealizationTimelineEvent[]
@@ -1045,6 +1054,7 @@ export interface DailyRealizationManagerDecision {
 }
 
 export interface DailyRealizationTask {
+  mira_updates?: MiraTaskUpdate[]
   original_start_date?: string | null
   start_date_on_day?: string | null
   quantity?: { source: "title" | "products"; planned: number; completed: number; delta: number } | null

@@ -293,7 +293,7 @@ async def discord_detail(db, meeting_id):
     if (not hosts and not host_for_slot and slot and slot in await discord_one_h.slot_groups(db)
             and await voice_for_slot(db, *slot) == meeting_id):
         host_ids.append(str(discord_one_h.slot_id(*slot)))
-    return {**detail, "source": "discord", "title": voice.mira_title or detail["title"],
+    return {**detail, "source": "discord", "recorder": voice.recorder, "title": voice.mira_title or detail["title"],
             "has_custom_title": bool(voice.mira_title), "status": voice.status, "notes": notes, "host_ids": host_ids,
             "created_tasks": await created_tasks(db, hosts, dictation)}
 

@@ -4483,6 +4483,9 @@ async def _daily_report_rows_for_user(
 
     daily_tasks = tasks_today + tasks_overdue
     task_comment_map = await _user_comments_for_tasks(db, [t.id for t in daily_tasks], user_id)
+    from app.services.mira_task_comments import comments_for_tasks, export_comment
+
+    mira_updates = await comments_for_tasks(db, [t.id for t in daily_tasks], day, day)
 
     project_ids = {t.project_id for t in daily_tasks if t.project_id is not None}
     project_map: dict[uuid.UUID, str] = {}
@@ -4667,7 +4670,7 @@ async def _daily_report_rows_for_user(
         )
         period = _resolve_period(task.finish_period, base_dt)
         status = _format_task_status("DONE" if task.completed_at else task.status)
-        comment = task_comment_map.get(task.id) or ""
+        comment = export_comment(task_comment_map.get(task.id), mira_updates.get(task.id, ()))
         if task.project_id is None:
             fast_rows.append(
                 (
@@ -4730,6 +4733,7 @@ async def _daily_report_rows_for_user(
 
     all_system_task_ids = [task.id for task, _, _ in (system_today_rows + system_acted_today_rows + system_overdue_rows)]
     system_comment_map = await _user_comments_for_tasks(db, all_system_task_ids, user_id)
+    system_mira_updates = await comments_for_tasks(db, all_system_task_ids, day, day)
 
     def _system_task_status(task: Task) -> str:
         raw_status = (str(task.status or "")).upper()
@@ -4764,7 +4768,7 @@ async def _daily_report_rows_for_user(
                 date_cell(start_day),
                 date_cell(due_day),
                 tyo,
-                system_comment_map.get(task.id) or "",
+                export_comment(system_comment_map.get(task.id), system_mira_updates.get(task.id, ())),
             ]
         )
 

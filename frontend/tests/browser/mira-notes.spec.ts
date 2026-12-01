@@ -104,6 +104,75 @@ test("meeting dates appear once in the list and in meeting details", async ({ pa
   await expect(page.getByRole("heading", { name: "ZHVILLIM · 24.11.2026 08:08", exact: true })).toBeVisible()
 })
 
+test("a Development transcript can save a proposed update to the selected task", async ({ page }) => {
+  await shell(page)
+  const segment = { id: "speech-segment", start_ms: 5000, end_ms: 8500, speaker: "Arta",
+    text: "Katalogu është në pritje të fotove." }
+  const proposal = { id: "proposal", segment_id: segment.id, start_ms: segment.start_ms, speaker: segment.speaker,
+    reference: "Katalogu", evidence: segment.text, comment: "Në pritje të fotove.",
+    candidates: [
+      { id: "catalog-a", title: "Katalogu", assignee: "Arta", project: "Produkte A" },
+      { id: "catalog-b", title: "Katalogu", assignee: "Arta", project: "Produkte B" },
+    ] }
+  const path = `**/api/mira/meeting-catalog/discord/${meetingId}`
+  await page.route(path, route => route.fulfill({ json: {
+    ...meeting, source: "discord", recorder: "ai_agent", transcript: [segment], notes: [], host_ids: [],
+  } }))
+  await page.route(`${path}/task-comments`, route => {
+    const analyzed = route.request().method() === "POST"
+    return route.fulfill({ json: { analyzed, proposals: analyzed ? [proposal] : [] } })
+  })
+  await page.route(`${path}/task-comments/proposal`, route => {
+    expect(route.request().postDataJSON()).toEqual({ task_id: "catalog-b" })
+    return route.fulfill({ json: { saved_task_id: "catalog-b" } })
+  })
+
+  await page.goto(`/mira?tab=takimet&meeting=${meetingId}&source=discord`)
+  await page.getByRole("button", { name: "Analizo transkriptin" }).click()
+  await expect(page.getByRole("link", { name: "Arta · 00:05" })).toHaveAttribute("href", /#segment-speech-segment$/)
+  await expect(page.getByRole("button", { name: "Ruaj komentin" })).toBeDisabled()
+  await page.getByRole("combobox", { name: "Zgjidh detyrën" }).selectOption("catalog-b")
+  await page.getByRole("button", { name: "Ruaj komentin" }).click()
+  await expect(page.getByRole("link", { name: "Komenti u ruajt te detyra" })).toHaveAttribute("href", "/tasks/catalog-b")
+  await page.getByRole("link", { name: "Arta · 00:05" }).click()
+  await expect(page.locator("#segment-speech-segment")).toHaveAttribute("data-source", "true")
+})
+
+test("the Mira comments tab shows provenance and links a pending comment", async ({ page }) => {
+  await shell(page)
+  let taskId: string | null = null
+  const proposal = { id: "proposal", comment: "Pret fotot.", speaker: "Arta", start_ms: 5000,
+    reference: "Katalogu", evidence: "Katalogu pret fotot.", segment_id: "speech-segment",
+    candidates: [{ id: "catalog", title: "Katalogu", assignee: "Arta", project: "Produkte" }] }
+  const source = `/mira?tab=takimet&meeting=${meetingId}&source=discord&view=transcript#segment-speech-segment`
+  await page.route("**/api/mira/task-comments?*", route => {
+    const status = new URL(route.request().url()).searchParams.get("status")
+    const row = { ...proposal, task_id: taskId, task_title: taskId && "Katalogu", meeting_id: meetingId,
+      meeting_title: "Takimi Zhvillim", meeting_date: "2026-12-01", source_url: source }
+    return route.fulfill({ json: { items: status === "pending" && taskId ? [] : [row], has_more: false } })
+  })
+  const path = `**/api/mira/meeting-catalog/discord/${meetingId}/task-comments`
+  await page.route(path, route => route.fulfill({ json: { proposals: [proposal] } }))
+  await page.route(`${path}/proposal`, route => {
+    taskId = route.request().postDataJSON().task_id
+    return route.fulfill({ json: { saved_task_id: taskId } })
+  })
+
+  await page.goto("/comments")
+  await page.getByRole("link", { name: "Nga Mira" }).click()
+  const table = page.getByRole("table", { name: "Komentet e detyrave nga Mira" })
+  await expect(table.getByRole("link", { name: "Takimi Zhvillim · 00:05" })).toHaveAttribute("href", source)
+  await expect(table.getByRole("cell", { name: "Arta", exact: true })).toBeVisible()
+  await expect(table.locator("time")).toHaveAttribute("datetime", "2026-12-01")
+  await page.getByRole("combobox", { name: "Gjendja e komentit" }).selectOption("pending")
+  await table.getByRole("button", { name: "Pret lidhje me detyrën" }).click()
+  await table.getByRole("combobox", { name: "Zgjidh detyrën" }).selectOption("catalog")
+  await table.getByRole("button", { name: "Ruaj komentin" }).click()
+  await expect(page.getByText("Nuk ka komente nga Mira për këtë gjendje.")).toBeVisible()
+  await page.getByRole("combobox", { name: "Gjendja e komentit" }).selectOption("saved")
+  await expect(table.getByRole("link", { name: "Katalogu" })).toHaveAttribute("href", "/tasks/catalog")
+})
+
 test("a manager can rename a Discord recording from the catalog", async ({ page }) => {
   await shell(page, { role: "MANAGER" })
   let item = { ...meeting, source: "discord", group: "AI_AGENT", recorder: "ai_agent", title: "ZHVILLIM", has_custom_title: false }

@@ -1,11 +1,13 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { CheckCheck, MessageCircle, RefreshCw } from "lucide-react"
 import { toast } from "sonner"
 import { commentDate, useMarkerComments, type MarkerComment } from "@/components/marker-comments-context"
 import { Button } from "@/components/ui/button"
+import { MiraCommentInbox } from "@/components/mira/comment-inbox"
 import { getPlainMarkedText } from "@/lib/note-markup"
 import { personInitials } from "@/lib/person-initials"
 import { useAuth } from "@/lib/auth"
@@ -130,7 +132,7 @@ function CommentsInbox() {
   return (
     <div className="w-full space-y-4">
       <div className="flex items-start justify-between gap-3">
-        <div><h1 className="flex items-center gap-2 text-xl font-bold"><MessageCircle className="text-blue-600" />Simbolet dhe komentet</h1><p className="mt-1 text-sm text-muted-foreground">{scope === "all" ? "Simbolet dhe komentet e të gjithë përdoruesve, pavarësisht departamentit." : "Simbolet dhe komentet që të përkasin, pavarësisht datës së detyrës."} Leximin e konfirmojnë vetëm personat përgjegjës të detyrës.</p></div>
+        <p className="text-sm text-muted-foreground">{scope === "all" ? "Simbolet dhe komentet e të gjithë përdoruesve, pavarësisht departamentit." : "Simbolet dhe komentet që të përkasin, pavarësisht datës së detyrës."} Leximin e konfirmojnë vetëm personat përgjegjës të detyrës.</p>
         <Button variant="outline" disabled={comments.loading || allLoading} onClick={() => { void comments.refresh(); void loadAll() }}><RefreshCw className="size-4" />Ringarko</Button>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -245,6 +247,29 @@ function CommentsInbox() {
   )
 }
 
+function CommentViews() {
+  const params = useSearchParams()
+  const fromMira = params.get("tab") === "mira"
+  const markerParams = new URLSearchParams(params.toString())
+  markerParams.delete("tab")
+  const miraParams = new URLSearchParams(markerParams)
+  miraParams.delete("comment")
+  miraParams.set("tab", "mira")
+  const markerUrl = markerParams.size ? `/comments?${markerParams}` : "/comments"
+  return <div className="w-full space-y-4">
+    <h1 className="flex items-center gap-2 text-xl font-bold"><MessageCircle className="text-blue-600" />Simbolet dhe komentet</h1>
+    <nav aria-label="Pamjet e komenteve" className="flex flex-wrap gap-2 border-b pb-2">
+      <Button asChild size="sm" variant={fromMira ? "ghost" : "default"}>
+        <Link href={markerUrl} scroll={false} aria-current={fromMira ? undefined : "page"}>Simbolet</Link>
+      </Button>
+      <Button asChild size="sm" variant={fromMira ? "default" : "ghost"}>
+        <Link href={`/comments?${miraParams}`} scroll={false} aria-current={fromMira ? "page" : undefined}>Nga Mira</Link>
+      </Button>
+    </nav>
+    {fromMira ? <MiraCommentInbox /> : <CommentsInbox />}
+  </div>
+}
+
 export default function CommentsPage() {
-  return <React.Suspense fallback={<p>Duke ngarkuar komentet…</p>}><CommentsInbox /></React.Suspense>
+  return <React.Suspense fallback={<p>Duke ngarkuar komentet…</p>}><CommentViews /></React.Suspense>
 }

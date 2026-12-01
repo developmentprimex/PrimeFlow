@@ -1,6 +1,7 @@
 "use client"
 
 import { TaskPauseBadge } from "@/components/task-pause-field"
+import { MiraTaskUpdates } from "@/components/mira/task-updates"
 import * as React from "react"
 import { DailyStaffTable } from "./DailyStaffTable"
 import { RealizationDailyPersonComment } from "@/components/realization-daily-person-comment"
@@ -88,7 +89,25 @@ function Bar({ m, compact = false }: { m: DailyRealizationMetrics; compact?: boo
 
 
 function issueState(t: DailyRealizationTask) { return { reason:t.reason_missing||t.issues.some(i=>reasonIssues.has(i)), comment:t.comment_missing||t.issues.some(i=>commentIssues.has(i)), due:t.issues.includes("DUE_DATE_NOT_MOVED"), slot:t.issues.includes("ONE_H_SLOT_MISSING") } }
-function Explanation({ t }: { t: DailyRealizationTask }) { const i=issueState(t), missing=i.reason||i.comment, detail=i.reason&&i.comment?"Mungon arsyeja dhe komenti":i.reason?"Mungon arsyeja":"Mungon komenti", reason=dailyRlzReasonLabel(t.reason_code); return <div className="max-w-56 space-y-1.5">{missing&&<div title={detail}><Badge variant="outline" className="border-amber-300 bg-amber-50 text-[10px] text-amber-800"><AlertTriangle className="mr-1 h-3 w-3"/>Kërkon sqarim</Badge><p className="mt-1 text-[10px] text-amber-700">{detail}</p></div>}{!missing&&reason&&<p className="text-xs font-semibold">{reason}</p>}{t.comment&&<p className="line-clamp-2 text-xs text-slate-500" title={t.comment}>{t.comment}</p>}{i.slot&&<p className="text-[10px] font-medium text-amber-700">⚠ Mungon 1H sloti</p>}</div> }
+function Explanation({ t }: { t: DailyRealizationTask }) {
+  const issue = issueState(t)
+  const missing = issue.reason || issue.comment
+  const detail = issue.reason && issue.comment ? "Mungon arsyeja dhe komenti"
+    : issue.reason ? "Mungon arsyeja" : "Mungon komenti"
+  const reason = dailyRlzReasonLabel(t.reason_code)
+  return <div className="max-w-56 space-y-1.5">
+    {missing && <div title={detail}>
+      <Badge variant="outline" className="border-amber-300 bg-amber-50 text-[10px] text-amber-800">
+        <AlertTriangle className="mr-1 h-3 w-3" />Kërkon sqarim
+      </Badge>
+      <p className="mt-1 text-[10px] text-amber-700">{detail}</p>
+    </div>}
+    {!missing && reason && <p className="text-xs font-semibold">{reason}</p>}
+    {t.comment && <p className="line-clamp-2 text-xs text-slate-500" title={t.comment}>{t.comment}</p>}
+    <MiraTaskUpdates updates={t.mira_updates} />
+    {issue.slot && <p className="text-[10px] font-medium text-amber-700">⚠ Mungon 1H sloti</p>}
+  </div>
+}
 function PlanDue({ t, day }: { t: DailyRealizationTask; day: string }) {
   const i=issueState(t), dueToday=t.current_due_date?.slice(0,10)===day
   const deadlineName=t.deadline_critical?"Deadline Important":"Deadline"

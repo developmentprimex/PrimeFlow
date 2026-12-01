@@ -12,6 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea"
 import { HostMeetingPanel, Summary } from "@/components/mira/meetings-tab"
 import { MeetingNotes, type MeetingNote } from "@/components/mira/notes-tab"
+import { MeetingTaskComments } from "@/components/mira/meeting-task-comments"
 import { useAuth } from "@/lib/auth"
 import { formatDateDMY } from "@/lib/dates"
 import { dayLabel, groupTranscriptBySpeaker, json, STATUS_LABELS, transcriptTime as timestamp, type MeetingDetail as HostDetail } from "@/lib/mira"
@@ -57,6 +58,7 @@ type MemoryPoint = Pick<MemoryListItem, "id" | "title" | "kind" | "status"> & {
 }
 type PreviousPoint = { id: string; title: string; text: string; meeting_id: string; meeting_title: string; date: string; status?: MemoryListItem["status"] }
 type MeetingDetail = Pick<Meeting, "id" | "source" | "title" | "has_custom_title"> & {
+  recorder?: string
   started_at?: string
   status?: string
   partial?: boolean
@@ -605,6 +607,9 @@ export function NotetakerTab({ meetingId, source, view, filter }: {
         </p>
       </header>
       {detail.partial && <p className="rounded-md border border-amber-500/50 px-3 py-2 text-sm">Regjistrimi ose transkripti është i pjesshëm.</p>}
+      {detail.source === "discord" && detail.recorder === "ai_agent" &&
+        (detail.status === "READY" || detail.status === "SAVED") && detail.transcript.length > 0 &&
+        <MeetingTaskComments key={detail.id} meetingId={detail.id} transcriptUrl={url("transcript")} />}
       {(createdTasks.length > 0 || createdNotes.length > 0) && <section className="space-y-2 rounded-lg border border-violet-200 bg-violet-50/60 p-3 dark:border-violet-900 dark:bg-violet-950/30">
         <h3 className="text-sm font-semibold">Detyra dhe shënime nga takimi</h3>
         <Table aria-label="Detyra dhe shënime nga takimi"

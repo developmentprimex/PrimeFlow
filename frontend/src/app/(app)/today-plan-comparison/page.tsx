@@ -245,7 +245,7 @@ export default function TodayPlanComparisonPage() {
       <div className="space-y-3 text-sm">
         {!current ? <p role="status">Po ngarkohet krahasimi…</p>
           : !comparison ? <p role="alert">Krahasimi nuk u ngarkua. Provo ta rifreskosh.</p>
-          : comparison.status === "no_plan" ? <p>Nuk ka plan të ruajtur në 17:00 për këtë datë.</p>
+          : comparison.status === "no_plan" ? <p>Nuk ka plan të ruajtur për këtë datë.</p>
           : comparison.status === "no_archive" ? <p>Gjendja e arkivuar e Today nuk është e disponueshme për krahasim.</p>
           : comparison.status === "ready" && (changes.length ? (
             <>
@@ -288,7 +288,7 @@ export default function TodayPlanComparisonPage() {
                         </DropdownMenu>
                       </div>
                     </TableHead>
-                    <TableHead scope="col" className="border-l px-3 font-semibold">PLANI NË 17:00</TableHead>
+                    <TableHead scope="col" className="border-l px-3 font-semibold">PLANI NË {comparison.saved_at.slice(11, 16)}</TableHead>
                     <TableHead scope="col" className="border-l px-3 font-semibold">SOT</TableHead>
                   </TableRow>
                 </TableHeader>

@@ -1929,6 +1929,11 @@ async def get_task(
         )
     ).scalars().all()
     dto.alignment_user_ids = list(rows) if rows else None
+    from app.services.mira_task_comments import comments_for_tasks
+    from app.schemas.task import MiraTaskUpdate
+
+    saved_updates = await comments_for_tasks(db, [task.id])
+    dto.mira_updates = [MiraTaskUpdate.model_validate(update) for update in saved_updates.get(task.id, ())]
     return dto
 
 

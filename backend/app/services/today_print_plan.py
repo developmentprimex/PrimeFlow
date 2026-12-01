@@ -1,4 +1,4 @@
-"""Save Tomorrow's task grid at 17:00 and compare it with the same day's Today grid."""
+"""Save Tomorrow's task grid at 16:30 and compare it with the same day's Today grid."""
 from __future__ import annotations
 
 import asyncio
@@ -26,8 +26,8 @@ from app.services.tomorrow_print_report import (
 
 logger = logging.getLogger(__name__)
 PLAN_KIND = "TOMORROW_PLAN"
-CAPTURE_TIME = time(16, 59, 59)
-SAVE_TIME = time(17)
+CAPTURE_TIME = time(16, 29, 59)
+SAVE_TIME = time(16, 30)
 DATE_FIELDS = {"start_date": "startDate", "due_date": "dueDate"}
 DATE_ACTIONS = {f"task.{field}_changed": field for field in DATE_FIELDS}
 
