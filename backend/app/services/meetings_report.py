@@ -47,7 +47,7 @@ from app.services.microsoft_calendar_sync import is_common_view_visible_meeting
 from app.services.personal_task_owner import personal_task_owner
 from app.services.primeflow_report import GmailService, one_h_marker_symbol, report_timezone
 from app.services.system_task_schedule import matches_template_date
-from app.services.task_title_rules import normalize_email_task_title, title_has_eight_am_indicator
+from app.services.task_title_rules import normalize_email_task_title, task_title_heading, title_has_eight_am_indicator
 from app.services.task_marker import active_one_h_marker
 from app.services.task_product_counts import task_product_counts
 
@@ -893,7 +893,7 @@ def common_view_item_sort_key(item: dict[str, Any]) -> tuple:
     title = _common_title(item)
     important = bool(item.get("is_deadline_important") or item.get("isDeadlineImportant"))
     eight_am = title_has_eight_am_indicator(
-        title,
+        str(item.get("title") or item.get("task_title") or item.get("task") or item.get("note") or ""),
         is_system_task=bool(
             item.get("is_system_task")
             or item.get("isSystemTask")
@@ -1311,15 +1311,19 @@ def _clean_task_title(value: str | None, *, is_system_task: bool = False, marked
     """
     cleaned = TECHNICAL_TAG.sub("", value or "")
     candidates = [line.strip() for line in cleaned.splitlines() if line.strip()]
+    heading = task_title_heading(cleaned)
     title_line = next((line for line in candidates if TITLE_PREFIX.search(line)), "")
     if not title_line:
         title_line = next((line for line in candidates if not re.match(r"^\d+\.", line)), "")
+    if title_has_eight_am_indicator(heading, is_system_task=is_system_task):
+        title_line = heading
     line_position = cleaned.find(title_line) if title_line else -1
+    is_heading = title_line == heading
     title_line = DUE_SUFFIX.sub("", title_line)
-    title = normalize_email_task_title(
-        re.sub(r"\s+", " ", title_line).strip(),
-        is_system_task=is_system_task,
-    ) or "-"
+    title = re.sub(r"\s+", " ", title_line).strip()
+    if is_heading:
+        title = normalize_email_task_title(title, is_system_task=is_system_task)
+    title = title or "-"
     if not marked or not value or "[done]]" not in value.lower():
         return title
     line_start = cleaned.rfind("\n", 0, line_position) + 1 if line_position >= 0 else -1
@@ -1484,7 +1488,6 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
             task.title,
             is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)),
         )
-        or (task.due_date and _local_time(task.due_date) == "08:00")
     ]
     deadline = [task for task in new_task_review_tasks if task.is_deadline_important]
     one_h_no_slot = [task for task in tomorrow_tasks if task.is_1h_report and not task.one_h_report_slot]

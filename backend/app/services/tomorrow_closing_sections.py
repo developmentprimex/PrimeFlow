@@ -16,6 +16,7 @@ from app.models.project import Project
 from app.models.task import Task
 from app.services.after_break_report import BLUE_NOTE_COLUMNS, load_blue_notes
 from app.services.daily_report_logic import daily_report_tyo_label, planned_range_for_daily_report
+from app.services.task_title_rules import title_has_eight_am_indicator
 from app.services.meetings_report import (
     _all_participant_user_ids,
     _assignee_names,
@@ -71,12 +72,12 @@ def _task_row(
     *,
     status: str | None = None,
 ) -> ClosingTableRow:
-    title = _clean_task_title(task.title)
+    title = _clean_task_title(task.title, is_system_task=_is_system_task(task))
     return ClosingTableRow(
         values=[*values, title],
         status=status or _normalize_report_status(task.status),
         is_deadline=bool(task.is_deadline_important),
-        is_eight_am="08:00" in title or _m3_task_type_label(task) == "08:00",
+        is_eight_am=title_has_eight_am_indicator(task.title, is_system_task=_is_system_task(task)),
     )
 
 

@@ -55,6 +55,12 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
 
 ## Lista e kontrolleve sipas kategorisë
 
+Shenja `08:00` e detyrës lexohet nga rreshti i parë jo bosh i titullit.
+`EM` njihet si fjalë më vete pavarësisht shkronjave të mëdha ose të vogla.
+Kontrollo PX Notes, Common View, My View, raportet M1/M2/M3, 1H SHTYPI
+Today/Tomorrow, M3 PIKAT, BZ, Discord dhe eksportet për tituj me disa rreshta.
+Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
+
 | Ndryshime në… | Ku duhet të kontrollohen |
 |---|---|
 | Taska - ndryshime të përgjithshme | My View, Department Views, Finance View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, 1H Reports, PX Notes, PX JAV, Weekly Planner, Monthly Planner, Open Tasks, Admin Tasks, Projects, Task Details, Realization, Reports, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT, Meeting Scheduler, WFC INT, Comments, Reviews, Kontrolli ditor RLZ, Weekly Planning Check |

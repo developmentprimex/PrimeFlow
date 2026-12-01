@@ -193,7 +193,7 @@ class SelectionTests(unittest.TestCase):
                 task(due_date=datetime(2026, 10, 5, 6, tzinfo=timezone.utc), title="Task due at eight")]
         result = service.select_task_sections(rows, [], DAY)["untouched"]
         self.assertEqual([row["marker"] for row in result], ["(👁)", "!", "", ""])
-        self.assertEqual([row["eight_am"] for row in result], [False, True, False, True])
+        self.assertEqual([row["eight_am"] for row in result], [False, True, False, False])
         self.assertTrue(result[2]["is_system_task"])
 
     def test_delivery_accepts_m3_as_either_of_two_symbols(self):

@@ -1,5 +1,6 @@
 "use client"
 
+import { titleHasEightAmIndicator, normalizeEmailTaskTitle } from "@/lib/task-title-rules"
 import * as React from "react"
 import { TaskTitleStrikeEditor } from "@/components/task-title-strike-editor"
 import { getPlainMarkedText } from "@/lib/note-markup"
@@ -66,8 +67,6 @@ const ONE_H_REPORT_SLOT_OPTIONS = [
   { value: "16:00", label: "16:00" },
 ] as const
 const ONE_H_REPORT_SLOT_SET = new Set<string>(ONE_H_REPORT_SLOT_OPTIONS.map((option) => option.value))
-const EMAIL_TASK_TITLE_RE = /\bEM\b/i
-const EIGHT_AM_TITLE_RE = /\b0?8:00\b/
 
 type TaskStatusValue = typeof TASK_STATUS_OPTIONS[number]["value"]
 type FastTaskTypeValue = typeof FAST_TASK_TYPES[number]["value"]
@@ -78,15 +77,6 @@ function getOneHReportSlotValue(value?: string | null) {
   return ONE_H_REPORT_SLOT_SET.has(normalized) ? normalized : ONE_H_REPORT_SLOT_NONE_VALUE
 }
 
-function isEmailTaskTitle(title: string) {
-  return EMAIL_TASK_TITLE_RE.test(title)
-}
-
-function normalizeEmailTaskTitle(title: string) {
-  const trimmed = title.trim()
-  if (!isEmailTaskTitle(trimmed) || EIGHT_AM_TITLE_RE.test(trimmed)) return trimmed
-  return `08:00 ${trimmed}`
-}
 
 function getCurrentFastTaskType(task: Task | null): FastTaskTypeValue {
   if (!task) return "N"
@@ -211,7 +201,7 @@ export function TaskEditDialog({
   const handleSave = React.useCallback(async () => {
     if (!task) return
 
-    const nextTitle = normalizeEmailTaskTitle(title)
+    const nextTitle = normalizeEmailTaskTitle(title, Boolean(task.system_template_origin_id || task.system_task_slot_id))
     if (!isNoteOriginTask && getPlainMarkedText(nextTitle).trim().length < 2) {
       toast.error("Title must be at least 2 characters.")
       return
@@ -515,7 +505,7 @@ export function TaskEditDialog({
                 <Select
                   value={oneHReportSlot}
                   onValueChange={(value) => {
-                    if (EIGHT_AM_TITLE_RE.test(normalizeEmailTaskTitle(title)) && value !== "10:00") {
+                    if (titleHasEightAmIndicator(title, Boolean(task.system_template_origin_id || task.system_task_slot_id)) && value !== "10:00") {
                       toast.warning("08:00 tasks are 1H tasks and must use the 10:00 slot.")
                       setOneHReportSlot("10:00")
                       return

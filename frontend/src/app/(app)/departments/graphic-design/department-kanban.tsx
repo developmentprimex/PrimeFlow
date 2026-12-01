@@ -1,5 +1,6 @@
 "use client"
 
+import { taskRowHasEightAmIndicator } from "@/lib/task-title-rules"
 import { DailyProjectCoverageNotices } from "@/components/daily-project-coverage-notices"
 import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
@@ -1042,9 +1043,6 @@ function formatTyoDisplay(value: string, dateValue?: string | null, showDate = t
   return `${value} - ${dateLabel}`
 }
 
-function titleHasEightAmIndicator(title?: string | null) {
-  return typeof title === "string" && /\b08:00\b/.test(title)
-}
 
 function fastReportSubtypeShort(task: Task) {
   const base = noProjectTypeLabel(task)
@@ -3201,7 +3199,7 @@ export default function DepartmentKanban() {
     const importantDeadlineRank = (row: (typeof rows)[number]) => {
       const rowDate = row.sortDate ? toDate(row.sortDate) : null
       if (rowDate && dayKey(rowDate) === dayKey(selectedAllReportDate)) {
-        if (titleHasEightAmIndicator(row.title)) return 0
+        if (taskRowHasEightAmIndicator(row)) return 0
         if (row.period === "PM") return 2
         return 1
       }
@@ -3215,7 +3213,7 @@ export default function DepartmentKanban() {
       const dateB = b.sortDate ? toDate(b.sortDate) : null
       const dateDiff = (dateA ? dayKey(dateA) : Number.MAX_SAFE_INTEGER) - (dateB ? dayKey(dateB) : Number.MAX_SAFE_INTEGER)
       if (dateDiff !== 0) return dateDiff
-      const eightAmDiff = Number(titleHasEightAmIndicator(b.title)) - Number(titleHasEightAmIndicator(a.title))
+      const eightAmDiff = Number(taskRowHasEightAmIndicator(b)) - Number(taskRowHasEightAmIndicator(a))
       if (eightAmDiff !== 0) return eightAmDiff
       return (a.period === "PM" ? 1 : 0) - (b.period === "PM" ? 1 : 0)
     }
@@ -3226,7 +3224,7 @@ export default function DepartmentKanban() {
       .sort(
         (a, b) =>
           a.order - b.order ||
-          Number(titleHasEightAmIndicator(b.row.title)) - Number(titleHasEightAmIndicator(a.row.title)) ||
+          Number(taskRowHasEightAmIndicator(b.row)) - Number(taskRowHasEightAmIndicator(a.row)) ||
           periodRank(a.row) - periodRank(b.row) ||
           a.index - b.index
       )
@@ -3255,7 +3253,7 @@ export default function DepartmentKanban() {
           if (deadlineDiff !== 0) return deadlineDiff
         }
         const eightAmDiff =
-          Number(titleHasEightAmIndicator(b.row.title)) - Number(titleHasEightAmIndicator(a.row.title))
+          Number(taskRowHasEightAmIndicator(b.row)) - Number(taskRowHasEightAmIndicator(a.row))
         if (eightAmDiff !== 0) return eightAmDiff
         const statusDiff =
           statusOrder[a.row.statusKey ?? "TODO"] - statusOrder[b.row.statusKey ?? "TODO"]
@@ -3631,7 +3629,7 @@ export default function DepartmentKanban() {
       const importantDeadlineRank = (row: (typeof rows)[number]) => {
         const rowDate = row.sortDate ? toDate(row.sortDate) : null
         if (rowDate && dayKey(rowDate) === dayKey(selectedAllReportDate)) {
-          if (titleHasEightAmIndicator(row.title)) return 0
+          if (taskRowHasEightAmIndicator(row)) return 0
           if (row.period === "PM") return 2
           return 1
         }
@@ -3645,7 +3643,7 @@ export default function DepartmentKanban() {
         const dateB = b.sortDate ? toDate(b.sortDate) : null
         const dateDiff = (dateA ? dayKey(dateA) : Number.MAX_SAFE_INTEGER) - (dateB ? dayKey(dateB) : Number.MAX_SAFE_INTEGER)
         if (dateDiff !== 0) return dateDiff
-        const eightAmDiff = Number(titleHasEightAmIndicator(b.title)) - Number(titleHasEightAmIndicator(a.title))
+        const eightAmDiff = Number(taskRowHasEightAmIndicator(b)) - Number(taskRowHasEightAmIndicator(a))
         if (eightAmDiff !== 0) return eightAmDiff
         return (a.period === "PM" ? 1 : 0) - (b.period === "PM" ? 1 : 0)
       }
@@ -3656,7 +3654,7 @@ export default function DepartmentKanban() {
         .sort(
           (a, b) =>
             a.order - b.order ||
-            Number(titleHasEightAmIndicator(b.row.title)) - Number(titleHasEightAmIndicator(a.row.title)) ||
+            Number(taskRowHasEightAmIndicator(b.row)) - Number(taskRowHasEightAmIndicator(a.row)) ||
             periodRank(a.row) - periodRank(b.row) ||
             sortByTyo(a.row, b.row) ||
             a.index - b.index
@@ -3685,7 +3683,7 @@ export default function DepartmentKanban() {
             if (deadlineDiff !== 0) return deadlineDiff
           }
           const eightAmDiff =
-            Number(titleHasEightAmIndicator(b.row.title)) - Number(titleHasEightAmIndicator(a.row.title))
+            Number(taskRowHasEightAmIndicator(b.row)) - Number(taskRowHasEightAmIndicator(a.row))
           if (eightAmDiff !== 0) return eightAmDiff
           const statusDiff =
             statusOrder[a.row.statusKey ?? "TODO"] - statusOrder[b.row.statusKey ?? "TODO"]
@@ -6696,7 +6694,7 @@ export default function DepartmentKanban() {
                               const commentKey = row.taskId ? `task:${row.taskId}` : ""
                               const previousValue = row.comment ?? ""
                               const isDeadlineImportant = row.taskId ? deadlineImportantTaskIds.has(row.taskId) : false
-                              const hasEightAmIndicator = titleHasEightAmIndicator(row.title)
+                              const hasEightAmIndicator = taskRowHasEightAmIndicator(row)
                               const isTitleExpanded = Boolean(expandedDailyReportTitleIds[rowId])
                               const canExpandTitle = hasDailyReportTitleDetails(row.title)
                               const visibleTitle = isTitleExpanded ? row.title : getDailyReportTitlePreview(row.title)
@@ -9310,7 +9308,7 @@ export default function DepartmentKanban() {
                 const importantDeadlineRank = (row: (typeof allRows)[number]) => {
                   const rowDate = row.sortDate ? toDate(row.sortDate) : null
                   if (rowDate && dayKey(rowDate) === dayKey(selectedAllReportDate)) {
-                    if (titleHasEightAmIndicator(row.title)) return 0
+                    if (taskRowHasEightAmIndicator(row)) return 0
                     if (row.period === "PM") return 2
                     return 1
                   }
@@ -9324,7 +9322,7 @@ export default function DepartmentKanban() {
                   const dateB = b.sortDate ? toDate(b.sortDate) : null
                   const dateDiff = (dateA ? dayKey(dateA) : Number.MAX_SAFE_INTEGER) - (dateB ? dayKey(dateB) : Number.MAX_SAFE_INTEGER)
                   if (dateDiff !== 0) return dateDiff
-                  const eightAmDiff = Number(titleHasEightAmIndicator(b.title)) - Number(titleHasEightAmIndicator(a.title))
+                  const eightAmDiff = Number(taskRowHasEightAmIndicator(b)) - Number(taskRowHasEightAmIndicator(a))
                   if (eightAmDiff !== 0) return eightAmDiff
                   return (a.period === "PM" ? 1 : 0) - (b.period === "PM" ? 1 : 0)
                 }
@@ -9350,7 +9348,7 @@ export default function DepartmentKanban() {
                   if (a.typeLabel === "FT" && b.typeLabel === "FT") {
                     const subtypeDiff = fastSubtypeOrder(a.subtype) - fastSubtypeOrder(b.subtype)
                     if (subtypeDiff !== 0) return subtypeDiff
-                    const eightAmDiff = Number(titleHasEightAmIndicator(b.title)) - Number(titleHasEightAmIndicator(a.title))
+                    const eightAmDiff = Number(taskRowHasEightAmIndicator(b)) - Number(taskRowHasEightAmIndicator(a))
                     if (eightAmDiff !== 0) return eightAmDiff
                     const tyoDiff = sortByTyo(a, b)
                     if (tyoDiff !== 0) return tyoDiff
@@ -9427,7 +9425,7 @@ export default function DepartmentKanban() {
                             </td>
                             <td className="border border-slate-900 px-2 py-2 align-top uppercase">
                               <div className="flex flex-wrap items-start gap-2">
-                                {titleHasEightAmIndicator(row.title) ? (
+                                {taskRowHasEightAmIndicator(row) ? (
                                   <span className="inline-flex rounded-full border border-red-300 bg-red-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-700">
                                     08:00
                                   </span>
@@ -9556,7 +9554,7 @@ export default function DepartmentKanban() {
                         <td className="border border-slate-900 px-2 py-2 align-top whitespace-normal break-words">{row.period}</td>
                         <td className="border border-slate-900 px-2 py-2 align-top uppercase">
                           <div className="flex flex-wrap items-start gap-2">
-                            {titleHasEightAmIndicator(row.title) ? (
+                            {taskRowHasEightAmIndicator(row) ? (
                                   <span className="inline-flex rounded-full border border-red-300 bg-red-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-700">
                                     08:00
                                   </span>
