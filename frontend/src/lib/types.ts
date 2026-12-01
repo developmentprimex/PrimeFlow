@@ -376,6 +376,8 @@ export interface Task {
   is_deadline_important?: boolean
   is_bllok?: boolean
   is_1h_report?: boolean
+  eight_am_override?: boolean | null
+  eight_am?: boolean
   one_h_report_slot?: string | null
   one_h_marker?: TaskMarkerValue | null
   one_h_marker_by_ga?: boolean

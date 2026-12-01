@@ -593,7 +593,7 @@ async def _hv_done_section(db: AsyncSession, report_day: date) -> tuple[str, int
         rows.append([
             str(index),
             _m3_task_type_label(task),
-            _clean_task_title(task.title, is_system_task=_is_system_task(task), marked=True).replace("|", "¦") or "-",
+            _clean_task_title(task.title, eight_am_override=getattr(task, "eight_am_override", None), is_system_task=_is_system_task(task), marked=True).replace("|", "¦") or "-",
             ga_roles or "—",
             completed_at.astimezone(tz).strftime("%H:%M"),
         ])
@@ -871,12 +871,13 @@ def common_view_task_sort_key(
         0
         if title_has_eight_am_indicator(
             task.title,
+            eight_am_override=getattr(task, "eight_am_override", None),
             is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)),
         )
         else 1,
         owner.casefold(),
         task.fast_task_order if task.fast_task_order is not None else 10**9,
-        _clean_task_title(task.title, is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None))).casefold(),
+        _clean_task_title(task.title, eight_am_override=getattr(task, "eight_am_override", None), is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None))).casefold(),
         str(task.created_at or ""),
     )
     weekly_planner_order = getattr(task, "_weekly_planner_report_sort", None)
@@ -894,6 +895,7 @@ def common_view_item_sort_key(item: dict[str, Any]) -> tuple:
     important = bool(item.get("is_deadline_important") or item.get("isDeadlineImportant"))
     eight_am = title_has_eight_am_indicator(
         title,
+        eight_am_override=item.get("eight_am_override"),
         is_system_task=bool(
             item.get("is_system_task")
             or item.get("isSystemTask")
@@ -931,7 +933,7 @@ def _task_line(
     owner = _task_owners(
         task, names, assignee_ids_by_task, all_participant_ids=all_participant_ids
     )
-    title = _clean_task_title(task.title, is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)))
+    title = _clean_task_title(task.title, eight_am_override=getattr(task, "eight_am_override", None), is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)))
     line = f"- {owner}: {title}"
     if include_status:
         return f"- [{_normalize_report_status(task.status)}] {owner}: {title}"
@@ -940,7 +942,7 @@ def _task_line(
 
 def _task_line_with_late_days(task: Task, names: dict[Any, str]) -> str:
     owner = _initials(names.get(task.assigned_to))
-    title_lines = _wrap_fixed_width(_clean_task_title(task.title, is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None))), 48)
+    title_lines = _wrap_fixed_width(_clean_task_title(task.title, eight_am_override=getattr(task, "eight_am_override", None), is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None))), 48)
     days = _late_days(task)
     late_label = _late_days_label(days)
     lines = [f"- {owner:<4} | {title_lines[0]:<48} | {late_label}"]
@@ -1209,7 +1211,7 @@ def _m3_status_table(
         am_pm = _m3_am_pm_label(task) if include_am_pm else ""
         postponed_from, postponed_to = (date_range_by_task or {}).get(task.id, ("-", "-"))
         marker = one_h_marker_symbol(active_one_h_marker(task))
-        display_title = " ".join(part for part in (marker, _clean_task_title(task.title, is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)), marked=True)) if part)
+        display_title = " ".join(part for part in (marker, _clean_task_title(task.title, eight_am_override=getattr(task, "eight_am_override", None), is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)), marked=True)) if part)
         title_lines = _wrap_fixed_width(display_title, 64)
         reason, comment = (daily_rlz_by_task or {}).get(task.id, ("-", "-"))
         reason_lines = _wrap_fixed_width(reason or "-", 24) if daily_rlz_by_task is not None else []
@@ -1225,6 +1227,7 @@ def _m3_status_table(
                 "eight_am"
                 if title_has_eight_am_indicator(
                     task.title,
+                    eight_am_override=getattr(task, "eight_am_override", None),
                     is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)),
                 )
                 else "deadline"
@@ -1303,7 +1306,7 @@ def _task_late_lines(tasks: list[Task], names: dict[Any, str]) -> list[str]:
     return [_task_line_with_late_days(task, names) for task in ordered]
 
 
-def _clean_task_title(value: str | None, *, is_system_task: bool = False, marked: bool = False) -> str:
+def _clean_task_title(value: str | None, *, is_system_task: bool = False, marked: bool = False, eight_am_override: bool | None = None) -> str:
     """Normalize task titles for reports.
 
     Titles often store post-create edits as ``[[added]]...[[/added]]``. Keep that
@@ -1319,6 +1322,7 @@ def _clean_task_title(value: str | None, *, is_system_task: bool = False, marked
     title = normalize_email_task_title(
         re.sub(r"\s+", " ", title_line).strip(),
         is_system_task=is_system_task,
+        eight_am_override=eight_am_override,
     ) or "-"
     if not marked or not value or "[done]]" not in value.lower():
         return title
@@ -1482,6 +1486,7 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
         task for task in new_task_review_tasks
         if title_has_eight_am_indicator(
             task.title,
+            eight_am_override=getattr(task, "eight_am_override", None),
             is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)),
         )
         or (task.due_date and _local_time(task.due_date) == "08:00")
@@ -1872,7 +1877,7 @@ def _task_metadata_by_title(
     """
     metadata: dict[str, tuple[str, str]] = {}
     for task in tasks:
-        title = _clean_task_title(task.title, is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)))
+        title = _clean_task_title(task.title, eight_am_override=getattr(task, "eight_am_override", None), is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)))
         value = (_m3_department_label(task, department_codes), _m3_am_pm_label(task))
         metadata.setdefault(title, value)
         if names is not None:
@@ -2283,6 +2288,7 @@ def _common_title(item: dict[str, Any]) -> str:
     raw = item.get("task_title") or item.get("title") or item.get("task") or item.get("note") or ""
     return _clean_task_title(
         str(raw),
+        eight_am_override=item.get("eight_am_override"),
         is_system_task=bool(
             item.get("is_system_task")
             or item.get("isSystemTask")

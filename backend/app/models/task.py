@@ -109,6 +109,7 @@ class Task(Base):
     is_deadline_important: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     is_bllok: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     is_1h_report: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    eight_am_override: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     one_h_report_slot: Mapped[str | None] = mapped_column(String(5), nullable=True)
     one_h_marker: Mapped[str | None] = mapped_column(String(32), nullable=True)
     one_h_marker_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)

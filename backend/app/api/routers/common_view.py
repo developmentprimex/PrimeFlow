@@ -908,6 +908,7 @@ async def _build_common_view(
             display_title = normalize_email_task_title(
                 display_title or t.title,
                 is_system_task=is_system_task,
+                eight_am_override=getattr(t, "eight_am_override", None),
             )
             assignees = assignees_by_task.get(t.id) or []
             if not assignees and t.assigned_to:
@@ -932,6 +933,7 @@ async def _build_common_view(
                 "confirmation_assignee_id": str(t.confirmation_assignee_id) if t.confirmation_assignee_id else None,
                 "confirmation_owner": confirmation_owner,
                 "is_system_task": is_system_task,
+                "eight_am_override": getattr(t, "eight_am_override", None),
             }
             dept_id = None
             if assignees:
@@ -1085,6 +1087,7 @@ async def _build_common_view(
                     or title_has_eight_am_indicator(
                         display_title or t.title,
                         is_system_task=is_system_task,
+                        eight_am_override=getattr(t, "eight_am_override", None),
                     )
                 ) and not (t.is_1h_report or t.is_bllok or t.is_r1 or t.is_personal):
                     items["important"].append(

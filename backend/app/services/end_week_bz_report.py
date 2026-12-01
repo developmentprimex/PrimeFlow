@@ -193,6 +193,7 @@ async def build_end_week_bz_report_sections(db: AsyncSession, report_day: date) 
         for task in open_for_day
         if title_has_eight_am_indicator(
             task.title,
+            eight_am_override=getattr(task, "eight_am_override", None),
             is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)),
         )
         or _local_time(task.due_date) == "08:00"

@@ -1,5 +1,6 @@
 "use client"
 
+import { TaskEightAmToggle } from "@/components/task-eight-am-toggle"
 import * as React from "react"
 import { TaskPauseBadge } from "@/components/task-pause-field"
 import { isTaskPausedOnDay } from "@/lib/task-pause"
@@ -877,6 +878,19 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                         <TableCell className="sticky left-[var(--finance-row-number-width)] z-10 whitespace-normal border-r border-slate-200 bg-background font-medium text-slate-800 group-hover/finance-row:bg-muted print:static">
                           <div className="relative flex w-full items-start gap-2 pr-8">
                             <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">
+                              {mine && !row.task.system_template_origin_id && !row.task.system_task_slot_id ? (
+                                <TaskEightAmToggle
+                                  taskId={row.task.id}
+                                  active={row.task.eight_am_override ?? /\b(?:0?8:00|EM)\b/i.test(row.title)}
+                                  onSaved={async (ids, enabled) => {
+                                    const changed = new Set(ids)
+                                    setTasks((current) => current.map((task) =>
+                                      changed.has(task.id) ? { ...task, eight_am_override: enabled } : task
+                                    ))
+                                    await refreshDailyReport()
+                                  }}
+                                />
+                              ) : null}
                               <TaskMarkerComment comment={row.task.one_h_marker_comment} taskId={row.task.id} />
                               <CollapsibleTaskTitle
                                 title={row.title}

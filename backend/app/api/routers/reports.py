@@ -192,6 +192,7 @@ def _task_to_out(
     return TaskOut(
         id=t.id,
         title=t.title,
+        eight_am_override=getattr(t, "eight_am_override", None),
         description=t.description,
         internal_notes=t.internal_notes,
         project_id=t.project_id,
@@ -239,10 +240,10 @@ def _planned_range_for_task(t: Task) -> tuple[date | None, date | None]:
     return due, due
 
 
-def _has_0800_marker(title: str | None, *, is_system_task: bool = False) -> bool:
+def _has_0800_marker(title: str | None, *, is_system_task: bool = False, eight_am_override: bool | None = None) -> bool:
     from app.services.task_title_rules import title_has_eight_am_indicator
 
-    return title_has_eight_am_indicator(title, is_system_task=is_system_task)
+    return title_has_eight_am_indicator(title, is_system_task=is_system_task, eight_am_override=eight_am_override)
 
 
 def _finish_period_rank(value: str | None) -> int:
@@ -268,6 +269,7 @@ def _daily_task_sort_key(item: DailyReportTaskItem) -> tuple[int, int, int, int,
         0
         if _has_0800_marker(
             task.title,
+            eight_am_override=getattr(task, "eight_am_override", None),
             is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)),
         )
         else 1,

@@ -1,6 +1,7 @@
 "use client"
 
 import { DailyProjectCoverageNotices } from "@/components/daily-project-coverage-notices"
+import { TaskEightAmToggle } from "@/components/task-eight-am-toggle"
 import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
 import { isTaskPausedOnDay } from "@/lib/task-pause"
@@ -1042,7 +1043,8 @@ function formatTyoDisplay(value: string, dateValue?: string | null, showDate = t
   return `${value} - ${dateLabel}`
 }
 
-function titleHasEightAmIndicator(title?: string | null) {
+function titleHasEightAmIndicator(title?: string | null, override?: boolean | null) {
+  if (override != null) return override
   return typeof title === "string" && /\b08:00\b/.test(title)
 }
 
@@ -1968,6 +1970,40 @@ export default function DepartmentKanban() {
       ].join(" "),
     [isDateStartingOnSelectedAllDate]
   )
+  const refreshDailyReport = React.useCallback(async () => {
+    const shouldFetchDailyReport =
+      viewMode === "mine" && (activeTab === "all" || activeTab === "system")
+    if (!shouldFetchDailyReport) return
+    const targetUserId = user?.id
+    if (!department?.id || !targetUserId) return
+    try {
+      const qs = new URLSearchParams({
+        day: selectedAllReportIso,
+        department_id: department.id,
+        user_id: targetUserId,
+      })
+      const res = await apiFetch(`/reports/daily?${qs.toString()}`)
+      if (!res.ok) return
+      const payload = (await res.json()) as DailyReportResponse
+      setDailyReport(payload)
+      setDailyReportOneHSlots(buildDailyReportOneHSlotMap(payload))
+    } catch {
+      // ignore refresh failures
+    }
+  }, [activeTab, apiFetch, department?.id, selectedAllReportIso, user?.id, viewMode])
+
+  const applyEightAm = React.useCallback(async (ids: string[], enabled: boolean) => {
+    const changed = new Set(ids)
+    const update = (tasks: Task[]) => tasks.map((task) =>
+      changed.has(task.id) ? { ...task, eight_am_override: enabled } : task
+    )
+    setDepartmentTasks(update)
+    setNoProjectTasks(update)
+    setCrossDepartmentAssignedTasks(update)
+    setCrossDepartmentConfirmTasks(update)
+    await refreshDailyReport()
+  }, [refreshDailyReport])
+
   const renderAllTodayTaskTitle = React.useCallback(
     (task: Task, systemTitleOnly = false) => (
       <CollapsibleTaskTitle
@@ -1980,6 +2016,9 @@ export default function DepartmentKanban() {
               ? renderMarkedNoteContent(visibleTitle, visibleTitle)
               : getPlainMarkedText(visibleTitle)
           return <>
+            {viewMode === "mine" && !systemTitleOnly && !task.system_template_origin_id && !task.system_task_slot_id ? (
+              <TaskEightAmToggle taskId={task.id} active={titleHasEightAmIndicator(task.title, task.eight_am_override)} onSaved={applyEightAm} />
+            ) : null}
             {systemTitleOnly ? null : <TaskMarkerComment comment={task.one_h_marker ? task.one_h_marker_comment : null} taskId={task.id} />}
             {title}
             {isTaskPausedOnDay(task, selectedAllReportIso) && <TaskPauseBadge />}
@@ -2917,6 +2956,7 @@ export default function DepartmentKanban() {
       subtype: string
       period: string
       title: string
+      eightAmOverride?: boolean | null
       projectTitle?: string | null
       description: string
       status: string
@@ -3049,6 +3089,7 @@ export default function DepartmentKanban() {
         subtype: tmpl ? systemFrequencyShortLabel(tmpl.frequency) : "SYS",
         period: resolvePeriod(task.finish_period ?? tmpl?.finish_period ?? null, task.due_date || task.start_date || task.created_at),
         title: task.title || "-",
+        eightAmOverride: task.eight_am_override,
         description: task.description || tmpl?.description || "-",
         status: taskStatusLabel(task),
         statusKey: normalizeTaskStatusKey(task),
@@ -3086,6 +3127,7 @@ export default function DepartmentKanban() {
         subtype: tmpl ? systemFrequencyShortLabel(tmpl.frequency) : "SYS",
         period: resolvePeriod(task.finish_period ?? tmpl?.finish_period ?? null, task.due_date || task.start_date || task.created_at),
         title: task.title || "-",
+        eightAmOverride: task.eight_am_override,
         description: task.description || tmpl?.description || "-",
         status: taskStatusLabel(task),
         statusKey: normalizeTaskStatusKey(task),
@@ -3117,6 +3159,7 @@ export default function DepartmentKanban() {
           subtype: fastReportSubtypeShort(task),
           period: resolvePeriod(task.finish_period, task.due_date || task.start_date || task.planned_for || task.created_at),
           title: getCompleteTaskTitle(task),
+          eightAmOverride: task.eight_am_override,
           description: task.description || "-",
           status: taskStatusLabel(task),
           statusKey: normalizeTaskStatusKey(task),
@@ -3156,6 +3199,7 @@ export default function DepartmentKanban() {
         subtype: projectReportSubtypeShort(task),
         period: resolvePeriod(task.finish_period, task.due_date || task.start_date || task.created_at),
         title: getCompleteTaskTitle(task),
+        eightAmOverride: task.eight_am_override,
         projectTitle: projectLabel,
         description: task.description || "-",
         status: taskStatusLabel(task),
@@ -3201,7 +3245,7 @@ export default function DepartmentKanban() {
     const importantDeadlineRank = (row: (typeof rows)[number]) => {
       const rowDate = row.sortDate ? toDate(row.sortDate) : null
       if (rowDate && dayKey(rowDate) === dayKey(selectedAllReportDate)) {
-        if (titleHasEightAmIndicator(row.title)) return 0
+        if (titleHasEightAmIndicator(row.title, row.eightAmOverride)) return 0
         if (row.period === "PM") return 2
         return 1
       }
@@ -3215,7 +3259,7 @@ export default function DepartmentKanban() {
       const dateB = b.sortDate ? toDate(b.sortDate) : null
       const dateDiff = (dateA ? dayKey(dateA) : Number.MAX_SAFE_INTEGER) - (dateB ? dayKey(dateB) : Number.MAX_SAFE_INTEGER)
       if (dateDiff !== 0) return dateDiff
-      const eightAmDiff = Number(titleHasEightAmIndicator(b.title)) - Number(titleHasEightAmIndicator(a.title))
+      const eightAmDiff = Number(titleHasEightAmIndicator(b.title, b.eightAmOverride)) - Number(titleHasEightAmIndicator(a.title, a.eightAmOverride))
       if (eightAmDiff !== 0) return eightAmDiff
       return (a.period === "PM" ? 1 : 0) - (b.period === "PM" ? 1 : 0)
     }
@@ -3226,7 +3270,7 @@ export default function DepartmentKanban() {
       .sort(
         (a, b) =>
           a.order - b.order ||
-          Number(titleHasEightAmIndicator(b.row.title)) - Number(titleHasEightAmIndicator(a.row.title)) ||
+          Number(titleHasEightAmIndicator(b.row.title, b.row.eightAmOverride)) - Number(titleHasEightAmIndicator(a.row.title, a.row.eightAmOverride)) ||
           periodRank(a.row) - periodRank(b.row) ||
           a.index - b.index
       )
@@ -3255,7 +3299,7 @@ export default function DepartmentKanban() {
           if (deadlineDiff !== 0) return deadlineDiff
         }
         const eightAmDiff =
-          Number(titleHasEightAmIndicator(b.row.title)) - Number(titleHasEightAmIndicator(a.row.title))
+          Number(titleHasEightAmIndicator(b.row.title, b.row.eightAmOverride)) - Number(titleHasEightAmIndicator(a.row.title, a.row.eightAmOverride))
         if (eightAmDiff !== 0) return eightAmDiff
         const statusDiff =
           statusOrder[a.row.statusKey ?? "TODO"] - statusOrder[b.row.statusKey ?? "TODO"]
@@ -3391,6 +3435,7 @@ export default function DepartmentKanban() {
       subtype: string
       period: string
       title: string
+      eightAmOverride?: boolean | null
       projectTitle?: string | null
       description: string
       status: string
@@ -3501,6 +3546,7 @@ export default function DepartmentKanban() {
           subtype: tmpl ? systemFrequencyShortLabel(tmpl.frequency) : "SYS",
           period: resolvePeriod(task.finish_period ?? tmpl?.finish_period ?? null, task.due_date || task.start_date || task.created_at),
           title: task.title || "-",
+          eightAmOverride: task.eight_am_override,
           description: task.description || tmpl?.description || "-",
           status: taskStatusLabel(task),
           statusKey: normalizeTaskStatusKey(task),
@@ -3549,6 +3595,7 @@ export default function DepartmentKanban() {
             subtype: projectReportSubtypeShort(task),
             period: resolvePeriod(task.finish_period, task.due_date || task.start_date || task.created_at),
             title: task.title || "-",
+            eightAmOverride: task.eight_am_override,
             projectTitle: projectLabel,
             description: task.description || "-",
             status: taskStatusLabel(task),
@@ -3581,6 +3628,7 @@ export default function DepartmentKanban() {
               subtype: fastReportSubtypeShort(task),
               period: resolvePeriod(task.finish_period, task.due_date || task.start_date || task.created_at),
               title: task.title || "-",
+              eightAmOverride: task.eight_am_override,
               description: task.description || "-",
               status: taskStatusLabel(task),
               statusKey: normalizeTaskStatusKey(task),
@@ -3631,7 +3679,7 @@ export default function DepartmentKanban() {
       const importantDeadlineRank = (row: (typeof rows)[number]) => {
         const rowDate = row.sortDate ? toDate(row.sortDate) : null
         if (rowDate && dayKey(rowDate) === dayKey(selectedAllReportDate)) {
-          if (titleHasEightAmIndicator(row.title)) return 0
+          if (titleHasEightAmIndicator(row.title, row.eightAmOverride)) return 0
           if (row.period === "PM") return 2
           return 1
         }
@@ -3645,7 +3693,7 @@ export default function DepartmentKanban() {
         const dateB = b.sortDate ? toDate(b.sortDate) : null
         const dateDiff = (dateA ? dayKey(dateA) : Number.MAX_SAFE_INTEGER) - (dateB ? dayKey(dateB) : Number.MAX_SAFE_INTEGER)
         if (dateDiff !== 0) return dateDiff
-        const eightAmDiff = Number(titleHasEightAmIndicator(b.title)) - Number(titleHasEightAmIndicator(a.title))
+        const eightAmDiff = Number(titleHasEightAmIndicator(b.title, b.eightAmOverride)) - Number(titleHasEightAmIndicator(a.title, a.eightAmOverride))
         if (eightAmDiff !== 0) return eightAmDiff
         return (a.period === "PM" ? 1 : 0) - (b.period === "PM" ? 1 : 0)
       }
@@ -3656,7 +3704,7 @@ export default function DepartmentKanban() {
         .sort(
           (a, b) =>
             a.order - b.order ||
-            Number(titleHasEightAmIndicator(b.row.title)) - Number(titleHasEightAmIndicator(a.row.title)) ||
+            Number(titleHasEightAmIndicator(b.row.title, b.row.eightAmOverride)) - Number(titleHasEightAmIndicator(a.row.title, a.row.eightAmOverride)) ||
             periodRank(a.row) - periodRank(b.row) ||
             sortByTyo(a.row, b.row) ||
             a.index - b.index
@@ -3685,7 +3733,7 @@ export default function DepartmentKanban() {
             if (deadlineDiff !== 0) return deadlineDiff
           }
           const eightAmDiff =
-            Number(titleHasEightAmIndicator(b.row.title)) - Number(titleHasEightAmIndicator(a.row.title))
+            Number(titleHasEightAmIndicator(b.row.title, b.row.eightAmOverride)) - Number(titleHasEightAmIndicator(a.row.title, a.row.eightAmOverride))
           if (eightAmDiff !== 0) return eightAmDiff
           const statusDiff =
             statusOrder[a.row.statusKey ?? "TODO"] - statusOrder[b.row.statusKey ?? "TODO"]
@@ -4372,27 +4420,7 @@ export default function DepartmentKanban() {
     }
   }, [activeTab, apiFetch, department?.id, selectedAllReportIso, user?.id, viewMode])
 
-  const refreshDailyReport = React.useCallback(async () => {
-    const shouldFetchDailyReport =
-      viewMode === "mine" && (activeTab === "all" || activeTab === "system")
-    if (!shouldFetchDailyReport) return
-    const targetUserId = user?.id
-    if (!department?.id || !targetUserId) return
-    try {
-      const qs = new URLSearchParams({
-        day: selectedAllReportIso,
-        department_id: department.id,
-        user_id: targetUserId,
-      })
-      const res = await apiFetch(`/reports/daily?${qs.toString()}`)
-      if (!res.ok) return
-      const payload = (await res.json()) as DailyReportResponse
-      setDailyReport(payload)
-      setDailyReportOneHSlots(buildDailyReportOneHSlotMap(payload))
-    } catch {
-      // ignore refresh failures
-    }
-  }, [activeTab, apiFetch, department?.id, selectedAllReportIso, user?.id, viewMode])
+
 
   useVisibleRefresh(async () => {
     if (activeTab === "all" || activeTab === "system") await refreshDailyReport()
@@ -6696,7 +6724,7 @@ export default function DepartmentKanban() {
                               const commentKey = row.taskId ? `task:${row.taskId}` : ""
                               const previousValue = row.comment ?? ""
                               const isDeadlineImportant = row.taskId ? deadlineImportantTaskIds.has(row.taskId) : false
-                              const hasEightAmIndicator = titleHasEightAmIndicator(row.title)
+                              const hasEightAmIndicator = titleHasEightAmIndicator(row.title, row.eightAmOverride)
                               const isTitleExpanded = Boolean(expandedDailyReportTitleIds[rowId])
                               const canExpandTitle = hasDailyReportTitleDetails(row.title)
                               const visibleTitle = isTitleExpanded ? row.title : getDailyReportTitlePreview(row.title)
@@ -6770,7 +6798,9 @@ export default function DepartmentKanban() {
                                 ].join(" ")}
                               >
                                     <div className="flex flex-wrap items-start gap-2">
-                                      {hasEightAmIndicator ? (
+                                      {viewMode === "mine" && row.taskId && row.typeLabel !== "SYS" ? (
+                                        <TaskEightAmToggle taskId={row.taskId} active={hasEightAmIndicator} printIndicator onSaved={applyEightAm} />
+                                      ) : hasEightAmIndicator ? (
                                         <span className="inline-flex rounded-full border border-red-300 bg-red-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-700">
                                           08:00
                                         </span>
@@ -9242,6 +9272,7 @@ export default function DepartmentKanban() {
                   subtype: string
                   period: string
                   title: string
+                  eightAmOverride?: boolean | null
                   projectTitle?: string | null
                   description: string
                   status: string
@@ -9310,7 +9341,7 @@ export default function DepartmentKanban() {
                 const importantDeadlineRank = (row: (typeof allRows)[number]) => {
                   const rowDate = row.sortDate ? toDate(row.sortDate) : null
                   if (rowDate && dayKey(rowDate) === dayKey(selectedAllReportDate)) {
-                    if (titleHasEightAmIndicator(row.title)) return 0
+                    if (titleHasEightAmIndicator(row.title, row.eightAmOverride)) return 0
                     if (row.period === "PM") return 2
                     return 1
                   }
@@ -9324,7 +9355,7 @@ export default function DepartmentKanban() {
                   const dateB = b.sortDate ? toDate(b.sortDate) : null
                   const dateDiff = (dateA ? dayKey(dateA) : Number.MAX_SAFE_INTEGER) - (dateB ? dayKey(dateB) : Number.MAX_SAFE_INTEGER)
                   if (dateDiff !== 0) return dateDiff
-                  const eightAmDiff = Number(titleHasEightAmIndicator(b.title)) - Number(titleHasEightAmIndicator(a.title))
+                  const eightAmDiff = Number(titleHasEightAmIndicator(b.title, b.eightAmOverride)) - Number(titleHasEightAmIndicator(a.title, a.eightAmOverride))
                   if (eightAmDiff !== 0) return eightAmDiff
                   return (a.period === "PM" ? 1 : 0) - (b.period === "PM" ? 1 : 0)
                 }
@@ -9350,7 +9381,7 @@ export default function DepartmentKanban() {
                   if (a.typeLabel === "FT" && b.typeLabel === "FT") {
                     const subtypeDiff = fastSubtypeOrder(a.subtype) - fastSubtypeOrder(b.subtype)
                     if (subtypeDiff !== 0) return subtypeDiff
-                    const eightAmDiff = Number(titleHasEightAmIndicator(b.title)) - Number(titleHasEightAmIndicator(a.title))
+                    const eightAmDiff = Number(titleHasEightAmIndicator(b.title, b.eightAmOverride)) - Number(titleHasEightAmIndicator(a.title, a.eightAmOverride))
                     if (eightAmDiff !== 0) return eightAmDiff
                     const tyoDiff = sortByTyo(a, b)
                     if (tyoDiff !== 0) return tyoDiff
@@ -9427,7 +9458,7 @@ export default function DepartmentKanban() {
                             </td>
                             <td className="border border-slate-900 px-2 py-2 align-top uppercase">
                               <div className="flex flex-wrap items-start gap-2">
-                                {titleHasEightAmIndicator(row.title) ? (
+                                {titleHasEightAmIndicator(row.title, row.eightAmOverride) ? (
                                   <span className="inline-flex rounded-full border border-red-300 bg-red-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-700">
                                     08:00
                                   </span>
@@ -9556,7 +9587,7 @@ export default function DepartmentKanban() {
                         <td className="border border-slate-900 px-2 py-2 align-top whitespace-normal break-words">{row.period}</td>
                         <td className="border border-slate-900 px-2 py-2 align-top uppercase">
                           <div className="flex flex-wrap items-start gap-2">
-                            {titleHasEightAmIndicator(row.title) ? (
+                            {titleHasEightAmIndicator(row.title, row.eightAmOverride) ? (
                                   <span className="inline-flex rounded-full border border-red-300 bg-red-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-700">
                                     08:00
                                   </span>

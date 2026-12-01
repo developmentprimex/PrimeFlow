@@ -443,6 +443,7 @@ async def report_task_snapshot(data: dict, *, interval_end: datetime, db=None) -
             GaNote.content,
             PlanNote.content,
             TaskStrikeEvent,
+            Task.eight_am_override,
         )
         .outerjoin(GaNote, Task.ga_note_origin_id == GaNote.id)
         .outerjoin(PlanNote, Task.plan_note_origin_id == PlanNote.id)
@@ -460,6 +461,9 @@ async def report_task_snapshot(data: dict, *, interval_end: datetime, db=None) -
     current_titles: dict[uuid.UUID, str] = {}
     current_descriptions: dict[uuid.UUID, str | None] = {}
     for row in rows:
+        eight_am_override = None
+        if len(row) == 9:
+            *row, eight_am_override = row
         if len(row) == 8:
             task_id, task_title, task_description, system_template_origin_id, system_task_slot_id, ga_content, plan_content, event = row
         else:  # Compatibility with lightweight report/test row providers.
@@ -473,6 +477,7 @@ async def report_task_snapshot(data: dict, *, interval_end: datetime, db=None) -
         )
         current_titles[task_id] = normalize_email_task_title(
             normalized_title,
+            eight_am_override=eight_am_override,
             is_system_task=system_template_origin_id is not None or system_task_slot_id is not None,
         )
         current_descriptions[task_id] = task_description

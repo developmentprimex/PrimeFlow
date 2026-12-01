@@ -89,10 +89,10 @@ from app.services.px_note_email import email_preview, email_title_from_content
 router = APIRouter()
 
 def _validate_eight_am_one_h_slot(
-    title: str, slot: str | None, *, is_system_task: bool = False
+    title: str, slot: str | None, *, is_system_task: bool = False, eight_am_override: bool | None = None
 ) -> None:
     if title_has_eight_am_indicator(
-        title, is_system_task=is_system_task
+        title, is_system_task=is_system_task, eight_am_override=eight_am_override
     ) and slot not in (None, "10:00"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -965,9 +965,11 @@ def _task_to_out(
     moved_days: int | None = None,
 ) -> TaskOut:
     return TaskOut(
+        eight_am_override=task.eight_am_override,
         id=task.id,
         title=_normalize_email_task_title(
             task.title,
+            eight_am_override=task.eight_am_override,
             is_system_task=(task.system_template_origin_id is not None or task.system_task_slot_id is not None),
         ),
         description=task.description,
@@ -1758,6 +1760,10 @@ async def list_task_summaries_by_ga_notes(
         load_only(
             Task.id,
             Task.description,
+            Task.title,
+            Task.eight_am_override,
+            Task.system_template_origin_id,
+            Task.system_task_slot_id,
             Task.project_id,
             Task.department_id,
             Task.assigned_to,
@@ -1790,6 +1796,11 @@ async def list_task_summaries_by_ga_notes(
     assignee_map = await _assignees_for_tasks(db, [task.id for task in tasks])
     return [
         GaNoteTaskSummaryOut(
+            eight_am=title_has_eight_am_indicator(
+                task.title,
+                is_system_task=bool(task.system_template_origin_id or task.system_task_slot_id),
+                eight_am_override=task.eight_am_override,
+            ),
             id=task.id,
             description=task.description,
             project_id=task.project_id,
@@ -1958,8 +1969,8 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
     if before_commit is not None and (payload.plan_note_origin_id or payload.dependency_task_id):
         raise ValueError("Provenance hook does not support plan notes or dependencies")
     # ensures_manager_or_admin(user) - Removed to allow all department members to create tasks
-    payload.title = _normalize_email_task_title(payload.title)
-    _validate_eight_am_one_h_slot(payload.title, payload.one_h_report_slot)
+    payload.title = _normalize_email_task_title(payload.title, eight_am_override=payload.eight_am_override)
+    _validate_eight_am_one_h_slot(payload.title, payload.one_h_report_slot, eight_am_override=payload.eight_am_override)
     if payload.ga_note_origin_id is not None and payload.plan_note_origin_id is not None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -2354,6 +2365,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
                     is_repetitive=bool(payload.is_repetitive),
                     is_deadline_important=payload.is_deadline_important or False,
                     is_bllok=payload.is_bllok or False,
+                    eight_am_override=payload.eight_am_override,
                     is_1h_report=payload.is_1h_report or False,
                     one_h_report_slot=payload.one_h_report_slot if (payload.is_1h_report or payload.is_r1) else None,
                     one_h_marker=payload.one_h_marker,
@@ -2492,6 +2504,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
                             is_repetitive=bool(payload.is_repetitive),
                             is_deadline_important=payload.is_deadline_important or False,
                             is_bllok=payload.is_bllok or False,
+                            eight_am_override=payload.eight_am_override,
                             is_1h_report=payload.is_1h_report or False,
                             one_h_report_slot=payload.one_h_report_slot if (payload.is_1h_report or payload.is_r1) else None,
                             one_h_marker=payload.one_h_marker,
@@ -2613,6 +2626,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
                 is_repetitive=bool(payload.is_repetitive),
                 is_deadline_important=payload.is_deadline_important or False,
                 is_bllok=payload.is_bllok or False,
+                eight_am_override=payload.eight_am_override,
                 is_1h_report=payload.is_1h_report or False,
                 one_h_report_slot=payload.one_h_report_slot if (payload.is_1h_report or payload.is_r1) else None,
                 one_h_marker=payload.one_h_marker,
@@ -2723,6 +2737,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
                 is_repetitive=bool(payload.is_repetitive),
                 is_deadline_important=payload.is_deadline_important or False,
                 is_bllok=payload.is_bllok or False,
+                eight_am_override=payload.eight_am_override,
                 is_1h_report=payload.is_1h_report or False,
                 one_h_report_slot=payload.one_h_report_slot if (payload.is_1h_report or payload.is_r1) else None,
                 one_h_marker=payload.one_h_marker,
@@ -2830,6 +2845,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
         is_repetitive=bool(payload.is_repetitive),
         is_deadline_important=payload.is_deadline_important or False,
         is_bllok=payload.is_bllok or False,
+        eight_am_override=payload.eight_am_override,
         is_1h_report=payload.is_1h_report or False,
         one_h_report_slot=payload.one_h_report_slot if (payload.is_1h_report or payload.is_r1) else None,
         one_h_marker=payload.one_h_marker,
@@ -2993,6 +3009,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
     if payload.title is not None:
         payload.title = _normalize_email_task_title(
             payload.title,
+            eight_am_override=task.eight_am_override,
             is_system_task=(task.system_template_origin_id is not None or task.system_task_slot_id is not None),
         )
     is_assigned_to_task = await _is_user_assigned_to_task(db, task, user.id)
@@ -3078,6 +3095,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
         if slot_set:
             _validate_eight_am_one_h_slot(
                 payload.title or task.title, payload.one_h_report_slot,
+                eight_am_override=task.eight_am_override,
                 is_system_task=bool(task.system_template_origin_id or task.system_task_slot_id),
             )
             personal_slot = await reporting_choices.record_choice(
@@ -3662,6 +3680,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
         _validate_eight_am_one_h_slot(
             task.title,
             task.one_h_report_slot,
+            eight_am_override=task.eight_am_override,
             is_system_task=(task.system_template_origin_id is not None or task.system_task_slot_id is not None),
         )
 
@@ -3938,6 +3957,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
                         is_repetitive=bool(task.is_repetitive),
                         is_deadline_important=task.is_deadline_important,
                         is_bllok=task.is_bllok,
+                        eight_am_override=task.eight_am_override,
                         is_1h_report=task.is_1h_report,
                         one_h_report_slot=task.one_h_report_slot,
                         is_r1=task.is_r1,
@@ -4236,6 +4256,7 @@ async def update_task_one_h_report_slot_in_session(task_id, payload, db, user, *
     _validate_eight_am_one_h_slot(
         task.title,
         next_slot,
+        eight_am_override=task.eight_am_override,
         is_system_task=(task.system_template_origin_id is not None or task.system_task_slot_id is not None),
     )
 
@@ -4302,6 +4323,30 @@ async def _store_task_slot(db, task_id, slot_date, next_slot):
         )
     else:
         existing.one_h_report_slot = next_slot
+
+class TaskEightAmUpdate(BaseModel):
+    enabled: bool
+
+
+@router.patch("/{task_id}/eight-am", response_model=list[uuid.UUID])
+async def update_task_eight_am(
+    task_id: uuid.UUID,
+    payload: TaskEightAmUpdate,
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+) -> list[uuid.UUID]:
+    task, group = await reporting_choices.lock_task_group(db, task_id)
+    ensure_task_editor(user, task)
+    if not task.is_active:
+        raise HTTPException(status_code=404, detail="Task not found")
+    for copy in group:
+        _validate_eight_am_one_h_slot(copy.title, copy.one_h_report_slot, eight_am_override=payload.enabled)
+    task_ids = [copy.id for copy in group]
+    for copy in group:
+        copy.eight_am_override = payload.enabled
+    await db.commit()
+    return task_ids
+
 
 @router.patch("/{task_id}/one-h-marker", response_model=TaskOut)
 async def update_task_one_h_marker(

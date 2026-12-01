@@ -15,6 +15,7 @@ async function fixture(page: Page, group: "oneH" | "personal" | "blocked" = "one
     department_id: department.id, created_by: user.id, start_date: "2026-11-16", due_date: "2026-12-31",
     created_at: "2026-11-16T08:00:00Z", updated_at: "2026-11-16T08:00:00Z",
     is_1h_report: true, one_h_report_slot: "10:00", finish_period: "AM", is_active: true,
+    eight_am_override: null as boolean | null,
     daily_products: 0, is_bllok: false, is_personal: false, is_r1: false,
     ga_note_origin_id: null, one_h_marker: null as string | null,
     one_h_marker_by_ga: false, one_h_marker_comment: "Keep this comment",
@@ -26,6 +27,11 @@ async function fixture(page: Page, group: "oneH" | "personal" | "blocked" = "one
   }, user)
   await page.route("**/api/**", async route => {
     const url = new URL(route.request().url()), path = url.pathname
+    if (path.endsWith("/eight-am")) {
+      const { enabled } = route.request().postDataJSON()
+      for (const task of tasks) task.eight_am_override = enabled
+      return route.fulfill({ json: taskIds })
+    }
     if (path === "/api/tasks/group/one-h-markers") {
       const { task_ids, one_h_marker } = route.request().postDataJSON()
       const updated = tasks.filter(task => task_ids.includes(task.id))
@@ -82,6 +88,7 @@ async function fixture(page: Page, group: "oneH" | "personal" | "blocked" = "one
       items[group] = tasks.map((task, i) => ({ id: sharedRecord ? tasks[0].id : task.id, taskId: sharedRecord ? tasks[0].id : task.id, userId: owners[i].id,
         title: task.title, person: owners[i].full_name, assignees: [owners[i].full_name], date: week,
         status: "TODO", finishPeriod: "AM", oneHReportSlot: "10:00", startDate: week,
+        eight_am_override: task.eight_am_override,
         oneHMarker: task.one_h_marker, oneHMarkerByGa: false, oneHMarkerComment: task.one_h_marker_comment,
       })) as never[]
       return route.fulfill({ json: { week_start: week, users: owners, departments: [department], items,
@@ -91,6 +98,60 @@ async function fixture(page: Page, group: "oneH" | "personal" | "blocked" = "one
   })
   return { tasks, writes }
 }
+
+test("08:00 override stays off for an EM title and can be enabled from My View", async ({ page }) => {
+  const { tasks } = await fixture(page)
+  const note = {
+    id: "77777777-7777-4777-8777-777777777777",
+    content: "PIM meeting\nEM: User access",
+    author_id: owners[0].id,
+    created_at: "2026-11-30T08:00:00Z",
+    updated_at: "2026-11-30T08:00:00Z",
+    is_converted_to_task: true,
+    status: "OPEN",
+    attachments: [],
+  }
+  for (const task of tasks) Object.assign(task, { title: note.content, ga_note_origin_id: note.id })
+  await page.route(/\/api\/ga-notes(?:\?|$)/, (route) => route.fulfill({ json: [note] }))
+  await page.route("**/api/tasks/by-ga-notes/summary", (route) => route.fulfill({
+    json: tasks.map((task) => ({ ...task, eight_am: task.eight_am_override ?? true })),
+  }))
+  await page.route(/\/api\/reports\/daily\?/, (route) => {
+    const params = new URL(route.request().url()).searchParams
+    return route.fulfill({ json: {
+      day: params.get("day"),
+      tasks_today: tasks.filter((task) => task.assigned_to === params.get("user_id"))
+        .map((task) => ({ task, is_overdue: false })),
+      tasks_overdue: [], system_today: [], system_overdue: [],
+    } })
+  })
+  await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+
+  await page.goto("/common")
+  await page.getByRole("button", { name: "This Week", exact: true }).click()
+  const commonToggle = page.locator(".week-table-view").getByRole("button", { name: "08:00", exact: true }).first()
+  await expect(commonToggle).toHaveAttribute("aria-pressed", "true")
+  await commonToggle.click()
+  await expect(commonToggle).toHaveAttribute("aria-pressed", "false")
+  expect(tasks.every((task) => task.eight_am_override === false)).toBe(true)
+
+  await page.goto("/ga-ka-notes")
+  const noteToggle = page.getByRole("button", { name: "08:00", exact: true }).first()
+  await expect(noteToggle).toHaveAttribute("aria-pressed", "false")
+
+  await page.goto("/departments/development?view=mine&daily=full")
+  const myViewToggle = page.getByRole("button", { name: "08:00", exact: true }).first()
+  await expect(myViewToggle).toHaveAttribute("aria-pressed", "false")
+  await myViewToggle.click()
+  await expect(myViewToggle).toHaveAttribute("aria-pressed", "true")
+  expect(tasks.every((task) => task.eight_am_override === true)).toBe(true)
+
+  await page.goto("/ga-ka-notes")
+  await expect(noteToggle).toHaveAttribute("aria-pressed", "true")
+  await noteToggle.click()
+  await expect(noteToggle).toHaveAttribute("aria-pressed", "false")
+  await expect(page.getByText("EM: User access", { exact: false }).first()).toBeVisible()
+})
 
 test("My View edits a PX JAV task through the source note for all assignees", async ({ page }) => {
   const { tasks, writes } = await fixture(page)

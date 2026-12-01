@@ -211,7 +211,7 @@ export function TaskEditDialog({
   const handleSave = React.useCallback(async () => {
     if (!task) return
 
-    const nextTitle = normalizeEmailTaskTitle(title)
+    const nextTitle = task.eight_am_override === false ? title.trim() : normalizeEmailTaskTitle(title)
     if (!isNoteOriginTask && getPlainMarkedText(nextTitle).trim().length < 2) {
       toast.error("Title must be at least 2 characters.")
       return
@@ -515,7 +515,7 @@ export function TaskEditDialog({
                 <Select
                   value={oneHReportSlot}
                   onValueChange={(value) => {
-                    if (EIGHT_AM_TITLE_RE.test(normalizeEmailTaskTitle(title)) && value !== "10:00") {
+                    if ((task?.eight_am_override ?? EIGHT_AM_TITLE_RE.test(normalizeEmailTaskTitle(title))) && value !== "10:00") {
                       toast.warning("08:00 tasks are 1H tasks and must use the 10:00 slot.")
                       setOneHReportSlot("10:00")
                       return

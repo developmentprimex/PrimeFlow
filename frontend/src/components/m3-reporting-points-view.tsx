@@ -36,6 +36,7 @@ export type TaskRow = {
   is_system_task?: boolean
   is_paused?: boolean
   deadline_important?: boolean
+  eight_am_override?: boolean | null
   eight_am?: boolean
   marker?: string
   postponement_kind?: "start_due" | "due" | "start"
@@ -179,7 +180,7 @@ function TaskGrid({ rows, kind, movement, manualComments }: { rows: TaskRow[]; k
       <tbody>{orderedRows.map((row, index) => {
         const deadline = row.deadline_important || row.category?.includes("Deadline Important")
         const system = row.is_system_task || row.task_type === "SYS"
-        const eightAm = row.eight_am || /\b0?8:00\b/.test(row.title) || (!system && /\bEM\b/i.test(row.title))
+        const eightAm = row.eight_am_override ?? (row.eight_am || /\b0?8:00\b/.test(row.title) || (!system && /\bEM\b/i.test(row.title)))
         return <tr key={row.task_id} style={{ backgroundColor: deadline ? "#dc2626" : STATUS_COLORS[row.status] || "#FFFFFF", color: deadline ? "#ffffff" : "#000000" }}>
         {columns.map((column, columnIndex) => <td key={column.key} style={eightAm ? { borderTop: "3px solid #dc2626", borderBottom: "3px solid #dc2626", ...(columnIndex === 0 ? { borderLeft: "3px solid #dc2626" } : {}), ...(columnIndex === columns.length - 1 ? { borderRight: "3px solid #dc2626" } : {}) } : undefined} className={`border border-black px-1 py-1.5 align-top ${column.key === "risk" ? `font-bold ${row.risk === "RREZIK" ? "bg-red-100 text-red-900" : "bg-green-100 text-green-900"}` : "whitespace-pre-wrap break-words"}`}>
           {cell(row, column, index)}
