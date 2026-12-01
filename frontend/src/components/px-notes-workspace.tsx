@@ -7,7 +7,6 @@ import { taskMarkerLabel, splitTaskMarkers, type TaskMarkerValue } from "@/lib/t
 import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
 import { currentTaskPauseDay } from "@/lib/task-pause"
-import { EightAmButton, TaskEightAmToggle } from "@/components/task-eight-am-toggle"
 import { updateTaskMarkersInTree, useTaskMarkerUpdates } from "@/lib/task-marker-updates"
 import { TaskMarkerSelect } from "@/components/task-marker-select"
 import { flushSync } from "react-dom"
@@ -184,7 +183,6 @@ type NoteTaskInfo = {
   taskProjectId: string | null
   taskStatus: string | null
   taskStatuses: string[]
-  eightAm: boolean
   taskTypeLabels: string[]
   dueDate?: string | null
   startDate?: string | null
@@ -1158,8 +1156,6 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   const [exportingDailyReport, setExportingDailyReport] = React.useState(false)
   const [showLegend, setShowLegend] = React.useState(false)
   const [taskTitle, setTaskTitle] = React.useState("")
-  const [taskEightAmOverride, setTaskEightAmOverride] = React.useState<boolean | null>(null)
-  const taskEightAm = taskEightAmOverride ?? /\b(?:0?8:00|EM)\b/i.test(taskTitle)
   const [taskDescription, setTaskDescription] = React.useState("")
   const [taskPriority, setTaskPriority] = React.useState<TaskTypeOption>("NORMAL")
   const [taskFinishPeriod, setTaskFinishPeriod] = React.useState<TaskFinishPeriod | typeof FINISH_PERIOD_NONE_VALUE>(
@@ -1663,7 +1659,6 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         taskProjectId: existing?.taskProjectId ?? t.project_id ?? null,
         taskStatus: existing?.taskStatus ?? t.status ?? null,
         taskStatuses: [...(existing?.taskStatuses ?? []), t.status ?? ""],
-        eightAm: Boolean(existing?.eightAm || t.eight_am),
         taskTypeLabels: mergeTaskTypeLabels(existing?.taskTypeLabels, getTaskTypeLabels(t)),
         dueDate: existing?.dueDate ?? t.due_date ?? null,
         startDate: existing?.startDate ?? t.start_date ?? null,
@@ -2574,7 +2569,6 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     const defaultTitle = isKnowledgeNote(note) ? `${KNOWLEDGE_CONFIG[note.knowledge_type || "PROMPT"].prefix}: ${noteTitle}` : noteTitle
     setTaskDialogNoteId(note.id)
     setTaskTitle(defaultTitle)
-    setTaskEightAmOverride(null)
     setTaskDescription(fromGmail ? noteLines.slice(1).join("\n").trim() : emailHeading ? noteLines.join("\n").trim() : "")
     setTaskPriority(emailTitle ? "1H" : note.priority === "HIGH" ? "HIGH" : "NORMAL")
     setTaskFinishPeriod(FINISH_PERIOD_NONE_VALUE)
@@ -2773,7 +2767,6 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: taskTitle.trim() || noteToTaskTitle(note.content || "", note.knowledge_type === "GMAIL"),
-          eight_am_override: taskEightAmOverride,
           description: taskDescription.trim() || null,
           status: "TODO",
           priority: actualPriority,
@@ -2791,7 +2784,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
           is_1h_report: is1hReport,
           one_h_report_slot:
             is1hReport && taskOneHReportSlot !== ONE_H_REPORT_SLOT_NONE_VALUE
-              ? (taskEightAm ? "10:00" : taskOneHReportSlot)
+              ? taskOneHReportSlot
               : null,
           // Assign symbols per person after creation, without inheriting a legacy note symbol.
           one_h_marker: null,
@@ -4763,14 +4756,6 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                   title={[symbol.person, symbol.comment].filter(Boolean).join(": ") || "Note symbol"}>
                                   {taskMarkerLabel(symbol.marker, symbol.byGa)}
                                 </span>)}
-                                {!isPxJavNote && taskInfo?.taskId ? (
-                                  <TaskEightAmToggle
-                                    taskId={taskInfo.taskId}
-                                    active={taskInfo.eightAm}
-                                    disabled={editDisabled}
-                                    onSaved={async () => { await loadNoteTasks([note.id]) }}
-                                  />
-                                ) : null}
                                 {isKnowledgeNote(note) ? (
                                   <Link
                                     href={`${KNOWLEDGE_CONFIG[note.knowledge_type || "PROMPT"].route}?view=notes`}
@@ -5492,10 +5477,6 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                   className="h-24 min-h-24 max-h-24 resize-none overflow-y-auto [overflow-wrap:anywhere]"
                 />
                 <TaskTitleLimitHint title={taskTitle} />
-                <EightAmButton
-                  active={taskEightAm}
-                  onClick={() => setTaskEightAmOverride(!taskEightAm)}
-                />
               </div>
               <div className="space-y-2">
                 <Label>Description</Label>
@@ -5537,7 +5518,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                   <div className="space-y-2">
                     <Label>1H slot (optional)</Label>
                     <Select
-                      value={taskEightAm && taskOneHReportSlot !== ONE_H_REPORT_SLOT_NONE_VALUE ? "10:00" : taskOneHReportSlot}
+                      value={taskOneHReportSlot}
                       onValueChange={(value) => {
                         const nextSlot = value as OneHReportSlot | typeof ONE_H_REPORT_SLOT_NONE_VALUE
                         setTaskOneHReportSlot(nextSlot)
@@ -5551,9 +5532,9 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value={ONE_H_REPORT_SLOT_NONE_VALUE}>Unassigned</SelectItem>
-                        {(taskEightAm ? ["10:00"] : oneHReportSlotsForPeriod(
+                        {oneHReportSlotsForPeriod(
                           taskFinishPeriod === FINISH_PERIOD_NONE_VALUE ? null : taskFinishPeriod
-                        )).map((value) => (
+                        ).map((value) => (
                           <SelectItem key={value} value={value}>{value}</SelectItem>
                         ))}
                       </SelectContent>

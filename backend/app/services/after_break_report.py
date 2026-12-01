@@ -331,7 +331,7 @@ def _unfinished_priority_task_rows(
 
         # Match Common View: its 08:00 badge/filter is driven by the title marker,
         # while due_date only determines which calendar day the task belongs to.
-        is_eight_am = title_has_eight_am_indicator(task.title, is_system_task=is_system_task, eight_am_override=getattr(task, "eight_am_override", None))
+        is_eight_am = title_has_eight_am_indicator(task.title, is_system_task=is_system_task)
         is_deadline = bool(task.is_deadline_important)
 
         created_at = _as_timezone(task.created_at, timezone)

@@ -99,7 +99,7 @@ def _task_answer(group, assignees, people_by_id, day):
         start, due = _local_date(copy.start_date), _local_date(copy.due_date)
         personal_owner = _ka_genti_owner(copy) if copy.is_personal else None
         for label in (
-            "08:00" if title_has_eight_am_indicator(copy.title, is_system_task=is_system, eight_am_override=getattr(copy, "eight_am_override", None)) else None,
+            "08:00" if title_has_eight_am_indicator(copy.title, is_system_task=is_system) else None,
             period if period != "-" else None,
             status_label,
             f"Personal me {personal_owner}" if personal_owner else "Personal" if copy.is_personal else None,

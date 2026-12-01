@@ -76,10 +76,7 @@ def _task_row(
         values=[*values, title],
         status=status or _normalize_report_status(task.status),
         is_deadline=bool(task.is_deadline_important),
-        is_eight_am=(
-            "08:00" in title or _m3_task_type_label(task) == "08:00"
-            if getattr(task, "eight_am_override", None) is None else task.eight_am_override
-        ),
+        is_eight_am="08:00" in title or _m3_task_type_label(task) == "08:00",
     )
 
 

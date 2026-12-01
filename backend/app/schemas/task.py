@@ -26,7 +26,6 @@ class MiraTaskUpdate(BaseModel):
 
 
 class TaskOut(BaseModel):
-    eight_am_override: bool | None = None
     id: uuid.UUID
     title: str
     description: str | None = None
@@ -86,7 +85,6 @@ class TaskOut(BaseModel):
 
 
 class GaNoteTaskSummaryOut(BaseModel):
-    eight_am: bool = False
     """Lean task shape used by the GA/KA notes dashboard."""
 
     id: uuid.UUID
@@ -120,7 +118,6 @@ class GaNoteTaskSummaryOut(BaseModel):
 
 
 class TaskCreate(BaseModel):
-    eight_am_override: bool | None = None
     title: str = Field(min_length=2)
     description: str | None = Field(default=None)
     internal_notes: str | None = None

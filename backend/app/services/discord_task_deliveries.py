@@ -142,7 +142,6 @@ async def _task_rows(db: AsyncSession, day: date, today: date, guild_id: str | N
             "deadline_important": task.is_deadline_important,
             "is_system_task": system,
             "is_paused": is_paused,
-            "eight_am_override": getattr(task, "eight_am_override", None),
             "eight_am": task.due_date is not None and _local_time(task.due_date) == "08:00",
         })
         assignees = [identities[user_id] for user_id in owners[task.id] if user_id in identities]
@@ -526,7 +525,6 @@ def _task_appearance(task: Task | None, title: str) -> tuple[str, str, bool]:
         "status": task.status if task else None,
         "deadline_important": task.is_deadline_important if task else False,
         "is_system_task": bool(task and (task.system_template_origin_id or task.system_task_slot_id)),
-        "eight_am_override": getattr(task, "eight_am_override", None),
         "eight_am": bool(task and task.due_date and _local_time(task.due_date) == "08:00"),
     })
 

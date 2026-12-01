@@ -686,7 +686,7 @@ def _task_title(item: dict[str, Any], *, personal: bool, marked: bool = False) -
         status_label += f" [CON: {initials}]" if initials else " [Pa konfirmues]"
     if not personal:
         title = re.sub(r"^[A-Z]{1,4}(?:/[A-Z]{1,4})*:\s*", "", title)
-    title = normalize_email_task_title(title, is_system_task=_is_system_task_item(item), eight_am_override=item.get("eight_am_override"))
+    title = normalize_email_task_title(title, is_system_task=_is_system_task_item(item))
     if marked and plain != source:
         title = project_title_strikes(title, source, first_line_only=True)
     owners = _assignees(item) if not personal else []
@@ -776,9 +776,6 @@ def _excel_meeting_user_initials(
 
 
 def _is_eight_am_task(item: dict[str, Any]) -> bool:
-    override = item.get("eight_am_override")
-    if override is not None:
-        return override
     title = " ".join(str(item.get(key) or "") for key in ("title", "task_title"))
     if title_has_eight_am_indicator(title, is_system_task=_is_system_task_item(item)):
         return True

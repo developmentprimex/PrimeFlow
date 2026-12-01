@@ -159,10 +159,8 @@ def select_task_sections(tasks: list[Any], events: list[Any], day: date, *, post
                 "due_date": current["due_date"].isoformat() if current["due_date"] else None,
                 "deadline_important": bool(task.is_deadline_important), "is_system_task": is_system,
                 "marker": one_h_marker_label(active_one_h_marker(task, day), active_one_h_marker_by_ga(task, day)),
-                "eight_am_override": getattr(task, "eight_am_override", None),
-                "eight_am": (title_has_eight_am_indicator(task.title, is_system_task=is_system)
-                    or (isinstance(task.due_date, datetime) and _local_time(task.due_date) == "08:00"))
-                    if getattr(task, "eight_am_override", None) is None else task.eight_am_override}
+                "eight_am": title_has_eight_am_indicator(task.title, is_system_task=is_system)
+                    or (isinstance(task.due_date, datetime) and _local_time(task.due_date) == "08:00")}
         if (set((active_one_h_marker(task, day) or "").split(",")) & {"M3", "M2_M3"}
                 and (not task.created_at or semantic_local_day(task.created_at) <= day)
                 and current["start_date"] and current["due_date"]
@@ -563,9 +561,7 @@ def is_system_row(row: dict) -> bool:
 
 def task_row_appearance(row: dict) -> tuple[str, str, bool]:
     deadline = bool(row.get("deadline_important") or "Deadline Important" in str(row.get("category") or ""))
-    eight_am = row.get("eight_am_override")
-    if eight_am is None:
-        eight_am = bool(row.get("eight_am") or title_has_eight_am_indicator(row.get("title"), is_system_task=is_system_row(row)))
+    eight_am = bool(row.get("eight_am") or title_has_eight_am_indicator(row.get("title"), is_system_task=is_system_row(row)))
     if row.get("is_paused"):
         return TASK_PAUSE_BACKGROUND, "#334155", eight_am
     return ("#dc2626" if deadline else STATUS_COLORS.get(row.get("status"), "#ffffff"),

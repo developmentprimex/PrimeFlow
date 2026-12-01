@@ -1258,10 +1258,10 @@ def _fast_subtype_short(task: Task) -> str:
     return base
 
 
-def _has_0800_marker(title: str | None, *, is_system_task: bool = False, eight_am_override: bool | None = None) -> bool:
+def _has_0800_marker(title: str | None, *, is_system_task: bool = False) -> bool:
     from app.services.task_title_rules import title_has_eight_am_indicator
 
-    return title_has_eight_am_indicator(title, is_system_task=is_system_task, eight_am_override=eight_am_override)
+    return title_has_eight_am_indicator(title, is_system_task=is_system_task)
 
 
 def _finish_period_rank(value: str | None) -> int:
@@ -1286,7 +1286,6 @@ def _task_export_order_key(task: Task) -> tuple[int, int, int, int, datetime, da
         0
         if _has_0800_marker(
             task.title,
-            eight_am_override=getattr(task, "eight_am_override", None),
             is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)),
         )
         else 1,

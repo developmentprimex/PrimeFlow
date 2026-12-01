@@ -55,15 +55,6 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
 
 ## Lista e kontrolleve sipas kategorisë
 
-Zgjedhja manuale e shenjës `08:00` ruhet te detyra dhe kopjet aktive përmes
-`PATCH /tasks/{id}/eight-am`. Butoni është te PX Notes, Common View dhe My View
-(Development, Graphic Design, Product Content dhe Finance). Kur s’ka zgjedhje
-manuale, vazhdon zbulimi automatik nga titulli. Kontrollo aktivizimin,
-çaktivizimin, krijimin nga një shënim me `EM` në trup, rifreskimin dhe kopjet
-me disa përgjegjës. Klasifikimi përdoret edhe nga 1H SHTYPI Today/Tomorrow,
-1H Reports, raportet M1/M2/M3, pamjet e departamenteve, raportet ditore dhe
-eksportet që rendisin ose theksojnë detyrat 08:00.
-
 | Ndryshime në… | Ku duhet të kontrollohen |
 |---|---|
 | Taska - ndryshime të përgjithshme | My View, Department Views, Finance View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, 1H Reports, PX Notes, PX JAV, Weekly Planner, Monthly Planner, Open Tasks, Admin Tasks, Projects, Task Details, Realization, Reports, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT, Meeting Scheduler, WFC INT, Comments, Reviews, Kontrolli ditor RLZ, Weekly Planning Check |

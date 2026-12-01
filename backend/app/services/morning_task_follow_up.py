@@ -57,14 +57,14 @@ def local_task_day(value):
 
 def morning_task_groups(
     day, *, due_date, title, is_system_task, deadline_important, finish_period, start_date=None,
-    include_overdue=False, eight_am_override=None,
+    include_overdue=False,
 ):
     due_day = local_task_day(due_date)
     start_day = local_task_day(start_date) or due_day
     if day is None or due_day is None or day < min(start_day, due_day) or (day > due_day and not include_overdue):
         return set()
     groups = set()
-    if title_has_eight_am_indicator(title, is_system_task=is_system_task, eight_am_override=eight_am_override):
+    if title_has_eight_am_indicator(title, is_system_task=is_system_task):
         groups.add("08:00")
     if deadline_important and finish_period == "AM":
         groups.add("DL AM")
@@ -75,7 +75,6 @@ def task_row_groups(row, day, *, include_planned_days=False, include_overdue=Fal
     return morning_task_groups(
         day, due_date=row.get("due_date"), title=row.get("task_title") or row.get("title"),
         is_system_task=bool(row.get("is_system_task") or row.get("system_template_origin_id") or row.get("system_task_slot_id")),
-        eight_am_override=row.get("eight_am_override"),
         deadline_important=row.get("is_deadline_important"), finish_period=row.get("finish_period"),
         start_date=row.get("start_date") if include_planned_days else None,
         include_overdue=include_overdue and is_open_follow_up(row),
@@ -86,7 +85,6 @@ def task_model_groups(task, day, *, include_planned_days=False, include_overdue=
     return morning_task_groups(
         day, due_date=task.due_date, title=task.title,
         is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)),
-        eight_am_override=getattr(task, "eight_am_override", None),
         deadline_important=getattr(task, "is_deadline_important", False), finish_period=task.finish_period,
         start_date=getattr(task, "start_date", None) if include_planned_days else None,
         include_overdue=include_overdue,
@@ -138,7 +136,6 @@ async def load_morning_task_rows(db, day, *, frozen_task_ids=(), include_open_ov
             "completed_at": task.completed_at.isoformat() if task.completed_at else None,
             "finish_period": task.finish_period, "is_deadline_important": task.is_deadline_important,
             "is_system_task": bool(task.system_template_origin_id or task.system_task_slot_id),
-            "eight_am_override": getattr(task, "eight_am_override", None),
             "is_paused": bool(pause_until_on_day(task.pause_periods, day)),
             "one_h_marker": active_one_h_marker(task, day),
             "weekly_planner_sort": getattr(task, "_weekly_planner_report_sort", None),

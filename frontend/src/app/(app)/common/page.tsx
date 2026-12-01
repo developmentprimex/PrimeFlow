@@ -16,7 +16,6 @@ import { DiamondAward, TaskReviewDialog } from "@/components/task-review-dialog"
 import { TaskOneHMarkerEditor } from "@/components/task-one-h-marker-editor"
 import { TaskGroupMarkerEditor } from "@/components/task-group-marker-editor"
 import { updateTaskMarkersInTree, useTaskMarkerUpdates } from "@/lib/task-marker-updates"
-import { TaskEightAmToggle } from "@/components/task-eight-am-toggle"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { miraDictationLabel } from "@/lib/mira"
 import { MeetingDetailsDialog } from "@/components/meeting-details-dialog"
@@ -479,7 +478,6 @@ type FastTaskItemMeta = {
   confirmationAssigneeInitials?: string | null
   isPersonalTask?: boolean
   isSystemTask?: boolean
-  eightAmOverride?: boolean | null
 }
 type BlockedItem = {
   title: string
@@ -994,7 +992,6 @@ type SwimlaneCell = {
   recurrenceType?: string | null
   meetingId?: string
   isSystemTask?: boolean
-  eightAmOverride?: boolean | null
 }
 type SwimlaneRow = {
   id: CommonType
@@ -1472,13 +1469,13 @@ const getFastTaskDisplayNumber = (
   return currentIndex >= 0 ? currentIndex + 1 : 1
 }
 
-const hasEightAmIndicator = (title?: string | null, isSystemTask = false, override?: boolean | null) =>
-  override ?? (/\b0?8:00\b/.test(title || "") || (!isSystemTask && /\bEM\b/i.test(title || "")))
+const hasEightAmIndicator = (title?: string | null, isSystemTask = false) =>
+  /\b0?8:00\b/.test(title || "") || (!isSystemTask && /\bEM\b/i.test(title || ""))
 
 type WeekTaskSource = "blocked" | "oneH" | "personal" | "r1" | "waitingConfirmation"
 
 const getShortWeekTaskPriority = (entry: FastTaskEntry) => {
-  if (hasEightAmIndicator(entry.title, entry.isSystemTask, entry.eightAmOverride)) return 0
+  if (hasEightAmIndicator(entry.title, entry.isSystemTask)) return 0
   if (entry.isDeadlineImportant) return 1
   if (splitTaskMarkers(entry.oneHMarker).includes("CLIENT_URGENT")) return 2
   return null
@@ -2089,7 +2086,6 @@ export default function CommonViewPage() {
         dueDate?: string | null
         oneHReportSlot?: string | null
         isSystemTask?: boolean
-        eightAmOverride?: boolean | null
       },
       b: {
         status?: string
@@ -2105,7 +2101,6 @@ export default function CommonViewPage() {
         dueDate?: string | null
         oneHReportSlot?: string | null
         isSystemTask?: boolean
-        eightAmOverride?: boolean | null
       }
     ) => {
       const isDoneA = Boolean(a.isDone)
@@ -2119,8 +2114,8 @@ export default function CommonViewPage() {
       const importantA = Boolean(a.isDeadlineImportant)
       const importantB = Boolean(b.isDeadlineImportant)
       if (importantA !== importantB) return importantA ? -1 : 1
-      const eightAmA = hasEightAmIndicator(a.title, a.isSystemTask, a.eightAmOverride)
-      const eightAmB = hasEightAmIndicator(b.title, b.isSystemTask, b.eightAmOverride)
+      const eightAmA = hasEightAmIndicator(a.title, a.isSystemTask)
+      const eightAmB = hasEightAmIndicator(b.title, b.isSystemTask)
       if (eightAmA !== eightAmB) return eightAmA ? -1 : 1
       const orderA = a.fastTaskOrder ?? Number.MAX_SAFE_INTEGER
       const orderB = b.fastTaskOrder ?? Number.MAX_SAFE_INTEGER
@@ -2148,7 +2143,6 @@ export default function CommonViewPage() {
       dueDate?: string | null
       oneHReportSlot?: string | null
       isSystemTask?: boolean
-      eightAmOverride?: boolean | null
       finishPeriod?: string | null
     }>(
       items: T[],
@@ -2192,7 +2186,6 @@ export default function CommonViewPage() {
         isDeadlineImportant?: boolean
         createdAt?: string | null
         isSystemTask?: boolean
-        eightAmOverride?: boolean | null
       },
       b: {
         departmentId?: string
@@ -2205,7 +2198,6 @@ export default function CommonViewPage() {
         isDeadlineImportant?: boolean
         createdAt?: string | null
         isSystemTask?: boolean
-        eightAmOverride?: boolean | null
       }
     ) => {
       // Keep print-only task ordering aligned with M1/M2/M3's
@@ -2226,8 +2218,8 @@ export default function CommonViewPage() {
       if (Boolean(a.isDeadlineImportant) !== Boolean(b.isDeadlineImportant)) {
         return a.isDeadlineImportant ? -1 : 1
       }
-      if (hasEightAmIndicator(a.title, a.isSystemTask, a.eightAmOverride) !== hasEightAmIndicator(b.title, b.isSystemTask, b.eightAmOverride)) {
-        return hasEightAmIndicator(a.title, a.isSystemTask, a.eightAmOverride) ? -1 : 1
+      if (hasEightAmIndicator(a.title, a.isSystemTask) !== hasEightAmIndicator(b.title, b.isSystemTask)) {
+        return hasEightAmIndicator(a.title, a.isSystemTask) ? -1 : 1
       }
       const ownerA = getPersonSortKey(a)
       const ownerB = getPersonSortKey(b)
@@ -2254,7 +2246,6 @@ export default function CommonViewPage() {
       isDeadlineImportant?: boolean
       createdAt?: string | null
       isSystemTask?: boolean
-      eightAmOverride?: boolean | null
       finishPeriod?: string | null
     }>(items: T[], periodFirst = false) => [...items].sort((a, b) => {
       if (periodFirst) {
@@ -3277,7 +3268,6 @@ export default function CommonViewPage() {
           departmentId: item.departmentId || item.department_id || undefined,
           confirmationOwner: item.confirmationOwner || item.confirmation_owner || null,
           isSystemTask: Boolean(item.isSystemTask ?? item.is_system_task),
-          eightAmOverride: item.eight_am_override as boolean | null | undefined,
           status,
           isDone: isCommonTaskDone(status, item.isDone),
         }
@@ -3306,7 +3296,6 @@ export default function CommonViewPage() {
           departmentId: item.departmentId || item.department_id || undefined,
           confirmationOwner: item.confirmationOwner || item.confirmation_owner || null,
           isSystemTask: Boolean(item.isSystemTask ?? item.is_system_task),
-          eightAmOverride: item.eight_am_override as boolean | null | undefined,
           status,
           isDone: isCommonTaskDone(status, item.isDone),
         }
@@ -3337,7 +3326,6 @@ export default function CommonViewPage() {
           confirmationAssigneeId: item.confirmationAssigneeId ?? item.confirmation_assignee_id ?? null,
           confirmationAssigneeInitials: item.confirmationAssigneeInitials ?? item.confirmation_assignee_initials ?? null,
           isSystemTask: Boolean(item.isSystemTask ?? item.is_system_task),
-          eightAmOverride: item.eight_am_override as boolean | null | undefined,
           isPersonalTask: item.isPersonalTask ?? item.is_personal_task ?? true,
           status,
           isDone: isCommonTaskDone(status, item.isDone),
@@ -3369,7 +3357,6 @@ export default function CommonViewPage() {
           departmentId: item.departmentId || item.department_id || undefined,
           confirmationOwner: item.confirmationOwner || item.confirmation_owner || null,
           isSystemTask: Boolean(item.isSystemTask ?? item.is_system_task),
-          eightAmOverride: item.eight_am_override as boolean | null | undefined,
           status,
           isDone: isCommonTaskDone(status, item.isDone),
         }
@@ -4010,7 +3997,6 @@ export default function CommonViewPage() {
                   completedAt: t.completed_at || null,
                   confirmationOwner,
                   isSystemTask: Boolean(t.system_template_origin_id || t.system_task_slot_id),
-                  eightAmOverride: t.eight_am_override,
                 })
               }
               if (t.is_1h_report) {
@@ -4036,7 +4022,6 @@ export default function CommonViewPage() {
                   completedAt: t.completed_at || null,
                   confirmationOwner,
                   isSystemTask: Boolean(t.system_template_origin_id || t.system_task_slot_id),
-                  eightAmOverride: t.eight_am_override,
                 })
               }
               if (t.is_personal) {
@@ -4062,7 +4047,6 @@ export default function CommonViewPage() {
                   completedAt: t.completed_at || null,
                   confirmationOwner,
                   isSystemTask: Boolean(t.system_template_origin_id || t.system_task_slot_id),
-                  eightAmOverride: t.eight_am_override,
                   isPersonalTask: true,
                 })
               }
@@ -4089,7 +4073,6 @@ export default function CommonViewPage() {
                   completedAt: t.completed_at || null,
                   confirmationOwner,
                   isSystemTask: Boolean(t.system_template_origin_id || t.system_task_slot_id),
-                  eightAmOverride: t.eight_am_override,
                 })
               }
               if (!isDone && normalizedTaskStatus === "WAITING_CONFIRMATION") {
@@ -4118,7 +4101,6 @@ export default function CommonViewPage() {
                   confirmationAssigneeId: t.confirmation_assignee_id,
                   confirmationAssigneeInitials: confirmer ? initials(confirmer.full_name || confirmer.username || "") : null,
                   isSystemTask: Boolean(t.system_template_origin_id || t.system_task_slot_id),
-                  eightAmOverride: t.eight_am_override,
                   isPersonalTask: Boolean(t.is_personal),
                 }
                 allData.waitingConfirmation.push(waitingTask)
@@ -4902,7 +4884,7 @@ export default function CommonViewPage() {
         const category = getCommonTaskNewCategory(entry)
         return Boolean(category && newTaskCategoryFilters.has(category))
       }
-      if (taskFocusFilter === "eightAm") return hasEightAmIndicator(entry.title, entry.isSystemTask, entry.eightAmOverride)
+      if (taskFocusFilter === "eightAm") return hasEightAmIndicator(entry.title, entry.isSystemTask)
       if (taskFocusFilter === "deadline") return Boolean(entry.isDeadlineImportant)
       if (taskFocusFilter === "startToday") return isCommonTaskStartToday(entry, entry.date)
       return true
@@ -5545,7 +5527,6 @@ export default function CommonViewPage() {
                       : null,
                 confirmationAssigneeInitials: typeof item.confirmation_assignee_initials === "string" ? item.confirmation_assignee_initials : null,
                 isSystemTask: Boolean(item.isSystemTask ?? item.is_system_task),
-                eightAmOverride: item.eight_am_override as boolean | null | undefined,
                 isPersonalTask:
                   typeof item.isPersonalTask === "boolean"
                     ? item.isPersonalTask
@@ -8392,7 +8373,6 @@ export default function CommonViewPage() {
       completedAt: x.completedAt,
       dateIsToday: isCommonTaskStartingOnDate(x),
       isSystemTask: x.isSystemTask,
-      eightAmOverride: x.eightAmOverride,
     }))
 
     const oneHSource = includeOneH ? sortTasksByOrder(activeOneH, isMultiDate) : []
@@ -8422,7 +8402,6 @@ export default function CommonViewPage() {
       completedAt: x.completedAt,
       dateIsToday: isCommonTaskStartingOnDate(x),
       isSystemTask: x.isSystemTask,
-      eightAmOverride: x.eightAmOverride,
     }))
 
     const personalSource = sortTasksByOrder(filtered.personal.filter((entry) => !isWaitingClientTask(entry)), isMultiDate)
@@ -8454,7 +8433,6 @@ export default function CommonViewPage() {
         completedAt: x.completedAt,
         dateIsToday: isCommonTaskStartingOnDate(x),
         isSystemTask: x.isSystemTask,
-        eightAmOverride: x.eightAmOverride,
       }))
     }
     const personalItemsByGroup: Record<PersonalTaskGroup, SwimlaneCell[]> = {
@@ -8562,7 +8540,6 @@ export default function CommonViewPage() {
       completedAt: x.completedAt,
       dateIsToday: isCommonTaskStartingOnDate(x),
       isSystemTask: x.isSystemTask,
-      eightAmOverride: x.eightAmOverride,
     }))
 
     const problemSource = isMultiDate
@@ -8647,13 +8624,12 @@ export default function CommonViewPage() {
       completedAt: entry.completedAt,
       dateIsToday: isCommonTaskStartingOnDate(entry),
       isSystemTask: entry.isSystemTask,
-      eightAmOverride: entry.eightAmOverride,
     }))
     const waitingClientItems = taskWaitingCells(waitingClientSource)
     const waitingConfirmationItems = taskWaitingCells(sortTasksByOrder(filtered.waitingConfirmation, isMultiDate))
 
     const buildFastHeaderBreakdown = (items: SwimlaneCell[]) => {
-      const eightAmCount = items.filter((item) => hasEightAmIndicator(item.title, item.isSystemTask, item.eightAmOverride)).length
+      const eightAmCount = items.filter((item) => hasEightAmIndicator(item.title, item.isSystemTask)).length
       const deadlineCount = items.filter((item) => item.isDeadlineImportant).length
       return [
         ...(eightAmCount > 0 ? [{ value: eightAmCount, label: "08:00", className: "swimlane-badge-sub swimlane-badge-sub-time" }] : []),
@@ -16768,7 +16744,7 @@ export default function CommonViewPage() {
                               "week-table-entry",
                               commonTaskStateClassName(e.status, e.isDone),
                               commonTaskHighlightClassName(e),
-                              hasEightAmIndicator(e.title, e.isSystemTask, e.eightAmOverride) ? "eight-am-task" : "",
+                              hasEightAmIndicator(e.title, e.isSystemTask) ? "eight-am-task" : "",
                               repeatedTaskClassName(e, iso),
                             ].filter(Boolean).join(" ")}
                           >
@@ -16781,12 +16757,7 @@ export default function CommonViewPage() {
                                   <span className="period-indicator">{getCommonTaskPeriodLabel(e.finishPeriod)}</span>
                                   {renderWfcIndicator(e)}
                                   {renderWeekTaskMarkers(e)}
-                                  {e.taskId && !e.isSystemTask && !shortWeek ? (
-                                    <TaskEightAmToggle taskId={e.taskId}
-                                      active={hasEightAmIndicator(e.title, e.isSystemTask, e.eightAmOverride)}
-                                      printIndicator onSaved={() => refreshCommonTasksRef.current?.()}
-                                    />
-                                  ) : hasEightAmIndicator(e.title, e.isSystemTask, e.eightAmOverride) ? (
+                                  {hasEightAmIndicator(e.title, e.isSystemTask) ? (
                                     <span className="time-indicator">08:00</span>
                                   ) : null}
                                   {e.isPaused && <TaskPauseBadge />}
@@ -16848,7 +16819,7 @@ export default function CommonViewPage() {
                               "week-table-entry",
                               commonTaskStateClassName(e.status, e.isDone),
                               commonTaskHighlightClassName(e),
-                              hasEightAmIndicator(e.title, e.isSystemTask, e.eightAmOverride) ? "eight-am-task" : "",
+                              hasEightAmIndicator(e.title, e.isSystemTask) ? "eight-am-task" : "",
                               repeatedTaskClassName(e, iso),
                             ].filter(Boolean).join(" ")}
                           >
@@ -16863,12 +16834,7 @@ export default function CommonViewPage() {
                                   )}
                                   {renderWfcIndicator(e, row.id === "waitingConfirmation")}
                                   {isShtypiTaskRowId(row.id) ? renderWeekTaskMarkers(e) : null}
-                                  {e.taskId && !e.isSystemTask && !shortWeek ? (
-                                    <TaskEightAmToggle taskId={e.taskId}
-                                      active={hasEightAmIndicator(e.title, e.isSystemTask, e.eightAmOverride)}
-                                      printIndicator onSaved={() => refreshCommonTasksRef.current?.()}
-                                    />
-                                  ) : hasEightAmIndicator(e.title, e.isSystemTask, e.eightAmOverride) ? (
+                                  {hasEightAmIndicator(e.title, e.isSystemTask) ? (
                                     <span className="time-indicator">08:00</span>
                                   ) : null}
                                   {e.isPaused && <TaskPauseBadge />}
@@ -16905,7 +16871,7 @@ export default function CommonViewPage() {
                               "week-table-entry",
                               commonTaskStateClassName(e.status, e.isDone),
                               commonTaskHighlightClassName(e),
-                              hasEightAmIndicator(e.title, e.isSystemTask, e.eightAmOverride) ? "eight-am-task" : "",
+                              hasEightAmIndicator(e.title, e.isSystemTask) ? "eight-am-task" : "",
                               repeatedTaskClassName(e, iso),
                               row.id === "personalGA" ? "personal-ga-task" : "",
                             ].filter(Boolean).join(" ")}
@@ -16916,12 +16882,7 @@ export default function CommonViewPage() {
                                   <span className="period-indicator">{getCommonTaskPeriodLabel(e.finishPeriod)}</span>
                                   {renderWfcIndicator(e)}
                                   {renderWeekTaskMarkers(e)}
-                                  {e.taskId && !e.isSystemTask && !shortWeek ? (
-                                    <TaskEightAmToggle taskId={e.taskId}
-                                      active={hasEightAmIndicator(e.title, e.isSystemTask, e.eightAmOverride)}
-                                      printIndicator onSaved={() => refreshCommonTasksRef.current?.()}
-                                    />
-                                  ) : hasEightAmIndicator(e.title, e.isSystemTask, e.eightAmOverride) ? (
+                                  {hasEightAmIndicator(e.title, e.isSystemTask) ? (
                                     <span className="time-indicator">08:00</span>
                                   ) : null}
                                   {e.isPaused && <TaskPauseBadge />}
@@ -17529,7 +17490,7 @@ export default function CommonViewPage() {
                                   getSwimlaneDividerClass(row.id, cells, index),
                                   cell.placeholder ? "placeholder" : "",
                                   commonTaskHighlightClassName(cell),
-                                  isFastTaskRowId(row.id) && hasEightAmIndicator(cell.title, cell.isSystemTask, cell.eightAmOverride) ? "eight-am-task" : "",
+                                  isFastTaskRowId(row.id) && hasEightAmIndicator(cell.title, cell.isSystemTask) ? "eight-am-task" : "",
                                   cell.isDone ? "done" : "",
                                   commonTaskStateClassName(cell.status, cell.isDone),
                                   row.id === "personalGA" && !cell.placeholder ? "personal-ga-task" : "",
@@ -17605,12 +17566,7 @@ export default function CommonViewPage() {
                                         {isFastTaskRowId(row.id) ? renderWfcIndicator(cell, row.id === "waitingConfirmation") : null}
                                         {isShtypiTaskRowId(row.id) ? renderOneHMarkerControl(cell) : null}
                                         {taskStatusIndicator}
-                                        {isFastTaskRowId(row.id) && cell.taskId && !cell.isSystemTask ? (
-                                            <TaskEightAmToggle taskId={cell.taskId}
-                                              active={hasEightAmIndicator(cell.title, cell.isSystemTask, cell.eightAmOverride)}
-                                              printIndicator onSaved={() => refreshCommonTasksRef.current?.()}
-                                            />
-                                          ) : isFastTaskRowId(row.id) && hasEightAmIndicator(cell.title, cell.isSystemTask, cell.eightAmOverride) ? (
+                                        {isFastTaskRowId(row.id) && hasEightAmIndicator(cell.title, cell.isSystemTask) ? (
                                           <span className="time-indicator" title="08:00 task">
                                             08:00
                                           </span>
@@ -17650,12 +17606,7 @@ export default function CommonViewPage() {
                                         {isFastTaskRowId(row.id) ? renderWfcIndicator(cell, row.id === "waitingConfirmation") : null}
                                         {isShtypiTaskRowId(row.id) ? renderOneHMarkerControl(cell) : null}
                                         {taskStatusIndicator}
-                                        {isFastTaskRowId(row.id) && cell.taskId && !cell.isSystemTask ? (
-                                            <TaskEightAmToggle taskId={cell.taskId}
-                                              active={hasEightAmIndicator(cell.title, cell.isSystemTask, cell.eightAmOverride)}
-                                              printIndicator onSaved={() => refreshCommonTasksRef.current?.()}
-                                            />
-                                          ) : isFastTaskRowId(row.id) && hasEightAmIndicator(cell.title, cell.isSystemTask, cell.eightAmOverride) ? (
+                                        {isFastTaskRowId(row.id) && hasEightAmIndicator(cell.title, cell.isSystemTask) ? (
                                           <span className="time-indicator" title="08:00 task">
                                             08:00
                                           </span>
