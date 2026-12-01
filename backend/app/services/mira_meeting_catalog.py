@@ -110,7 +110,7 @@ async def list_meetings(db, user, *, limit, offset, group, query, follow_up_quer
         Host.is_test, Host.status, Host.voice_meeting_id))).all()
     voices = (await db.execute(select(Voice.id, Voice.title, Voice.mira_title, Voice.created_at, Voice.started_at,
         Voice.partial, Voice.voice_channel_id, Voice.recorder, Voice.request_id, Voice.status)
-        .where(Voice.status.in_(mira_memory.RECORD_STATUSES)))).all()
+        .where(Voice.status.in_(mira_memory.RECORD_STATUSES), Voice.recorder != "tak_int"))).all()
     desktops = (await db.execute(select(Desktop.id, Desktop.title, Desktop.created_at, Desktop.partial, Desktop.status)
         .where(or_(Desktop.user_id == user.id, Desktop.note_id.is_not(None))))).all()
     voice_ids = {voice.id for voice in voices}
@@ -300,7 +300,7 @@ async def discord_detail(db, meeting_id):
 
 async def rename_discord_meeting(db, meeting_id, title):
     voice = await db.scalar(select(Voice).where(Voice.id == meeting_id,
-        Voice.status.in_(mira_memory.RECORD_STATUSES)).with_for_update())
+        Voice.status.in_(mira_memory.RECORD_STATUSES), Voice.recorder != "tak_int").with_for_update())
     if voice is None:
         raise HTTPException(404, "Takimi nuk u gjet.")
     voice.mira_title = title

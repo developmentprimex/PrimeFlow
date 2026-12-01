@@ -105,7 +105,7 @@ class PostgresMeetingTests(unittest.IsolatedAsyncioTestCase):
                 with patch.object(module,'op',Operations(MigrationContext.configure(c))):module.upgrade()
                 # 0156_mira_memory adds the memory columns after this frozen migration.
                 later={'memory_status','memory_attempts','memory_error','memory_lease_until','recorder',
-                    'dictation_progress','quick_summary'}
+                    'dictation_progress','quick_summary','mira_title','recording_notice_at'}
                 self.assertEqual({x['name'] for x in inspect(c).get_columns(Meeting.__tablename__,schema=self.schema)},set(Meeting.__table__.c.keys())-later)
                 self.assertTrue(any(x['name']=='uq_discord_voice_active_guild' and x['unique'] for x in inspect(c).get_indexes(Meeting.__tablename__,schema=self.schema)))
             await conn.run_sync(upgrade)

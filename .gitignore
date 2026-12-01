@@ -41,6 +41,7 @@ backend/private-data/
 backend/.discord-worker-status.json*
 backend/.discord-ai-agent-status.json*
 backend/.discord-px-jav-short-status.json*
+backend/.discord-tak-int-status.json*
 backend/.discord-agent-recovery/
 backend/.mira-host-recovery/
 .primeflow-receipts.*

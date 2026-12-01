@@ -1,5 +1,6 @@
 "use client"
 
+import { titleHasEightAmIndicator as hasEightAmIndicator } from "@/lib/task-title-rules"
 import { taskMarkerLabel, splitTaskMarkers, type TaskMarkerValue } from "@/lib/task-markers"
 
 import * as React from "react"
@@ -1471,8 +1472,6 @@ const getFastTaskDisplayNumber = (
   return currentIndex >= 0 ? currentIndex + 1 : 1
 }
 
-const hasEightAmIndicator = (title?: string | null, isSystemTask = false) =>
-  /\b0?8:00\b/.test(title || "") || (!isSystemTask && /\bEM\b/i.test(title || ""))
 
 type WeekTaskSource = "blocked" | "oneH" | "personal" | "r1" | "waitingConfirmation"
 

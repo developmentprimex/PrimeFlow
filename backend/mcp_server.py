@@ -8,7 +8,7 @@ from datetime import date, datetime, time as datetime_time, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urljoin
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -155,6 +155,7 @@ ASSISTANT_TOOLS = frozenset({
     "ga_discord_reply", "ga_discord_react",
     "ga_report_links", "ga_m1_reorg_get", "ga_m1_reorg", "ga_1h_comments", "ga_1h_comment_mark",
     "ga_devices", "ga_device_mark", "ga_px_tasks",
+    "mira_status", "mira_start", "mira_stop", "get_meeting_transcript",
 })
 # Tools that exist only in the assistant profile; the full profile stays as it was.
 ASSISTANT_ONLY_TOOLS = frozenset({
@@ -167,6 +168,7 @@ ASSISTANT_ONLY_TOOLS = frozenset({
     "ga_discord_reply", "ga_discord_react",
     "ga_report_links", "ga_m1_reorg_get", "ga_m1_reorg", "ga_1h_comments", "ga_1h_comment_mark",
     "ga_devices", "ga_device_mark", "ga_px_tasks",
+    "mira_status", "mira_start", "mira_stop", "get_meeting_transcript",
 })
 # Existing allowlisted tools that change data (everything else allowlisted only reads).
 ASSISTANT_WRITE_TOOLS = frozenset({
@@ -902,6 +904,7 @@ def _compact_task(task: dict[str, Any], today: date | None = None) -> dict[str, 
         "assignees": [_user_label(assignee) for assignee in task.get("assignees") or []] or None,
         "project_id": task.get("project_id"),
         "is_deadline_important": task.get("is_deadline_important") or None,
+        "comments": task.get("comments"),
     }
     return {key: value for key, value in compact.items() if value is not None}
 
@@ -2199,6 +2202,7 @@ async def get_tasks_today(
     task_type filters by badge: 1H, P (personal), BLL (blocked), R1, GA, or ALL.
     Omit user_ref to include every person. day_date accepts YYYY-MM-DD, sot, neser, dje.
     include_overdue=true also lists unfinished tasks due before the day.
+    Each task includes comments with the author, timestamp, text and source.
     """
     normalized_type = _normalize_task_type(task_type)
     user_id = await _resolve_user_id(user_ref, department_ref)
@@ -2232,6 +2236,12 @@ async def get_tasks_today(
     if unfinished_only:
         tasks = [task for task in tasks if _task_is_open(task)]
     tasks = [task for task in tasks if _task_matches_type(task, normalized_type)]
+    task_ids = list(dict.fromkeys(str(task["id"]) for task in tasks))
+    comments = {}
+    for offset in range(0, len(task_ids), 500):
+        comments.update(await _request("POST", "/api/tasks/comment-entries",
+                                       json={"task_ids": task_ids[offset:offset + 500]}))
+    tasks = [{**task, "comments": comments.get(str(task["id"]), [])} for task in tasks]
     people = _group_tasks_by_person(tasks, await _users_by_id(), _parse_day(day_date))
     return {
         "day": day,
@@ -3165,7 +3175,8 @@ async def ga_agenda(start: str, end: str, include_untimed: bool = False,
     out unless include_untimed=true (then the untimed open items of the covered days are added).
     For report polling pass include_live_microsoft=false to use the local data, including
     synced PrimeFlow meetings, instead of live Outlook and To Do. Tasks expose symbols and
-    daypart. Meetings expose type, join_url, notes_url and held when known.
+    daypart. Tasks include attributed comments. Meetings expose transcript_status (none, recording, processing,
+    ready, failed), related_meeting_ids and related_meetings with occurrence dates, times and relation.
     Set include_client_urgent=true to add tasks marked !!! (CLIENT_URGENT), even without GA or F.
     """
     params = {"start": start, "end": end, "include_untimed": include_untimed}
@@ -3174,6 +3185,36 @@ async def ga_agenda(start: str, end: str, include_untimed: bool = False,
     if include_client_urgent:
         params["include_client_urgent"] = True
     return await _request("GET", "/api/ga-assistant/agenda", params=params)
+
+
+@_tool(read_only=True)
+async def mira_status() -> Any:
+    """Read the TAK INT recorder status: Idle, Joining, or Joined."""
+    return await _request("GET", "/api/ga-assistant/mira/status")
+
+
+@_tool(read_only=False, destructive=False, idempotent=True)
+async def mira_start(meeting_id: str, date: str, confirm_overlap: bool = False) -> Any:
+    """Start a TAK INT occurrence. If status is conflict, select a listed meeting and retry with confirm_overlap=true."""
+    return await _request("POST", "/api/ga-assistant/mira/start",
+                          json={"meeting_id": str(UUID(meeting_id)), "date": _parse_date_arg(date),
+                                "confirm_overlap": confirm_overlap})
+
+
+@_tool(read_only=False, destructive=False, idempotent=True)
+async def mira_stop(meeting_id: str | None = None, date: str | None = None) -> Any:
+    """Stop the selected occurrence, or omit both values to stop the active recorder. A conflict lists the meetings."""
+    if (meeting_id is None) != (date is None):
+        raise ValueError("Supply both meeting_id and date, or omit both.")
+    body = {"meeting_id": str(UUID(meeting_id)), "date": _parse_date_arg(date)} if meeting_id else None
+    return await _request("POST", "/api/ga-assistant/mira/stop", json=body)
+
+
+@_tool(read_only=True)
+async def get_meeting_transcript(meeting_id: str, date: str) -> Any:
+    """Read the TAK INT transcript, including partial lines during recording. Status: none, recording, processing, ready, failed."""
+    return await _request("GET", f"/api/ga-assistant/mira/transcript/{UUID(meeting_id)}",
+                          params={"date": _parse_date_arg(date)})
 
 
 @_tool(read_only=True)

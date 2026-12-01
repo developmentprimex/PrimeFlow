@@ -247,6 +247,11 @@ def test_task_description_strikes_do_not_appear_in_report_titles():
     assert _clean_task_title(source, marked=True) == "DV: Check the attachment"
 
 
+def test_eight_am_heading_keeps_its_own_strikes_in_m3():
+    source = "\n  08:00 [[done]]Check attachments[[/done]]\nDV: [[done]]Follow up[[/done]]"
+    assert _clean_task_title(source, marked=True) == "08:00 [[done]]Check attachments[[/done]]"
+
+
 class M3TaskDateRangeTests(unittest.TestCase):
     def test_start_due_range_includes_each_working_day(self) -> None:
         task = SimpleNamespace(

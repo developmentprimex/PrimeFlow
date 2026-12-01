@@ -1062,7 +1062,7 @@ def test_deadline_and_0800_tasks_are_highlighted_in_email_and_excel() -> None:
             "due_date": "2026-08-14T16:00:00+02:00",
         },
         {
-            "title": "Morning task", "status": "TODO",
+            "title": "08:00 Morning task", "status": "TODO",
             "created_at": "2026-08-14T07:00:00+02:00",
             "start_date": "2026-08-14T08:00:00+02:00",
             "due_date": "2026-08-14T08:00:00+02:00",
@@ -1114,6 +1114,16 @@ def test_deadline_and_0800_tasks_are_highlighted_in_email_and_excel() -> None:
     assert "DUE TODAY" not in sheet["C7"].value
     assert "[08:00]" in sheet["D7"].value
     assert sheet["D7"].border.left.color.rgb.endswith("DC2626")
+
+
+def test_0800_badge_ignores_body_text_and_due_time() -> None:
+    report_html = _html_table([("1H NO SLOT", [
+        {"title": "PIM meeting\nEM: User access", "due_date": "2026-08-14T08:00:00+02:00"},
+        {"title": "PIM review\nStart at 08:00"},
+        {"title": "EF: em CHECK"},
+    ], False)], report_date=date(2026, 8, 14))
+
+    assert report_html.count('data-task-badge="08:00"') == 1
 
 
 def test_start_today_badge_is_directly_above_start_date() -> None:

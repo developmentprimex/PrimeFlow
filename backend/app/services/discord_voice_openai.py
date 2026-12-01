@@ -5,6 +5,7 @@ import io
 import json
 import re
 import wave
+from datetime import date
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -72,6 +73,13 @@ Përdor vetëm të dhënat nga ky takim. Kthe tekst të thjeshtë, pa titull, li
 
 QUICK_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': list(QUICK_SECTIONS),
     'properties': {name: {'type': 'array', 'items': {'type': 'string'}} for name in QUICK_SECTIONS}}
+TAK_INT_QUICK_SCHEMA = {**QUICK_SCHEMA, 'properties': {
+    **QUICK_SCHEMA['properties'], 'actions': {'type': 'array', 'items': {
+        'type': 'object', 'additionalProperties': False, 'required': ['text', 'owner', 'due'],
+        'properties': {'text': {'type': 'string'}, 'owner': {'type': ['string', 'null']},
+                       'due': {'type': ['string', 'null']}},
+    }},
+}}
 QUICK_WORD_LIMIT = 250
 COMPLEX_QUICK_WORD_LIMIT = 275
 COMPLEX_TRANSCRIPT_WORDS = 4000
@@ -320,27 +328,48 @@ def checked_summary(text):
     return text
 
 
-def checked_quick_summary(text, *, max_words=QUICK_WORD_LIMIT):
+def checked_quick_summary(text, *, max_words=QUICK_WORD_LIMIT, structured_actions=False):
     try:
         data = json.loads(text)
     except json.JSONDecodeError as exc:
         raise ValueError('invalid_quick_summary') from exc
     if not isinstance(data, dict) or data.keys() != QUICK_SECTIONS.keys():
         raise ValueError('invalid_quick_summary')
-    for items in data.values():
-        if not isinstance(items, list) or any(not isinstance(item, str) or not item.strip() for item in items):
+    strings = []
+    for section, items in data.items():
+        if not isinstance(items, list):
             raise ValueError('invalid_quick_summary')
-    if len(data['discussion']) > 7 or sum(len(item) for items in data.values() for item in items) > 3500:
+        for item in items:
+            if section == 'actions' and structured_actions:
+                if (not isinstance(item, dict) or set(item) != {'text', 'owner', 'due'}
+                        or not isinstance(item['text'], str) or not item['text'].strip()
+                        or any(item[key] is not None and not isinstance(item[key], str) for key in ('owner', 'due'))):
+                    raise ValueError('invalid_quick_summary')
+                if item['due'] is not None:
+                    try:
+                        item['due'] = date.fromisoformat(item['due']).isoformat()
+                    except ValueError:
+                        item['due'] = None
+                strings.extend(value for value in item.values() if value)
+            elif isinstance(item, str) and item.strip():
+                strings.append(item)
+            else:
+                raise ValueError('invalid_quick_summary')
+    if len(data['discussion']) > 7 or sum(map(len, strings)) > 3500:
         raise ValueError('quick_summary_too_long')
-    if sum(len(QUICK_WORD_PATTERN.findall(item)) for items in data.values() for item in items) > max_words:
+    if sum(len(QUICK_WORD_PATTERN.findall(item)) for item in strings) > max_words:
         raise ValueError('quick_summary_word_limit')
     return data
 
 
 async def summarize_meeting(title, segments, *, meeting_date=None, cache=None, checkpoint=None, memory=None,
-                            scope: CredentialScope = 'notes', brief=False, quick=False):
+                            scope: CredentialScope = 'notes', brief=False, quick=False, open_actions_only=False):
     cache=dict(cache or {})
     final_system = QUICK_SYSTEM if quick else BRIEF_SYSTEM if brief else FINAL_SYSTEM
+    if quick and open_actions_only:
+        final_system += ('\nTe actions përfshi vetëm veprime që mbetën për t’u bërë në fund të takimit. '
+                         'Përdor text për veprimin, owner për përgjegjësin dhe due në YYYY-MM-DD '
+                         'kur data dihet. Kthe null kur përgjegjësi ose data nuk dihen.')
     max_words = QUICK_WORD_LIMIT
     if quick and sum(len(QUICK_WORD_PATTERN.findall(segment.get('text', '')))
             for segment in segments) >= COMPLEX_TRANSCRIPT_WORDS:
@@ -362,9 +391,9 @@ async def summarize_meeting(title, segments, *, meeting_date=None, cache=None, c
                 content['meeting_date'] = meeting_date.astimezone(ZoneInfo(settings.APP_TIMEZONE)).date().isoformat()
             payload['input'][1]['content'] = json.dumps(content, ensure_ascii=False)
             payload['text'] = {'format': {'type': 'json_schema', 'name': 'mira_quick_summary',
-                'strict': True, 'schema': QUICK_SCHEMA}}
+                'strict': True, 'schema': TAK_INT_QUICK_SCHEMA if open_actions_only else QUICK_SCHEMA}}
             def parse(text):
-                return checked_quick_summary(text, max_words=max_words)
+                return checked_quick_summary(text, max_words=max_words, structured_actions=open_actions_only)
 
             try:
                 return await cached(payload, cache, checkpoint, parse, scope=scope)

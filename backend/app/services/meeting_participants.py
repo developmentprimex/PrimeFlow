@@ -168,4 +168,5 @@ def meeting_to_out(
         all_participants=bool(getattr(meeting, "all_participants", False)),
         paired_external_meeting_id=meeting.paired_external_meeting_id,
         pre_external_meeting_id=meeting.pre_external_meeting_id,
+        related_external_meeting_id=meeting.external_meeting_id,
     )

@@ -51,6 +51,8 @@ async def authorize_shared_session(db, actor, session_id, *, operation):
     _, user = await control_identity(db, actor)
     row = await locked(db, session_id)
     validate_voice(row.recorder, row.voice_channel_id)
+    if row.recorder == 'tak_int':
+        raise HTTPException(403, 'Hap takimin intern në PrimeFlow për transkriptin dhe kontrollet TAK INT.')
     if row.guild_id != actor.guild_id or (row.private_channel_id != actor.channel_id and operation != 'stop'):
         raise HTTPException(403, 'Ky takim nuk i përket panelit të përbashkët.')
     return row, user

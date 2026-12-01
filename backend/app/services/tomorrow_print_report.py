@@ -777,14 +777,8 @@ def _excel_meeting_user_initials(
 
 
 def _is_eight_am_task(item: dict[str, Any]) -> bool:
-    title = " ".join(str(item.get(key) or "") for key in ("title", "task_title"))
-    if title_has_eight_am_indicator(title, is_system_task=_is_system_task_item(item)):
-        return True
-    raw_due_date = item.get("due_date") or item.get("dueDate")
-    if isinstance(raw_due_date, datetime):
-        return raw_due_date.hour == 8 and raw_due_date.minute == 0
-    match = re.search(r"T08:00(?::00)?", str(raw_due_date or ""))
-    return bool(match)
+    title = str(item.get("title") or item.get("task_title") or "")
+    return title_has_eight_am_indicator(title, is_system_task=_is_system_task_item(item))
 
 
 def _task_due_day(item: dict[str, Any]) -> date | None:

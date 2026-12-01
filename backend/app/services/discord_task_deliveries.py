@@ -30,6 +30,7 @@ from app.models.task_one_h_marker_history import TaskOneHMarkerHistory
 from app.models.user import User
 from app.services.m3_reporting_points import task_row_appearance
 from app.services.task_pause import pause_label_on_day
+from app.services.task_title_rules import title_has_eight_am_indicator
 from app.services.meetings_report import (
     WEEKLY_PLANNER_DEPARTMENT_ORDER,
     _clean_task_title,
@@ -143,7 +144,7 @@ async def _task_rows(db: AsyncSession, day: date, today: date, guild_id: str | N
             "deadline_important": task.is_deadline_important,
             "is_system_task": system,
             "is_paused": is_paused,
-            "eight_am": task.due_date is not None and _local_time(task.due_date) == "08:00",
+            "eight_am": title_has_eight_am_indicator(task.title, is_system_task=system),
         })
         assignees = [identities[user_id] for user_id in owners[task.id] if user_id in identities]
         for user, discord_id in assignees or [(None, None)]:
@@ -522,12 +523,13 @@ async def _format_missing_slots(db: AsyncSession, rows) -> list[dict]:
 
 
 def _task_appearance(task: Task | None, title: str) -> tuple[str, str, bool]:
+    system = bool(task and (task.system_template_origin_id or task.system_task_slot_id))
     return task_row_appearance({
         "title": title,
         "status": task.status if task else None,
         "deadline_important": task.is_deadline_important if task else False,
-        "is_system_task": bool(task and (task.system_template_origin_id or task.system_task_slot_id)),
-        "eight_am": bool(task and task.due_date and _local_time(task.due_date) == "08:00"),
+        "is_system_task": system,
+        "eight_am": title_has_eight_am_indicator(task.title if task else title, is_system_task=system),
     })
 
 

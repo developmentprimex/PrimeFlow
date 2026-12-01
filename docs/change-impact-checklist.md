@@ -55,6 +55,12 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
 
 ## Lista e kontrolleve sipas kategorisë
 
+Shenja `08:00` e detyrës lexohet nga rreshti i parë jo bosh i titullit.
+`EM` njihet si fjalë më vete pavarësisht shkronjave të mëdha ose të vogla.
+Kontrollo PX Notes, Common View, My View, raportet M1/M2/M3, 1H SHTYPI
+Today/Tomorrow, M3 PIKAT, BZ, Discord dhe eksportet për tituj me disa rreshta.
+Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
+
 | Ndryshime në… | Ku duhet të kontrollohen |
 |---|---|
 | Taska - ndryshime të përgjithshme | My View, Department Views, Finance View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, 1H Reports, PX Notes, PX JAV, Weekly Planner, Monthly Planner, Open Tasks, Admin Tasks, Projects, Task Details, Realization, Reports, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT, Meeting Scheduler, WFC INT, Comments, Reviews, Kontrolli ditor RLZ, Weekly Planning Check |
@@ -78,6 +84,7 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
 | Regjistrime → Transkripti i korrigjuar | Pas analizës, worker-i ridëgjon audion dhe ruan korrigjimin për secilën pjesë. Regjistrimet shfaqin tekstin e korrigjuar kur të gjitha pjesët janë gati. Kontrollo ripërpunimin nga pronari për regjistrimet e vjetra, riprovimin, origjinalin, kopjimin dhe hapjen e audios nga intervali. Protokolli, citimet dhe propozimet e detyrave vazhdojnë të lexojnë transkriptin origjinal. Takimet, Historia e klientit, PX Notes dhe raportet e lidhura përdorin të dhënat ekzistuese të takimit dhe të detyrave. Mira/Discord kanë transkriptim më vete. |
 | Mira Notetaker / Smart Notes | Mira → Notetaker dhe API-ja e historikut shfaqin çdo takim të përpunuar për të gjithë përdoruesit e autentikuar të PrimeFlow, pavarësisht organizatorit ose kanalit të nisjes. Përmbledhja ruhet veç shënimeve dhe transkriptit. Kontrollo Discord (`/takimi`, Mira Zhvillim, `mira-kontrolli`, kanalet personale), Mira → Shënimet, PX Notes, lidhjet e transkriptit dhe përjashtimin ekzistues të Mira Notes nga 1H Reports, After Break Report dhe M1 PIKAT. |
 | Nisja e botëve të regjistrimit | Boti kryesor i Discord-it dhe Mira Zhvillim përdorin të njëjtin format të shënimeve. Moduli `discord_voice_note_format.py` ndan etiketat dhe datën nga klienti OpenAI dhe router-at FastAPI. Kontrollo importin e të dy botëve në një proces të pastër dhe gatishmërinë në Discord pas deployment-it. |
+| Mira Takime Interne | Detaji i TAK INT dhe MCP përdorin ID-në e takimit dhe datën e seancës. Kontrollo orën e njoftimit në TAK INT para audios, transkriptin e pjesshëm, veprimet me përgjegjës dhe afat, orarin, anulimin, zgjedhjen në mbivendosje, Fillo/Ndalo dhe të drejtat e transkriptit. `ga_agenda` ndan statuset e transkriptit me detajin dhe jep datën/orën për lidhjet TAK EXT. Lidhja manuale TAK INT → TAK EXT ruhet veç lidhjeve të gjeneruara që përdorin Common View, GA Time Table dhe raportet e takimeve. Kontrollo këto pamje dhe M3 PIKAT për regresion, si dhe kufizimin e transkriptit nga katalogu i përgjithshëm i Mira dhe Ask Mira. |
 | Ask MIRA | Komanda `/mira pyet`, përmendjet e botit kryesor, API-ja Discord dhe lidhjet te segmentet e Notetaker. Karta private shfaq pyetjen, përgjigjen dhe burimet e lidhura. Transkripti është burimi, kujtesa mban kontekstin dhe qasja verifikohet sërish para kthimit të burimeve. Kontrollo dërgimin privat, identitetin e revokuar, kufirin e pyetjeve, hapjen e lidhjeve dhe komandat e raportimit 1H që ndajnë grupin `/mira`. |
 | Mira Notetaker / Kujtesa e takimit | Notetaker dhe Kujtesa shfaqin pikat, sqarimet, burimet dhe historikun për përdoruesit e autentikuar. Çdo përdorues mund të japë sqarim dhe historiku ruan autorin. Projekti lidhet nga një përputhje unike në departamentin e takimit. Kontrollo që një çështje e përsëritur të ruajë burimet edhe kur takimet u nisën nga dy persona dhe që sqarimet të ruhen veç transkriptit. Kontrollo regresionin te raportimi orar, PX Notes dhe dërgimi në Discord. |
 | Mira Notetaker / Pamjet e takimit | Pikat e hapura dhe Historiku i takimeve hapen nga shiriti i pamjeve të takimit. Mbyllja nga rreshti përdor statusin dhe versionin e së njëjtës pikë në Kujtesë. Kontrollo listën e pikave të hapura, numrin në katalog, „Për t’u ndjekur“, autorin në Kujtesë dhe rifreskimin pas konfliktit. Historiku çon te takimi i mëparshëm. Lidhjet nga Kujtesa dhe Discord duhet të hapin takimin dhe të theksojnë segmentin burimor kur lidhja përmban ID-në e segmentit. |
@@ -924,6 +931,11 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   Finance merr pjesë vetëm në BZ. Excel përdor rreshtat e filtruar dhe
   kolonat BZ ME, KOHA BZ dhe përgjegjësit, me rregullin e pranisë së eksportit.
   Kolona BZ ME paraqet inicialet në Finance dhe Excel.
+  Në llogarinë e Haxheres, kur Finance ka një instancë të caktuar asaj,
+  tabela dhe Excel-i i saj fshehin instancat e të njëjtit shabllon dhe
+  të së njëjtës datë-orë përsëritjeje të caktuara personave të tjerë në
+  departamente të tjera. Kontrollo rastin me Olsën në Product Content
+  dhe një detyrë ku Haxherja merr pjesë vetëm në BZ pa instancë të saj.
   Eksporti Excel i Finance vendos **USER** menjëherë pas **BZ ME**. **Admin Tasks**
   përdor të njëjtën API për Excel dhe e ka kolonën **USER** në fund.
   Kolona Asg dhe Excel përfshijnë përgjegjësit e kopjeve aktive të lidhura
@@ -1449,6 +1461,10 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   të redaktuara si të reja. Njoftimet dhe konfirmimet e përgjegjësve përdorin
   `task_marker_comment_inbox`. M1 «A KA KOMENTE NE PF?» përdor historikun
   `task_symbol_comment_events`. SHTYPI lexon komentin e detyrës.
+- `ga_agenda` dhe `get_tasks_today` lexojnë komente me autor dhe kohë nga
+  detyrat, GA, M1/M2/M3 dhe Discord 1H. Kontrollo që kopjet e komenteve të
+  raporteve në komentin personal të mos shfaqen dy herë. Verifiko të njëjtat
+  burime te Task Details, Simbolet dhe komentet dhe raportet përkatëse.
 - SHTYPI Today dhe Tomorrow ndajnë komponentin dhe gjeneruesin bazë, por kanë
   dallime në data, gjenerim dhe historik. 1H Reports ka gjenerues tjetër.
   Mungesa ose PV tërëditore (08:00–16:00) përjashton detyrat nga gjenerimi i ri

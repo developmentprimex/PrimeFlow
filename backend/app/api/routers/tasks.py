@@ -4481,6 +4481,14 @@ class SharedCommentsRequest(BaseModel):
     task_ids: list[uuid.UUID] = Field(default_factory=list, max_length=2000)
 
 
+@router.post("/comment-entries")
+async def task_comment_entries(payload: SharedCommentsRequest, db: AsyncSession = Depends(get_db),
+                               user=Depends(get_current_user)):
+    from app.services.task_comment_entries import load_task_comment_entries
+
+    return await load_task_comment_entries(db, payload.task_ids)
+
+
 class SharedCommentOut(BaseModel):
     task_id: uuid.UUID
     comment: str | None

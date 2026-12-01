@@ -71,7 +71,7 @@ class MeetingCaptureCoordinator:
         await self.begin(actor=identity(interaction),guild=interaction.guild,voice=channel,
             request_id=str(interaction.id),title=title,department_id=department_id,notify=notify)
 
-    async def begin(self,*,actor,guild,voice,request_id,title,department_id,notify):
+    async def begin(self,*,actor,guild,voice,request_id,title,department_id,notify,tak_int_recording_id=None):
         from discord_meeting_control import release_accepts_meetings
         if not release_accepts_meetings():
             raise ValueError('Mira po kontrollohet pas përditësimit. Provo pas pak.')
@@ -91,15 +91,28 @@ class MeetingCaptureCoordinator:
             row=await self.bot.bridge(PREFIX+'/start',{**actor,**worker,
                 'recorder':recorder,
                 'request_id':request_id,'title':(title or f'{channel_label} · {datetime.now().strftime("%d.%m.%Y %H:%M")}')[:200],
-                'department_id':department_id})
+                'department_id':department_id,
+                **({'tak_int_recording_id': tak_int_recording_id} if tak_int_recording_id else {})})
             active={'id':row['id'],'worker':worker,'actor':actor,'capture':None,
                 'partial':False,'heartbeat':None,'finishing':False,'voice_channel':channel,
                 'listening':False,'seen_people':False,'empty_since':None}
             self.active=active
             try:
                 # A visible notice is a prerequisite, never a best-effort afterthought.
-                await channel.send(f'{recorder_label} po merr shënime për këtë takim. Nuk do të flasë.',allowed_mentions=discord.AllowedMentions.none())
+                if recorder == 'tak_int':
+                    active['notice'] = await channel.send(
+                        'Mira Takime Interne po regjistron dhe transkripton këtë takim. '
+                        'Transkripti dhe shënimet ruhen te takimi në PrimeFlow.',
+                        allowed_mentions=discord.AllowedMentions.none())
+                    await self.bot.bridge(PREFIX+f"/{row['id']}/recording-notice",
+                                          {**worker, 'at': active['notice'].created_at.isoformat()})
+                else:
+                    await channel.send(f'{recorder_label} po merr shënime për këtë takim. Nuk do të flasë.',allowed_mentions=discord.AllowedMentions.none())
                 if active['finishing'] or self.active is not active:raise ValueError('Nisja e takimit u anulua.')
+                if recorder == 'tak_int':
+                    state = await self.bot.bridge(PREFIX+f"/{row['id']}/heartbeat", worker)
+                    if state.get('stop_authorized'):
+                        raise ValueError('Regjistrimi TAK INT u anulua para nisjes.')
                 active['heartbeat']=asyncio.create_task(self.heartbeat(active))
                 async def upload(message):await self.upload(active,message)
                 async def interrupted(reason):await self.interrupt(reason)
@@ -109,12 +122,15 @@ class MeetingCaptureCoordinator:
                 if active['finishing'] or self.active is not active:raise ValueError('Nisja e takimit u anulua.')
                 await self.bot.bridge(PREFIX+f"/{row['id']}/listening",worker)
                 row['status']='LISTENING';active['listening']=True
-                active['notice']=await notify('Mira po dëgjon në heshtje.',view=meeting_view(row))
+                if recorder != 'tak_int':
+                    active['notice']=await notify('Mira po dëgjon në heshtje.',view=meeting_view(row))
             except Exception:
                 if active['capture']:
                     with suppress(Exception):await active['capture'].close()
                 if active['heartbeat']:active['heartbeat'].cancel()
                 with suppress(Exception):await self.bot.bridge(PREFIX+f"/{row['id']}/interrupt",{**worker,'reason':'startup_failed'})
+                if recorder == 'tak_int':
+                    await self.update_notice(active, 'Regjistrimi TAK INT nuk u nis.')
                 if self.active is active:self.active=None
                 raise
 
@@ -202,6 +218,9 @@ class MeetingCaptureCoordinator:
             end={'last_sequence':getattr(active['capture'],'last_sequence',0),'partial':True}
         # A dead child or a resumed gateway must not leave the bot visibly in voice.
         await self.leave_voice(active['actor'].get('guild_id'))
+        if getattr(self.bot, 'voice_recorder', 'primary') == 'tak_int':
+            with suppress(Exception):
+                await self.bot.bridge(PREFIX+f"/{active['id']}/disconnected", active['worker'])
         await self.update_notice(active,'Dëgjimi u ndal. Shënimet po përgatiten.')
         self.finalization=asyncio.create_task(self.finalize(active,end))
         self.background.add(self.finalization);self.finalization.add_done_callback(self.background.discard)

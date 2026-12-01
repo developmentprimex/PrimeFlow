@@ -953,22 +953,31 @@ shfaq diskutimet sipas pyetjes, me lidhje te segmenti burimor.
 
 ## Mira Takime Interne
 
-Boti lidhet me kanalin zanor TAK INT në PrimEx Server. Procesi niset manualisht
-dhe boti hyn me mikrofonin dhe dëgjimin të çaktivizuar. I duhen lejet
-`View Channel` dhe `Connect` te TAK INT.
+Boti nis regjistrimin brenda tre minutave nga ora e planifikuar e TAK INT në
+PrimeFlow dhe del në fund të intervalit ose kur seanca shënohet Mbajtur apo
+Anuluar. Pa orë mbarimi, përdor intervalin standard prej 30 minutash. Kur
+disa takime konkurrojnë për të njëjtin kanal, GA ose administratori zgjedh
+takimin nga detajet në PrimeFlow ose me `/tak-int fillo` te `mira-kontrolli`.
+Para se të dëgjojë, boti dërgon njoftim në TAK INT. Transkripti, përmbledhja,
+vendimet dhe veprimet ruhen te ID-ja dhe data e seancës.
 
-Ruaje token-in e aplikacionit si `DISCORD_TAK_INT_BOT_TOKEN` në skedarin privat
-`backend/discord-voice/.env`. Nga rrënja e projektit, nise me:
+Në `192.168.10.8`, ndal dhe çaktivizo detyrën e vjetër të Task Scheduler
+`PrimeFlow-MiraTakimeInterne` para aktivizimit të procesit
+`primeflow-discord-tak-int`. Vetëm ky proces PM2 duhet ta përdorë token-in e
+botit. Në `C:PrimeFlowOpsMiraTakimeInterne.env` vendos:
 
-```powershell
-node --env-file=backend/discord-voice/.env backend/discord-voice/tak-int.mjs
+```dotenv
+DISCORD_TAK_INT_ENABLED=true
+DISCORD_TAK_INT_VOICE_CHANNEL_ID=1577237260888178728
+DISCORD_TAK_INT_OWNER_DISCORD_ID=<Discord ID i një administratori PrimeFlow të lidhur>
+DISCORD_TAK_INT_BOT_TOKEN=<token-i i aplikacionit>
 ```
 
-Prova e lidhjes përfundon kur procesi shfaq `Mira Takime Interne joined TAK INT.`
-Përdor `Ctrl+C` për ta shkëputur.
+Përdor `View Channel`, `Connect` dhe `Send Messages` te TAK INT dhe
+`View Channel` te `mira-kontrolli`. Aktivizo edhe konfigurimin ekzistues
+të regjistrimit Discord dhe çelësin e përpunimit Mira Notes. Ekzekuto migrimet
+përpara nisjes së release-it të ri. Pas aktivizimit, planifiko një takim provë
+dhe verifiko njoftimin, hyrjen, ndalimin dhe transkriptin te detajet e seancës.
 
-Në serverin Windows, detyra `PrimeFlow-MiraTakimeInterne` niset sipas kërkesës
-dhe lexon token-in nga `C:\PrimeFlowOps\MiraTakimeInterne\.env`. Për ta
-ndërruar token-in, ndalo detyrën, zëvendëso vlerën e
-`DISCORD_TAK_INT_BOT_TOKEN` në atë skedar dhe nise detyrën përsëri.
-Gjendja e lidhjes shkruhet në `voice.log` në të njëjtën dosje.
+Pas ndërrimit të token-it në skedarin privat, rinis procesin
+`primeflow-discord-tak-int`.

@@ -19,7 +19,8 @@ def pm2(*args):
 async def wait_and_stop():
     backend = Path(__file__).resolve().parents[1]
     config = dotenv_values(backend / ".env")
-    supervisors = {"primeflow-discord", "primeflow-discord-ai-agent", "primeflow-discord-px-jav-short"}
+    supervisors = {"primeflow-discord", "primeflow-discord-ai-agent", "primeflow-discord-px-jav-short",
+                   "primeflow-discord-tak-int"}
     running = [p["name"] for p in json.loads(pm2("jlist"))
                if p["name"] in supervisors and p["pm2_env"]["status"] in ("online", "launching")]
     conn = await asyncpg.connect(config["DATABASE_URL"].replace("+asyncpg", ""), timeout=10)

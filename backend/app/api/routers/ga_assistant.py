@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
+from datetime import date as Date
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel, Field
@@ -40,11 +41,62 @@ from app.schemas.ga_discord_mentions import (
     DiscordReplyResult,
 )
 from app.services import ga_assistant as svc
+from app.services.task_comment_entries import load_task_comment_entries
+from app.services import tak_int_recordings
 from app.services.audit import add_audit_log
 from app.services.ga_icloud_sync import PENDING_COMPLETE
 from app.services.ga_identity import is_ga_user
 
 router = APIRouter()
+
+
+class MiraOccurrence(BaseModel):
+    meeting_id: uuid.UUID
+    date: Date
+
+
+class MiraStart(MiraOccurrence):
+    confirm_overlap: bool = False
+
+
+@router.get("/mira/status")
+async def mira_status(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    ensure_assistant_user(user)
+    return await tak_int_recordings.status(db)
+
+
+@router.post("/mira/start")
+async def mira_start(payload: MiraStart, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    ensure_assistant_user(user)
+    result = await tak_int_recordings.manual_start(
+        db, payload.meeting_id, payload.date, datetime.now(timezone.utc), confirm_overlap=payload.confirm_overlap,
+    )
+    if result["status"] == "conflict":
+        return result
+    _audit(db, user, payload.meeting_id, "MIRA_START", {"date": payload.date.isoformat()})
+    await db.commit()
+    return result
+
+
+@router.post("/mira/stop")
+async def mira_stop(payload: MiraOccurrence | None = None, db: AsyncSession = Depends(get_db),
+                    user: User = Depends(get_current_user)):
+    ensure_assistant_user(user)
+    result = await tak_int_recordings.manual_stop(db, payload.meeting_id, payload.date) if payload else await tak_int_recordings.manual_stop(db)
+    if result["status"] == "conflict":
+        return result
+    _audit(db, user, payload.meeting_id if payload else _audit_id("tak_int"), "MIRA_STOP",
+           {"date": payload.date.isoformat()} if payload else {})
+    await db.commit()
+    return result
+
+
+@router.get("/mira/transcript/{meeting_id}")
+async def get_meeting_transcript(meeting_id: uuid.UUID, date: Date, db: AsyncSession = Depends(get_db),
+                                 user: User = Depends(get_current_user)):
+    ensure_assistant_user(user)
+    meeting = await tak_int_recordings.get_occurrence(db, meeting_id, date)
+    return await tak_int_recordings.transcript(db, meeting, date)
 
 
 # ---------------------------------------------------------------- helpers
@@ -252,14 +304,26 @@ async def agenda(
     items, warnings = await svc.collect_items(
         db, user, window_start.date(), last_day, include_microsoft=is_ga_user(user),
         include_live_microsoft=include_live_microsoft, now=now, include_client_urgent=include_client_urgent,
+        include_tak_int_links=True,
     )
     selected = svc.select_agenda(items, window_start, window_end, include_untimed=include_untimed)
+    task_entries = await load_task_comment_entries(db, [
+        task_id for item in selected if item.kind in svc.TASK_KINDS for task_id in item.comment_task_ids
+    ])
+    results = []
+    for item in selected:
+        result = item.to_dict()
+        if item.kind in svc.TASK_KINDS:
+            comments = [entry for task_id in item.comment_task_ids for entry in task_entries.get(task_id, [])]
+            comments.sort(key=lambda entry: entry["at"] or "", reverse=True)
+            result["comments"] = comments
+        results.append(result)
     return {
         "timezone": settings.GA_TIMEZONE,
         "start": window_start.isoformat(),
         "end": window_end.isoformat(),
         "count": len(selected),
-        "items": [item.to_dict() for item in selected],
+        "items": results,
         "warnings": warnings,
     }
 
@@ -561,7 +625,7 @@ async def item_comment(payload: ItemCommentIn, db: AsyncSession = Depends(get_db
 
         task = await _load_task(db, _task_uuid(raw))
         await update_task_user_comment_in_session(task.id, TaskCommentUpdate(comment=payload.text.strip()), db, user, append=True)
-        _audit(db, user, task.id, "GA_ASSISTANT_COMMENT", {"item_id": payload.item_id})
+        _audit(db, user, task.id, "GA_ASSISTANT_COMMENT", {"item_id": payload.item_id, "comment": payload.text.strip()})
         await db.commit()
         return {"item_id": payload.item_id, "result": "commented"}
     if prefix == svc.PREFIX_TODO:

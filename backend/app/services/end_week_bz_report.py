@@ -195,7 +195,6 @@ async def build_end_week_bz_report_sections(db: AsyncSession, report_day: date) 
             task.title,
             is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)),
         )
-        or _local_time(task.due_date) == "08:00"
     ]
 
     meetings = (await db.execute(select(Meeting).options(selectinload(Meeting.participants)).where(Meeting.starts_at.is_not(None)))).scalars().unique().all()

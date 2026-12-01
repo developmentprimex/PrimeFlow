@@ -1008,7 +1008,7 @@ def common_view_item_sort_key(item: dict[str, Any]) -> tuple:
     title = _common_title(item)
     important = bool(item.get("is_deadline_important") or item.get("isDeadlineImportant"))
     eight_am = title_has_eight_am_indicator(
-        title,
+        str(item.get("title") or item.get("task_title") or item.get("task") or item.get("note") or ""),
         is_system_task=bool(
             item.get("is_system_task")
             or item.get("isSystemTask")
@@ -1447,18 +1447,24 @@ def _clean_task_title(value: str | None, *, is_system_task: bool = False, marked
     """
     cleaned = TECHNICAL_TAG.sub("", value or "")
     candidates = [(index, line.strip()) for index, line in enumerate(cleaned.splitlines()) if line.strip()]
-    selected = next((item for item in candidates if TITLE_PREFIX.search(item[1])), None)
+    if not candidates:
+        return "-"
+    heading = candidates[0]
+    if title_has_eight_am_indicator(heading[1], is_system_task=is_system_task):
+        selected = heading
+    else:
+        selected = next((item for item in candidates if TITLE_PREFIX.search(item[1])), None)
+        if selected is None:
+            selected = next((item for item in candidates if not re.match(r"^\d+\.", item[1])), None)
     if selected is None:
-        selected = next((item for item in candidates if not re.match(r"^\d+\.", item[1])), None)
-    line_index, title_line = selected if selected is not None else (-1, "")
+        return "-"
+    line_index, title_line = selected
     title_line = DUE_SUFFIX.sub("", title_line)
-    title = normalize_email_task_title(
-        re.sub(r"\s+", " ", title_line).strip(),
-        is_system_task=is_system_task,
-    ) or "-"
-    if not marked or line_index < 0:
-        return title
-    return project_selected_title_strikes(title, value, line_index)
+    title = re.sub(r"\s+", " ", title_line).strip()
+    if selected == heading:
+        title = normalize_email_task_title(title, is_system_task=is_system_task)
+    title = title or "-"
+    return project_selected_title_strikes(title, value, line_index) if marked else title
 
 
 def _empty_aware(lines: list[str]) -> str:
@@ -1725,7 +1731,6 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
             task.title,
             is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)),
         )
-        or (task.due_date and _local_time(task.due_date) == "08:00")
     ]
     deadline = [task for task in new_task_review_tasks if task.is_deadline_important]
     one_h_no_slot = _tomorrow_one_h_no_slot(tasks, common_view, tomorrow)
