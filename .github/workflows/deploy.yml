@@ -483,6 +483,8 @@ jobs:
       - name: Apply Database Migrations
         if: ${{ steps.changes.outputs.backend_changed == 'true' }}
         shell: powershell
+        env:
+          PRIMEFLOW_REPORT_TIMEZONE: Europe/Tirane
         run: |
           $ErrorActionPreference = "Stop"
           Set-Location backend
@@ -514,9 +516,14 @@ jobs:
             if ('${{ steps.changes.outputs.mira_restart }}' -ne 'true') {
               throw 'Database has pending migrations. Run a full deployment so the active meetings can drain.'
             }
+            & $python -m scripts.wait_for_shtypi_deploy --lead-minutes 15
+            if ($LASTEXITCODE -ne 0) { throw 'SHTYPI deployment guard failed before draining Mira.' }
             & $python scripts/wait_for_mira_deploy.py
             if ($LASTEXITCODE -ne 0) { throw 'Mira deployment guard failed before migration.' }
           }
+
+          & $python -m scripts.wait_for_shtypi_deploy
+          if ($LASTEXITCODE -ne 0) { throw 'SHTYPI deployment guard failed before migration.' }
 
           # Prevent the legacy scheduler from reloading rows while migrations run.
           cmd /c "pm2 stop primeflow-report-scheduler || ver > NUL" | Out-Host
@@ -586,6 +593,7 @@ jobs:
         if: ${{ steps.changes.outputs.backend_changed == 'true' }}
         shell: cmd
         env:
+          PRIMEFLOW_REPORT_TIMEZONE: Europe/Tirane
           PRIMEFLOW_MCP_EMAIL: ${{ secrets.PRIMEFLOW_MCP_EMAIL }}
           PRIMEFLOW_MCP_PASSWORD: ${{ secrets.PRIMEFLOW_MCP_PASSWORD }}
           EMAIL_USER: ${{ secrets.EMAIL_USER }}
@@ -593,6 +601,8 @@ jobs:
           MCP_ASSISTANT_ENABLED: ${{ vars.MCP_ASSISTANT_ENABLED || 'false' }}
         run: |
           cd backend
+          "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" -m scripts.wait_for_shtypi_deploy --lead-minutes 15
+          if errorlevel 1 exit /b 1
  
           REM Celery worker and Beat own weekly audit generation and delivery.
           REM Delete each managed process explicitly. PM2's --only option accepts a
@@ -624,13 +634,14 @@ jobs:
           set PRIMEFLOW_API_BASE_URL=http://127.0.0.1:8000
           set PRIMEFLOW_EMAIL=%PRIMEFLOW_MCP_EMAIL%
           set PRIMEFLOW_PASSWORD=%PRIMEFLOW_MCP_PASSWORD%
-          set PRIMEFLOW_REPORT_TIMEZONE=Europe/Tirane
           set PRIMEFLOW_REPORT_RECIPIENTS=130primex.eu@gmail.com,ga@primexeu.com
           set WEEKLY_PLANNING_AUDIT_ENABLED=true
           set WEEKLY_PLANNING_AUDIT_TIMEZONE=Europe/Tirane
           set WEEKLY_PLANNING_AUDIT_RECIPIENTS=130primex.eu@gmail.com,info@primexeu.com,ga@primexeu.com
           set REPORT_RETENTION_DAYS=90
           set RUNNER_TRACKING_ID=
+          "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" -m scripts.wait_for_shtypi_deploy
+          if errorlevel 1 exit /b 1
           call pm2 delete backend-api || ver > NUL
           call pm2 delete backend || ver > NUL
 
