@@ -686,6 +686,20 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   rinovimin dhe revokimin. Testo ndarjen e scope-ve dhe të resource-ve, duke përfshirë
   endpoint-et e brendshme të verifikimit dhe listat e qasjes. Knowledge PX përdor
   vetëm identitetin dhe scope-in për lexim.
+- Propozimet e Knowledge PX vijnë nga Claude dhe shqyrtohen në Knowledge PX →
+  Propozimet nga administratorët dhe menaxherët. Për vendimin, kontrollo versionin
+  e shfaqur, refuzimin me koment, historikun dhe publikimin në bibliotekën e
+  dokumenteve të Claude. Ky proces përdor një shërbim të brendshëm në të njëjtin
+  host. Kategoritë Prompts, Definime, Rregullore dhe Trajnime ndajnë navigimin me
+  Propozimet. Raportet dhe eksportet e PrimeFlow nuk lexojnë propozimet.
+- Knowledge PX → Struktura u shfaq menaxherëve dhe administratorëve emrat
+  e folderëve nga rrënja e konfiguruar e Knowledge PX. Kontrollo menunë,
+  zgjerimin e pemës dhe kufizimin e API-së. Pamja lexon vetëm folderët.
+- Knowledge PX → Shto dokumente dërgon draftet me burime te Propozimet.
+  Kontrollo lejen e autorit në projekt, skedarët PDF/DOCX/XLSX, burimet
+  në draft, folderin e propozuar, shkarkimin e origjinaleve nga shqyrtuesi
+  dhe leximin përmes connector-it pas miratimit. Raportet dhe eksportet
+  nuk përdorin këtë API.
 - Asistentja e GA-së (MCP, `docs/mcp-assistant.md`): `app/services/ga_assistant.py` përsërit
   në Python rregullat e tabelës së parë të **Admin Tasks** (GA TASKS / BZ ME GA TASKS,
   `koha_bz`, dita e planifikuar), të **GA Time Table** për takimet (externe + interne manuale,

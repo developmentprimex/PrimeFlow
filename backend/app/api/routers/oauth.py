@@ -39,6 +39,7 @@ from app.services.oauth_server import (
     available_scopes,
     hash_secret,
     issuer,
+    knowledge_introspection_secret,
     knowledge_resource,
     new_secret,
     registered_redirect_is_allowed,
@@ -453,9 +454,9 @@ async def introspect_knowledge_access(
     grant = knowledge_resource()
     if grant is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    expected = settings.MCP_KNOWLEDGE_INTROSPECTION_SECRET
-    if expected is None or not hmac.compare_digest(
-        (knowledge_secret or "").encode("utf-8"), expected.get_secret_value().encode("utf-8")
+    expected = knowledge_introspection_secret()
+    if not expected or not hmac.compare_digest(
+        (knowledge_secret or "").encode("utf-8"), expected.encode("utf-8")
     ):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid introspection credential")
     inactive = JSONResponse({"active": False}, headers=NO_STORE)
