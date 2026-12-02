@@ -6,7 +6,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from pathlib import PurePath
-from pathlib import Path
+from pathlib import Path as FilePath
 from typing import Annotated, Literal
 from urllib.parse import quote, urlsplit
 from uuid import UUID
@@ -47,7 +47,7 @@ def _service_config() -> tuple[str, str]:
     url = settings.KNOWLEDGE_PROPOSALS_INTERNAL_URL.strip().rstrip("/")
     secret = settings.KNOWLEDGE_PROPOSALS_INTERNAL_SECRET.get_secret_value()
     if not secret and settings.KNOWLEDGE_PROPOSALS_INTERNAL_SECRET_FILE:
-        secret_path = Path(settings.KNOWLEDGE_PROPOSALS_INTERNAL_SECRET_FILE)
+        secret_path = FilePath(settings.KNOWLEDGE_PROPOSALS_INTERNAL_SECRET_FILE)
         try:
             if secret_path.is_absolute():
                 with secret_path.open(encoding="utf-8-sig") as handle:
