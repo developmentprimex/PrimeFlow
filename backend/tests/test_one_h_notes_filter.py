@@ -106,10 +106,11 @@ class NotesFilterTests(unittest.TestCase):
                         html = result['html'] if format == 'json' else result.body.decode()
                         if username and username.strip().casefold() == 'gane.arifaj':
                             ga.assert_awaited_once()
+                            self.assertTrue(ga.await_args.kwargs['preview_layout'])
                             self.assertEqual(html, 'GA TABLES')
                         else:
                             ga.assert_not_awaited()
-                            self.assertEqual(html, render_html(self.full))
+                            self.assertEqual(html, render_html(self.full, preview_layout=True))
                             self.assertIn('Hourly task', html)
 
 

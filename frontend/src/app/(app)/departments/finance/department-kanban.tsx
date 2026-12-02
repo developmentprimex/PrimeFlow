@@ -15,8 +15,7 @@ import { toast } from "sonner"
 import { TaskEditDialog } from "@/components/task-edit-dialog"
 import { SourceNoteTaskEditDialog } from "@/components/comment-task-edit-dialog"
 import {
-  DailyRlzCommentField,
-  DailyRlzReasonCell,
+  DailyRlzExplanationFields,
   dailyRlzStateByTask,
 } from "@/components/daily-rlz-panel"
 import { Badge } from "@/components/ui/badge"
@@ -31,6 +30,8 @@ import { useAuth } from "@/lib/auth"
 import { DailyTaskStatusEditor } from "@/components/daily-task-status-editor"
 import { DailyTaskPlanningCells } from "@/components/daily-task-planning-cells"
 import { DailyPmContinuationCell, useDailyPmContinuation } from "@/components/daily-pm-continuation"
+import { hasDeliveryMarker } from "@/lib/task-markers"
+import { DailyTaskDeliveryCell, deliveryAnswerText, useDailyTaskDelivery } from "@/components/daily-task-delivery"
 import { useDailyReportScope } from "@/lib/use-daily-report-scope"
 import { loadDailyReportWithCache } from "@/lib/daily-report-cache"
 import { DailyTaskTitleCell } from "@/components/daily-task-title-cell"
@@ -94,6 +95,7 @@ type FinanceExportRow = {
   details: string
   status: string
   userInitials: string
+  delivery?: string
 }
 
 function userLabel(user?: User | null) {
@@ -398,6 +400,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
   const dailyReportScope = [user?.id, department?.id, dailyReportUserId, todayIso].join("|")
   const [dailyReport, setDailyReport] = useDailyReportScope<DailyReportResponse | null>(dailyReportScope, null)
   const pmContinuation = useDailyPmContinuation(todayIso, showingPersonDailyReport && !showTomorrow && (!filteredDepartmentReport || canEditDepartmentReport), dailyReportUserId)
+  const taskDelivery = useDailyTaskDelivery(todayIso, showingPersonDailyReport && !showTomorrow && (!filteredDepartmentReport || canEditDepartmentReport), dailyReportUserId)
 
   const refreshDailyReport = React.useCallback(async () => {
     if (!department?.id || !dailyReportUserId) {
@@ -583,6 +586,8 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
     return showDone ? visibleRows : visibleRows.filter((row) => row.status !== "DONE")
   }, [currentWeekEndIso, dateFrom, dateTo, selectedUserId, showDone, todayIso, viewFilter, visibleFinanceRows])
 
+  const showDeliveryColumn = showingPersonDailyReport && !showTomorrow && filteredRows.some(({ task }) => hasDeliveryMarker(task.one_h_marker))
+
   const selectedUserLabel = React.useMemo(() => {
     if (selectedUserId === ALL_USERS_VALUE) return "All people"
     const selectedUser = users.find((entry) => entry.id === selectedUserId)
@@ -607,9 +612,10 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
         details: formatInternalDetails(task.internal_notes),
         status: row.status,
         userInitials: row.assigneeInitials === "-" ? "" : row.assigneeInitials,
+        delivery: deliveryAnswerText(taskDelivery.rows[row.id]),
       }
     })
-  }, [department?.code, department?.name, filteredRows])
+  }, [department?.code, department?.name, filteredRows, taskDelivery.rows])
 
   const handleTaskUpdated = React.useCallback((updatedTask: Task) => {
     setTasks((prev) => prev.map((task) => task.id === updatedTask.id
@@ -703,6 +709,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
         body: JSON.stringify({
           title: "ALL FINANCE TASK REPORT",
           usersInitials,
+          includeDelivery: showDeliveryColumn,
           rows: financeExportRows,
         }),
       })
@@ -733,7 +740,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
     } finally {
       setExportingExcel(false)
     }
-  }, [apiFetch, exportingExcel, financeExportRows])
+  }, [apiFetch, exportingExcel, financeExportRows, showDeliveryColumn])
 
   const tomorrowButton = canOpenTomorrow && (
     <Button
@@ -873,6 +880,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                   {showingPersonDailyReport && <><col className="w-14" /><col className="w-16" /></>}
                   <col className="w-20" />{/* Slot */}
                   {showingPersonDailyReport && <col className="w-[98px]" />}
+                  {showDeliveryColumn && <col className="w-[112px]" />}
                   <col className="w-14" />{/* Asg */}
                   <col className="w-[72px]" />{/* BZ ME */}
                   <col className="w-[76px]" />{/* KOHA BZ */}
@@ -882,8 +890,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                   <col className="w-[46px]" />{/* Late */}
                   <col className="w-[88px]" />{/* Symbol */}
                   <col className="w-[88px]" />{/* Status */}
-                  <col className="w-[170px]" />{/* Arsyeja */}
-                  <col className="w-[150px]" />{/* Koment */}
+                  <col className="w-[210px]" />{/* Arsyeja / Koment */}
                   <col className="w-28" />{/* Actions */}
                 </colgroup>
                 <TableHeader className="sticky top-0 z-20 bg-slate-50 print:static">
@@ -897,6 +904,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                       Slot
                     </TableHead>
                     {showingPersonDailyReport && <TableHead className="whitespace-normal px-2">Vazhdon në PM?</TableHead>}
+                    {showDeliveryColumn && <TableHead className="whitespace-normal px-2">Dorëzuar?</TableHead>}
                     <TableHead className="px-1 text-center" title="Assignee">Asg</TableHead>
                     <TableHead>BZ ME</TableHead>
                     <TableHead>KOHA BZ</TableHead>
@@ -906,8 +914,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                     <TableHead>Late</TableHead>
                     <TableHead>Symbol</TableHead>
                     <TableHead>Status</TableHead>
-                    <TableHead>Arsyeja</TableHead>
-                    <TableHead>Koment</TableHead>
+                    <TableHead>Arsyeja / Koment</TableHead>
                     <TableHead className="sticky right-0 z-10 border-l border-slate-200 bg-slate-50 print:static">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -1021,6 +1028,8 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                             title={row.title}
                           />
                         )}
+                        {showDeliveryColumn && <DailyTaskDeliveryCell taskId={row.id} title={row.title}
+                          delivery={taskDelivery} className="px-1 py-2 text-xs" />}
                         <TableCell className="px-1 text-center whitespace-normal" title={row.assigneeLabel}>
                           <span className="text-xs font-semibold text-slate-700">{row.assigneeInitials}</span>
                         </TableCell>
@@ -1042,7 +1051,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                           {row.typeLabel === "SYS" ? (
                             <span className="text-xs font-semibold text-slate-600">SYS</span>
                           ) : (
-                            <TaskOneHMarkerEditor taskId={filteredDepartmentReport && !canEditDepartmentReport ? undefined : row.task.id} subjectUserId={filteredDepartmentReport ? dailyReportUserId : undefined} onSaved={() => void refreshDailyReport()} marker={row.task.one_h_marker} className="mx-auto shrink-0" />
+                            <TaskOneHMarkerEditor taskId={filteredDepartmentReport && !canEditDepartmentReport ? undefined : row.task.id} subjectUserId={filteredDepartmentReport ? dailyReportUserId : undefined} onSaved={() => { void refreshDailyReport(); void taskDelivery.refresh() }} marker={row.task.one_h_marker} className="mx-auto shrink-0" />
                           )}
                         </TableCell>
                         <TableCell>
@@ -1068,17 +1077,8 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                           )}
                           {isTaskPausedOnDay(row.task, todayIso) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(row.task, todayIso)} />}
                         </TableCell>
-                        <TableCell className="whitespace-normal [overflow-wrap:anywhere] [&_[data-slot=select-trigger]]:w-full [&_[data-slot=select-trigger]]:px-2">
-                          <DailyRlzReasonCell
-                            taskId={row.id}
-                            day={todayIso}
-                            state={dailyRlzStateForRow(row.id)}
-                            subjectUserId={dailyRlzSubjectUserId}
-                            onSaved={refreshDailyReport}
-                          />
-                        </TableCell>
-                        <TableCell className="whitespace-normal [overflow-wrap:anywhere] [&_input]:min-w-0">
-                          <DailyRlzCommentField
+                        <TableCell className="whitespace-normal align-top [&_[data-slot=select-trigger]]:px-2">
+                          <DailyRlzExplanationFields
                             taskId={row.id}
                             day={todayIso}
                             state={dailyRlzStateForRow(row.id)}
@@ -1119,7 +1119,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                     ))
                   ) : (
                     <TableRow>
-                      <TableCell colSpan={showingPersonDailyReport ? 20 : 17} className="py-8 text-center text-sm text-slate-500">
+                      <TableCell colSpan={showingPersonDailyReport ? 19 : 16} className="py-8 text-center text-sm text-slate-500">
                         No Finance tasks match the selected filters.
                       </TableCell>
                     </TableRow>

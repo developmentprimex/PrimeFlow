@@ -25,7 +25,9 @@ from app.services.one_h_print_report_snapshot import (
     serialize_one_h_print_snapshot,
 )
 from app.services.today_print_strikes import with_report_strikes
-from app.services.today_print_plan import PLAN_KIND, compare_plan, with_audited_reschedule_dates
+from app.services.today_print_plan import (
+    PLAN_KIND, compare_plan, with_archived_attendance, with_audited_reschedule_dates, without_deleted_tasks,
+)
 from app.services.tomorrow_print_report import (
     REQUIRED_SHTYPI_RECIPIENTS,
     ensure_required_shtypi_recipient,
@@ -214,6 +216,8 @@ async def get_plan_comparison(
         return {**result, "status": "no_archive", "saved_at": plan.report_payload["saved_at"]}
     source_captured_at = archive_payload.get("source_captured_at")
     cutoff = datetime.fromisoformat(source_captured_at) if source_captured_at else freeze_at(day)
+    comparison = await without_deleted_tasks(db, comparison)
+    comparison = await with_archived_attendance(db, day, comparison, cutoff)
     comparison = await with_audited_reschedule_dates(db, comparison, plan.report_payload, cutoff)
     return {**result, **comparison, "status": "ready", "is_frozen": True}
 

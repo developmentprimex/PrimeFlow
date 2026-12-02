@@ -46,6 +46,7 @@ REASON_DEFINITIONS = (
     ("NEW_REQUESTS", "Kerkesa te reja"),
     ("ABSENCE", "Mungesë"),
     ("PV", "PV"),
+    ("PAUSE", "PAUZE"),
     ("OTHER", "Tjetër"),
 )
 REASON_LABELS = {**dict(REASON_DEFINITIONS), WEEKLY_PLANNING_REASON: "Planifikim javor"}

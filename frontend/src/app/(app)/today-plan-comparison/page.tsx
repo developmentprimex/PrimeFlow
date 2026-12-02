@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useAuth } from "@/lib/auth"
+import { ONE_H_PRINT_COMPARISON_TITLE } from "@/lib/browser-tab-title"
 import { reportPlannerNameOrder } from "@/lib/one-h-report-users"
 import { personInitials } from "@/lib/person-initials"
 import { useReportLinkDate } from "@/lib/report-link-date"
@@ -29,6 +30,7 @@ type TaskPosition = TaskDates & {
 const changeLabels = {
   added: "Shtuar sot",
   missing: "Nuk shfaqet sot",
+  absent: "Mungesë",
 }
 
 type Change = {
@@ -96,7 +98,8 @@ function describeChange(row: Change, compareNames: (a: string, b: string) => num
       ? [{ label: dateFields[field], before: previous ? formatDate(previous) : "Pa datë", after: current ? formatDate(current) : "Pa datë" }]
       : []
   })
-  if (row.kind !== "added" && row.kind !== "missing" && !userChanged && !changedFields.length && !dateChanges.length) return null
+  const status = row.kind === "added" || row.kind === "missing" || row.kind === "absent" ? changeLabels[row.kind] : null
+  if (!status && !userChanged && !changedFields.length && !dateChanges.length) return null
   const valueRows = [
     ...dateChanges,
     ...(["period", "slot", "type"] as const).filter((field) => changedFields.includes(field)).map((field) => ({
@@ -106,7 +109,6 @@ function describeChange(row: Change, compareNames: (a: string, b: string) => num
     })),
   ]
   if (userChanged) valueRows.push({ label: "Assignee", before: "", after: "" })
-  const status = row.kind === "added" || row.kind === "missing" ? changeLabels[row.kind] : null
   return { row, before, after, beforeAssignees, afterAssignees, userChanged, valueRows, status }
 }
 
@@ -153,7 +155,8 @@ function ComparisonRow({ change, rowNumber }: {
         {renderValues("before")}
       </TableCell>
       <TableCell className="border-l px-3 py-2.5 align-top whitespace-normal tabular-nums">
-        {renderValues("after")}
+        {(row.kind !== "absent" || valueRows.length > 0) && renderValues("after")}
+        {row.kind === "absent" && <div className="font-semibold">{changeLabels.absent}</div>}
       </TableCell>
     </TableRow>
   )
@@ -225,7 +228,7 @@ export default function TodayPlanComparisonPage() {
     <section className="mx-auto max-w-7xl space-y-4">
       <header className="flex flex-wrap items-start justify-between gap-3 border-b pb-4">
         <div>
-          <h1 className="text-2xl font-semibold">Krahasimi me planin e ruajtur</h1>
+          <h1 className="text-2xl font-semibold">{ONE_H_PRINT_COMPARISON_TITLE}</h1>
           {reportDate && (
             <p className="mt-1 text-sm text-muted-foreground">
               {formatDate(reportDate)}

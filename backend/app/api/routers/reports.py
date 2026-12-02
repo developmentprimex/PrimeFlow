@@ -5,13 +5,14 @@ from app.services.report_attendance import load_report_attendance
 import re
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import and_, cast, func, or_, select, Date as SQLDate
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.access import ensure_department_access
+from app.api.access import daily_report_subject_id, ensure_department_access
 from app.api.deps import get_current_user
 from app.config import settings
 from app.db import get_db
@@ -59,12 +60,62 @@ from app.services.daily_rlz_compliance import (
     is_explanation_editable_day,
 )
 from app.services.audit import add_audit_log
+from app.services.daily_task_deliveries import DELIVERY_ANSWER_ACTION, DeliveryAnswer, staff_delivery_answers
 from app.services.daily_realization_explanation import require_report_progress_explanation, requires_daily_explanation
 from app.services.morning_task_follow_up import is_morning_priority_task
 from app.services.daily_realization_events import semantic_local_day
 
 
 router = APIRouter()
+
+
+class DailyDeliveryAnswer(DeliveryAnswer):
+    report_date: date
+    report: Literal["M2", "M3"]
+    user_id: uuid.UUID | None = None
+
+
+@router.get("/daily-deliveries")
+async def daily_deliveries(report_date: date, user_id: uuid.UUID | None = None,
+                           db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)) -> dict:
+    from app.services.discord_task_deliveries import _task_rows
+    from app.services.primeflow_report import report_timezone
+
+    today = datetime.now(report_timezone()).date()
+    if report_date > today:
+        return {}
+    subject = await daily_report_subject_id(db, user, user_id)
+    rows = await _task_rows(db, report_date, today, subject_id=subject)
+    answers = await staff_delivery_answers(db, report_date, {uuid.UUID(row["task_id"]) for row in rows})
+    return {row["task_id"]: {slot: answers.get(row["id"], {}).get(slot) for slot in row["slots"]} for row in rows}
+
+
+@router.patch("/daily-deliveries/{task_id}")
+async def save_daily_delivery(task_id: uuid.UUID, payload: DailyDeliveryAnswer,
+                               db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)) -> dict:
+    from app.services.discord_task_deliveries import _task_rows
+    from app.services.primeflow_report import report_timezone
+
+    today = datetime.now(report_timezone()).date()
+    if payload.report_date > today:
+        raise HTTPException(409, "Dorëzimi mund të shënohet nga data e raportit.")
+    comment = payload.comment.strip() if payload.choice == "JO" else ""
+    if payload.choice == "JO" and not comment:
+        raise HTTPException(422, "Shkruaj pse nuk është dorëzuar detyra.")
+    subject = await daily_report_subject_id(db, user, payload.user_id)
+    await db.scalar(select(Task.id).where(Task.id == task_id).with_for_update())
+    rows = await _task_rows(db, payload.report_date, today, subject_id=subject, task_id=task_id)
+    if not any(row["task_id"] == str(task_id) and payload.report in row["slots"] for row in rows):
+        raise HTTPException(403, "Detyra nuk është në listën tënde të dorëzimit për këtë raport.")
+    answers = await staff_delivery_answers(db, payload.report_date, {task_id})
+    previous = answers.get(f"{task_id}:{subject}", {}).get(payload.report)
+    answer = {"choice": payload.choice, "comment": comment}
+    if answer != previous:
+        add_audit_log(db=db, actor_user_id=user.id, entity_type="task", entity_id=task_id,
+                      action=DELIVERY_ANSWER_ACTION, before=previous,
+                      after={**answer, "day": payload.report_date.isoformat(), "report": payload.report, "user_id": str(subject)})
+        await db.commit()
+    return answer
 _ONE_H_SLOT_UNSET = object()
 try:
     APP_TZ = ZoneInfo(settings.APP_TIMEZONE)
@@ -326,6 +377,7 @@ async def daily_report(
     user_id: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
+    include_delivery_answers: bool = False,
 ) -> DailyReportResponse:
     """
     Daily Report = execution/accountability:
@@ -709,13 +761,18 @@ async def daily_report(
                 "mira_updates": [MiraTaskUpdate.model_validate(update) for update in mira_updates.get(task.id, ())]})
             result.append(item.model_copy(update={"task": visible_task}))
         return result
+    visible_groups = [present_items(group) for group in (tasks_today, tasks_overdue, system_today, system_overdue)]
+    answer_ids = {item.task.id for group in visible_groups for item in group} if include_delivery_answers else set()
+    answers = await staff_delivery_answers(db, day, answer_ids)
     return DailyReportResponse(
         day=day,
-        tasks_today=present_items(tasks_today),
-        tasks_overdue=present_items(tasks_overdue),
-        system_today=present_items(system_today),
-        system_overdue=present_items(system_overdue),
+        tasks_today=visible_groups[0],
+        tasks_overdue=visible_groups[1],
+        system_today=visible_groups[2],
+        system_overdue=visible_groups[3],
         rlz_close_state=DailyRlzCloseStateOut(**compliance["rlz_close_state"]),
+        delivery_answers={str(task_id): answers[f"{task_id}:{user_id}"] for task_id in answer_ids
+                          if f"{task_id}:{user_id}" in answers},
     )
 
 

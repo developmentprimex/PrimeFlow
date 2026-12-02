@@ -115,6 +115,8 @@ BLOCKED_SECTION_TITLE_PREFIX = "BLLOK 14:30-16:00"
 MORNING_TASK_TABLE_COLUMNS = ("NR", "KUSH", "DEP", "DUE DATE", "TITULLI", "STATUS", "KOMENT")
 STAFF_DISCORD_TITLE = "DET NGA STAFI PËR GA — DISCORD"
 STAFF_DISCORD_COLUMNS = ("ORA", "AUTORI", "LLOJI", "MESAZHI")
+STAFF_DISCORD_REPLY_COLUMNS = (*STAFF_DISCORD_COLUMNS, "REPLY NGA:")
+StaffDiscordRow = tuple[str, str, str, str] | tuple[str, str, str, str, str]
 MORNING_TASK_DUE_TODAY_BACKGROUND = "#e60000"
 
 
@@ -320,7 +322,8 @@ class ReportDocument(BaseModel):
     cumulative_strike_total: int | None = None
     notes_only: bool = False
     staff_discord_interval: str | None = None
-    staff_discord_messages: list[tuple[str, str, str, str]] = Field(default_factory=list)
+    staff_discord_messages: list[StaffDiscordRow] = Field(default_factory=list)
+    staff_discord_split_replies: bool = False
     staff_discord_file_sources: dict[int, tuple[int, str]] = Field(default_factory=dict)
 
     @property
@@ -328,8 +331,13 @@ class ReportDocument(BaseModel):
         return f"{STAFF_DISCORD_TITLE} · {self.staff_discord_interval}"
 
     @property
-    def staff_discord_rows(self) -> list[tuple[str, str, str, str]]:
-        return self.staff_discord_messages or [("", "", "", "S’ka mesazhe në këtë interval.")]
+    def staff_discord_columns(self) -> tuple[str, ...]:
+        return STAFF_DISCORD_REPLY_COLUMNS if self.staff_discord_split_replies else STAFF_DISCORD_COLUMNS
+
+    @property
+    def staff_discord_rows(self) -> list[StaffDiscordRow]:
+        empty_row = ("", "", "", "S’ka mesazhe në këtë interval.")
+        return self.staff_discord_messages or [(*empty_row, "") if self.staff_discord_split_replies else empty_row]
 
     @field_validator("undiscussed_notes")
     @classmethod
@@ -382,6 +390,7 @@ def notes_only_document(document: ReportDocument) -> ReportDocument:
         "ga_task_summary": [], "strike_interval": None, "done_total": None,
         "slot_strike_total": None, "cumulative_strike_total": None, "notes_only": True,
         "staff_discord_interval": None, "staff_discord_messages": [], "staff_discord_file_sources": {},
+        "staff_discord_split_replies": False,
     })
 
 
@@ -1055,7 +1064,10 @@ def render_plain_text(document: ReportDocument) -> str:
             note_lines.append(f"{index} | {note.content} | {note.author} | {created}")
         blocks.append("\n".join(note_lines))
     if document.staff_discord_interval:
-        table = [" | ".join(row) for row in (STAFF_DISCORD_COLUMNS, *document.staff_discord_rows)]
+        table = [" | ".join(document.staff_discord_columns)]
+        for row in document.staff_discord_rows:
+            cells = [value.replace("\n", " / ") for value in row] if document.staff_discord_split_replies else row
+            table.append(" | ".join(cells))
         blocks.append("\n".join([document.staff_discord_title, *table]))
     for section in document.display_sections:
         lines = [section.title]
@@ -1095,6 +1107,7 @@ def render_html(
     *,
     pre_sections_html: str = "",
     content_width: int = 600,
+    preview_layout: bool = False,
 ) -> str:
     """Outlook-safe 1H HTML: nested tables, inline styles, bgcolor (Word engine)."""
 
@@ -1465,29 +1478,38 @@ def render_html(
     if document.staff_discord_interval:
         cells = 'style="border:1px solid #cbd5e1;padding:8px;vertical-align:top;overflow-wrap:anywhere;"'
         widths = (' width="72"', ' width="88"', ' width="152"', "")
+        table_max_width = ""
+        if document.staff_discord_split_replies and preview_layout:
+            widths = (' width="96"', ' width="74"', ' width="100"', "", "")
+            table_max_width = "max-width:1000px;"
+        elif document.staff_discord_split_replies:
+            widths = (' width="76"', ' width="66"', ' width="80"', "", "")
+            cells = ('style="border:1px solid #cbd5e1;padding:5px 6px;vertical-align:top;'
+                     'white-space:normal;word-wrap:break-word;overflow-wrap:anywhere;font-size:13px;line-height:1.35;"')
         columns = "".join(f'<col{width}>' for width in widths)
         titles = "".join(
             f'<th{width} {cells} bgcolor="#e2e8f0" align="left">{label}</th>'
-            for width, label in zip(widths, STAFF_DISCORD_COLUMNS)
+            for width, label in zip(widths, document.staff_discord_columns)
         )
         rows = []
-        for index, (*metadata, message) in enumerate(document.staff_discord_rows, 1):
-            message_html = html.escape(message).replace("\n", "<br>")
+        for index, row in enumerate(document.staff_discord_rows, 1):
+            values = [html.escape(value).replace("\n", "<br>") for value in row]
             if source := document.staff_discord_file_sources.get(index):
                 count, url = source
                 if re.fullmatch(r"https://discord\.com/channels/[0-9]+/[0-9]+/[0-9]+", url):
                     label = "Hap skedarin" if count == 1 else f"Hap {count} skedarë"
-                    message_html += (
+                    file_column = 4 if document.staff_discord_split_replies and row[4] else 3
+                    values[file_column] += (
                         f'<br><a href="{url}" target="_blank" rel="noreferrer" '
                         f'data-report-discord-files="{count}" data-report-date="{document.report_date}" '
                         f'data-report-slot="{html.escape(document.report_slot, quote=True)}">{label}</a>'
                     )
-            metadata_html = "".join(f'<td {cells}>{html.escape(value)}</td>' for value in metadata)
-            rows.append(f'<tr>{metadata_html}<td {cells}>{message_html}</td></tr>')
+            row_html = "".join(f'<td {cells}>{value}</td>' for value in values)
+            rows.append(f'<tr>{row_html}</tr>')
         body_chunks.extend([
             section_title_block(document.staff_discord_title),
-            f'<table width="100%" cellpadding="0" cellspacing="0" '
-            f'style="table-layout:fixed;border-collapse:collapse;margin:0 0 16px;">'
+            f'<table data-report-staff-discord="true" width="100%" cellpadding="0" cellspacing="0" '
+            f'style="width:100%;{table_max_width}table-layout:fixed;border-collapse:collapse;margin:0 0 16px;">'
             f'<colgroup>{columns}</colgroup><thead><tr>{titles}</tr></thead><tbody>{"".join(rows)}</tbody></table>',
         ])
 
@@ -1553,8 +1575,28 @@ def render_html(
             '<div data-report-done-total="true" style="font:700 16px Arial,sans-serif;color:#fff;margin-top:8px;">'
             f'{html.escape(done_total_label(document))}</div>'
         )
+    adaptive_layout = preview_layout or document.staff_discord_split_replies
+    report_layout = "table-layout:fixed;overflow-wrap:anywhere;" if adaptive_layout else ""
+    html_width = "100%" if preview_layout else str(content_width)
+    html_css_width = "100%" if preview_layout else f"{content_width}px"
+    narrow_styles = """
+<style>
+@media (max-width: 540px) {
+  [data-report-staff-discord] col:nth-child(1) { width:18% !important; }
+  [data-report-staff-discord] col:nth-child(2) { width:13% !important; }
+  [data-report-staff-discord] col:nth-child(3) { width:17% !important; }
+  [data-report-staff-discord] :is(th, td) { padding:4px !important; font-size:12px !important; }
+  [data-morning-follow-up-table] col { width:12% !important; }
+  [data-morning-follow-up-table] col:nth-child(5) { width:28% !important; }
+  [data-morning-follow-up-table] :is(th, td) { padding:4px !important; white-space:normal !important; }
+}
+[data-report-symbol-legend] :is(td, span) { white-space:normal !important; }
+[data-today-print-report] [data-task-marker-legend] span { white-space:normal !important; }
+</style>
+""" if adaptive_layout else ""
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+{narrow_styles}
 <!--[if mso]>
 <style type="text/css">
 table, td {{ font-family: Arial, sans-serif !important; }}
@@ -1562,12 +1604,12 @@ table, td {{ font-family: Arial, sans-serif !important; }}
 <![endif]-->
 </head>
 <body style="margin:0;padding:0;background:#f8fafc;font-family:Arial,sans-serif;color:#0f172a;">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;background:#f8fafc;border-collapse:collapse;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;{report_layout}background:#f8fafc;border-collapse:collapse;">
 <tr><td align="center" style="padding:16px 8px;">
 <!--[if mso]>
 <table role="presentation" width="{content_width}" cellspacing="0" cellpadding="0" border="0"><tr><td>
 <![endif]-->
-<table role="presentation" width="{content_width}" cellspacing="0" cellpadding="0" border="0" style="width:{content_width}px;max-width:100%;background:#ffffff;border:1px solid #e5e7eb;border-collapse:collapse;">
+<table role="presentation" width="{html_width}" cellspacing="0" cellpadding="0" border="0" style="width:{html_css_width};max-width:100%;{report_layout}background:#ffffff;border:1px solid #e5e7eb;border-collapse:collapse;">
 <tr><td bgcolor="#8799b2" style="background-color:#8799b2;padding:18px 20px;font-family:Arial,sans-serif;">
 <div style="font-family:Arial,sans-serif;font-size:22px;line-height:1.25;font-weight:700;color:#ffffff;margin:0 0 4px;">{html.escape(document.subject)}</div>
 <div style="font-family:Arial,sans-serif;font-size:13px;line-height:1.35;color:#ffffff;">{meta}</div>
@@ -1765,13 +1807,14 @@ def render_docx(document: ReportDocument) -> bytes:
                     run.font.size = Pt(9)
     if document.staff_discord_interval:
         doc.add_heading(document.staff_discord_title, level=2)
-        table = doc.add_table(rows=1, cols=len(STAFF_DISCORD_COLUMNS))
+        table = doc.add_table(rows=1, cols=len(document.staff_discord_columns))
         table.style = "Table Grid"
         table.autofit = False
-        widths = tuple(Inches(inches) for inches in (0.6, 0.85, 1.2, 4.4))
+        column_widths = (0.9, 0.75, 0.95, 2.225, 2.225) if document.staff_discord_split_replies else (0.6, 0.85, 1.2, 4.4)
+        widths = tuple(Inches(inches) for inches in column_widths)
         for column, width in zip(table.columns, widths):
             column.width = width
-        for cell, label in zip(table.rows[0].cells, STAFF_DISCORD_COLUMNS):
+        for cell, label in zip(table.rows[0].cells, document.staff_discord_columns):
             shade(cell, "#e2e8f0")
             cell.paragraphs[0].add_run(label).bold = True
         for row in document.staff_discord_rows:
@@ -1914,8 +1957,27 @@ def render_png(document: ReportDocument) -> bytes:
             strike_y = (bounds[1] + bounds[3]) // 2
             draw.line((bounds[0], strike_y, bounds[2], strike_y), fill=mark_colour, width=2)
 
+    discord_bounds = (
+        (margin, margin + 130, margin + 225, margin + 350, width // 2 + 175, width - margin)
+        if document.staff_discord_split_replies else (margin, margin + 85, margin + 180, margin + 360, width - margin)
+    )
+
+    def wrap_discord_cell(value: str, available_width: int) -> list[str]:
+        lines = []
+        for paragraph in value.splitlines():
+            while font.getlength(paragraph) > available_width:
+                end = 1
+                while font.getlength(paragraph[:end + 1]) <= available_width:
+                    end += 1
+                split_at = paragraph.rfind(" ", 0, end + 1)
+                end = split_at if split_at > 0 else end
+                lines.append(paragraph[:end])
+                paragraph = paragraph[end:].lstrip()
+            lines.append(paragraph)
+        return lines
+
     discord_rows = [
-        [wrap_description(value, limit) for value, limit in zip(row, (6, 8, 15, 75))]
+        [wrap_discord_cell(value, right - left - 16) for value, left, right in zip(row, discord_bounds, discord_bounds[1:])]
         for row in document.staff_discord_rows
     ] if document.staff_discord_interval else []
     estimated_lines = (
@@ -2108,12 +2170,11 @@ def render_png(document: ReportDocument) -> bytes:
     if discord_rows:
         draw.text((margin + 8, y), document.staff_discord_title, fill="#0f172a", font=heading)
         y += 40
-        bounds = (margin, margin + 85, margin + 180, margin + 360, width - margin)
-        labels = [[label] for label in STAFF_DISCORD_COLUMNS]
+        labels = [[label] for label in document.staff_discord_columns]
         for row_index, row in enumerate([labels, *discord_rows]):
             row_height = 16 + 24 * max(map(len, row))
             for column, lines in enumerate(row):
-                left, right = bounds[column:column + 2]
+                left, right = discord_bounds[column:column + 2]
                 draw.rectangle((left, y, right, y + row_height),
                                fill="#e2e8f0" if row_index == 0 else "white", outline="#cbd5e1")
                 for index, line in enumerate(lines):

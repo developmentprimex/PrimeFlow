@@ -1,3 +1,5 @@
+export const ONE_H_PRINT_COMPARISON_TITLE = "KRAHASIMI I 1H SHTYPIT"
+
 const PAGE_TITLES: Record<string, string> = {
   "/dashboard": "Dashboard",
   "/common": "Common View",
@@ -28,7 +30,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/realization": "Realization",
   "/today-print-report": "1H SHTYPI Today",
   "/tomorrow-print-report": "1H SHTYPI Tomorrow",
-  "/today-plan-comparison": "Krahasimi i planit",
+  "/today-plan-comparison": ONE_H_PRINT_COMPARISON_TITLE,
   "/admin/1h-reports": "1H Reports",
   "/system-task-instances": "System Tasks Report",
   "/external-tickets": "STD Tickets EXT",

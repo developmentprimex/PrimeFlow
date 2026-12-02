@@ -332,7 +332,7 @@ async def staff_discord_attachment_links(db: AsyncSession, day: date, slot: str,
 
 async def _staff_discord_messages(
     db: AsyncSession, day: date, slot: str, *, file_sources: dict[int, tuple[int, str]] | None = None,
-) -> list[tuple[str, str, str, str]]:
+) -> list[tuple[str, str, str, str, str]]:
     channel_id = settings.DISCORD_GA_REPLIES_CHANNEL_ID
     if not channel_id:
         return []
@@ -345,7 +345,8 @@ async def _staff_discord_messages(
         select(message.created_at, func.coalesce(author_user.full_name, message.author_name),
                message.content, message.attachments, message.reply_to_message_id,
                func.coalesce(original_user.full_name, original.author_name), message.parent_channel_id,
-               message.guild_id, message.channel_id, message.id, original.content, original.attachments)
+               message.guild_id, message.channel_id, message.id, original.content, original.attachments,
+               original.created_at)
         .select_from(message)
         .outerjoin(original, and_(
             original.id == func.coalesce(message.reply_to_message_id, message.channel_id),
@@ -364,7 +365,7 @@ async def _staff_discord_messages(
     messages = (await db.execute(statement)).all()
     mention_ids = {
         (message_guild, user_id)
-        for _, _, content, _, _, _, _, message_guild, _, _, original_content, _ in messages
+        for _, _, content, _, _, _, _, message_guild, _, _, original_content, _, _ in messages
         for text in (content, original_content or "")
         for user_id in DISCORD_USER_MENTION.findall(text)
     }
@@ -393,19 +394,25 @@ async def _staff_discord_messages(
     rows = []
     for row in messages:
         (created_at, author, content, attachments, reply_id, original_author, parent_channel,
-         message_guild, channel, message_id, original_content, original_attachments) = row
+         message_guild, channel, message_id, original_content, original_attachments, original_created_at) = row
         body = format_message(content, attachments, message_guild)
         if not body:
             continue
-        kind = "Koment"
+        message_time = created_at.astimezone(start.tzinfo).strftime("%H:%M")
+        initials = _discord_report_initials(author)
         if reply_id or parent_channel:
-            kind = f"Përgjigje për {_discord_report_initials(original_author)}" if original_author else "Përgjigje"
             original_body = format_message(original_content or "", original_attachments or [], message_guild)
-            if original_body:
-                body += f"\nMesazhi origjinal: {original_body}"
-            elif original_content is None:
-                body += "\nMesazhi origjinal nuk gjendet në arkiv."
-        rows.append((created_at.astimezone(start.tzinfo).strftime("%H:%M"), _discord_report_initials(author), kind, body))
+            original_time = ""
+            if original_created_at is not None:
+                local_original = original_created_at.astimezone(start.tzinfo)
+                date_format = "%d.%m.%Y\n%H:%M" if local_original.date() != day else "%H:%M"
+                original_time = local_original.strftime(date_format)
+            else:
+                original_body = "Mesazhi origjinal nuk gjendet në arkiv."
+            rows.append((original_time, _discord_report_initials(original_author) if original_author else "",
+                         "Përgjigje", original_body, f"{initials} · {message_time}\n{body}"))
+        else:
+            rows.append((message_time, initials, "Koment", body, ""))
         if file_sources is not None and attachments and all(value.isdecimal() for value in (message_guild, channel, message_id)):
             file_sources[len(rows)] = (len(attachments), f"https://discord.com/channels/{message_guild}/{channel}/{message_id}")
     return rows
@@ -419,6 +426,7 @@ async def with_staff_discord_messages(db: AsyncSession, document: ReportDocument
     file_sources: dict[int, tuple[int, str]] = {}
     return document.model_copy(update={
         "staff_discord_interval": f"{start:%H:%M}–{end:%H:%M}",
+        "staff_discord_split_replies": True,
         "staff_discord_messages": await _staff_discord_messages(db, day, slot, file_sources=file_sources),
         "staff_discord_file_sources": file_sources,
     })
@@ -621,6 +629,7 @@ async def render_ga_recipient_email_html(
     *,
     today_print_html: str | None = None,
     source_data: dict | None = None,
+    preview_layout: bool = False,
 ) -> str:
     """Render the same GA-only email body for previews and real delivery."""
     if today_print_html is None:
@@ -654,6 +663,7 @@ async def render_ga_recipient_email_html(
             today_print_html=today_print_html,
         ),
         content_width=1200,
+        preview_layout=preview_layout,
     )
 
 

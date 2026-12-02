@@ -27,6 +27,8 @@ from app.models.meeting_occurrence_status import MeetingOccurrenceStatus
 from app.models.task import Task
 from app.models.task_assignee import TaskAssignee
 from app.models.task_daily_rlz_state import TaskDailyRlzState
+from app.services.daily_realization_explanation import reason_requires_comment
+from app.services.daily_rlz_compliance import REASON_LABELS
 from app.models.task_one_h_report_slot import TaskOneHReportSlot
 from app.models.task_user_comment import TaskUserComment
 from app.models.user import User
@@ -300,6 +302,14 @@ async def live_payload(db, q, link, user):
             result['resolved'] = 'Detyra është përfunduar.'
         if q.kind in {'untouched', 'delivery'} and not reports.select_task_sections([task], [], q.day)[q.kind]:
             result['resolved'] = 'Detyra nuk është më në këtë pikë të M3.'
+        if q.kind == 'untouched' and rules.requires_untouched_reason(q.snapshot) and not result.get('resolved'):
+            daily = await db.scalar(select(TaskDailyRlzState).where(
+                TaskDailyRlzState.task_id == q.task_id, TaskDailyRlzState.user_id == user.id,
+                TaskDailyRlzState.day_date == q.day,
+            ))
+            if daily and (q.answered_at is None or daily.updated_at >= q.answered_at):
+                result['daily_reason_code'] = daily.reason_code
+                result['comment'] = daily.comment or ''
     if (q.answer or {}).get('platform'):
         result['resolved'] = 'PËRGJIGJA u plotësua në PrimeFlow.'
     if q.kind in {'tomorrow', 'tomorrow_task', 'slot'}:
@@ -373,6 +383,7 @@ async def select_task(question_id: uuid.UUID, task_id: uuid.UUID, actor: Actor, 
 class Answer(Actor):
     action: Literal['comment', 'progress', 'done', 'postpone', 'PO', 'JO', 'held', 'canceled', 'slot']
     comment: str = Field(default='', max_length=4000)
+    reason_code: str | None = Field(default=None, max_length=40)
     progress: int | None = Field(default=None, ge=1, le=99)
     start_date: datetime | None = None
     due_date: datetime | None = None
@@ -392,7 +403,11 @@ def validate_answer(q, value):
         'tomorrow_task': {'PO', 'JO', 'comment', 'postpone'}, 'slot': {'slot'}}
     if value.action not in allowed[q.kind]:
         raise HTTPException(422, 'Ky veprim nuk lejohet për këtë pyetje.')
-    if value.action in {'comment', 'progress', 'done', 'postpone', 'JO', 'canceled'} and not value.comment.strip():
+    needs_reason = q.kind == 'untouched' and rules.requires_untouched_reason(getattr(q, 'snapshot', {}) or {})
+    if (needs_reason or value.reason_code is not None) and (q.kind != 'untouched' or value.reason_code not in REASON_LABELS):
+        raise HTTPException(422, 'Zgjidh arsyen nga lista.')
+    if (value.action in {'comment', 'progress', 'done', 'postpone', 'JO', 'canceled'}
+            and reason_requires_comment(value.reason_code) and not value.comment.strip()):
         raise HTTPException(422, 'Plotëso komentin.')
     if value.action == 'progress' and value.progress is None:
         raise HTTPException(422, 'Shëno progresin nga 1 deri në 99%.')
@@ -411,6 +426,9 @@ async def update_report_answers(db, report, q):
         report.status, report.last_error = 'DRAFT', None
         return
     if q.kind not in {'untouched', 'delivery'}:
+        return
+    if q.kind == 'untouched' and rules.requires_untouched_reason(q.snapshot):
+        report.status, report.last_error = 'DRAFT', None
         return
     pairs = (await db.execute(select(Question, User).join(DiscordLink, DiscordLink.id == Question.link_id)
         .join(User, User.id == DiscordLink.user_id).where(Question.day == q.day, Question.task_id == q.task_id,
@@ -435,6 +453,8 @@ async def answer(question_id: uuid.UUID, value: Answer, db: AsyncSession = Depen
     validate_answer(q, value)
     recorded = {key: item for key, item in value.model_dump(mode='json').items()
         if key in {'action', 'progress', 'slot', 'start_date', 'due_date'}}
+    if value.reason_code:
+        recorded['reason_code'] = value.reason_code
     if (q.answer or {}).get('postponement_id'):
         recorded['postponement_id'] = q.answer['postponement_id']
     if q.kind == 'tomorrow':
@@ -475,10 +495,11 @@ async def answer(question_id: uuid.UUID, value: Answer, db: AsyncSession = Depen
             else:
                 db.add(TaskUserComment(task_id=q.task_id, user_id=user.id, comment=body))
             if q.kind == 'untouched':
+                reason = value.reason_code or 'OTHER'
                 state = insert(TaskDailyRlzState).values(task_id=q.task_id, user_id=user.id,
-                    day_date=q.day, reason_code='OTHER', comment=q.comment)
+                    day_date=q.day, reason_code=reason, comment=q.comment)
                 await db.execute(state.on_conflict_do_update(constraint='uq_task_daily_rlz_state_task_user_day',
-                    set_={'reason_code': 'OTHER', 'comment': q.comment, 'updated_at': q.answered_at}))
+                    set_={'reason_code': reason, 'comment': q.comment, 'updated_at': q.answered_at}))
         add_audit_log(db=db, actor_user_id=user.id, entity_type='task' if q.task_id else 'meeting' if q.meeting_id else 'discord_m3_question',
             entity_id=q.task_id or q.meeting_id or q.id, action='discord.m3_answer',
             after={'question_id': str(q.id), 'target_date': q.target_date.isoformat(), **recorded, 'comment': q.comment})
@@ -488,7 +509,7 @@ async def answer(question_id: uuid.UUID, value: Answer, db: AsyncSession = Depen
             report.updated_by = user.id
         if q.kind == 'untouched':
             data = dict(report.data or {})
-            if value.action in {'done', 'progress', 'postpone'}:
+            if value.action in {'done', 'progress', 'postpone'} or rules.requires_untouched_reason(q.snapshot):
                 data.update(await reports.build_task_data(db, q.day))
                 report.generated_at = q.answered_at
             data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, q.day, q.answered_at, report="M3")
@@ -527,7 +548,7 @@ async def answer(question_id: uuid.UUID, value: Answer, db: AsyncSession = Depen
         proposal = Proposal(**{key: getattr(value, key) for key in ('discord_user_id', 'guild_id', 'channel_id')},
             request_id=request_id, change_kind='start_due' if len(changed) == 2 else
                 'start' if 'start_date' in changed else 'due',
-            reason_code='OTHER', comment=value.comment, **changed)
+            reason_code=value.reason_code or 'OTHER', comment=value.comment, **changed)
         request = await create_proposal(db, proposal, link, user, q.task_id,
             commit=False, expected_dates=value.expected_dates)
         recorded['postponement_id'] = request['id']

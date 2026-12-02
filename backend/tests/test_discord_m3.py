@@ -93,6 +93,21 @@ class M3RulesTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             api.validate_answer(SimpleNamespace(kind='tomorrow_task'), api.Answer(**actor, action='postpone', comment='why'))
 
+    def test_priority_todo_uses_a_reason_from_my_view(self):
+        import discord_m3_client as client
+
+        actor = dict(discord_user_id='1', guild_id='2', channel_id='3')
+        for row in ({'eight_am': True}, {'deadline_important': True, 'am_pm': 'AM'}):
+            question = SimpleNamespace(kind='untouched', snapshot=row)
+            with self.assertRaisesRegex(HTTPException, 'Zgjidh arsyen'):
+                api.validate_answer(question, api.Answer(**actor, action='comment', comment='Mungesë materiali'))
+            with self.assertRaisesRegex(HTTPException, 'Plotëso komentin'):
+                api.validate_answer(question, api.Answer(**actor, action='comment', reason_code='MISSING_INFORMATION'))
+            api.validate_answer(question, api.Answer(**actor, action='comment', reason_code='MISSING_INFORMATION', comment='Mungesë materiali'))
+            api.validate_answer(question, api.Answer(**actor, action='comment', reason_code='PV'))
+            modal = client.AnswerModal(None, {'kind': 'untouched', 'snapshot': {**row, 'title': 'Detyrë'}}, 'comment')
+            assert any(option.value == 'MISSING_INFORMATION' for option in modal.reason.options)
+
     def test_migration_has_one_head_and_all_model_columns(self):
         from io import StringIO
         from alembic.migration import MigrationContext

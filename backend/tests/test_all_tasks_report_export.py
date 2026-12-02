@@ -1,6 +1,9 @@
 import io
 import unittest
+from datetime import date
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
@@ -109,6 +112,35 @@ class TestAllTasksReportExport(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(worksheet.cell(6, columns["TITULLI"]).value, "-")
                 self.assertIsNone(worksheet.cell(6, columns["PERSHKRIMI"]).value)
                 self.assertEqual("F" in columns, frequency is not None)
+
+    async def test_finance_daily_export_keeps_both_delivery_answers(self):
+        answers = "M2: PO\nM3: JO · Në pritje"
+        response = await export_all_tasks_report_xlsx(
+            AllTasksReportExportIn(title="ALL FINANCE TASK REPORT", includeDelivery=True,
+                                   rows=[{"title": "Detyrë", "delivery": answers}]),
+            user=SimpleNamespace(role=UserRole.ADMIN, full_name="HS", username="hs"),
+        )
+        sheet = load_workbook(io.BytesIO(b"".join([chunk async for chunk in response.body_iterator]))).active
+        column = [cell.value for cell in sheet[4]].index("DORËZUAR?") + 1
+        self.assertEqual(sheet.cell(5, column).value, answers)
+        self.assertTrue(sheet.cell(5, column).alignment.wrap_text)
+
+    async def test_daily_excel_shows_delivery_only_when_a_row_has_a_delivery_marker(self):
+        from app.api.routers import exports
+
+        day = date(2026, 12, 2)
+        member = SimpleNamespace(id=uuid4(), department_id=None, role=UserRole.ADMIN, full_name="Hana Spahiu", username="hs")
+        db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: member)))
+        for delivery in ("", "—", "M2: JO · Nuk u dorëzua"):
+            row = ["", "PRJK", "1H", "AM", "FIN", "Task", "", "TODO", "-", "-", "", "", "T", "", delivery]
+            with patch.object(exports, "_daily_report_rows_for_user", new=AsyncMock(return_value=[row])):
+                response = await exports.export_daily_report_xlsx(day, db=db, user=member)
+            sheet = load_workbook(io.BytesIO(b"".join([chunk async for chunk in response.body_iterator]))).active
+            headers = [cell.value for cell in sheet[5]]
+            self.assertEqual("DORËZUAR?" in headers, bool(delivery))
+            self.assertEqual(sheet.cell(6, headers.index("USER") + 1).value, "HS")
+            if delivery:
+                self.assertEqual(sheet.cell(6, headers.index("DORËZUAR?") + 1).value, delivery)
 
 
 from tests.report_attendance_fixtures import present_report_population

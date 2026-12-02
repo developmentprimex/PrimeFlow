@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 from app.api.routers import today_print_report as routes
 from app.services import today_print_plan
+from app.services.report_attendance import ReportAttendance
 
 
 DAY = date(2026, 11, 30)
@@ -68,6 +69,38 @@ class PrintPlanTests(unittest.TestCase):
 
 
 class PrintPlanIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_missing_tasks_distinguish_full_day_absence_from_partial_absence_and_deletion(self):
+        absent, partial, present, deleted = [uuid4() for _ in range(4)]
+        shared = {**item(str(present)), "assignees": ["Haris Shaqiri", "Arta"]}
+        planned_items = [
+            item(str(absent), person="Haris Shaqiri"), item(str(partial), person="Besnik"),
+            shared, item(str(deleted)),
+        ]
+        plan = SimpleNamespace(report_payload={
+            "saved_at": "2026-11-27T16:30:00+01:00",
+            "tasks": today_print_plan.report_tasks({"items": {"oneH": planned_items}}, DAY),
+        })
+        payload = {"items": {
+            "oneH": [planned_items[0], shared],
+            "absent": [
+                {"person": "Haris Shaqiri", "date": DAY.isoformat(), "from": "08:00", "to": "16:00"},
+                {"person": "Besnik", "date": DAY.isoformat(), "from": "08:00", "to": "12:00"},
+            ],
+        }}
+        db = AsyncMock()
+        db.execute.return_value.scalars = MagicMock(side_effect=[
+            [SimpleNamespace(id=task_id, status="TODO", phase=None, start_date=DAY, due_date=DAY)
+             for task_id in (absent, partial)],
+            [absent, partial, present],
+        ])
+        comparison = await today_print_plan.compare_plan(db, DAY, plan, payload)
+        changes = {row["task_id"]: row for row in comparison["changes"]}
+        self.assertEqual({task_id: row["kind"] for task_id, row in changes.items()}, {
+            str(absent): "absent", str(partial): "missing", str(present): "changed",
+        })
+        self.assertEqual(changes[str(absent)]["before"]["slot"], "10:00")
+        self.assertEqual(changes[str(present)]["after"]["assignees"], ["Arta"])
+
     async def test_absent_task_marked_done_is_excluded_regardless_of_its_completion_day(self):
         task_id = uuid4()
         plan = SimpleNamespace(report_payload={"saved_at": "2026-11-27T17:00:00+01:00", "tasks": {str(task_id): {}}})
@@ -89,7 +122,7 @@ class PrintPlanIntegrationTests(unittest.IsolatedAsyncioTestCase):
                                   before={"value": old}, after={"value": new})
                   for old, new in [("2026-11-30", "2026-12-01"), ("2026-12-01", "2026-12-02")]]
         db = AsyncMock()
-        db.execute.return_value.scalars = MagicMock(return_value=events)
+        db.execute.return_value.scalars = MagicMock(side_effect=[[task_id], events])
         with patch.object(routes, "local_now", return_value=datetime(2026, 12, 1)), \
              patch.object(routes, "is_closed", return_value=True), \
              patch.object(routes, "get_one_h_print_snapshot", new=AsyncMock(side_effect=[plan, archived])):
@@ -113,7 +146,7 @@ class PrintPlanIntegrationTests(unittest.IsolatedAsyncioTestCase):
         task = SimpleNamespace(id=task_id, status="IN_PROGRESS", phase=None,
                                start_date=datetime(2026, 12, 1), due_date=datetime(2026, 12, 2))
         db = AsyncMock()
-        db.execute.return_value.scalars = MagicMock(return_value=[task])
+        db.execute.return_value.scalars = MagicMock(side_effect=[[task], [task_id]])
         comparison = await today_print_plan.compare_plan(db, DAY, plan, {})
         self.assertEqual(comparison["changes"][0]["date"], "2026-12-01")
         self.assertEqual(comparison["changes"][0]["current_status"], "IN_PROGRESS")
@@ -143,14 +176,35 @@ class PrintPlanIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row.report_payload["saved_at"], "2026-11-27T16:30:00+01:00")
         self.assertEqual(list(row.report_payload["tasks"]), ["original"])
 
-    async def test_archived_comparison_uses_the_result_captured_at_16_without_reading_live_tasks(self):
+    async def test_archived_comparison_keeps_captured_rows_and_excludes_deleted_ids(self):
+        task_id, deleted_id = uuid4(), uuid4()
         plan = SimpleNamespace(report_payload={"saved_at": "2026-11-27T17:00:00+01:00"})
-        expected = {**plan.report_payload, "changes": [{"task_id": "moved", "kind": "changed"}]}
-        archived = SimpleNamespace(report_payload={"plan_comparison": expected})
+        expected = {**plan.report_payload, "changes": [{"task_id": str(task_id), "kind": "changed"}]}
+        archived = SimpleNamespace(report_payload={"plan_comparison": {
+            **expected, "changes": [*expected["changes"], {"task_id": str(deleted_id), "kind": "added"}],
+        }})
+        db = AsyncMock()
+        db.execute.return_value.scalars = MagicMock(return_value=[task_id])
         with patch.object(routes, "local_now", return_value=datetime(2026, 12, 1)), \
              patch.object(routes, "is_closed", return_value=True), \
              patch.object(routes, "get_one_h_print_snapshot", new=AsyncMock(side_effect=[plan, archived])), \
              patch.object(routes, "compare_plan", new=AsyncMock()) as live:
-            result = await routes.get_plan_comparison(DAY, AsyncMock(), None)
+            result = await routes.get_plan_comparison(DAY, db, None)
         live.assert_not_awaited()
         self.assertEqual(result, {**expected, "status": "ready", "report_date": DAY.isoformat(), "is_frozen": True})
+
+    async def test_legacy_archive_recovers_absence_from_saved_owners_at_cutoff(self):
+        cutoff = datetime.fromisoformat("2026-11-30T15:59:59+01:00")
+        rows = [
+            {"task_id": "absent", "kind": "missing", "current_status": "TODO",
+             "before": {"assignees": ["Haris Shaqiri"]}},
+            {"task_id": "shared", "kind": "missing", "current_status": "TODO",
+             "before": {"assignees": ["Haris Shaqiri", "Arta"]}},
+        ]
+        db = AsyncMock()
+        policy = ReportAttendance(names={"haris shaqiri"})
+        with patch.object(today_print_plan, "load_report_attendance", new=AsyncMock(return_value=policy)) as attendance:
+            result = await today_print_plan.with_archived_attendance(db, DAY, {"changes": rows}, cutoff)
+        attendance.assert_awaited_once_with(db, DAY, cutoff=cutoff)
+        self.assertEqual([row["kind"] for row in result["changes"]], ["absent", "missing"])
+        self.assertEqual(rows[0]["kind"], "missing")

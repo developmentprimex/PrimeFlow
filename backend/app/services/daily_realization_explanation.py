@@ -41,15 +41,15 @@ def requires_daily_explanation(
 ) -> DailyExplanationRequirement:
     """Return the final reason/comment rule for one task/day.
 
-    Morning priority work requires an explanation only on its due date.
+    Morning priority work in progress requires an explanation on its due date.
     For other work, TODO, postponements and IN_PROGRESS work due today or
     overdue require a reason and, depending on the reason, a comment.
     """
     normalized = (status or "TODO").upper()
     if normalized == "DONE":
         return DailyExplanationRequirement(False, False)
-    if is_morning_priority:
-        required = normalized in {"TODO", "IN_PROGRESS"} and deadline == selected_day
+    if is_morning_priority and normalized != "TODO":
+        required = normalized == "IN_PROGRESS" and deadline == selected_day
         return DailyExplanationRequirement(required, required and reason_requires_comment(reason_code))
     if postponed_today or normalized == "TODO":
         return DailyExplanationRequirement(True, reason_requires_comment(reason_code))

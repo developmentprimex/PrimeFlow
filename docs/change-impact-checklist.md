@@ -123,6 +123,13 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   planifikuesit, Realization, 1H SHTYPI Today/Tomorrow, 1H Reports, M1/M2/M3
   dhe eksportet lexojnë vlerën e ruajtur sipas rregullave të veta.
 
+- Në My View dhe pamjen e departamentit për Development, Graphic Design
+  dhe Product Content, rreshtat SYS shfaqin Start dhe Due si tekst dhe
+  nuk shfaqin butonin DL. Kontrollo opsionet në rreshtat PRJK dhe FT.
+  Finance ka kolona të veçanta me data si tekst. Daily Report dhe Excel-i
+  ditor identifikojnë paraqitjet SYS sipas `origin_run_at`. Weekly Planner
+  lexon edhe datën Due për vendosjen në tabelë.
+
 - Filtri i përbashkët i raporteve M1/M2/M3 përjashton nga tabelat e detyrave
   personat me mungesë gjithëditore. Tabelat MUNGESA dhe VONESA të M1, si edhe
   tabela PV, ruajnë listën e plotë. Kontrollo mungesat gjithëditore dhe të
@@ -210,11 +217,23 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   të marrësve të tjerë, eksportet Word/PNG/Text dhe raportet e ruajtura.
   Pamja Vetëm Notes dhe raportet M1/M2 përdorin seksionet e tyre.
   Kolonat ORA, AUTORI dhe LLOJI kanë gjerësi të kufizuar në HTML/Word/PNG.
+  Në pamjen HTML dhe në email, kolonat e Discord përshtaten me gjerësinë e
+  raportit. Kontrollo mbështjelljen e përgjigjeve dhe emrave të gjatë të
+  skedarëve, si dhe leximin pa lëvizje horizontale në një pamje të ngushtë.
+  Për GA kontrollo edhe legjendën e 1H SHTYPI Today të integruar në raport.
+  Në preview raporti përdor gjerësinë e panelit, që TITULLI te DET 08:00 të
+  marrë hapësirën e lirë. Kufiri i gjerësisë për tabelën Discord zbatohet
+  brenda preview-t; emaili dhe eksportet përdorin përmasat e tyre.
   Autorët dhe personat të cilëve u përgjigjen shfaqen me iniciale, duke
   përdorur emrin në PrimeFlow kur llogaria Discord është e lidhur.
-  Rreshti i përgjigjes shfaq poshtë saj tekstin dhe emrat e skedarëve të
-  mesazhit origjinal nga i njëjti kanal ose temat e tij publike. Intervali
-  zbatohet mbi orën e përgjigjes. Origjinali mund të jetë më i hershëm.
+  Te një përgjigje, ORA dhe AUTORI i përkasin origjinalit, MESAZHI përmban
+  tekstin dhe emrat e skedarëve të origjinalit, ndërsa REPLY NGA përmban
+  inicialet, orën dhe tekstin e përgjigjes në të njëjtin rresht. Lidhjet e
+  bashkëngjitjeve të komenteve shfaqen te MESAZHI, ndërsa ato të përgjigjeve
+  te REPLY NGA. Intervali zbatohet
+  mbi orën e përgjigjes; origjinali mund të jetë më i hershëm dhe shfaq edhe
+  datën kur është i një dite tjetër. Raportet e ruajtura me katër kolona hapen
+  me formatin e tyre edhe kur shkarkohen përsëri.
   Kontrollo kontekstin në preview, email dhe eksporte të reja. Shkarkimet
   nga historiku përdorin përmbajtjen e snapshot-it të ruajtur.
   Përmendjet brenda mesazheve shfaqen me iniciale ose si @përdorues Discord
@@ -424,6 +443,15 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Titulli që krahasohet me postimin e Discord-it ruhet pa etiketën e pauzës.
   Komentet ruhen sipas datës, detyrës
   dhe përgjegjësit në `discord_task_delivery_comments` (migrimi 0209).
+  Kolona «DORËZUAR?» në My View të Development, Graphic Design, Product
+  Content dhe Finance përdor simbolet e dorëzimit sipas personit dhe datës.
+  M2/M3 shfaq dy zgjedhje të pavarura. PO është e gjelbër dhe JO e kuqe;
+  JO ruhet vetëm me koment. M1/M2/M3 PIKAT, preview, email, Word, PNG,
+  Excel dhe BZ M3 shfaqin përgjigjen My View pranë verifikimit të Discord.
+  Printimi Daily/All Today dhe Excel i Daily Report shfaqin të dyja
+  përgjigjet me komentin sipas personit. Finance përdor eksportin e vet.
+  Kolona shfaqet në ekran, printim dhe Excel kur të paktën një rresht i
+  përfshirë ka simbol M2, M2/3 ose M3, edhe në pritje të përgjigjes.
   Pika 2 i shfaq dallimet në slote, simbole dhe lloj të detyrës në tri tabela,
   me një rresht për çdo detyrë brenda secilës tabelë. API-ja lidh kopjet e së njëjtës
   detyrë me identitetin e përbashkët që përdor kontrolli i zgjedhjeve.
@@ -1036,7 +1064,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   e BZ. Për detyrat sistemore, personat dhe ora e BZ lexohen edhe nga
   shablloni. Kontrollo detyrat e një departamenti tjetër ku një punonjës
   Finance merr pjesë vetëm në BZ. Excel përdor rreshtat e filtruar dhe
-  kolonat BZ ME, KOHA BZ dhe përgjegjësit, me rregullin e pranisë së eksportit.
+  kolonat BZ ME, KOHA BZ dhe përgjegjësit.
   Kolona BZ ME paraqet inicialet në Finance dhe Excel.
   Në llogarinë e Haxheres, kur Finance ka një instancë të caktuar asaj,
   tabela dhe Excel-i i saj fshehin instancat e të njëjtit shabllon dhe
@@ -1045,6 +1073,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   dhe një detyrë ku Haxherja merr pjesë vetëm në BZ pa instancë të saj.
   Eksporti Excel i Finance vendos **USER** menjëherë pas **BZ ME**. **Admin Tasks**
   përdor të njëjtën API për Excel dhe e ka kolonën **USER** në fund.
+  Të dy eksportet ruajnë rreshtat dhe renditjen e pamjes përkatëse, përfshirë
+  Finance My View. Kontrollo numrin e rreshtave dhe inicialet në USER dhe
+  BZ ME kur një përgjegjës ka mungesë ose pushim gjithëditor.
   Kolona Asg dhe Excel përfshijnë përgjegjësit e kopjeve aktive të lidhura
   në `/tasks?include_shared_assignees=true`. Filtrat dhe redaktimi përdorin
   caktimet e rreshtit përkatës, ndërsa BZ ME përdor pjesëmarrësit e BZ.
@@ -1526,7 +1557,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   detyre dhe ruan ndarjen nga KOMENT. Pyetjet M2 në Discord përfshijnë
   detyrat e hapura 08:00 dhe Deadline Important AM vetëm në datën e afatit.
   My View në katër departamentet, Kontrolli ditor RLZ dhe Realization
-  kërkojnë arsyen dhe komentin për këto detyra vetëm në datën e afatit.
+  kërkojnë arsyen dhe komentin për detyrat 08:00 dhe Deadline AM që janë
+  TODO në ditën e raportit. Për IN PROGRESS sqarimi kërkohet në datën e
+  afatit. Pyetja M3 për detyrat TODO të këtij grupi ofron listën e arsyeve
+  dhe ruan përgjigjen në të njëjtën fushë ditore si My View. M3 PIKAT dhe
+  tabela TODO e M3 End of Day marrin shpjegimet e reja të ditës në rifreskim.
   Arsyet PV dhe Planifikim javor e kanë komentin opsional. Kontrollo edhe
   pyetjet e ruajtura në Discord, datat para dhe pas afatit dhe të dhënat
   historike të lexuara nga M1/M2/M3 dhe eksportet e tyre.
@@ -1546,6 +1581,13 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   pyetjet sipas datës së raportimit pa ndryshuar gjendjen në Discord.
   Kontrollo po ashtu «A vazhdojnë detyrat në PM?»
   te M2 PIKAT, komentet manuale bosh, datat historike dhe filtrin e departamentit.
+- Arsyeja «PAUZE» (`PAUSE`) përdor katalogun e përbashkët në My View,
+  Daily RLZ, M2 Post-Break, M2 PIKAT, dialogun e shtyrjes dhe Discord M2/M3.
+  Në M2 PIKAT → «Progresi i det me GA (AM)» ruhet te
+  `progress_reason:{task_id}` në draft. Kontrollo rifreskimin, preview-n,
+  emailin, eksportet dhe `GET /task-explanations`. Migrimi 0230 pranon kodin
+  edhe në `task_daily_rlz_states`. Pauza e detyrës vendoset nga kontrolli
+  i statusit.
 - My View dhe Department me person të zgjedhur shfaqin ARSYEJA/KOMENT
   edhe për detyrat e hapura të progresit me GA në M2 PIKAT. Përzgjedhja
   ndjek të njëjtat kushte AM/AM-PM, datat dhe shenjën F ose detyrën personale
@@ -1554,6 +1596,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   në M2/M3 PIKAT. Shpjegimi i regjistruar te vetë ndryshimi i datës ka
   përparësi te rreshti i shtyrjes. Përgjigjet e slotit 1H, vazhdimit PM
   dhe planit të nesërm kanë identitete të veçanta nga shpjegimi ditor RLZ.
+- Në tabelat e ekranit të Development, Graphic Design, Product Content dhe
+  Finance, kolona ARSYEJA / KOMENT vendos arsyen sipër komentit. Kontrollo
+  My View, filtrin e personit, redaktimin dhe gjendjen vetëm për lexim.
+  Kontrollo formatet e veçanta të printimit, Excel dhe M2/M3 kur ndryshojnë
+  fushat e ruajtura.
 - Discord 1H dërgon vetëm ftesë për takimin në slotet 10:00, 11:00 dhe
   14:20 kur personi ka detyrë të hapur në slot. Kartat e pyetjeve dhe
   rikujtimet vetëm për ndjekje në 11:50/16:00 nuk dërgohen. Kontrollo
@@ -1851,7 +1898,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Realization, bazat e planit, numërimet dhe raportet, përveç paraqitjes së taskut.
 - Kopjet historike/snapshot-et nuk krahasohen si të dhëna live. SHTYPI Today
   ka kopje të ngrirë në 16:00; ruaj historikun dhe dallimin para/pas cutoff-it.
-- Faqja Krahasimi i planit përdor kopjen e detyrave të
+- Faqja KRAHASIMI I 1H SHTYPIT përdor kopjen e detyrave të
   Tomorrow të ruajtur automatikisht në 16:30, sipas datës së planifikuar
   (e premtja ruan të hënën). Kontrollo ruajtjen e vetme edhe me disa procese,
   Regenerate dhe emailin e Tomorrow, gjendjen aktuale para 16:00 dhe krahasimin
@@ -1868,6 +1915,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Përgjegjësit shfaqen te Kush.
   Detyrat DONE përjashtohen nga krahasimi dhe numërimi, edhe kur arkivat e
   vjetra i shënojnë si “Shtuar sot” ose kur mbyllja zhvendos datën a slotin.
+  API-ja e krahasimit përjashton edhe ID-të e detyrave të fshira, përfshirë
+  rreshtat në krahasimet e arkivuara. Kur filtri i mungesës gjithëditore
+  heq detyrën nga Today, kolona Sot shfaq “Mungesë”. Për arkivat e vjetra,
+  arsyeja nxirret nga përgjegjësit në plan dhe mungesat e regjistruara deri
+  në çastin e ngrirjes, kur ato të dhëna janë ende të disponueshme.
   Kryet e tabelës mbetet i dukshëm gjatë scroll-it. Rreshtat ndjekin rendin
   e departamenteve dhe stafit nga Weekly Planner. Nr., Kush dhe Detyra
   përdorin ngjyrën e statusit të sotëm ose atë të ruajtur kur ky i pari mungon.

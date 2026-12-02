@@ -5,7 +5,7 @@ import { titleHasEightAmIndicator } from "@/lib/task-title-rules"
 import { ReportProposalForTask } from "@/components/mira/report-proposals"
 import Link from "next/link"
 import * as React from "react"
-import { DiscordDeliveryDetails, type DiscordDelivery } from "@/components/discord-delivery-details"
+import { DiscordDeliveryDetails, DiscordDeliveryStaffAnswer, type DiscordDelivery } from "@/components/discord-delivery-details"
 import { Badge } from "@/components/ui/badge"
 import { Label } from "@/components/ui/label"
 import { TaskPauseBadge } from "@/components/task-pause-field"
@@ -289,6 +289,7 @@ export function DiscordDeliveryTable({ rows, slot, notes, onNoteChange, disabled
             <span className={`rounded px-2 py-1 ${tone}`}>{label}</span>
             {delivery?.url && delivery.verified_at ? <a className="mt-2 block underline" href={delivery.url} target="_blank" rel="noreferrer" aria-label={`Hap postimin në Discord për ${row.title}`}>{reportTime(delivery.verified_at)}</a> : null}
             <DiscordDeliveryDetails delivery={delivery} label={`${slot} · ${row.title} · ${row.assignees}`} />
+            <DiscordDeliveryStaffAnswer delivery={delivery} />
           </td>
           <td className="min-w-[14rem] space-y-1 border p-2 align-top">
             {row.comment ? <p className="whitespace-pre-wrap">{row.comment}</p> : null}

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import { ExternalLink, RefreshCw } from "lucide-react"
-import { DiscordDeliveryDetails, type DiscordDelivery } from "@/components/discord-delivery-details"
+import { DiscordDeliveryDetails, DiscordDeliveryStaffAnswer, type DiscordDelivery } from "@/components/discord-delivery-details"
 import { TaskPauseBadge } from "@/components/task-pause-field"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -105,6 +105,7 @@ function DeliveryCell({ delivery, formatTime, label, className }: { delivery?: D
         </a>
       )}
       <DiscordDeliveryDetails delivery={delivery} label={label} />
+      <DiscordDeliveryStaffAnswer delivery={delivery} />
     </td>
   )
 }

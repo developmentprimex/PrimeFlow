@@ -27,7 +27,10 @@ function load(name) {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
     jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true,
   } })
-  vm.runInNewContext(outputText, { module: loadedModule, exports: loadedModule.exports, require: load })
+  const loadDependency = (dependency) => load(dependency.startsWith(".")
+    ? path.posix.join(path.posix.dirname(name), dependency)
+    : dependency)
+  vm.runInNewContext(outputText, { module: loadedModule, exports: loadedModule.exports, require: loadDependency })
   cache.set(name, loadedModule.exports)
   return loadedModule.exports
 }
@@ -503,7 +506,7 @@ test("GA morning tasks include platform reasons and progress comments", () => {
     report: { ...report, data: { ...report.data, ga_progress: [
       { ...row, marker: "GA", progress: 37.5, start_date: "2026-10-01", due_date: "2026-10-09", status: "IN_PROGRESS" },
       { ...row, task_id: "done", marker: "F", progress: 100, status: "DONE" },
-    ] } }, answers: {}, disabled: false, onAnswerChange: () => {},
+    ] } }, answers: { [`progress_reason:${row.task_id}`]: "PAUSE" }, disabled: false, onAnswerChange: () => {},
   }))
   assert.ok(html.indexOf('id="m2-postponed"') < html.indexOf('id="m2-ga-progress"'))
   assert.ok(html.indexOf('id="m2-ga-progress"') < html.indexOf('id="m2-delivery"'))
@@ -516,6 +519,7 @@ test("GA morning tasks include platform reasons and progress comments", () => {
   assert.match(section, /<textarea/)
   assert.match(section, /<select/)
   assert.match(section, /value="MISSING_INFORMATION"/)
+  assert.match(section, /<option value="PAUSE" selected="">PAUZE<\/option>/)
 })
 
 

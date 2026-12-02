@@ -69,13 +69,15 @@ export function dailyRlzStateByTask(report: DailyReportResponse | null) {
   return map
 }
 
-export function DailyRlzReasonCell({ taskId, day, state, subjectUserId, onSaved }: {
+type DailyRlzFieldProps = {
   taskId?: string | null
   day: string
   state?: DailyRlzTaskState | null
   subjectUserId?: string
   onSaved: () => Promise<void> | void
-}) {
+}
+
+export function DailyRlzReasonCell({ taskId, day, state, subjectUserId, onSaved }: DailyRlzFieldProps) {
   const { apiFetch } = useAuth()
   const [saving, setSaving] = React.useState(false)
   const failed = useFailedValidation(taskId, "REASON_MISSING", Boolean(state?.reason_missing))
@@ -104,7 +106,7 @@ export function DailyRlzReasonCell({ taskId, day, state, subjectUserId, onSaved 
       } catch (error) { toast.error(error instanceof Error ? error.message : "Arsyeja nuk u ruajt") }
       finally { setSaving(false) }
     }}>
-    <SelectTrigger title={state.reason_missing ? "Kërkon sqarim" : undefined} className={cn("h-7 min-w-[150px] bg-white text-[11px]", state.reason_missing && "border-amber-500 bg-amber-50", failed && "border-red-500 bg-red-50 ring-1 ring-red-300")}><SelectValue placeholder="Zgjidh arsyen"/></SelectTrigger>
+    <SelectTrigger aria-label="Arsyeja" title={state.reason_missing ? "Kërkon sqarim" : undefined} className={cn("h-7 min-w-[150px] bg-white text-[11px]", state.reason_missing && "border-amber-500 bg-amber-50", failed && "border-red-500 bg-red-50 ring-1 ring-red-300")}><SelectValue placeholder="Zgjidh arsyen"/></SelectTrigger>
     <SelectContent>
       <SelectItem value={DAILY_RLZ_EMPTY_REASON}>Empty</SelectItem>
       {state.reason_code === WEEKLY_PLANNING_REASON && <SelectItem value={WEEKLY_PLANNING_REASON}>{dailyRlzReasonLabel(WEEKLY_PLANNING_REASON)}</SelectItem>}
@@ -117,13 +119,7 @@ export function DailyRlzReasonCell({ taskId, day, state, subjectUserId, onSaved 
 // TaskDailyRlzState row as DailyRlzReasonCell (via /reports/daily-rlz-state/{taskId}),
 // so the comment is actually part of the daily RLZ evidence instead of overwriting the
 // task's single, non-dated Task.comment field.
-export function DailyRlzCommentField({ taskId, day, state, subjectUserId, onSaved }: {
-  taskId?: string | null
-  day: string
-  state?: DailyRlzTaskState | null
-  subjectUserId?: string
-  onSaved: () => Promise<void> | void
-}) {
+export function DailyRlzCommentField({ taskId, day, state, subjectUserId, onSaved }: DailyRlzFieldProps) {
   const { apiFetch } = useAuth()
   const [value, setValue] = React.useState(state?.comment ?? "")
   const [saving, setSaving] = React.useState(false)
@@ -171,6 +167,14 @@ export function DailyRlzCommentField({ taskId, day, state, subjectUserId, onSave
       disabled={!state?.is_editable || saving} onClick={() => void trackDailyRlzSave(save())}>
       {saving ? "Saving" : "Save"}
     </button>
+  </div>
+}
+
+export function DailyRlzExplanationFields({ children, ...fields }: DailyRlzFieldProps & { children?: React.ReactNode }) {
+  return <div className="grid min-w-0 gap-1.5 wrap-anywhere [&_[data-slot=select-trigger]]:w-full [&_input]:min-w-0">
+    <DailyRlzReasonCell {...fields} />
+    <DailyRlzCommentField {...fields} />
+    {children}
   </div>
 }
 

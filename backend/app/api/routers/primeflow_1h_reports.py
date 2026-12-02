@@ -311,9 +311,11 @@ async def preview(
     # GA's supplementary tables belong only to the authenticated GA account,
     # regardless of the configured email recipients or the viewer's role.
     if not payload.notes_only and is_ga_username(getattr(user, "username", None)):
-        email_html = await render_ga_recipient_email_html(db, document, payload.report_date, source_data=source_data)
+        email_html = await render_ga_recipient_email_html(
+            db, document, payload.report_date, source_data=source_data, preview_layout=True,
+        )
     else:
-        email_html = render_html(document)
+        email_html = render_html(document, preview_layout=not payload.notes_only)
     if payload.format == "html":
         return HTMLResponse(email_html)
     slot_start = strike_interval_start(payload.report_date, payload.report_slot)

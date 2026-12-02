@@ -21,14 +21,14 @@ for (const isGa of [true, false]) {
     await page.goto("/today-plan-comparison")
     await expect(page.getByText("Nuk ka plan të ruajtur për këtë datë.")).toBeVisible()
     const sidebar = page.locator("aside nav")
-    const comparison = sidebar.getByRole("link", { name: "Krahasimi i planit", exact: true })
+    const comparison = sidebar.getByRole("link", { name: "KRAHASIMI I 1H SHTYPIT", exact: true })
     const reports = sidebar.getByRole("button", { name: "Reports & Control", exact: true })
     if (await reports.getAttribute("aria-expanded") === "false") await reports.click()
     await expect(comparison).toHaveCount(1)
     if (isGa) {
       await expect(sidebar.locator(':scope > a[href="/today-plan-comparison"] + div > button')).toHaveText("Takimet")
     } else {
-      await expect(sidebar.locator("#sidebar-group-reports").getByRole("link", { name: "Krahasimi i planit", exact: true })).toBeVisible()
+      await expect(sidebar.locator("#sidebar-group-reports").getByRole("link", { name: "KRAHASIMI I 1H SHTYPIT", exact: true })).toBeVisible()
     }
   })
 }
@@ -103,6 +103,10 @@ test("Today opens the plan comparison page for the selected date", async ({ page
           task_id: "report-date-only", kind: "rescheduled", date: "2026-10-26",
           before: { title: "Zhvendosje në arkiv", slot: "10:00", period: "AM", assignees: ["Arta"], sections: ["1H 10:00"] },
           after: null,
+        }, {
+          task_id: "absent", kind: "absent",
+          before: { title: "Robot për xhama", slot: "10:00", period: "AM", assignees: ["Haris Shaqiri"], sections: ["1H 10:00"] },
+          after: null,
         }],
       } })
     }
@@ -111,17 +115,18 @@ test("Today opens the plan comparison page for the selected date", async ({ page
   await page.goto(`/today-print-report?date=${day}`)
   await page.getByRole("link", { name: "Krahaso me planin e ruajtur" }).click()
   await expect(page).toHaveURL(new RegExp(`/today-plan-comparison\\?date=${day}$`))
-  await expect(page.getByRole("heading", { name: "Krahasimi me planin e ruajtur" })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "KRAHASIMI I 1H SHTYPIT" })).toBeVisible()
+  await expect(page).toHaveTitle(/KRAHASIMI I 1H SHTYPIT/)
   const table = page.getByRole("table", { name: "Krahasimi i detyrave" })
   await expect(table.getByRole("columnheader")).toContainText(["Nr.", "KUSH", "DETYRA", "ÇFARË NDRYSHOI", "PLANI NË 16:30", "SOT"])
-  await expect(page.getByText("6 detyra me ndryshime", { exact: true })).toBeVisible()
+  await expect(page.getByText("7 detyra me ndryshime", { exact: true })).toBeVisible()
   await expect(table.getByRole("rowheader", { name: "Porosia", exact: true })).toHaveCount(0)
   await expect(table.getByRole("rowheader", { name: "Shtuar dhe mbyllur", exact: true })).toHaveCount(0)
   await expect(table.getByRole("rowheader", { name: "Detyra e përfunduar" })).toHaveCount(0)
   await expect(table.getByRole("rowheader", { name: "Detyra e mbyllur" })).toHaveCount(0)
   await expect(table.getByRole("rowheader", { name: "Zhvendosje në arkiv" })).toHaveCount(0)
   await expect(table.getByText("Report date", { exact: true })).toHaveCount(0)
-  await expect(table.getByRole("rowheader")).toHaveText(["Katalogu", "Takimi", "Plan javor", "Kërkesa", "Vetëm periudha", "Fotot"])
+  await expect(table.getByRole("rowheader")).toHaveText(["Katalogu", "Takimi", "Plan javor", "Kërkesa", "Vetëm periudha", "Fotot", "Robot për xhama"])
   const row = table.getByRole("row").filter({ hasText: "Katalogu" })
   await expect(row.locator(":scope > :nth-child(3)")).toHaveText("Katalogu")
   await expect(row.getByRole("rowheader")).toHaveCSS("background-color", "rgb(255, 255, 0)")
@@ -199,8 +204,12 @@ test("Today opens the plan comparison page for the selected date", async ({ page
   await selectChange("Nuk shfaqet sot")
   await expect(table.getByRole("rowheader")).toHaveCount(0)
   await expect(table.getByText("S’ka detyra që përputhen me filtrin.")).toBeVisible()
+  await selectChange("Mungesë")
+  await expect(table.getByRole("rowheader")).toHaveText(["Robot për xhama"])
+  await expect(table.getByRole("row").filter({ hasText: "Robot për xhama" }).getByRole("cell"))
+    .toHaveText(["1", "HSH", "Mungesë", "10:00 · AM · 1H", "Mungesë"])
   await selectChange("Të gjitha")
-  await expect(table.getByRole("rowheader")).toHaveCount(6)
+  await expect(table.getByRole("rowheader")).toHaveCount(7)
   await expect(row).toHaveCSS("border-bottom-width", "2px")
   await expect(row).toHaveCSS("border-bottom-color", "rgb(0, 0, 0)")
   const isComparisonRequest = (request: { url(): string }) => new URL(request.url()).pathname.endsWith("/plan-comparison")

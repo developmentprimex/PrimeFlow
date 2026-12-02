@@ -40,6 +40,7 @@ from app.services.meetings_report import (
     meetings_sections_for_snapshot,
     normalize_meetings_report_sections,
     refresh_meetings_symbols,
+    refresh_m3_todo_explanations,
     refresh_saved_leave_table,
     without_retired_meetings_sections,
     with_meetings_reorganization,
@@ -183,6 +184,8 @@ async def _draft_content(db: AsyncSession, row: MeetingsReportDraft, *, refresh_
         db, sections, section_title=SECTION_TITLES[4], report_day=row.report_date,
         leave_day=row.tomorrow_date, snapshot=snapshot,
     )
+    if _is_current_report_day(row.report_date):
+        sections = await refresh_m3_todo_explanations(db, sections, snapshot, row.report_date)
     sections = await with_approved_mira_meeting_updates(db, sections, snapshot, row.report_date, sent_at=row.sent_at)
     if refresh_symbols and _is_current_report_day(row.report_date):
         return await refresh_meetings_symbols(db, row.tomorrow_date, sections, snapshot)

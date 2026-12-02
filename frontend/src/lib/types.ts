@@ -507,6 +507,7 @@ export interface DailyReportSystemOccurrence {
 
 export interface DailyReportResponse {
   day: string
+  delivery_answers?: Record<string, Partial<Record<"M2" | "M3", { choice: "PO" | "JO"; comment: string }>>>
   tasks_today: DailyReportTaskItem[]
   tasks_overdue: DailyReportTaskItem[]
   system_today: DailyReportSystemOccurrence[]

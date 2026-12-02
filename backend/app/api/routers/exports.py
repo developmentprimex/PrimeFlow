@@ -110,12 +110,14 @@ class AllTasksReportRowIn(BaseModel):
     tyo: str = Field(default="-")
     comment: str | None = None
     userInitials: str | None = None
+    delivery: str | None = None
 
 
 class AllTasksReportExportIn(BaseModel):
     title: str = Field(default="ALL TASKS REPORT")
     usersInitials: str | None = None
     rows: list[AllTasksReportRowIn]
+    includeDelivery: bool = False
 
 
 class ExportPreviewOut(BaseModel):
@@ -2258,19 +2260,8 @@ async def preview_fast_tasks(
 async def export_all_tasks_report_xlsx(
     payload: AllTasksReportExportIn,
     user=Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
 ):
     ensure_reports_access(user)
-    from zoneinfo import ZoneInfo
-    policy = await load_report_attendance(db, datetime.now(ZoneInfo(settings.APP_TIMEZONE)).date())
-    rows = []
-    for row in payload.rows:
-        visible = policy.owner_text(row.userInitials or "")
-        if policy.all_users or (row.userInitials and not visible):
-            continue
-        rows.append(row.model_copy(update={"userInitials": visible or row.userInitials,
-                                           "bzMe": policy.owner_text(row.bzMe or "")}))
-    payload = payload.model_copy(update={"rows": rows})
 
     is_finance_report = payload.title == "ALL FINANCE TASK REPORT"
     show_frequency_column = any((r.frequency or "").strip() for r in (payload.rows or []))
@@ -2289,6 +2280,7 @@ async def export_all_tasks_report_xlsx(
         "PERSHKRIMI",
         "REGJ/PATH/CHECKLISTA/TRAINING/GROUP",
         "STATUS",
+        *(["DORËZUAR?"] if payload.includeDelivery else []),
         *([] if is_finance_report else ["USER"]),
     ]
     title_text = _safe_filename(payload.title or "ALL TASKS REPORT")
@@ -2338,6 +2330,7 @@ async def export_all_tasks_report_xlsx(
             _strip_html_keep_breaks(html.unescape(r.description or "")),
             _strip_html_keep_breaks(html.unescape(r.details or "")),
             (_confirmation_status_label(r.status) or "-"),
+            *([r.delivery or "—"] if payload.includeDelivery else []),
             *([] if is_finance_report else [user_initials]),
         ]
         for col_idx, value in enumerate(values, start=1):
@@ -2347,6 +2340,8 @@ async def export_all_tasks_report_xlsx(
                 cell.font = Font(bold=True)
             if col_idx == status_column:
                 _color_waiting_status_cell(cell, r.status)
+            if headers[col_idx - 1] == "DORËZUAR?":
+                cell.data_type = "s"
         data_row += 1
 
     last_row = data_row - 1
@@ -2366,6 +2361,7 @@ async def export_all_tasks_report_xlsx(
         "PERSHKRIMI": 46,
         "REGJ/PATH/CHECKLISTA/TRAINING/GROUP": 46,
         "STATUS": 14,
+        "DORËZUAR?": 27,
         "USER": 10,
     }
     for col_idx in range(1, last_col + 1):
@@ -4385,6 +4381,7 @@ async def _daily_report_rows_for_user(
     user_id: uuid.UUID,
     include_cross_department_assigned: bool = False,
     all_open: bool = False,
+    include_delivery: bool = False,
 ) -> list[list[str]]:
     policy = await load_report_attendance(db, day)
     if policy.excludes(user_id):
@@ -4672,6 +4669,27 @@ async def _daily_report_rows_for_user(
         day_value = _as_utc_date(value)
         return _format_excel_date(day_value) if day_value else "-"
 
+    from app.services.daily_task_deliveries import DELIVERY_MARKERS, delivery_answer_text, staff_delivery_answers
+    from app.services.task_reporting_choices import personal_choices
+
+    delivery_ids = {task.id for task in daily_tasks} if include_delivery else set()
+    if include_delivery:
+        delivery_ids.update(task.id for task, _, _ in system_today_rows + system_acted_today_rows + system_overdue_rows)
+    delivery_answers = await staff_delivery_answers(db, day, delivery_ids)
+    delivery_choices = await personal_choices(db, delivery_ids, day, user_id=user_id)
+
+    def delivery_cells(task):
+        if not include_delivery:
+            return []
+        override = delivery_choices.get((task.id, str(user_id), "marker"))
+        value = override["value"] if override is not None else task.one_h_marker
+        markers = DELIVERY_MARKERS.intersection((value or "").split(","))
+        if not markers:
+            return [""]
+        saved = delivery_answers.get(f"{task.id}:{user_id}", {})
+        relevant = {slot: answer for slot, answer in saved.items() if slot in markers or "M2_M3" in markers}
+        return [delivery_answer_text(relevant) or "—"]
+
     for task in daily_tasks:
         base_dt = task.due_date or task.start_date or task.created_at
         planned_start, planned_end = planned_range_by_task_id.get(task.id, (None, None))
@@ -4709,6 +4727,7 @@ async def _daily_report_rows_for_user(
                         date_cell(task.due_date or planned_end),
                         tyo,
                         comment,
+                        *delivery_cells(task),
                     ],
                 )
             )
@@ -4742,6 +4761,7 @@ async def _daily_report_rows_for_user(
                     date_cell(task.due_date or planned_end),
                     tyo,
                     comment,
+                    *delivery_cells(task),
                 ]
             )
 
@@ -4783,6 +4803,7 @@ async def _daily_report_rows_for_user(
                 date_cell(due_day),
                 tyo,
                 export_comment(system_comment_map.get(task.id), system_mira_updates.get(task.id, ())),
+                *delivery_cells(task),
             ]
         )
 
@@ -4882,10 +4903,15 @@ async def export_daily_report_xlsx(
             user_id=member.id,
             include_cross_department_assigned=not all_users,
             all_open=all_open,
+            include_delivery=not all_open,
         )
         member_label = _initials(member.full_name or member.username or "") or "-"
         for row in member_rows:
             rows.append(row + [member_label])
+
+    show_delivery = not all_open and any(row[-2] for row in rows)
+    if not all_open:
+        rows = [row[:-2] + ([row[-2] or "—"] if show_delivery else []) + [row[-1]] for row in rows]
 
     # Sort by LL, NLL, AM/PM, and T/Y/O when combining users.
     if all_users:
@@ -4912,6 +4938,7 @@ async def export_daily_report_xlsx(
         "DUE DATE",
         "T/Y/O",
         "KOMENT",
+        *(["DORËZUAR?"] if show_delivery else []),
         "USER",
     ]
 
@@ -4976,6 +5003,7 @@ async def export_daily_report_xlsx(
         "DUE DATE": 12,
         "T/Y/O": 6,
         "KOMENT": 22,
+        "DORËZUAR?": 27,
         "USER": 6,
     }
     for col_idx, header in enumerate(headers, start=1):
@@ -5002,7 +5030,7 @@ async def export_daily_report_xlsx(
             cell.alignment = Alignment(
                 horizontal="left",
                 vertical="bottom",
-                wrap_text=col_idx in {6, 7, 15},
+                wrap_text=headers[col_idx - 1] in {"TITULLI", "PERSHKRIMI", "DORËZUAR?", "USER"},
             )
             if col_idx == 1:
                 cell.font = Font(bold=True)

@@ -6,7 +6,8 @@ import hashlib
 import logging
 import discord
 import discord_ui as task_ui
-from app.services.discord_m3 import KINDS, SLOTS, context_key
+from app.services.discord_m3 import KINDS, SLOTS, context_key, requires_untouched_reason
+from app.services.daily_rlz_compliance import REASON_LABELS
 from app.services.primeflow_report import report_timezone
 from datetime import datetime
 from discord_m2_client import actor
@@ -53,6 +54,8 @@ def prompt(job, page=0):
         text += '**' + discord.utils.escape_markdown(row['title'][:500]) + '**\n'
         if kind == 'untouched':
             text += 'Detyra është TODO. Pse nuk ka progres sot? Komento, shëno progresin, mbylle ose shtyje.'
+            if requires_untouched_reason(row):
+                text += '\nZgjidh arsyen dhe plotëso komentin.'
         elif kind == 'delivery':
             text += 'A është dorëzuar për M3? Zgjidh Po ose Jo dhe shto komentin.'
         elif kind == 'realization':
@@ -262,25 +265,34 @@ class AnswerModal(discord.ui.Modal):
         super().__init__(title=('M3 · ' + job['snapshot']['title'])[:45], timeout=900)
         self.bot, self.job, self.action, self.source_message = bot, job, action, source_message
         self.dates = {}
+        self.reason = None
+        if job.get('kind') == 'untouched' and requires_untouched_reason(job['snapshot']):
+            selected = job.get('daily_reason_code', job.get('answer', {}).get('reason_code'))
+            self.reason = discord.ui.Select(options=[discord.SelectOption(label=label, value=code, default=code == selected)
+                for code, label in REASON_LABELS.items()])
+            self.add_item(discord.ui.Label(text='Arsyeja', component=self.reason))
         if action == 'postpone':
             for field, label in (('start_date', 'Start'), ('due_date', 'Due')):
                 item = discord.ui.TextInput(label=label, default=date_default(job['live_dates'].get(field)),
                     placeholder='DD.MM.YYYY', required=True, max_length=32)
                 self.dates[field] = item
-                self.add_item(item)
+                self.add_item(discord.ui.Label(text=label, component=item) if self.reason is not None else item)
         if action == 'progress':
             self.progress = discord.ui.TextInput(label='Progresi % (1–99)', default=str(max(1, min(job.get('progress', 1), 99))), max_length=2)
-            self.add_item(self.progress)
+            self.add_item(discord.ui.Label(text='Progresi % (1–99)', component=self.progress) if self.reason is not None else self.progress)
         optional = action in {'PO', 'held'}
-        self.comment = discord.ui.TextInput(label='Komenti (opsional)' if optional else 'Komenti / arsyeja',
-            style=discord.TextStyle.paragraph, required=not optional, max_length=4000,
+        label = 'Komenti' if self.reason else 'Komenti (opsional)' if optional else 'Komenti / arsyeja'
+        self.comment = discord.ui.TextInput(label=label,
+            style=discord.TextStyle.paragraph, required=not optional and self.reason is None, max_length=4000,
             default=job.get('comment') or None)
-        self.add_item(self.comment)
+        self.add_item(discord.ui.Label(text=label, component=self.comment) if self.reason is not None else self.comment)
 
     async def on_submit(self, interaction):
         await interaction.response.defer()
         try:
             fields = {}
+            if self.reason is not None:
+                fields['reason_code'] = self.reason.values[0]
             if self.action == 'postpone':
                 fields = {field: form_date(str(item), self.job['live_dates'].get(field)) for field, item in self.dates.items()}
                 fields['expected_dates'] = self.job['live_dates']

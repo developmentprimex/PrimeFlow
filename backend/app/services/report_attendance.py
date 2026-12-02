@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import or_, select
@@ -201,10 +201,15 @@ async def _with_report_users(db, policy: ReportAttendance, *, distinguish_initia
     return policy
 
 
-async def load_report_attendance(db, day: date, *, distinguish_initials=False) -> ReportAttendance:
-    entries = (await db.execute(select(CommonEntry).where(CommonEntry.category.in_(
+async def load_report_attendance(
+    db, day: date, *, distinguish_initials=False, cutoff: datetime | None = None,
+) -> ReportAttendance:
+    query = select(CommonEntry).where(CommonEntry.category.in_(
         [CommonCategory.absences, CommonCategory.annual_leave]
-    )))).scalars().all()
+    ))
+    if cutoff is not None:
+        query = query.where(CommonEntry.created_at <= cutoff, CommonEntry.updated_at <= cutoff)
+    entries = (await db.execute(query)).scalars().all()
     return await _with_report_users(db, attendance_from_entries(entries, day), distinguish_initials=distinguish_initials)
 
 

@@ -655,7 +655,8 @@ def report_table_value(row: dict, column: str, index: int, kind: str, report: di
                 return delivery_text(row)
             if column == "answer":
                 note = (report or {}).get("manual_answers", {}).get(f"delivery:{row['task_id']}")
-                return "\n".join(filter(None, (row.get("comment"), note))) or "-"
+                staff_comment = (row["discord_delivery"].get("staff_answer") or {}).get("comment")
+                return "\n".join(filter(None, (f"My View: {staff_comment}" if staff_comment else None, row.get("comment"), note))) or "-"
         if column == "choice":
             return (report or {}).get("manual_answers", {}).get(f"delivery_choice:{row['task_id']}") or "-"
         if column == "answer":

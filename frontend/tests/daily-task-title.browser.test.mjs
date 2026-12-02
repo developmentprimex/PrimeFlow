@@ -12,12 +12,12 @@ const compile = (path) => ts.transpileModule(readFileSync(new URL(path, import.m
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
 }).outputText
 
-test("the strike shortcut and button toggle the same selected title text", async () => {
+test("system planning is read-only and regular rows retain deadline and strike controls", async () => {
   const browser = await chromium.launch({ channel: "chrome", headless: true })
   try {
     const page = await browser.newPage()
     page.setDefaultTimeout(5000)
-    await page.setContent('<div id="root"></div><input aria-label="Editable text" value="Keep Cut">')
+    await page.setContent('<div id="root"></div><section aria-label="System task planning"></section><input aria-label="Editable text" value="Keep Cut">')
     await page.evaluate(({ sources, editorSource, planningSource }) => {
       const modules = {}
       const runtimeRequire = (name) => modules[name]
@@ -45,6 +45,8 @@ test("the strike shortcut and button toggle the same selected title text", async
         }),
       }
       modules["@/components/ui/table"] = { TableCell: "td" }
+      modules["@/components/ui/button"] = { Button: "button" }
+      modules["@/components/ui/dialog"] = { Dialog: () => null }
       load("planning", planningSource)
       load("editor", editorSource)
       function Fixture() {
@@ -64,17 +66,33 @@ test("the strike shortcut and button toggle the same selected title text", async
         }))))
       }
       modules["react-dom/client"].createRoot(document.querySelector("#root")).render(h(Fixture))
+      const systemTaskPlanning = {
+        task: { id: "system-task", title: "System task", system_template_origin_id: "template", start_date: "2026-12-02", due_date: "2026-12-03" },
+        editable: true,
+        onSaved: async () => {},
+      }
+      modules["react-dom/client"].createRoot(document.querySelector("section")).render(
+        h(modules.react.Fragment, null,
+          h(modules.planning.DailyTaskDeadlineButton, systemTaskPlanning),
+          h(modules.planning.DailyTaskDates, systemTaskPlanning),
+        ),
+      )
     }, {
       sources: [
         ["react", readRuntime("react", "react.production.js")],
         ["scheduler", readRuntime("scheduler", "scheduler.production.js")],
         ["react-dom", readRuntime("react-dom", "react-dom.production.js")],
         ["react-dom/client", readRuntime("react-dom", "react-dom-client.production.js")],
+        ["@/lib/dates", compile("../src/lib/dates.ts")],
         ["@/lib/note-markup", compile("../src/lib/note-markup.tsx")],
       ],
       editorSource: compile("../src/components/daily-task-title-cell.tsx"),
       planningSource: compile("../src/components/daily-task-dates.tsx"),
     })
+    const systemPlanning = page.getByRole("region", { name: "System task planning" })
+    await systemPlanning.getByText("02/12/2026", { exact: true }).waitFor()
+    await systemPlanning.getByText("03/12/2026", { exact: true }).waitFor()
+    assert.equal(await systemPlanning.getByRole("button").count(), 0)
     const cell = page.getByRole("cell")
     const deadline = cell.getByRole("button", { name: "Deadline Important" })
     assert.equal(await deadline.textContent(), "DL")

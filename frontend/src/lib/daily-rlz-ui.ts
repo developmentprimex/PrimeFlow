@@ -9,6 +9,7 @@ export const DAILY_RLZ_REASONS = [
   ["NEW_REQUESTS", "Kërkesa të reja"],
   ["ABSENCE", "Mungesë"],
   ["PV", "PV"],
+  ["PAUSE", "PAUZE"],
   ["OTHER", "Tjetër"],
 ] as const
 

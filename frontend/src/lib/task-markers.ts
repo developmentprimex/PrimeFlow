@@ -22,6 +22,10 @@ export function splitTaskMarkers(value?: string | null): SingleTaskMarker[] {
     TASK_MARKER_OPTIONS.some(option => option.value === item))
 }
 
+export function hasDeliveryMarker(value?: string | null): boolean {
+  return splitTaskMarkers(value).some(marker => marker === "M2" || marker === "M2_M3" || marker === "M3")
+}
+
 export function taskMarkerLabel(value?: string | null, byGa = false): string {
   const label = splitTaskMarkers(value).map(marker =>
     TASK_MARKER_OPTIONS.find(option => option.value === marker)!.label).join(" + ")

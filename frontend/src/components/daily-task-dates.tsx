@@ -23,9 +23,10 @@ type PlanningControlProps = {
   onSaved: () => Promise<void>
 }
 
-function useSaveTaskPlanning({ task, editable, onSaved }: PlanningControlProps) {
+function useSaveTaskPlanning({ task, editable: canEdit, onSaved }: PlanningControlProps) {
   const { apiFetch } = useAuth()
   const [saving, setSaving] = React.useState(false)
+  const editable = canEdit && !task.system_template_origin_id && !task.system_task_slot_id
 
   async function savePlanningChange(patch: TaskPlanningPatch, afterSave?: () => void) {
     if (!editable || saving) return
@@ -55,12 +56,12 @@ function useSaveTaskPlanning({ task, editable, onSaved }: PlanningControlProps) 
       setSaving(false)
     }
   }
-  return { saving, savePlanningChange }
+  return { editable, saving, savePlanningChange }
 }
 
 export function DailyTaskDeadlineButton(props: PlanningControlProps) {
-  const { task, editable } = props
-  const { saving, savePlanningChange } = useSaveTaskPlanning(props)
+  const { task } = props
+  const { editable, saving, savePlanningChange } = useSaveTaskPlanning(props)
   const deadlineImportant = Boolean(task.is_deadline_important)
   if (!editable) return null
 
@@ -88,8 +89,8 @@ export function DailyTaskDeadlineButton(props: PlanningControlProps) {
 }
 
 export function DailyTaskDates(props: PlanningControlProps) {
-  const { task, editable } = props
-  const { saving, savePlanningChange } = useSaveTaskPlanning(props)
+  const { task } = props
+  const { editable, saving, savePlanningChange } = useSaveTaskPlanning(props)
   const [editor, setEditor] = React.useState<{
     focus: keyof TaskDates
     original: TaskDates

@@ -21,3 +21,12 @@ test("existing and combined symbols retain their order and GA attribution", () =
   assert.equal(markers.taskMarkerLabel(null), "")
   assert.equal(markers.taskMarkerLabel("__none__"), "")
 })
+
+test("only the delivery symbols can make the daily delivery column visible", () => {
+  for (const value of ["M2", "M2_M3", "M3", "FLAG,M3", "M2,QUESTION"]) {
+    assert.equal(markers.hasDeliveryMarker(value), true, value)
+  }
+  for (const value of [undefined, null, "", "FLAG", "KA,QUESTION", "M30"]) {
+    assert.equal(markers.hasDeliveryMarker(value), false, value)
+  }
+})

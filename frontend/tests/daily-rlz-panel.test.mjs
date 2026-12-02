@@ -33,7 +33,7 @@ function load(name) {
   return loadedModule.exports
 }
 
-const { DailyRlzReasonCell, DailyRlzCommentField } = load("@/components/daily-rlz-panel")
+const { DailyRlzReasonCell, DailyRlzCommentField, DailyRlzExplanationFields } = load("@/components/daily-rlz-panel")
 const state = {
   is_editable: true, editable_until: null,
   reason_required: true, comment_required: true,
@@ -47,12 +47,11 @@ function render(component, overrides = {}) {
   }))
 }
 
-test("TODO system tasks show reason and comment controls", () => {
-  assert.match(render(DailyRlzReasonCell), /role="combobox"/)
-  const comment = render(DailyRlzCommentField)
-  assert.match(comment, /aria-label="Koment"/)
-  assert.match(comment, />Save<\/button>/)
-  assert.doesNotMatch(comment, /disabled=""/)
+test("TODO system tasks show the editable reason control above the comment", () => {
+  const fields = render(DailyRlzExplanationFields)
+  assert.match(fields, /role="combobox"[^>]*aria-label="Arsyeja".*aria-label="Koment"/)
+  assert.match(fields, />Save<\/button>/)
+  assert.doesNotMatch(fields, /disabled=""/)
 })
 
 test("system task controls show saved evidence and respect server editing permissions", () => {

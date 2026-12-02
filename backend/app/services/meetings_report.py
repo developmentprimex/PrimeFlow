@@ -5,6 +5,7 @@ from app.services.report_rich_text import (
     mark_wrapped_title_lines, marked_note_runs, project_selected_title_strikes, runs_html,
 )
 from app.services.task_pause import TASK_PAUSE_BACKGROUND, TASK_PAUSE_FOREGROUND, TASK_PAUSE_LABEL, pause_label_on_day, pause_on_day, pause_until_on_day
+from app.services.morning_task_follow_up import is_morning_priority_task
 
 from app.services.report_attendance import LEAVE_TABLE_COLUMNS, filter_task_context, filter_report_sections
 from app.services.ga_identity import is_ga_username, resolve_ga_user
@@ -68,6 +69,7 @@ LEGACY_HV_TOMORROW_TITLE = "HV TASKS PËR NESËR"
 HV_TASK_IDS = "hv_task_ids"
 HV_TASK_EXPLANATIONS = "hv_task_explanations"
 MIRA_DAILY_TASKS = "mira_daily_tasks"
+M3_TODO_TASK_IDS = "m3_todo_task_ids"
 HV_EXPLANATION_COLUMNS = {"continuation": "VAZHDON?", "comment": "KOMENT", "reason": "ARSYEJA"}
 SECTION_TITLES = [
     "A JEMI BRENDA MESATARES ME PROJEKTE?",  # Retired, kept as a legacy key.
@@ -213,13 +215,16 @@ def meetings_sections_for_snapshot(sections: list[dict[str, Any]] | None, snapsh
 
 
 def apply_hv_task_explanations(sections: list[dict], snapshot: dict) -> list[dict]:
-    task_ids = snapshot.get(HV_TASK_IDS, [])
-    overrides = snapshot.get(HV_TASK_EXPLANATIONS, {})
+    return _apply_row_explanations(sections, HV_TOMORROW_TITLE, snapshot.get(HV_TASK_IDS, []),
+                                   snapshot.get(HV_TASK_EXPLANATIONS, {}))
+
+
+def _apply_row_explanations(sections, section_title, task_ids, overrides):
     if not task_ids or not overrides:
         return sections
 
     for index, section in enumerate(sections):
-        if canonical_meetings_section_title(section.get("section_key") or section.get("title")) != HV_TOMORROW_TITLE:
+        if canonical_meetings_section_title(section.get("section_key") or section.get("title")) != section_title:
             continue
         lines = section["body"].splitlines()
         header_index = next((n for n, line in enumerate(lines) if line.lstrip().startswith("|")), None)
@@ -252,6 +257,48 @@ def apply_hv_task_explanations(sections: list[dict], snapshot: dict) -> list[dic
             body.append(line)
         return [*sections[:index], {**section, "body": "\n".join(body)}, *sections[index + 1:]]
     return sections
+
+
+async def refresh_m3_todo_explanations(db, sections, snapshot, report_day):
+    snapshot = snapshot or {}
+    title = SECTION_TITLES[3]
+    ids = snapshot.get(M3_TODO_TASK_IDS)
+    if ids is None:
+        saved_titles = snapshot.get(MIRA_DAILY_TASKS, {}).get(title, {})
+        if not saved_titles:
+            return sections
+        section = next((item for item in sections if canonical_meetings_section_title(
+            item.get("section_key") or item.get("title")) == title), None)
+        lines = section["body"].splitlines() if section else []
+        start = next((i for i, line in enumerate(lines) if line.startswith("+-")), len(lines))
+        table = _ascii_table_block(lines, start)
+        if table is None:
+            return sections
+        header, rows = _section_report_table_rows(table[0])
+        if "TITULLI" not in header:
+            return sections
+        by_number = {}
+        for row in rows:
+            if not row[0].isdecimal():
+                continue
+            label = " ".join(row[header.index("TITULLI")].split(TASK_PAUSE_LABEL, 1)[0].split())
+            matches = [task_id for task_id, saved in saved_titles.items()
+                       if saved and (label == saved or label.endswith(f" {saved}"))]
+            if len(matches) == 1:
+                by_number[int(row[0])] = matches[0]
+        ids = [by_number.get(i) for i in range(1, max(by_number, default=0) + 1)]
+    if not any(ids):
+        return sections
+    tasks = (await db.scalars(select(Task).where(Task.id.in_([uuid.UUID(key) for key in ids if key])))).all()
+    priority = [task for task in tasks if is_morning_priority_task(task)]
+    if not priority:
+        return sections
+    names = await _assignee_names(db, priority)
+    owners = await _effective_task_assignee_ids(db, priority)
+    values = await _daily_rlz_values_by_task(db, priority, report_day, names, owners)
+    overrides = {str(task_id): dict(reason=reason, comment=comment)
+                 for task_id, (reason, comment) in values.items() if reason != "-" or comment != "-"}
+    return _apply_row_explanations(sections, title, ids, overrides)
 
 
 async def refresh_meetings_symbols(db: AsyncSession, tomorrow: date, sections: list[dict[str, Any]],
@@ -1981,6 +2028,7 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
     ]
     section_6 = await _today_meeting_status_section(db, today_meetings, report_day, meetings)
 
+    todo_task_ids: list[str] = []
     by_title = {
         TOMORROW_SYMBOLS_TITLE: symbols_body,
         SECTION_TITLES[2]: _normalize_section(section_1),
@@ -1994,6 +2042,7 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
                 department_codes=department_codes,
                 project_titles_by_id=project_titles_by_id,
                 daily_rlz_by_task=daily_rlz_by_task,
+                task_ids_in_order=todo_task_ids,
                 **table_kwargs,
             )
         ),
@@ -2147,6 +2196,7 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
         "report_day": report_day.isoformat(),
         "tomorrow": tomorrow.isoformat(),
         HV_TASK_IDS: hv_task_ids,
+        M3_TODO_TASK_IDS: todo_task_ids,
         MIRA_DAILY_TASKS: {
             title: {str(task.id): _clean_task_title(task.title).partition("\n")[0] for task in rows}
             for title, rows in ((SECTION_TITLES[2], system_late), (SECTION_TITLES[3], today_todo))
@@ -2160,7 +2210,7 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
     snapshot["counts"][HV_DONE_TITLE] = hv_done_count
     snapshot["counts"][PAUSED_TOMORROW_TITLE] = paused_count
     return tomorrow, await filter_report_sections(
-        db, sections, report_day, tomorrow=tomorrow, preserve_row_numbers_for={HV_TOMORROW_TITLE},
+        db, sections, report_day, tomorrow=tomorrow, preserve_row_numbers_for={HV_TOMORROW_TITLE, SECTION_TITLES[3]},
     ), snapshot
 
 

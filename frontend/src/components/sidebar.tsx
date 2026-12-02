@@ -47,6 +47,7 @@ import {
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useAuth } from "@/lib/auth"
+import { ONE_H_PRINT_COMPARISON_TITLE } from "@/lib/browser-tab-title"
 import type { UserRole } from "@/lib/types"
 import { useSidebar } from "./sidebar-context"
 import { useWaitingConfirmationGa } from "./waiting-confirmation-ga-context"
@@ -116,7 +117,7 @@ const meetingItems: NavItem[] = [
   { href: "/meeting-recordings", label: "Regjistrimet", icon: Video },
 ]
 
-const planComparisonItem: NavItem = { href: "/today-plan-comparison", label: "Krahasimi i planit", icon: ClipboardCheck }
+const planComparisonItem: NavItem = { href: "/today-plan-comparison", label: ONE_H_PRINT_COMPARISON_TITLE, icon: ClipboardCheck }
 
 const gaReportItems: NavItem[] = [
   { href: "/today-print-report", label: "1H SHTYPI Today", icon: MailCheck },
@@ -506,7 +507,7 @@ export function Sidebar({ role }: { role: UserRole }) {
               : active ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
           )}
         />
-        <span className="min-w-0 truncate">{displayLabel}</span>
+        <span className={cn("min-w-0", item === planComparisonItem ? "leading-tight" : "truncate")}>{displayLabel}</span>
       </Link>
     )
   }

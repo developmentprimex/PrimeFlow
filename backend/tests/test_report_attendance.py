@@ -359,27 +359,34 @@ def test_tomorrow_native_closing_tables_exclude_absent_owners(monkeypatch):
     assert any("Shared work" in row.values and "RA" in row.values for row in rows)
 
 
-def test_all_tasks_excel_filters_client_supplied_owner_rows(monkeypatch):
+@pytest.mark.parametrize("title", ["ALL FINANCE TASK REPORT", "ALL ADMIN TASK REPORT"])
+def test_all_tasks_excel_keeps_view_rows_and_initials(monkeypatch, title):
     from io import BytesIO
     from openpyxl import load_workbook
     from app.api.routers import exports
     from app.models.enums import UserRole
     policy = service.ReportAttendance(user_ids={str(ABSENT)}).with_users(USERS)
-    monkeypatch.setattr(exports, "load_report_attendance", AsyncMock(return_value=policy))
-    payload = exports.AllTasksReportExportIn(rows=[
-        {"title": "Solo work", "userInitials": "EF"},
-        {"title": "Shared work", "userInitials": "EF/RA"},
+    load_attendance = AsyncMock(return_value=policy)
+    monkeypatch.setattr(exports, "load_report_attendance", load_attendance)
+    payload = exports.AllTasksReportExportIn(title=title, rows=[
+        {"title": "Solo work", "userInitials": "EF", "bzMe": "RA"},
+        {"title": "Shared work", "userInitials": "EF/RA", "bzMe": "EF, RA"},
+        {"title": "Unassigned work", "bzMe": "EF"},
     ])
     async def build():
-        response = await exports.export_all_tasks_report_xlsx(payload, user=SimpleNamespace(role=UserRole.ADMIN, full_name="Test Admin", username="admin"), db=None)
+        response = await exports.export_all_tasks_report_xlsx(
+            payload, user=SimpleNamespace(role=UserRole.ADMIN, full_name="Test Admin", username="admin"),
+        )
         return b"".join([chunk async for chunk in response.body_iterator])
     sheet = load_workbook(BytesIO(asyncio.run(build()))).active
-    values = [str(cell.value) for row in sheet for cell in row if cell.value is not None]
-    assert "Solo work" not in values
-    assert "Shared work" in values
-    assert "EF" not in values
-    assert "RA" in values
-    assert payload.rows[1].userInitials == "EF/RA"
+    headers = [cell.value for cell in sheet[4]]
+    columns = [headers.index(header) for header in ("TITULLI", "USER", "BZ ME")]
+    assert [tuple(row[column] for column in columns) for row in sheet.iter_rows(min_row=5, values_only=True)] == [
+        ("Solo work", "EF", "RA"),
+        ("Shared work", "EF/RA", "EF, RA"),
+        ("Unassigned work", "-", "EF"),
+    ]
+    load_attendance.assert_not_awaited()
 
 
 def test_all_users_leave_does_not_restore_comment_names_in_excel_or_png():

@@ -35,7 +35,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Textarea } from "@/components/ui/textarea"
 import { BoldOnlyEditor } from "@/components/bold-only-editor"
-import { DailyRlzCommentField, DailyRlzReasonCell, DailyRlzSaveButton, dailyRlzStateByTask } from "@/components/daily-rlz-panel"
+import { DailyRlzExplanationFields, DailyRlzSaveButton, dailyRlzStateByTask } from "@/components/daily-rlz-panel"
 import { DailyReportMeetingsTable } from "@/components/daily-report-meetings-table"
 import { MeetingCanceledBadge } from "@/components/meeting-canceled-badge"
 import { useCanceledMeetings } from "@/lib/use-canceled-meetings"
@@ -54,6 +54,8 @@ import { DailyTaskStatusEditor } from "@/components/daily-task-status-editor"
 import { DailyTaskPlanningCells } from "@/components/daily-task-planning-cells"
 import { DailyTaskDates, DailyTaskDeadlineButton } from "@/components/daily-task-dates"
 import { DailyPmContinuationCell, useDailyPmContinuation } from "@/components/daily-pm-continuation"
+import { hasDeliveryMarker } from "@/lib/task-markers"
+import { DailyTaskDeliveryCell, DailyTaskDeliveryPrintCell, type StaffDeliveryAnswers, useDailyTaskDelivery } from "@/components/daily-task-delivery"
 import { useDailyReportScope } from "@/lib/use-daily-report-scope"
 import { loadDailyReportWithCache } from "@/lib/daily-report-cache"
 import { DailyTaskTitleCell } from "@/components/daily-task-title-cell"
@@ -2186,6 +2188,7 @@ export default function DepartmentKanban() {
   const [gaTableInput, setGaTableInput] = useDailyReportScope(dailyReportScope, "")
   const [dailyReportManualOrder, setDailyReportManualOrder] = useDailyReportScope(dailyReportScope, EMPTY_DAILY_REPORT_ORDER)
   const pmContinuation = useDailyPmContinuation(selectedAllReportIso, activeTab === "all" && showingPersonDailyReport && (!filteredDepartmentReport || canEditDepartmentReport), dailyReportUserId)
+  const taskDelivery = useDailyTaskDelivery(selectedAllReportIso, activeTab === "all" && showingPersonDailyReport && (!filteredDepartmentReport || canEditDepartmentReport), dailyReportUserId)
   const dailyReportMeetings = myMeetings.filter(
     (meeting) => dailyReportUserId && meeting.participant_ids?.includes(dailyReportUserId),
   )
@@ -3612,6 +3615,9 @@ export default function DepartmentKanban() {
       })
   }, [dailyReportPeriodFilter, dailyReportStatusFilter, dailyUserReportDisplayRows])
 
+  const showDeliveryColumn = dailyUserReportFilteredEntries.some(({ row }) => hasDeliveryMarker(row.oneHMarker))
+  const showDeliveryPrintColumn = dailyUserReportRows.some(row => hasDeliveryMarker(row.oneHMarker))
+
   const toggleDailyReportStatusFilter = React.useCallback((statusKey: string) => {
     setDailyReportStatusFilter((prev) =>
       prev.includes(statusKey) ? prev.filter((entry) => entry !== statusKey) : [...prev, statusKey]
@@ -4482,7 +4488,7 @@ export default function DepartmentKanban() {
 
   const allTodayPrintRows = React.useMemo(() => {
     const rows: Array<
-      ReturnType<typeof convertDailyReportToRows>[number] & { userName: string; userInitials: string }
+      ReturnType<typeof convertDailyReportToRows>[number] & { userName: string; userInitials: string; deliveryAnswers?: StaffDeliveryAnswers }
     > = []
     for (const member of allTodayPrintBaseUsers) {
       const report = allUsersDailyReports.get(member.id)
@@ -4491,7 +4497,7 @@ export default function DepartmentKanban() {
       const userInitials = initials(userName)
       const userRows = convertDailyReportToRows(report, member.id)
       for (const row of userRows) {
-        rows.push({ ...row, userName, userInitials })
+        rows.push({ ...row, userName, userInitials, deliveryAnswers: row.taskId ? report.delivery_answers?.[row.taskId] : undefined })
       }
     }
     const tyoRank = (value: string) => {
@@ -4587,6 +4593,8 @@ export default function DepartmentKanban() {
     selectedAllReportDate,
     selectedAllReportIso,
   ])
+
+  const showAllDeliveryPrintColumn = allTodayPrintRows.some(row => hasDeliveryMarker(row.oneHMarker))
 
   const projectTaskGroups = React.useMemo(() => {
     const map = new Map<string, Task[]>()
@@ -4880,6 +4888,7 @@ export default function DepartmentKanban() {
                 day: selectedAllReportIso,
                 department_id: department.id,
                 user_id: member.id,
+                include_delivery_answers: "true",
               })
               const res = await apiFetch(`/reports/daily?${qs.toString()}`)
               if (res.ok && !cancelled) {
@@ -7266,11 +7275,11 @@ export default function DepartmentKanban() {
                       <col className="w-[92px]" />
                       <col className="w-[86px]" />
                       <col className="w-[98px]" />
+                      {showDeliveryColumn && <col className="w-[112px]" />}
                       <col className="w-[64px]" />
                       <col className="w-[88px]" />
                       <col className="w-[100px]" />
-                      <col className="w-[170px]" />
-                      <col className="w-[140px]" />
+                      <col className="w-[210px]" />
                     </colgroup>
                     <thead className="sticky top-0 z-10 bg-slate-50">
                       <tr>
@@ -7286,11 +7295,11 @@ export default function DepartmentKanban() {
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase">STATUSI</th>
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase whitespace-normal">1H SLOT</th>
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase">Vazhdon në PM?</th>
+                        {showDeliveryColumn && <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase">Dorëzuar?</th>}
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase">BZ</th>
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase whitespace-normal">KOHA BARAZIMIT</th>
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase whitespace-nowrap">T/Y/O</th>
-                        <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase">Arsyeja</th>
-                        <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase">Koment</th>
+                        <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase">Arsyeja / Koment</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -7424,7 +7433,7 @@ export default function DepartmentKanban() {
                                 {row.typeLabel === "SYS" ? (
                                   <span className="text-xs font-semibold text-slate-600">SYS</span>
                                 ) : (
-                                  <TaskOneHMarkerEditor taskId={filteredDepartmentReport && !canEditDepartmentReport ? undefined : row.taskId} subjectUserId={filteredDepartmentReport ? dailyReportUserId : undefined} onSaved={() => void refreshDailyReport()} marker={row.oneHMarker} className="mx-auto shrink-0" />
+                                  <TaskOneHMarkerEditor taskId={filteredDepartmentReport && !canEditDepartmentReport ? undefined : row.taskId} subjectUserId={filteredDepartmentReport ? dailyReportUserId : undefined} onSaved={() => { void refreshDailyReport(); void taskDelivery.refresh() }} marker={row.oneHMarker} className="mx-auto shrink-0" />
                                 )}
                               </td>
                               <td
@@ -7487,6 +7496,8 @@ export default function DepartmentKanban() {
                                 taskId={row.typeLabel === "SYS" ? undefined : row.taskId}
                                 title={row.title}
                               />
+                              {showDeliveryColumn && <DailyTaskDeliveryCell taskId={row.taskId} title={row.title} delivery={taskDelivery}
+                                className="border border-slate-200 px-1 py-2 align-top" />}
                               <td className="border border-slate-200 px-2 py-2 align-top">{row.bz}</td>
                               <td className="border border-slate-200 px-2 py-2 align-top">{row.kohaBz}</td>
                               <td className="border border-slate-200 px-1 py-2 align-top">
@@ -7506,16 +7517,7 @@ export default function DepartmentKanban() {
                                 )}
                               </td>
                               <td className="border border-slate-200 px-2 py-2 align-top">
-                                <DailyRlzReasonCell
-                                  taskId={row.taskId}
-                                  day={selectedAllReportIso}
-                                  subjectUserId={dailyReportUserId}
-                                  state={dailyRlzState(row.taskId)}
-                                  onSaved={refreshDailyReport}
-                                />
-                              </td>
-                              <td className="border border-slate-200 px-2 py-2 align-top">
-                                <DailyRlzCommentField
+                                <DailyRlzExplanationFields
                                   taskId={row.taskId}
                                   day={selectedAllReportIso}
                                   subjectUserId={dailyReportUserId}
@@ -7528,7 +7530,7 @@ export default function DepartmentKanban() {
                         })
                       ) : (
                         <tr>
-                          <td className="border border-slate-200 px-2 py-4 text-center italic text-slate-500" colSpan={15}>
+                          <td className="border border-slate-200 px-2 py-4 text-center italic text-slate-500" colSpan={14}>
                             No data available.
                           </td>
                         </tr>
@@ -9965,6 +9967,7 @@ export default function DepartmentKanban() {
                       <col className="w-[100px]" />
                       <col className="w-[60px]" />
                       <col className="w-[36px]" />
+                      {showAllDeliveryPrintColumn && <col className="w-[85px]" />}
                       <col className="w-[46px]" />
                       <col className="w-[50px]" />
                       <col className="w-[36px]" />
@@ -9988,6 +9991,7 @@ export default function DepartmentKanban() {
                         <th className="border border-slate-900 px-2 py-2 text-center text-xs uppercase">SIMBOLI</th>
                         <th className="border border-slate-900 px-2 py-2 text-left text-xs uppercase">STATUSI</th>
                         <th className="border border-slate-900 px-2 py-2 text-left text-xs uppercase whitespace-normal">1H SLOT</th>
+                        {showAllDeliveryPrintColumn && <th className="border border-slate-900 px-2 py-2 text-left text-xs uppercase">Dorëzuar?</th>}
                         <th className="border border-slate-900 px-2 py-2 text-left text-xs uppercase">BZ</th>
                         <th className="border border-slate-900 px-2 py-2 text-left text-xs uppercase whitespace-normal">KOHA BARAZIMIT</th>
                         <th className="border border-slate-900 px-2 py-2 text-left text-xs uppercase whitespace-normal break-words">
@@ -10059,6 +10063,7 @@ export default function DepartmentKanban() {
                             <td className="border border-slate-900 px-2 py-2 align-top">
                               {getDailyReportOneHSlotDisplay(row, isTaskPausedOnDay(row, selectedAllReportIso))}
                             </td>
+                            {showAllDeliveryPrintColumn && <DailyTaskDeliveryPrintCell answers={row.deliveryAnswers} />}
                             <td className="border border-slate-900 px-2 py-2 align-top">{row.bz}</td>
                             <td className="border border-slate-900 px-2 py-2 align-top">{row.kohaBz}</td>
                             <td className="border border-slate-900 px-2 py-2 align-top whitespace-normal break-words">
@@ -10105,6 +10110,7 @@ export default function DepartmentKanban() {
                     <col className="w-[100px]" />
                     <col className="w-[60px]" />
                     <col className="w-[40px]" />
+                    {showDeliveryPrintColumn && <col className="w-[85px]" />}
                     <col className="w-[48px]" />
                     <col className="w-[52px]" />
                     <col className="w-[40px]" />
@@ -10123,6 +10129,7 @@ export default function DepartmentKanban() {
                       <th className="border border-slate-900 px-2 py-2 text-center text-xs uppercase">SIMBOLI</th>
                       <th className="border border-slate-900 px-2 py-2 text-left text-xs uppercase">STATUSI</th>
                       <th className="border border-slate-900 px-2 py-2 text-left text-xs uppercase whitespace-normal">1H SLOT</th>
+                      {showDeliveryPrintColumn && <th className="border border-slate-900 px-2 py-2 text-left text-xs uppercase">Dorëzuar?</th>}
                       <th className="border border-slate-900 px-2 py-2 text-left text-xs uppercase">BZ</th>
                       <th className="border border-slate-900 px-2 py-2 text-left text-xs uppercase whitespace-normal">KOHA BARAZIMIT</th>
                       <th className="border border-slate-900 px-2 py-2 text-left text-xs uppercase whitespace-normal break-words">T/Y/O</th>
@@ -10189,6 +10196,7 @@ export default function DepartmentKanban() {
                           <td className="border border-slate-900 px-2 py-2 align-top">
                             {getDailyReportOneHSlotDisplay(row, isTaskPausedOnDay(row, selectedAllReportIso))}
                           </td>
+                          {showDeliveryPrintColumn && <DailyTaskDeliveryPrintCell answers={row.taskId ? taskDelivery.rows[row.taskId] : undefined} />}
                           <td className="border border-slate-900 px-2 py-2 align-top">{row.bz}</td>
                           <td className="border border-slate-900 px-2 py-2 align-top">{row.kohaBz}</td>
                           <td className="border border-slate-900 px-2 py-2 align-top whitespace-normal break-words">

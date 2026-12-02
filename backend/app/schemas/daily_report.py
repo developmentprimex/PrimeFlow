@@ -90,6 +90,7 @@ class DailyReportResponse(BaseModel):
     system_today: list[DailyReportSystemOccurrence]
     system_overdue: list[DailyReportSystemOccurrence]
     rlz_close_state: DailyRlzCloseStateOut | None = None
+    delivery_answers: dict[str, dict[str, dict[str, str]]] = Field(default_factory=dict)
 
 
 class DailyReportGaEntryOut(BaseModel):

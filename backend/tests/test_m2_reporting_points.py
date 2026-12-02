@@ -298,7 +298,9 @@ def test_ga_progress_requires_morning_period_and_inclusive_planning_interval():
 def test_ga_progress_exports_task_columns_before_delivery():
     item = task(one_h_marker="FLAG", finish_period="AM", progress_percentage=0)
     data = service.select_task_sections([item], [], DAY)
-    value = {"report_date": DAY.isoformat(), "manual_answers": {}, "data": data}
+    reason_key = f"progress_reason:{item.id}"
+    answers = api.ManualAnswersPayload(manual_answers={reason_key: "PAUSE"}).manual_answers
+    value = {"report_date": DAY.isoformat(), "manual_answers": answers, "data": data}
     blocks = service.export_blocks(value)
     assert list(service.AUTO_TITLES).index("ga_progress") < list(service.AUTO_TITLES).index("delivery")
     table = next(block for block in blocks if block["kind"] == "table")
@@ -306,14 +308,19 @@ def test_ga_progress_exports_task_columns_before_delivery():
     cells = dict(zip(headers, table["rows"][0]))
     assert headers == ["nr", "assignees", "department", "project", "am_pm", "task_type", "marker", "title", "reason", "comment"]
     assert cells["marker"]["text"] == "GA"
+    assert cells["reason"]["text"] == "PAUZE"
     html = service.render_html(value)
     assert html.index("3. PROGRESI I DET ME GA (AM)") < html.index("4. DET PM ME DUE DATE SOT") < html.index("5. SA PER DOREZIM M2?")
+    assert ">PAUZE</td>" in html
+    assert "ARSYEJA: PAUZE" in service.render_plain_text(value)
     attachments = service.report_attachments(value)
     word = Document(io.BytesIO(attachments[0][1]))
     assert word.tables[0].rows[0].cells[-1].text == "KOMENTI / PROGRESI"
+    assert word.tables[0].rows[1].cells[-2].text == "PAUZE"
     assert len(word.tables[0].columns) == 10
     sheet = load_workbook(io.BytesIO(next(content for name, content, _ in attachments if name.endswith(".xlsx")))).active
     assert "SIMBOLI" in [cell.value for row in sheet for cell in row]
+    assert "PAUZE" in [cell.value for row in sheet for cell in row]
     assert not {"START DATE", "DUE DATE", "PROGRESI"}.intersection(cell.value for row in sheet for cell in row)
 
 

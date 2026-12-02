@@ -29,6 +29,7 @@ from app.models.task_assignee import TaskAssignee
 from app.models.task_one_h_marker_history import TaskOneHMarkerHistory
 from app.models.user import User
 from app.services.m3_reporting_points import task_row_appearance
+from app.services.daily_task_deliveries import DELIVERY_MARKERS, staff_delivery_answers
 from app.services.task_pause import pause_label_on_day, pause_on_day
 from app.services.task_title_rules import title_has_eight_am_indicator
 from app.services.meetings_report import (
@@ -54,7 +55,6 @@ from app.services.task_reporting_choices import ENTITY, choice_members, group_ke
 
 log = logging.getLogger(__name__)
 DEADLINES = {"M2": "12:15", "M3": "16:30"}
-DELIVERY_MARKERS = {"M2", "M3", "M2_M3"}
 DISCORD_EPOCH_MS = 1420070400000
 UNASSIGNED_ORDER = (len(WEEKLY_PLANNER_DEPARTMENT_ORDER), "~", 1, 0, "~")
 LINE_PREFIX = re.compile(r"^(?:\s|<@!?\d+>|<@&\d+>|[-•]\s+|\d+[.)]\s+|#{1,3}\s+)+")
@@ -77,11 +77,18 @@ def _message_titles(content: str) -> set[str]:
     return titles - {""}
 
 
-async def _task_rows(db: AsyncSession, day: date, today: date, guild_id: str | None = None) -> list[dict]:
+async def _task_rows(db: AsyncSession, day: date, today: date, guild_id: str | None = None, *,
+                     subject_id: UUID | None = None, task_id: UUID | None = None) -> list[dict]:
     zone = ZoneInfo(settings.REALIZATION_TIMEZONE)
     start = datetime.combine(day, time.min, zone)
     end = datetime.combine(day + timedelta(days=1), time.min, zone)
     query = select(Task, Project.title).outerjoin(Project, Task.project_id == Project.id)
+    if task_id is not None:
+        query = query.where(Task.id == task_id)
+    if subject_id is not None:
+        query = query.where(or_(Task.assigned_to == subject_id, Task.id.in_(select(TaskAssignee.task_id).where(
+            TaskAssignee.user_id == subject_id,
+        ))))
     marker = Task.one_h_marker
     marker_by_ga = Task.one_h_marker_by_ga
     if day < today:
@@ -149,6 +156,8 @@ async def _task_rows(db: AsyncSession, day: date, today: date, guild_id: str | N
         assignees = [identities[user_id] for user_id in owners[task.id] if user_id in identities]
         for user, discord_id in assignees or [(None, None)]:
             user_id = user.id if user else None
+            if subject_id is not None and user_id != subject_id:
+                continue
             choice = choices.get((task.id, str(user_id), "marker"))
             owner_marker = choice["value"] if choice is not None else marker
             owner_marker_by_ga = choice.get("marker_by_ga", False) if choice is not None else marker_by_ga
@@ -347,6 +356,11 @@ async def checked_deliveries(
     ))).tuples().all()) if rows and comments_available else {}
     checked = _delivery_results(rows, messages, day, now, guild_id=guild_id, complete=source == "live",
                                 include_details=include_details)
+    answers = await staff_delivery_answers(db, day, {UUID(row["task_id"]) for row in checked})
+    for row in checked:
+        for slot, delivery in row["deliveries"].items():
+            if answer := answers.get(row["id"], {}).get(slot):
+                delivery["staff_answer"] = answer
     return now, source, comments_available, [{**row, "comment": comments.get(row["id"], "")} for row in checked]
 
 
@@ -370,8 +384,9 @@ def delivery_text(row: dict) -> str:
     label = {"on_time": "PO", "late": "PO (me vonesë)", "missing": "JO", "pending": "Në pritje",
              "unlinked": "Pa lidhje Discord", "ambiguous": "Titull i paqartë", "unavailable": "I paverifikuar"}[delivery["status"]]
     if delivery.get("verified_at"):
-        return f"{label} · {_local_time(datetime.fromisoformat(delivery['verified_at']))}"
-    return label
+        label = f"{label} · {_local_time(datetime.fromisoformat(delivery['verified_at']))}"
+    answer = delivery.get("staff_answer")
+    return f"{label}\nMy View: {answer['choice']}" if answer else label
 
 
 async def build_report(db: AsyncSession, day: date) -> dict:

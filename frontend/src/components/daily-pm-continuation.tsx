@@ -9,7 +9,8 @@ import { useAuth } from "@/lib/auth"
 import { taskResponseError } from "@/lib/task-completion"
 import { useVisibleRefresh } from "@/lib/use-visible-refresh"
 
-type Choice = "PO" | "JO"
+export type DailyReportChoice = "PO" | "JO"
+type Choice = DailyReportChoice
 type Choices = Record<string, Choice | null>
 const endpoint = "/m2-reporting-points/daily-pm-continuations"
 
@@ -75,27 +76,45 @@ export function DailyPmContinuationCell({ taskId, title, className, continuation
   className?: string
   continuation: ReturnType<typeof useDailyPmContinuation>
 }) {
+  const choice = taskId ? continuation.choices[taskId] : undefined
+  if (!taskId || choice === undefined) return <td className={className}>—</td>
+  return <td className={`${className ?? ""} ${dailyChoiceTone(choice)}`}>
+    <DailyReportChoiceControl choice={choice} title={title} question="Vazhdon në PM?"
+      commentTitle="Pse nuk vazhdon në PM?" commentLabel="Komenti për PM"
+      saveChoice={(next, comment) => continuation.save(taskId, next, comment)} />
+  </td>
+}
+
+export function dailyChoiceTone(choice?: Choice | null) {
+  return choice === "PO" ? "bg-green-100 text-green-900 dark:bg-green-950 dark:text-green-100"
+    : choice === "JO" ? "bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-100" : ""
+}
+
+export function DailyReportChoiceControl({ choice, title, question, commentTitle, commentLabel, saveChoice }: {
+  choice: Choice | null
+  title: string
+  question: string
+  commentTitle: string
+  commentLabel: string
+  saveChoice: (choice: Choice, comment?: string) => Promise<boolean>
+}) {
   const [saving, setSaving] = React.useState(false)
   const [showComment, setShowComment] = React.useState(false)
   const [comment, setComment] = React.useState("")
-  const choice = taskId ? continuation.choices[taskId] : undefined
-  if (!taskId || choice === undefined) return <td className={className}>—</td>
   const heading = title.split("\n")[0]
   const save = async (next: Choice, reason?: string) => {
     setSaving(true)
     try {
-      if (await continuation.save(taskId, next, reason)) setShowComment(false)
+      if (await saveChoice(next, reason)) setShowComment(false)
     } finally {
       setSaving(false)
     }
   }
-  const tone = choice === "PO" ? "bg-green-100 text-green-900 dark:bg-green-950 dark:text-green-100"
-    : choice === "JO" ? "bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-100" : ""
   return (
-    <td className={`${className ?? ""} ${tone}`}>
+    <>
       <span className="hidden print:inline">{choice || "—"}</span>
       <select
-        aria-label={`Vazhdon në PM? ${heading}`}
+        aria-label={`${question} ${heading}`}
         className="w-full cursor-pointer rounded border border-current/30 bg-transparent px-1 py-0.5 font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 disabled:cursor-wait print:hidden"
         aria-busy={saving}
         disabled={saving}
@@ -118,14 +137,14 @@ export function DailyPmContinuationCell({ taskId, title, className, continuation
       <Dialog open={showComment} onOpenChange={(open) => { if (!saving) setShowComment(open) }}>
         <DialogContent onClick={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()}>
           <DialogHeader>
-            <DialogTitle>Pse nuk vazhdon në PM?</DialogTitle>
+            <DialogTitle>{commentTitle}</DialogTitle>
             <DialogDescription>{heading}</DialogDescription>
           </DialogHeader>
           <form className="space-y-3" onSubmit={(event) => {
             event.preventDefault()
             if (!saving && comment.trim()) void save("JO", comment.trim())
           }}>
-            <Textarea aria-label="Komenti për PM" value={comment} maxLength={4000}
+            <Textarea aria-label={commentLabel} value={comment} maxLength={4000}
               onChange={(event) => setComment(event.target.value)} required disabled={saving} />
             <DialogFooter>
               <Button type="button" variant="outline" disabled={saving} onClick={() => setShowComment(false)}>Anulo</Button>
@@ -134,6 +153,6 @@ export function DailyPmContinuationCell({ taskId, title, className, continuation
           </form>
         </DialogContent>
       </Dialog>
-    </td>
+    </>
   )
 }

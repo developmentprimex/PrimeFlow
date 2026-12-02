@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from app.services import discord_task_deliveries as deliveries
 from app.services.discord_task_deliveries import _delivery_results, _message_titles, _task_rows
 
@@ -160,6 +162,8 @@ def test_reporting_points_reuse_each_persons_discord_result_for_their_slot(monke
         post("2", local_time(16), author="43", title=first["title"] + "\nAfternoon result"),
     ]
     checked = _delivery_results([first, second, third], messages, DAY, now, include_details=True)
+    checked[0]["deliveries"]["M2"]["staff_answer"] = {"choice": "JO", "comment": "Kërkon kontroll"}
+    checked[0]["deliveries"]["M3"]["staff_answer"] = {"choice": "PO", "comment": ""}
     check = AsyncMock(return_value=(now, "live", True, checked))
     monkeypatch.setattr(deliveries, "checked_deliveries", check)
     monkeypatch.setattr(deliveries, "load_report_attendance", AsyncMock(return_value=ReportAttendance(user_ids={"three"})))
@@ -179,7 +183,8 @@ def test_reporting_points_reuse_each_persons_discord_result_for_their_slot(monke
         assert "PO/JO · DISCORD" in rendered_html
         table = next(block for block in render_blocks(connected) if block["kind"] == "table"
                      and any(label == "PO/JO · DISCORD" for _, label, _ in block["columns"]))
-        assert [row[-2]["text"] for row in table["rows"]] == (["PO · 12:00", "JO"] if slot == "M2" else ["JO", "PO · 16:00"])
+        assert [row[-2]["text"] for row in table["rows"]] == (["PO · 12:00\nMy View: JO", "JO"] if slot == "M2" else ["JO\nMy View: PO", "PO · 16:00"])
+        assert ("Kërkon kontroll" in rendered_html) is (slot == "M2")
         delivered_index = 0 if slot == "M2" else 1
         evidence = delivery_rows[delivered_index]["discord_delivery"]
         assert evidence["details"]["content"] == messages[delivered_index]["content"]
@@ -197,6 +202,36 @@ def test_reporting_points_reuse_each_persons_discord_result_for_their_slot(monke
     assert all(call.kwargs == {"include_details": True} for call in check.await_args_list)
 
 
+def test_daily_delivery_saves_by_person_and_report(monkeypatch):
+    from fastapi import HTTPException
+    from app.api.routers import reports
+
+    task_id, user_id = uuid4(), uuid4()
+    user = SimpleNamespace(id=user_id)
+    day = datetime.now(deliveries.report_timezone()).date()
+    key = f"{task_id}:{user_id}"
+    db = SimpleNamespace(scalar=AsyncMock(return_value=task_id), commit=AsyncMock())
+    eligible = AsyncMock(return_value=[{"id": key, "task_id": str(task_id), "slots": ["M2", "M3"]}])
+    monkeypatch.setattr(deliveries, "_task_rows", eligible)
+    monkeypatch.setattr(reports, "daily_report_subject_id", AsyncMock(return_value=user_id))
+    monkeypatch.setattr(reports, "staff_delivery_answers", AsyncMock(return_value={key: {"M2": {"choice": "PO", "comment": ""}}}))
+    audit = Mock()
+    monkeypatch.setattr(reports, "add_audit_log", audit)
+
+    pending = asyncio.run(reports.daily_deliveries(day, db=db, user=user))
+    assert pending == {str(task_id): {"M2": {"choice": "PO", "comment": ""}, "M3": None}}
+    payload = reports.DailyDeliveryAnswer(report_date=day, report="M3", choice="JO")
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(reports.save_daily_delivery(task_id, payload, db=db, user=user))
+    assert exc.value.status_code == 422
+    audit.assert_not_called()
+
+    saved = asyncio.run(reports.save_daily_delivery(task_id, payload.model_copy(update={"comment": "  Në pritje  "}), db=db, user=user))
+    assert saved == {"choice": "JO", "comment": "Në pritje"}
+    assert audit.call_args.kwargs["after"] == {**saved, "report": "M3", "day": day.isoformat(), "user_id": str(user_id)}
+    db.commit.assert_awaited_once()
+
+
 def test_report_files_export_the_discord_delivery_and_source_links():
     from docx import Document
     from openpyxl import load_workbook
@@ -209,7 +244,8 @@ def test_report_files_export_the_discord_delivery_and_source_links():
     source = "https://discord.com/channels/123/456/789"
     file_url = "https://cdn.discordapp.com/attachments/456/789/results.txt"
     row = dict(task("M2", "M3"), task_id="task", assignees="OP", status="TODO", symbol="M2/3", is_paused=True,
-               discord_delivery={"status": "on_time", "url": source, "details": {
+               discord_delivery={"status": "on_time", "url": source,
+                                 "staff_answer": {"choice": "JO", "comment": "Shënim Daily Report"}, "details": {
                    "content": "Discord result\nSecond line",
                    "attachments": [{"name": "results.txt", "url": file_url}],
                }})
@@ -221,6 +257,9 @@ def test_report_files_export_the_discord_delivery_and_source_links():
                    for table in document.tables for row_cells in table.rows for cell in row_cells.cells)
         assert {source, file_url} <= {rel.target_ref for rel in document.part.rels.values() if rel.is_external}
         workbook = load_workbook(BytesIO(files["xlsx"]))
+        all_values = [str(cell.value) for cells in workbook.active.iter_rows() for cell in cells]
+        assert any("My View: JO" in value for value in all_values)
+        assert any("Shënim Daily Report" in value for value in all_values)
         title_cell = next(cell for cells in workbook.active.iter_rows() for cell in cells
                           if isinstance(cell.value, str) and TASK_PAUSE_LABEL in cell.value)
         assert title_cell.fill.fgColor.rgb.endswith(TASK_PAUSE_BACKGROUND[1:])

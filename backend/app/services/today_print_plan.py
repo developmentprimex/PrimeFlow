@@ -15,6 +15,7 @@ from app.models.one_h_print_report_snapshot import OneHPrintReportSnapshot
 from app.models.task import Task
 from app.services.one_h_print_report_snapshot import get_one_h_print_snapshot
 from app.services.primeflow_report import report_timezone, task_calendar_day
+from app.services.report_attendance import load_report_attendance
 from app.services.tomorrow_print_report import (
     _slot,
     _task_period_label,
@@ -105,6 +106,11 @@ async def compare_plan(db: AsyncSession, day: date, plan: OneHPrintReportSnapsho
     absent = {}
     missing_ids = [UUID(task_id) for task_id in planned.keys() - actual.keys()]
     if missing_ids:
+        items = payload.get("items") or {}
+        before_attendance = {}
+        if items.get("absent") or items.get("leave"):
+            unfiltered_items = {**items, "absent": [], "leave": []}
+            before_attendance = report_tasks({**payload, "items": unfiltered_items}, day, include_completed=True)
         tasks = (await db.execute(select(Task).where(
             Task.id.in_(missing_ids), or_(Task.is_active.is_(True), Task.status == "DONE"), Task.work_staff_filter(),
         ))).scalars()
@@ -116,12 +122,50 @@ async def compare_plan(db: AsyncSession, day: date, plan: OneHPrintReportSnapsho
             current_dates = {field: _calendar_date(getattr(task, field)) for field in DATE_FIELDS}
             dates = _get_task_dates(task, (task.phase or "").upper() in {"CHECK", "CONTROL"})
             absent[str(task.id)] = {"kind": "missing", "current_dates": current_dates, "current_status": status}
-            if day not in dates:
+            if str(task.id) in before_attendance:
+                absent[str(task.id)]["kind"] = "absent"
+            elif day not in dates:
                 absent[str(task.id)].update(
                     kind="rescheduled",
                     date=min(dates, key=lambda scheduled: abs(scheduled - day)).isoformat(),
                 )
-    return {"saved_at": plan.report_payload["saved_at"], "changes": compare_tasks(planned, actual, absent)}
+    comparison = {
+        "saved_at": plan.report_payload["saved_at"],
+        "attendance_classified": True,
+        "changes": compare_tasks(planned, actual, absent),
+    }
+    return await without_deleted_tasks(db, comparison)
+
+
+async def without_deleted_tasks(db: AsyncSession, comparison: dict) -> dict:
+    changes = comparison["changes"]
+    if not changes:
+        return comparison
+    task_ids = [UUID(row["task_id"]) for row in changes]
+    existing = set((await db.execute(select(Task.id).where(Task.id.in_(task_ids)))).scalars())
+    return {**comparison, "changes": [
+        row for row, task_id in zip(changes, task_ids) if task_id in existing
+    ]}
+
+
+async def with_archived_attendance(db: AsyncSession, day: date, comparison: dict, cutoff: datetime) -> dict:
+    if comparison.get("attendance_classified"):
+        return comparison
+    # Older archives have no reason saved. Only use attendance records that
+    # already had their current values when the report froze.
+    candidates = {
+        row["task_id"] for row in comparison["changes"]
+        if row["kind"] == "missing" and row.get("current_status") and row.get("before")
+    }
+    if not candidates:
+        return comparison
+    policy = await load_report_attendance(db, day, cutoff=cutoff)
+    return {**comparison, "changes": [
+        {**row, "kind": "absent"}
+        if row["task_id"] in candidates and policy.item({"assignees": row["before"]["assignees"]}) is None
+        else row
+        for row in comparison["changes"]
+    ]}
 
 
 async def with_audited_reschedule_dates(db: AsyncSession, comparison: dict, plan_payload: dict, cutoff: datetime) -> dict:

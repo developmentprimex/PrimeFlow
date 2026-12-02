@@ -2,12 +2,24 @@
 
 import { ExternalLink } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
+import { dailyChoiceTone } from "@/components/daily-pm-continuation"
+import type { StaffDeliveryAnswer } from "@/components/daily-task-delivery"
 
 export type DiscordDelivery = {
   status: "on_time" | "late" | "missing" | "pending" | "unlinked" | "unavailable" | "ambiguous"
   verified_at?: string
   url?: string
   details?: { content: string; attachments: { name: string; url?: string }[] }
+  staff_answer?: StaffDeliveryAnswer
+}
+
+export function DiscordDeliveryStaffAnswer({ delivery }: { delivery?: DiscordDelivery }) {
+  const answer = delivery?.staff_answer
+  if (!answer) return null
+  return <div className={`mt-1 rounded px-2 py-1 text-xs whitespace-normal ${dailyChoiceTone(answer.choice)}`}>
+    <strong>My View · {answer.choice}</strong>
+    {answer.comment && <p className="whitespace-pre-wrap break-words">{answer.comment}</p>}
+  </div>
 }
 
 export function DiscordDeliveryDetails({ delivery, label }: { delivery?: DiscordDelivery; label: string }) {
