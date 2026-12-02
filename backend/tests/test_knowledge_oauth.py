@@ -5,6 +5,8 @@ import unittest
 import uuid
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -104,6 +106,21 @@ class KnowledgeOAuthTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(settings, "MCP_KNOWLEDGE_ENABLED", False):
             self.assertEqual((await self.http.get(path)).json()["scopes_supported"], ["primeflow"])
             self.assertEqual((await self.introspect()).status_code, 404)
+
+    async def test_introspection_secret_can_be_loaded_from_private_file(self):
+        with TemporaryDirectory() as directory:
+            secret_path = Path(directory) / "secret.txt"
+            with (
+                patch.object(settings, "MCP_KNOWLEDGE_INTROSPECTION_SECRET", None),
+                patch.object(settings, "MCP_KNOWLEDGE_INTROSPECTION_SECRET_FILE", str(secret_path)),
+            ):
+                self.assertEqual((await self.introspect()).status_code, 404)
+                secret_path.write_text(KNOWLEDGE_SECRET + "\n", encoding="utf-8")
+                self.assertEqual((await self.introspect("wrong")).status_code, 401)
+                self.returns(None)
+                response = await self.introspect()
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), {"active": False})
 
     async def test_consent_and_pkce_issue_only_knowledge_access(self):
         verifier = "x" * 43

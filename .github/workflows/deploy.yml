@@ -293,6 +293,7 @@ jobs:
           MCP_ASSISTANT_ENABLED: ${{ vars.MCP_ASSISTANT_ENABLED || 'false' }}
           MCP_ASSISTANT_ALLOWED_EMAILS: ${{ vars.MCP_ASSISTANT_ALLOWED_EMAILS }}
           MCP_ASSISTANT_INTERNAL_SECRET: ${{ secrets.MCP_ASSISTANT_INTERNAL_SECRET }}
+          MCP_KNOWLEDGE_ALLOWED_EMAILS: ${{ vars.MCP_KNOWLEDGE_ALLOWED_EMAILS }}
           MS_TODO_ENABLED: ${{ vars.MS_TODO_ENABLED || 'false' }}
           GA_DISCORD_MENTIONS_BOT_TOKEN: ${{ secrets.GA_DISCORD_MENTIONS_BOT_TOKEN }}
         run: |
@@ -374,6 +375,13 @@ jobs:
             echo KNOWLEDGE_STRUCTURE_ROOT=F:/FILES/PRIMEX_AI_KNOWLEDGE>>backend\.env
           )
           echo OAUTH_ISSUER_URL=https://api-flow.primexeu.com >> backend\.env
+          if exist "D:\PrimeFlowKnowledge\secrets\introspection-secret.txt" if defined MCP_KNOWLEDGE_ALLOWED_EMAILS (
+            echo MCP_KNOWLEDGE_ENABLED=true>>backend\.env
+            echo MCP_KNOWLEDGE_RESOURCE_URL=https://primeflow.primexeu.com/mcp>>backend\.env
+            echo MCP_KNOWLEDGE_ALLOWED_EMAILS=%MCP_KNOWLEDGE_ALLOWED_EMAILS%>>backend\.env
+            echo MCP_KNOWLEDGE_ALLOWED_REDIRECT_URIS=https://chatgpt.com/connector_platform_oauth_redirect,https://claude.ai/api/mcp/auth_callback>>backend\.env
+            echo MCP_KNOWLEDGE_INTROSPECTION_SECRET_FILE=D:/PrimeFlowKnowledge/secrets/introspection-secret.txt>>backend\.env
+          )
           echo GA_TIMEZONE=Europe/Belgrade >> backend\.env
           echo MS_TODO_ENABLED=%MS_TODO_ENABLED% >> backend\.env
           REM Read-only GA Discord mentions bot. backend\.env is rebuilt on every deploy, so the token comes from Actions.
