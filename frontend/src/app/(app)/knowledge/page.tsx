@@ -1,5 +1,6 @@
-import { redirect } from "next/navigation"
+import { Suspense } from "react"
+import { KnowledgeWorkspace } from "@/components/knowledge/knowledge-workspace"
 
 export default function KnowledgeIndexPage() {
-  redirect("/knowledge/prompts")
+  return <Suspense fallback={<p role="status">Po ngarkohet Knowledge PX…</p>}><KnowledgeWorkspace /></Suspense>
 }

@@ -137,7 +137,7 @@ function FolderChoices({ nodes, selected, onChange }: {
   )
 }
 
-function IntakeForm() {
+export function IntakeForm() {
   const { apiFetch } = useAuth()
   const [projectResult, setProjectResult] = useState<Result<{ projects: string[] }>>()
   const [retry, setRetry] = useState(0)
@@ -259,7 +259,7 @@ function IntakeForm() {
     </div>
   )
   if (!projectResult.value.projects.length) return (
-    <p className="rounded-lg border p-4 text-sm">Llogaria jote nuk ka ende projekte ku mund të shtosh dokumente.</p>
+    <p className="rounded-lg border p-4 text-sm">Llogaria jote nuk ka ende projekte ku mund të propozosh knowledge.</p>
   )
 
   if (receipt) return (
@@ -280,7 +280,7 @@ function IntakeForm() {
           <dd className="font-mono wrap-anywhere">{receipt.id}</dd>
         </dl>
         {receipt.target_path ? <KnowledgeDestination path={receipt.target_path} /> : null}
-        <Button variant="outline" onClick={() => setReceipt(undefined)}>Shto dokumente të tjera</Button>
+        <Button variant="outline" onClick={() => setReceipt(undefined)}>Krijo propozim tjetër</Button>
       </CardContent>
     </Card>
   )
@@ -320,7 +320,7 @@ function IntakeForm() {
     <Card>
       <CardHeader>
         <h2 className="font-semibold">Përgatit një draft</h2>
-        <CardDescription>OpenAI përpunon përmbajtjen e nxjerrë nga dokumentet dhe udhëzimin tënd për të krijuar draftin. Dokumenti publikohet pas miratimit.</CardDescription>
+        <CardDescription>Zgjidh destinacionin dhe bashkëngjit skedarët burimorë. Pas miratimit, drafti dhe skedarët publikohen bashkë në një nëndosje.</CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={createDraft} aria-busy={busy}>
@@ -334,7 +334,7 @@ function IntakeForm() {
                 setError("")
               }}>
                 <option value="">Zgjidh projektin</option>
-                {projectResult.value.projects.map((id) => <option key={id} value={id}>{id}</option>)}
+                {projectResult.value.projects.map((id) => <option key={id} value={id}>{id === "PX_GLOBAL" ? "Knowledge General" : id}</option>)}
               </select>
             </div>
             {project ? (
@@ -350,11 +350,11 @@ function IntakeForm() {
                     <FolderChoices nodes={folderTree(allowedFolders)} selected={targetFolder} onChange={(path) => { setTargetFolder(path); setError("") }} />
                   </div>
                 ) : <p className="text-sm text-muted-foreground">Ky projekt nuk ka folderë të disponueshëm për publikim.</p>}
-                {hasTarget ? <KnowledgeDestination path={`02_PROJECTS/${project}/${targetFolder}`} folder /> : null}
+                {hasTarget ? <KnowledgeDestination path={project === "PX_GLOBAL" ? `00_PX_BASICS/${targetFolder}` : `02_PROJECTS/${project}/${targetFolder}`} folder /> : null}
               </fieldset>
             ) : null}
             <div className="space-y-2">
-              <Label htmlFor="intake-files">Dokumentet</Label>
+              <Label htmlFor="intake-files">Skedarët burimorë</Label>
               <Input id="intake-files" type="file" multiple accept=".pdf,.docx,.xlsx" aria-describedby="intake-file-help" onChange={(event) => {
                 addFiles(Array.from(event.currentTarget.files ?? []))
                 event.currentTarget.value = ""
@@ -388,19 +388,5 @@ function IntakeForm() {
         </form>
       </CardContent>
     </Card>
-  )
-}
-
-export function KnowledgeIntakePage() {
-  const { user, loading } = useAuth()
-
-  return (
-    <div className="mx-auto max-w-5xl space-y-5">
-      <header>
-        <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Knowledge PX</p>
-        <h1 className="text-2xl font-bold tracking-tight">Shto dokumente</h1>
-      </header>
-      {loading ? <p role="status" className="text-sm text-muted-foreground">Po kontrollohet qasja…</p> : user ? <IntakeForm key={user.id} /> : <p role="alert" className="text-sm">Hyr në PrimeFlow për të shtuar dokumente.</p>}
-    </div>
   )
 }

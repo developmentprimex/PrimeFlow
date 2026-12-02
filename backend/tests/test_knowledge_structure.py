@@ -115,3 +115,20 @@ class KnowledgeStructureTests(IsolatedAsyncioTestCase):
         for endpoint in ("files", "file"):
             result = await self.client.get(f"{self.url}/{endpoint}", params={"path": project})
             self.assertEqual(result.status_code, 403)
+
+    async def test_staff_reads_shared_knowledge_general_only(self):
+        shared = "00_PX_BASICS/Knowledge_General"
+        for folder in (shared, "00_PX_BASICS/Restricted", "02_PROJECTS/MST"):
+            (self.root / folder).mkdir(parents=True)
+            (self.root / folder / "sample.txt").write_bytes(b"sample")
+        self.user.role = UserRole.STAFF
+        url = "/api/knowledge/shared/structure"
+        tree = await self.client.get(url)
+        self.assertEqual(tree.json()["folders"], [{"name": "Knowledge_General", "children": []}])
+        files = await self.client.get(f"{url}/files", params={"path": shared})
+        self.assertEqual(files.json()["files"][0]["name"], "sample.txt")
+        self.assertFalse(files.json()["can_rename"])
+        for path, status in ((shared, 200), ("00_PX_BASICS/Restricted", 404),
+                             (f"{shared}/../Restricted", 404), ("02_PROJECTS/MST", 404)):
+            result = await self.client.get(f"{url}/file", params={"path": f"{path}/sample.txt", "preview": True})
+            self.assertEqual(result.status_code, status)

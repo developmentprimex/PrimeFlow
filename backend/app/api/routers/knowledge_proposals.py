@@ -149,6 +149,10 @@ async def download_attachment(
         "GET", f"/{proposal_id.hex}/attachments/{sha256}",
         max_response_bytes=MAX_ATTACHMENT_BASE64_BYTES + 16 * 1024,
     )
+    return attachment_response(result, sha256)
+
+
+def attachment_response(result: dict, sha256: str, preview: bool = False) -> Response:
     name, encoded = result.get("name"), result.get("data")
     if (
         not isinstance(name, str) or not valid_attachment_name(name)
@@ -162,9 +166,12 @@ async def download_attachment(
     if not 0 < len(content) <= MAX_ATTACHMENT_BYTES or hashlib.sha256(content).hexdigest() != sha256:
         raise HTTPException(503, _unavailable)
     extension = PurePath(name).suffix.lower()
-    return Response(content, media_type="application/octet-stream", headers={
+    if preview and (extension != ".pdf" or not content.startswith(b"%PDF-")):
+        raise HTTPException(415, "Parapamja nuk është e disponueshme për këtë skedar.")
+    disposition = "inline" if preview else "attachment"
+    return Response(content, media_type="application/pdf" if preview else "application/octet-stream", headers={
         "Cache-Control": "no-store",
-        "Content-Disposition": f"attachment; filename=\"attachment{extension}\"; filename*=UTF-8''{quote(name, safe='')}",
+        "Content-Disposition": f"{disposition}; filename=\"attachment{extension}\"; filename*=UTF-8''{quote(name, safe='')}",
         "X-Content-Type-Options": "nosniff",
     })
 

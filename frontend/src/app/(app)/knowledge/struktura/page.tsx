@@ -1,5 +1,5 @@
-import { KnowledgeStructurePage } from "@/components/knowledge/knowledge-structure-page"
+import { redirect } from "next/navigation"
 
 export default function StructurePage() {
-  return <KnowledgeStructurePage />
+  redirect("/knowledge?pamja=struktura")
 }

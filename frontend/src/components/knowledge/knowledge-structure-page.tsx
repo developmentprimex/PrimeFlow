@@ -17,7 +17,6 @@ type LoadState<T> = { kind: "loading" } | { kind: "ready"; data: T } | { kind: "
 type FolderAction = "create" | "rename"
 type FilePreview = { name: string; content: string; media: string; objectUrl: boolean }
 
-const structurePath = "/knowledge/structure"
 const sizeFormat = new Intl.NumberFormat("sq", { maximumFractionDigits: 1 })
 
 function formatSize(bytes: number) {
@@ -84,7 +83,7 @@ function FolderEditor({ path, action, onClose, onSave }: {
     setSaving(true)
     setError("")
     try {
-      const response = await apiFetch(`${structurePath}/folders`, {
+      const response = await apiFetch("/knowledge/structure/folders", {
         method: action === "rename" ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ path, name: name.trim() }),
@@ -126,7 +125,9 @@ function FolderEditor({ path, action, onClose, onSave }: {
   )
 }
 
-function FolderContents({ path, revision, onSaved }: { path: string; revision: number; onSaved: (path: string) => void }) {
+function FolderContents({ path, revision, onSaved, structurePath, shared }: {
+  path: string; revision: number; onSaved: (path: string) => void; structurePath: string; shared: boolean
+}) {
   const { apiFetch } = useAuth()
   const [state, setState] = useState<LoadState<FolderFiles>>({ kind: "loading" })
   const [action, setAction] = useState<FolderAction | null>(null)
@@ -145,7 +146,7 @@ function FolderContents({ path, revision, onSaved }: { path: string; revision: n
       })
       .catch(() => { if (!controller.signal.aborted) setState({ kind: "error" }) })
     return () => controller.abort()
-  }, [apiFetch, path, revision])
+  }, [apiFetch, path, revision, structurePath])
 
   useEffect(() => () => {
     if (preview?.objectUrl) URL.revokeObjectURL(preview.content)
@@ -198,9 +199,9 @@ function FolderContents({ path, revision, onSaved }: { path: string; revision: n
           {state.kind === "ready" && state.data.can_rename && (
             <Button type="button" variant="outline" size="sm" onClick={() => setAction("rename")}><Pencil /> Riemërto</Button>
           )}
-          <Button type="button" variant="outline" size="sm" disabled={state.kind !== "ready"} onClick={() => setAction("create")}>
+          {!shared && <Button type="button" variant="outline" size="sm" disabled={state.kind !== "ready"} onClick={() => setAction("create")}>
             <FolderPlus /> Dosje e re
-          </Button>
+          </Button>}
         </div>
       </div>
       {error && <p role="alert" className="px-4 pt-3 text-sm text-destructive">{error}</p>}
@@ -256,11 +257,12 @@ function FolderContents({ path, revision, onSaved }: { path: string; revision: n
   )
 }
 
-function StructureTree() {
+export function StructureTree({ shared = false }: { shared?: boolean }) {
   const { apiFetch } = useAuth()
+  const structurePath = shared ? "/knowledge/shared/structure" : "/knowledge/structure"
   const [state, setState] = useState<LoadState<Structure>>({ kind: "loading" })
   const [revision, setRevision] = useState(0)
-  const [selected, setSelected] = useState("")
+  const [selected, setSelected] = useState(shared ? "00_PX_BASICS/Knowledge_General" : "")
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
 
   useEffect(() => {
@@ -273,7 +275,7 @@ function StructureTree() {
       })
       .catch(() => { if (!controller.signal.aborted) setState({ kind: "error" }) })
     return () => controller.abort()
-  }, [apiFetch, revision])
+  }, [apiFetch, revision, structurePath])
 
   function select(path: string) {
     setSelected(path)
@@ -298,7 +300,7 @@ function StructureTree() {
   return (
     <div className="overflow-hidden rounded-lg border bg-card">
       <div className="flex items-center justify-between gap-3 border-b px-4 py-3">
-        <h2 className="break-all text-sm font-semibold">{state.kind === "ready" ? state.data.name : "Dosjet e serverit"}</h2>
+        <h2 className="break-all text-sm font-semibold">{shared ? "Burimet e përbashkëta" : state.kind === "ready" ? state.data.name : "Dosjet e serverit"}</h2>
         <Button type="button" variant="outline" size="sm" disabled={state.kind === "loading"} onClick={refresh}>
           <RotateCw /> Rifresko
         </Button>
@@ -310,34 +312,20 @@ function StructureTree() {
           <nav aria-label="Dosjet" className="max-h-[60vh] overflow-auto border-b md:max-h-[74vh] md:border-r md:border-b-0">
             {state.data.folders.length > 0 ? (
               <ul className="space-y-0.5 p-2 text-sm">
-                {state.data.folders.map((node) => <FolderBranch key={node.name} node={node} parent="" selected={selected}
+                {state.data.folders.map((node) => <FolderBranch key={node.name} node={node} parent={shared ? "00_PX_BASICS" : ""} selected={selected}
                   expanded={expanded} onSelect={select} onToggle={toggle} />)}
               </ul>
             ) : <p className="p-4 text-sm text-muted-foreground">Nuk ka dosje për t’u shfaqur.</p>}
             {state.data.truncated && <p role="status" className="border-t p-4 text-sm text-muted-foreground">Pema e dosjeve është e pjesshme.</p>}
           </nav>
           {selected ? (
-            <FolderContents key={selected} path={selected} revision={revision} onSaved={(path) => {
+            <FolderContents key={selected} path={selected} revision={revision} structurePath={structurePath} shared={shared} onSaved={(path) => {
               select(path)
               refresh()
             }} />
           ) : <p className="p-4 text-sm text-muted-foreground">Zgjidh një dosje për të parë skedarët e saj.</p>}
         </div>
       )}
-    </div>
-  )
-}
-
-export function KnowledgeStructurePage() {
-  const { user, loading } = useAuth()
-  const allowed = user?.role === "ADMIN" || user?.role === "MANAGER"
-
-  return (
-    <div className="mx-auto max-w-[1600px] space-y-5">
-      <h1 className="text-2xl font-bold tracking-tight">Struktura e Knowledge PX</h1>
-      {loading ? <p role="status" className="text-sm text-muted-foreground">Po kontrollohet qasja…</p> : allowed ? (
-        <StructureTree />
-      ) : <p role="alert" className="text-sm">Kjo faqe është vetëm për menaxherët dhe administratorët.</p>}
     </div>
   )
 }

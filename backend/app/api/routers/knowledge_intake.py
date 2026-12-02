@@ -5,15 +5,19 @@ from collections.abc import AsyncIterator
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError, field_validator
 from python_multipart.exceptions import MultipartParseError
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
 from app.api.deps import get_current_user
-from app.api.routers.knowledge_proposals import MAX_ATTACHMENT_BYTES, _service_request, valid_attachment_name
+from app.api.routers.knowledge_proposals import (
+    MAX_ATTACHMENT_BASE64_BYTES, MAX_ATTACHMENT_BYTES, _service_json,
+    _service_request, attachment_response, valid_attachment_name,
+)
+from app.models.enums import UserRole
 from app.models.user import User
 
 router = APIRouter()
@@ -152,3 +156,59 @@ async def submit_intake_draft(request: Request, author: Author) -> JSONResponse:
             "author_id": str(author.id),
         },
     )
+
+
+@router.get("/mine")
+async def own_proposals(author: Author, offset: Annotated[int, Query(ge=0, le=1000000)] = 0) -> JSONResponse:
+    return await _service_request("POST", "/intake/mine", errors=_intake_errors,
+                                  json={"author_id": str(author.id), "offset": offset})
+
+
+@router.get("/mine/{proposal_id}")
+async def own_proposal(author: Author, proposal_id: UUID) -> JSONResponse:
+    return await _service_request("POST", "/intake/mine/detail", errors=_intake_errors,
+                                  json={"author_id": str(author.id), "proposal_id": proposal_id.hex})
+
+
+@router.get("/mine/{proposal_id}/attachments/{sha256}")
+async def own_attachment(author: Author, proposal_id: UUID,
+                         sha256: Annotated[str, Path(pattern=r"^[a-f0-9]{64}$")]) -> Response:
+    result = await _service_json(
+        "POST", "/intake/mine/attachment", errors=_intake_errors,
+        max_response_bytes=MAX_ATTACHMENT_BASE64_BYTES + 16 * 1024,
+        json={"author_id": str(author.id), "proposal_id": proposal_id.hex, "sha256": sha256},
+    )
+    return attachment_response(result, sha256)
+
+
+Project = Annotated[str, Query(pattern=PROJECT_ID_PATTERN)]
+Document = Annotated[str, Query(min_length=1, max_length=640)]
+
+
+def library_identity(author: User, project_id: str) -> dict:
+    return {"author_id": str(author.id), "project_id": project_id,
+            "reviewer": author.role in {UserRole.ADMIN, UserRole.MANAGER}}
+
+
+@router.get("/library")
+async def knowledge_library(author: Author, project_id: Project = "PX_GLOBAL",
+                            offset: Annotated[int, Query(ge=0, le=1000000)] = 0) -> JSONResponse:
+    return await _service_request("POST", "/intake/library", errors=_intake_errors,
+                                  json={**library_identity(author, project_id), "offset": offset})
+
+
+@router.get("/library/document")
+async def library_document(author: Author, project_id: Project, document_id: Document) -> JSONResponse:
+    return await _service_request("POST", "/intake/library/document", errors=_intake_errors,
+                                  json={**library_identity(author, project_id), "document_id": document_id})
+
+
+@router.get("/library/attachment")
+async def library_attachment(author: Author, project_id: Project, document_id: Document,
+                             sha256: Annotated[str, Query(pattern=r"^[a-f0-9]{64}$")], preview: bool = False) -> Response:
+    result = await _service_json(
+        "POST", "/intake/library/attachment", errors=_intake_errors,
+        max_response_bytes=MAX_ATTACHMENT_BASE64_BYTES + 16 * 1024,
+        json={**library_identity(author, project_id), "document_id": document_id, "sha256": sha256},
+    )
+    return attachment_response(result, sha256, preview)

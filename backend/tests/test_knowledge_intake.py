@@ -71,6 +71,35 @@ class KnowledgeIntakeTests(IsolatedAsyncioTestCase):
         self.assertEqual(response.json(), {"projects": ["MST"]})
         self.assertEqual(response.headers["Cache-Control"], "no-store")
 
+    async def test_library_and_own_proposals_take_identity_from_session(self):
+        self.authenticate()
+        calls = []
+
+        def handle(request):
+            calls.append((request.url.path, json.loads(request.content)))
+            return httpx.Response(200, json={"projects": ["PX_GLOBAL"], "documents": [], "proposals": []})
+
+        client_class = httpx.AsyncClient
+        self.enterContext(patch.object(settings, "KNOWLEDGE_PROPOSALS_INTERNAL_URL", self.service_url))
+        self.enterContext(patch.object(settings, "KNOWLEDGE_PROPOSALS_INTERNAL_SECRET", SecretStr(self.secret)))
+        self.enterContext(patch("app.api.routers.knowledge_proposals.httpx.AsyncClient",
+                                side_effect=lambda **kwargs: client_class(transport=httpx.MockTransport(handle))))
+        for route, params, role in (
+            ("library", {"reviewer": "true", "author_id": "other"}, UserRole.STAFF),
+            ("mine", {"author_id": "other"}, UserRole.STAFF),
+            ("library", {"project_id": "MST"}, UserRole.MANAGER),
+        ):
+            self.user.role = role
+            response = await self.client.get(f"{self.path}/{route}", params=params)
+            self.assertEqual(response.status_code, 200)
+        self.assertEqual(calls, [
+            ("/internal/knowledge-proposals/intake/library",
+             {"author_id": str(self.user.id), "project_id": "PX_GLOBAL", "reviewer": False, "offset": 0}),
+            ("/internal/knowledge-proposals/intake/mine", {"author_id": str(self.user.id), "offset": 0}),
+            ("/internal/knowledge-proposals/intake/library",
+             {"author_id": str(self.user.id), "project_id": "MST", "reviewer": True, "offset": 0}),
+        ])
+
     async def test_staff_folders_uses_authenticated_author_and_requested_project(self):
         self.authenticate()
         folders = {"folders": ["01_Instructions", "05_Source_Data/Për punë"]}
