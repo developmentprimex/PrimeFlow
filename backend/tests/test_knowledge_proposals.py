@@ -1,5 +1,7 @@
 """Exercise authorization and the service boundary for Knowledge PX review."""
 
+import base64
+import hashlib
 import os
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
@@ -112,3 +114,26 @@ class KnowledgeProposalReviewTests(IsolatedAsyncioTestCase):
         response = await self.client.get(f"{self.path}/{self.proposal_id}")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["history"], [{"revision": 1}])
+
+    async def test_attachment_download_requires_reviewer_and_returns_original_bytes(self):
+        content = b"original attachment"
+        name = "Përgjigje.pdf"
+        digest = hashlib.sha256(content).hexdigest()
+        path = f"{self.path}/{self.proposal_id}/attachments/{digest}"
+        self.user.role = UserRole.STAFF
+        self.assertEqual((await self.client.get(path)).status_code, 403)
+        self.user.role = UserRole.MANAGER
+        self.assertEqual((await self.client.get(f"{self.path}/{self.proposal_id}/attachments/abc")).status_code, 422)
+
+        def handle(request):
+            self.assertEqual(request.method, "GET")
+            self.assertEqual(str(request.url), f"{self.service_url}/{self.proposal_id.hex}/attachments/{digest}")
+            return httpx.Response(200, json={"name": name, "data": base64.b64encode(content).decode("ascii")})
+
+        self.mock_service(handle)
+        response = await self.client.get(path)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.content, content)
+        self.assertEqual(response.headers["Content-Type"], "application/octet-stream")
+        self.assertIn("filename*=UTF-8''P%C3%ABrgjigje.pdf", response.headers["Content-Disposition"])
+        self.assertEqual(response.headers["Cache-Control"], "no-store")

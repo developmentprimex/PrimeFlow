@@ -1,12 +1,18 @@
 """Manager and administrator review of Claude's Knowledge PX proposals."""
 
+import asyncio
+import base64
+import hashlib
+import json
+from collections.abc import Mapping
+from pathlib import PurePath
 from typing import Annotated, Literal
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.deps import require_manager_or_admin
@@ -16,6 +22,9 @@ from app.models.user import User
 router = APIRouter()
 ProposalStatus = Literal["PENDING", "PUBLISHED", "REJECTED"]
 Reviewer = Annotated[User, Depends(require_manager_or_admin)]
+MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
+MAX_ATTACHMENT_BASE64_BYTES = 4 * ((MAX_ATTACHMENT_BYTES + 2) // 3)
+ATTACHMENT_EXTENSIONS = {".pdf", ".docx", ".xlsx"}
 
 _unavailable = "Shërbimi i propozimeve nuk është i disponueshëm."
 _decision_errors = {
@@ -57,21 +66,50 @@ def _service_config() -> tuple[str, str]:
     return url, secret
 
 
-async def _service_request(method: str, suffix: str = "", **kwargs) -> JSONResponse:
+def valid_attachment_name(name: str) -> bool:
+    return (
+        name.isprintable() and len(name) <= 255 and "/" not in name and "\\" not in name
+        and PurePath(name).suffix.lower() in ATTACHMENT_EXTENSIONS
+    )
+
+
+async def _service_json(
+    method: str,
+    suffix: str = "",
+    *,
+    timeout: int = 6,
+    errors: Mapping[int, str] = _decision_errors,
+    max_response_bytes: int | None = None,
+    **kwargs,
+) -> dict:
     url, secret = _service_config()
     try:
-        async with httpx.AsyncClient(timeout=6, trust_env=False, follow_redirects=False) as client:
-            response = await client.request(
-                method, f"{url}{suffix}", headers={"X-Knowledge-Proposals-Secret": secret}, **kwargs,
-            )
-        if response.status_code in _decision_errors:
-            raise HTTPException(status_code=response.status_code, detail=_decision_errors[response.status_code])
-        response.raise_for_status()
-        result = response.json()
+        async with asyncio.timeout(timeout):
+            async with httpx.AsyncClient(timeout=timeout, trust_env=False, follow_redirects=False) as client:
+                async with client.stream(
+                    method, f"{url}{suffix}", headers={"X-Knowledge-Proposals-Secret": secret}, **kwargs,
+                ) as response:
+                    if response.status_code in errors:
+                        raise HTTPException(status_code=response.status_code, detail=errors[response.status_code])
+                    response.raise_for_status()
+                    if max_response_bytes is None:
+                        body = await response.aread()
+                    else:
+                        body = bytearray()
+                        async for chunk in response.aiter_bytes(chunk_size=64 * 1024):
+                            if len(body) + len(chunk) > max_response_bytes:
+                                raise ValueError("Proposal service response exceeds its limit")
+                            body.extend(chunk)
+        result = json.loads(body)
         if not isinstance(result, dict):
             raise ValueError("Invalid proposal service response")
-    except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(status_code=503, detail=_unavailable) from exc
+    except (httpx.HTTPError, TimeoutError, ValueError):
+        raise HTTPException(status_code=503, detail=errors.get(503, _unavailable)) from None
+    return result
+
+
+async def _service_request(method: str, suffix: str = "", **kwargs) -> JSONResponse:
+    result = await _service_json(method, suffix, **kwargs)
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
@@ -90,6 +128,36 @@ async def list_proposals(
 @router.get("/{proposal_id}")
 async def get_proposal(proposal_id: UUID, _: Reviewer) -> JSONResponse:
     return await _service_request("GET", f"/{proposal_id.hex}")
+
+
+@router.get("/{proposal_id}/attachments/{sha256}")
+async def download_attachment(
+    proposal_id: UUID,
+    sha256: Annotated[str, Path(pattern=r"^[a-f0-9]{64}$")],
+    _: Reviewer,
+) -> Response:
+    result = await _service_json(
+        "GET", f"/{proposal_id.hex}/attachments/{sha256}",
+        max_response_bytes=MAX_ATTACHMENT_BASE64_BYTES + 16 * 1024,
+    )
+    name, encoded = result.get("name"), result.get("data")
+    if (
+        not isinstance(name, str) or not valid_attachment_name(name)
+        or not isinstance(encoded, str) or len(encoded) > MAX_ATTACHMENT_BASE64_BYTES
+    ):
+        raise HTTPException(503, _unavailable)
+    try:
+        content = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        raise HTTPException(503, _unavailable) from None
+    if not 0 < len(content) <= MAX_ATTACHMENT_BYTES or hashlib.sha256(content).hexdigest() != sha256:
+        raise HTTPException(503, _unavailable)
+    extension = PurePath(name).suffix.lower()
+    return Response(content, media_type="application/octet-stream", headers={
+        "Cache-Control": "no-store",
+        "Content-Disposition": f"attachment; filename=\"attachment{extension}\"; filename*=UTF-8''{quote(name, safe='')}",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.post("/{proposal_id}/decision")

@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { Check, FileText, RotateCw, X } from "lucide-react"
+import { Check, Download, FileText, Loader2, RotateCw, X } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -31,7 +31,8 @@ type Proposal = {
   revision: number
 }
 
-type ProposalDetail = Proposal & { history?: Proposal[] }
+type ProposalAttachment = { name: string; sha256: string }
+type ProposalDetail = Proposal & { history?: Proposal[]; attachments?: ProposalAttachment[] }
 type ProposalPage = { proposals: Proposal[]; next_offset: number | null }
 type Result<T> = { ok: true; value: T; status: number } | { ok: false; error: string; status?: number }
 
@@ -104,6 +105,53 @@ function ProposalOutcome({ proposal }: { proposal: Proposal }) {
   )
 }
 
+function ProposalAttachments({ proposalId, attachments }: { proposalId: string; attachments: ProposalAttachment[] }) {
+  const { apiFetch } = useAuth()
+  const [downloading, setDownloading] = useState<string | null>(null)
+  const [downloadError, setDownloadError] = useState("")
+
+  async function download(attachment: ProposalAttachment) {
+    if (downloading) return
+    setDownloading(attachment.sha256)
+    setDownloadError("")
+    try {
+      const path = `${proposalsPath}/${encodeURIComponent(proposalId)}/attachments/${encodeURIComponent(attachment.sha256)}`
+      const response = await apiFetch(path, { cache: "no-store" })
+      if (!response.ok) throw new Error("Attachment download failed")
+      const url = URL.createObjectURL(await response.blob())
+      const link = document.createElement("a")
+      link.href = url
+      link.download = attachment.name
+      document.body.append(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch {
+      setDownloadError("Skedari origjinal nuk u shkarkua. Provo përsëri.")
+    } finally {
+      setDownloading(null)
+    }
+  }
+
+  return (
+    <section className="space-y-2 rounded-md border p-4 text-sm">
+      <h3 className="font-semibold">Skedarët origjinalë</h3>
+      <ul className="space-y-1">
+        {attachments.map((attachment, index) => (
+          <li key={`${attachment.sha256}-${index}`}>
+            <Button type="button" variant="ghost" size="sm" className="h-auto max-w-full justify-start py-2 text-left whitespace-normal" disabled={Boolean(downloading)}
+              aria-label={`Shkarko ${attachment.name}`} onClick={() => void download(attachment)}>
+              {downloading === attachment.sha256 ? <Loader2 className="animate-spin" /> : <Download />}
+              <span className="min-w-0 wrap-anywhere">{attachment.name}</span>
+            </Button>
+          </li>
+        ))}
+      </ul>
+      {downloadError ? <p role="alert" className="text-destructive">{downloadError}</p> : null}
+    </section>
+  )
+}
+
 function ProposalReview({ summary, onClose, onDecision }: {
   summary: Proposal
   onClose: () => void
@@ -153,7 +201,10 @@ function ProposalReview({ summary, onClose, onDecision }: {
     }))
     setSaving(null)
     if (next.ok) {
-      setResult({ ...next, value: { ...next.value, history: next.value.history ?? proposal.history } })
+      setResult({
+        ...next,
+        value: { ...next.value, history: next.value.history ?? proposal.history, attachments: next.value.attachments ?? proposal.attachments },
+      })
       setOutcome(decision === "APPROVE" ? "Propozimi u publikua." : "Propozimi u refuzua.")
       onDecision()
     } else {
@@ -182,6 +233,7 @@ function ProposalReview({ summary, onClose, onDecision }: {
         ) : (
           <>
             <ProposalText proposal={proposal} />
+            {proposal.attachments?.length ? <ProposalAttachments proposalId={proposal.id} attachments={proposal.attachments} /> : null}
             <ProposalOutcome proposal={proposal} />
             {outcome ? <p role="status" className="text-sm font-medium">{outcome}</p> : null}
             {proposal.history?.length ? (
