@@ -2,6 +2,8 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
+import { ReportProposalScope } from "@/components/mira/report-proposals"
 import { CalendarDays, CheckCircle2, Clock3, Eye, History, Mail, Pencil, RefreshCw, Save, Send } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/lib/auth"
@@ -242,9 +244,14 @@ export default function M3ReportingPointsPage() {
           {saveError ? `Ruajtja automatike dështoi: ${saveError} Provo ${canManage ? "Ruaj përgjigjet" : "Ruaj komentet"}.` : savingAnswers || dirty ? "Duke ruajtur përgjigjet…" : "Përgjigjet ruhen automatikisht për datën e këtij raporti."}
         </p> : null}
     {loading ? <p className="py-10 text-center text-muted-foreground">Duke ngarkuar raportin…</p> : report ? <>
-      <M3ReportingPointsView report={report} answers={answers} disabled={!canManage || !!busy} meetingCommentsDisabled={!canAccess}
-        onAnswerChange={changeAnswer} realizationCommentsDisabled={!!busy || savingAnswers}
-        onSaveRealizationComment={saveRealizationComment} />
+      <ReportProposalScope key={day} day={day} enabled={!!user && ["ADMIN", "MANAGER"].includes(user.role) && !report.sent_at}
+        onApproved={() => { void apiFetch(`${API}?report_date=${day}`).then(responseJson<ReportingPointsReport>).then(acceptReport).catch(() => {}) }}>
+        {user && ["ADMIN", "MANAGER"].includes(user.role) && <Link className="text-sm underline"
+          href={`/reports/mira-approvals?date=${day}`}>Të gjitha propozimet e Mira-s</Link>}
+        <M3ReportingPointsView report={report} answers={answers} disabled={!canManage || !!busy} meetingCommentsDisabled={!canAccess}
+          onAnswerChange={changeAnswer} realizationCommentsDisabled={!!busy || savingAnswers}
+          onSaveRealizationComment={saveRealizationComment} />
+      </ReportProposalScope>
       {!report.realization_captured_at ? <p className="text-sm text-muted-foreground">Dërgimi aktivizohet pasi të ruhet realizimi i orës 16:15. Pas 16:15, &quot;Gjenero raportin&quot; merr realizimin e fundit.</p> : null}
     </> : <div className="rounded-xl border border-dashed p-12 text-center"><h2 className="font-semibold">Nuk ka raport të ruajtur për {reportDate(day)}.</h2><p className="mt-2 text-sm text-muted-foreground">{day === today() ? "Gjenero raportin për të plotësuar përgjigjet dhe për të parë pikat automatike." : "Zgjidh një datë nga historiku për të parë të dhënat e ruajtura."}</p></div>}
       </TabsContent>

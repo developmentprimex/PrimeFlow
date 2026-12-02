@@ -1,6 +1,6 @@
 """Mira view in PrimeFlow: 1H meeting history, Mira's notes, knowledge and host settings."""
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, StringConstraints
@@ -59,6 +59,9 @@ class MeetingTitlePatch(BaseModel):
 
 class MeetingTaskCommentSave(BaseModel):
     task_id: uuid.UUID
+    reason: str | None = None
+    comment: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)] | None = None
+    continuation: Literal['', 'PO', 'JO'] | None = None
 
 
 def knowledge_row(row: MiraKnowledgeItem) -> dict:
@@ -103,6 +106,16 @@ async def list_mira_task_comments(status: Literal['all', 'pending', 'saved'] = '
     return await mira_task_comments.list_comments(db, user, status=status, offset=offset, limit=limit)
 
 
+@router.get('/report-proposals')
+async def list_report_proposals(day: date, status: Literal['all', 'pending', 'saved'] = 'pending',
+        offset: int = Query(default=0, ge=0), db: AsyncSession = Depends(get_db),
+        user=Depends(require_manager_or_admin)):
+    result = await mira_task_comments.list_comments(db, user, status=status, offset=offset, limit=50,
+        report_day=day, reporting=True)
+    result['recordings'] = await mira_task_comments.unprocessed_recordings(db, day)
+    return result
+
+
 @router.post('/meeting-catalog/discord/{meeting_id}/task-comments')
 async def analyze_meeting_task_comments(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_db),
         user=Depends(get_current_user)):
@@ -121,7 +134,17 @@ async def search_meeting_comment_tasks(meeting_id: uuid.UUID,
 @router.post('/meeting-catalog/discord/{meeting_id}/task-comments/{proposal_id}')
 async def save_meeting_task_comment(meeting_id: uuid.UUID, proposal_id: str, payload: MeetingTaskCommentSave,
         db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
-    return await mira_task_comments.save(db, meeting_id, proposal_id, payload.task_id, user)
+    edits = payload.model_dump(exclude={'task_id'}, exclude_none=True)
+    if edits.get('reason') and edits['reason'] not in mira_task_comments.report_reason_labels():
+        raise HTTPException(422, 'Arsyeja nuk është e vlefshme.')
+    return await mira_task_comments.save(db, meeting_id, proposal_id, payload.task_id, user, edits=edits)
+
+
+@router.post('/report-proposals/{meeting_id}/{proposal_id}/dismiss')
+async def dismiss_report_proposal(meeting_id: uuid.UUID, proposal_id: str, db: AsyncSession = Depends(get_db),
+        user=Depends(require_manager_or_admin)):
+    await mira_task_comments.dismiss(db, meeting_id, proposal_id, user)
+    return {'dismissed': True}
 
 
 @router.patch('/meeting-catalog/discord/{meeting_id}/title', response_model=MeetingTitlePatch)

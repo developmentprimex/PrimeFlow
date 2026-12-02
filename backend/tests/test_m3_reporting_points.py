@@ -742,6 +742,7 @@ class CaptureAndWorkflowTests(unittest.IsolatedAsyncioTestCase):
         smtp = MagicMock()
         gmail = GmailService(sender=REPORT_SENDER_EMAIL, password="test-only-password")
         with (patch.object(service, "GmailService", return_value=gmail),
+              patch("app.services.mira_task_comments.approved_for_day", new=AsyncMock(return_value={})),
               patch("app.services.primeflow_report.smtplib.SMTP") as transport):
             transport.return_value.__enter__.return_value = smtp
             await service.send_report(AsyncMock(), row, recipients)

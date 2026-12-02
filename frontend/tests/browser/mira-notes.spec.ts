@@ -173,6 +173,37 @@ test("the Mira comments tab shows provenance and links a pending comment", async
   await expect(table.getByRole("link", { name: "Katalogu" })).toHaveAttribute("href", "/tasks/catalog")
 })
 
+test("the report inbox approves a 1H reason once", async ({ page }) => {
+  await shell(page, { role: "MANAGER" })
+  const taskId = "99999999-1111-4222-8333-999999999999"
+  let saved = false
+  const item = { id: "proposal", meeting_id: meetingId, meeting_title: "Mira 1H",
+    meeting_date: "2026-12-01", source_url: "/mira?view=transcript#segment-source", speaker: "Arta",
+    reference: "XXXLutz", reason: "TECHNICAL_PROBLEM", comment: "Webi nuk po punon.", continuation: "",
+    suggested_task_id: taskId, suggested_task_title: "XXXLutz", reports: ["M2", "M3"] }
+  await page.route("**/api/mira/report-proposals?*", route => {
+    const status = new URL(route.request().url()).searchParams.get("status")
+    return route.fulfill({ json: { items: status === "saved" ? saved ? [{ ...item, task_id: taskId }] : []
+      : saved ? [] : [item], has_more: false, recordings: [] } })
+  })
+  await page.route(`**/api/mira/meeting-catalog/discord/${meetingId}/task-comments/proposal`, route => {
+    expect(route.request().postDataJSON()).toEqual({ task_id: taskId, reason: "TECHNICAL_PROBLEM",
+      comment: "Webi nuk po punon.", continuation: "" })
+    saved = true
+    return route.fulfill({ json: { saved_task_id: taskId } })
+  })
+  await page.goto("/reports/mira-approvals?date=2026-12-01")
+  await expect(page.getByText("Mira propozon · Problem teknik")).toBeVisible()
+  await expect(page.getByText("XXXLutz", { exact: true })).toBeVisible()
+  await expect(page.getByRole("combobox", { name: "Detyra", exact: true })).toHaveCount(0)
+  await expect(page.getByRole("link", { name: "Hap te M2 PIKAT" })).toHaveAttribute("href", "/m2-reporting-points?date=2026-12-01")
+  await page.getByRole("button", { name: "Aprovo" }).click()
+  await expect(page.getByText("Nuk ka propozime për këtë datë dhe gjendje.")).toBeVisible()
+  await page.getByRole("combobox", { name: "Gjendja" }).selectOption("saved")
+  await expect(page.getByText("Përditësim i aprovuar · Problem teknik")).toBeVisible()
+  await expect(page.getByRole("button", { name: "Aprovo" })).toHaveCount(0)
+})
+
 test("a manager can rename a Discord recording from the catalog", async ({ page }) => {
   await shell(page, { role: "MANAGER" })
   let item = { ...meeting, source: "discord", group: "AI_AGENT", recorder: "ai_agent", title: "ZHVILLIM", has_custom_title: false }

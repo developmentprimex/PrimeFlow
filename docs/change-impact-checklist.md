@@ -1468,6 +1468,15 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Kontrollo folësin, datën, lidhjen te fragmenti, filtrat e gjendjes,
   faqosjen dhe përditësimin në Task Details, Daily Report, Realization e Excel
   pasi një propozim lidhet. Kontrollo edhe hapjen e lidhjeve të vjetra te Simbolet.
+- **Raportet → Për aprovim nga Mira** mbledh propozimet e regjistruesit 1H
+  nga Discord. Mira lidh detyrën nga citimi i përgjigjes ose pyetjes së afërt,
+  lista e folësit dhe sloti i datës. Rastet pa lidhje të mbështetur nuk
+  shfaqen. Detyra dhe përditësimi aprovohen bashkë te lista ose te rreshti në
+  M2/M3 PIKAT. Arsyeja, komenti dhe vazhdimi PM përdoren si plotësim i
+  fushave boshe, me përparësi për përgjigjet e ruajtura në raport.
+  Kontrollo M2 Post-Break, M3 Meetings Report, Task Details, Daily Report,
+  Realization ditor/javor dhe Excel-in ditor, si edhe preview, emailin,
+  eksportet e PIKAT dhe kufirin e aprovimit për raportet e dërguara.
 - Simbolet dhe komentet (`/comments`) lexon `/marker-comments` për datën
   origjinale të shtimit të komentit, veç datës së përditësimit. Komentet e
   vjetra pa datë origjinale shfaqin datën e përditësimit. Filtri

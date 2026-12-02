@@ -222,9 +222,11 @@ def report_payload(row: M2ReportingPointsReport) -> dict:
 
 async def current_report_payload(db: AsyncSession, row: M2ReportingPointsReport) -> dict:
     from app.services.discord_task_deliveries import with_discord_delivery
+    from app.services.mira_task_comments import with_approved_points
 
     payload = await m3.with_current_task_explanations(db, report_payload(row), "unfinished_priority")
     payload = await m3.with_current_task_explanations(db, payload, "ga_progress")
+    payload = await with_approved_points(db, payload, row.report_date, "M2", sent_at=row.sent_at)
     return await with_discord_delivery(db, await filter_points_payload(db, payload), "M2")
 
 
@@ -400,12 +402,10 @@ def report_attachments(report):
 
 
 async def send_report(db, row, recipients, *, automatic: bool = False):
-    from app.services.discord_task_deliveries import with_discord_delivery
-
     recipients = normalize_recipients(recipients)
     if not recipients["to"]:
         raise ValueError("Shto te pakten nje marres To ne konfigurimin e M2.")
-    report = await with_discord_delivery(db, report_payload(row), "M2")
+    report = await current_report_payload(db, row)
     try:
         gmail = GmailService()
         html_body = render_html(report)

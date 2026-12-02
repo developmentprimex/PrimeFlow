@@ -3,11 +3,13 @@
 import type { ReorganizationReason } from "@/components/report-reorganization-reasons"
 
 import * as React from "react"
+import Link from "next/link"
 import { TaskPauseBadge } from "@/components/task-pause-field"
 import { Textarea } from "@/components/ui/textarea"
 import { MorningReorganization, REORGANIZATION_SECTION } from "@/components/morning-reorganization"
 import { DiscordDeliveryTable, reportDate, type DeliverySlot, type TaskRow } from "@/components/m3-reporting-points-view"
 import { DAILY_RLZ_REASONS, dailyRlzReasonLabel } from "@/lib/daily-rlz-ui"
+import { ReportProposalForTask } from "@/components/mira/report-proposals"
 
 export { reportDate, reportTime } from "@/components/m3-reporting-points-view"
 export const MANUAL_POINTS = {
@@ -16,7 +18,7 @@ export const MANUAL_POINTS = {
 export type ManualKey = keyof typeof MANUAL_POINTS | `delivery:${string}` | `delivery_choice:${string}` | `postponed_comment:${string}` | `unfinished_comment:${string}` | `progress_reason:${string}` | `progress_comment:${string}` | `postponed_reason:${string}` | `unfinished_reason:${string}` | `pm_choice:${string}` | `pm_comment:${string}`
 export type ManualAnswers = Partial<Record<ManualKey, string>>
 export type UnfinishedPriorityRow = {
-  task_id?: string; reason?: string; comment?: string
+  task_id?: string; reason?: string; comment?: string; mira_source_url?: string
   assignees: string; department: string; am_pm: string; status: string
   priority: string; task_type: string; title: string; due_label: string
   deadline_important: boolean; eight_am: boolean; is_paused?: boolean; pause_label?: string
@@ -67,7 +69,9 @@ export function M2ReportingPointsView({ report, answers, disabled, onAnswerChang
           {common.map(([field]) => <td key={field} className="w-px whitespace-nowrap border p-2 align-top">{text(row, field)}</td>)}
           {!delivery ? <><td className="w-px whitespace-pre border p-2 align-top">{dateChange(row, true)}</td><td className="w-px whitespace-pre border p-2 align-top">{dateChange(row, false)}</td></> : null}
           {delivery ? <td className="w-px whitespace-nowrap border px-1 py-2 align-top font-bold">{row.marker || "—"}</td> : null}
-          <td className="min-w-[280px] border p-2 align-top">{!delivery ? <strong className="mr-1">{row.marker}</strong> : null}{row.title}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}</td>
+          <td className="min-w-[280px] border p-2 align-top">{!delivery ? <strong className="mr-1">{row.marker}</strong> : null}{row.title}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}
+            {pm && !unfinishedRows.some(task => task.task_id === row.task_id) && <ReportProposalForTask taskId={row.task_id} />}
+          </td>
           {delivery ? <><td className="w-px whitespace-nowrap border px-1 py-2 align-top">
             <select aria-label={`PO/JO për ${row.title}`} value={answers[choiceKey] || ""} disabled={disabled}
               className={`w-14 rounded border px-1 py-2 ${answers[choiceKey] === "PO" ? "border-green-700 bg-green-600 font-bold text-white" : answers[choiceKey] === "JO" ? "border-red-800 bg-red-600 font-bold text-white" : "bg-white text-black"}`} onChange={(event) => onAnswerChange(choiceKey, event.target.value)}>
@@ -98,7 +102,9 @@ export function M2ReportingPointsView({ report, answers, disabled, onAnswerChang
                 value={answers[commentKey] ?? (row.comment && !["-", "—"].includes(row.comment) ? row.comment : "")}
                 disabled={disabled} maxLength={10000} rows={1} autoResize
                 className="min-h-9 min-w-[180px] bg-white text-black" placeholder="Shëno komentin." onChange={(event) => onAnswerChange(commentKey, event.target.value)} />
-                : field === "title" && row.is_paused ? <>{row.title} <TaskPauseBadge reportLabel={row.pause_label} /></>
+                : field === "title" ? <>{row.title} {row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}
+                  {row.mira_source_url && <Link href={row.mira_source_url} className="ml-1 underline">Burimi · Mira</Link>}
+                  <ReportProposalForTask taskId={row.task_id} /></>
                 : field === "reason" ? dailyRlzReasonLabel(answers[`unfinished_reason:${row.task_id}`]) || row.reason || "—" : String(row[field] || "—"))]
             return <tr key={row.task_id || index} style={{ background: row.deadline_important ? "#dc2626" : row.status === "PAUSED" ? "#CBD5E1" : row.status === "IN_PROGRESS" ? "#FFFF00" : "#FFC4ED", color: row.deadline_important ? "white" : "black" }}>
               {cells.map((value, columnIndex) => <td key={columnIndex} className={`border p-2 align-top ${columnIndex === 6 ? "min-w-[280px]" : columnIndex >= 8 ? "min-w-[160px] whitespace-pre-wrap break-words" : "w-px whitespace-nowrap"}`} style={row.eight_am ? {

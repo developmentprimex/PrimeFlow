@@ -512,11 +512,13 @@ async def with_current_task_explanations(db: AsyncSession, payload: dict, sectio
 
 async def current_report_payload(db: AsyncSession, row: M3ReportingPointsReport) -> dict:
     from app.services.discord_task_deliveries import with_discord_delivery
+    from app.services.mira_task_comments import with_approved_points
 
     payload = report_payload(row)
     if row.report_date == datetime.now(report_timezone()).date() and "underload" not in payload["data"]:
         payload["data"]["underload"] = await build_underload_staff(db, row.report_date)
     payload = await with_current_task_explanations(db, payload, "untouched")
+    payload = await with_approved_points(db, payload, row.report_date, "M3", sent_at=row.sent_at)
     payload["data"] = await add_saved_meeting_appearance(db, payload["data"])
     return await with_discord_delivery(db, await filter_points_payload(db, payload), "M3")
 

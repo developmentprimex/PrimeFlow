@@ -23,6 +23,8 @@ class MiraTaskUpdate(BaseModel):
     date: date
     comment: str
     source_url: str
+    reason: str = ""
+    continuation: str = ""
 
 
 class TaskOut(BaseModel):

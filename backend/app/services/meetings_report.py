@@ -61,6 +61,7 @@ HV_TOMORROW_TITLE = "N- DET HV"
 LEGACY_HV_TOMORROW_TITLE = "HV TASKS PËR NESËR"
 HV_TASK_IDS = "hv_task_ids"
 HV_TASK_EXPLANATIONS = "hv_task_explanations"
+MIRA_DAILY_TASKS = "mira_daily_tasks"
 HV_EXPLANATION_COLUMNS = {"continuation": "VAZHDON?", "comment": "KOMENT", "reason": "ARSYEJA"}
 SECTION_TITLES = [
     "A JEMI BRENDA MESATARES ME PROJEKTE?",  # Retired, kept as a legacy key.
@@ -1703,6 +1704,11 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
     daily_rlz_by_task = await _daily_rlz_values_by_task(
         db, [*today_todo, *system_late], report_day, names, assignee_ids_by_task
     )
+    from app.services.mira_task_comments import approved_for_day, report_fallback
+
+    mira_included = await approved_for_day(db, [task.id for task in [*today_todo, *system_late]], report_day)
+    for task_id, update in mira_included.items():
+        daily_rlz_by_task[task_id] = report_fallback(*daily_rlz_by_task.get(task_id, ("-", "-")), update)
     done_today = _completed_tasks_for_report_day(completed_tasks, report_day)
     hv_done_body, hv_done_count = await _hv_done_section(db, report_day)
     postponed_today, postponed_date_ranges, postponed_both_today, postponed_both_date_ranges = await _postponed_tasks_for_m3_day(
@@ -2049,6 +2055,11 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
         "report_day": report_day.isoformat(),
         "tomorrow": tomorrow.isoformat(),
         HV_TASK_IDS: hv_task_ids,
+        MIRA_DAILY_TASKS: {
+            title: {str(task.id): _clean_task_title(task.title).partition("\n")[0] for task in rows}
+            for title, rows in ((SECTION_TITLES[2], system_late), (SECTION_TITLES[3], today_todo))
+        },
+        "mira_updates_included": [item["id"] for item in mira_included.values()],
         REORGANIZATION_REASONS: await load_reorganization_reasons(db, report_day, generated_at, report="M3"),
         "leave_table_preserved": True,
         "tomorrow_symbols_html": symbols_html,
@@ -2058,6 +2069,29 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
     return tomorrow, await filter_report_sections(
         db, sections, report_day, tomorrow=tomorrow, preserve_row_numbers_for={HV_TOMORROW_TITLE},
     ), snapshot
+
+
+async def with_approved_mira_meeting_updates(db, sections, snapshot, report_day, *, sent_at=None):
+    from app.services.mira_task_comments import approved_for_day
+
+    tasks = (snapshot or {}).get(MIRA_DAILY_TASKS, {})
+    updates = await approved_for_day(db, {uuid.UUID(task_id) for group in tasks.values() for task_id in group},
+                                     report_day, sent_at=sent_at)
+    included = set((snapshot or {}).get("mira_updates_included", []))
+    result = []
+    for section in sections:
+        lines = []
+        section_id = canonical_meetings_section_title(section.get("section_key") or section["title"])
+        for task_id, title in tasks.get(section_id, {}).items():
+            update = updates.get(uuid.UUID(task_id))
+            if update and update["id"] not in included:
+                reason = REASON_LABELS.get(update["reason"], "")
+                explanation = " · ".join(filter(None, (reason, update["comment"])))
+                line = f"- Mira — {title}: {explanation}"
+                if line not in section["body"].splitlines():
+                    lines.append(line)
+        result.append({**section, "body": "\n\n".join((section["body"], "\n".join(lines)))} if lines else section)
+    return result
 
 
 def _normalize_report_status(value: str | None) -> str:
