@@ -13,14 +13,19 @@ os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@127.0.0.1/
 os.environ.setdefault("JWT_SECRET", "short-planner-tests")
 
 from app.api.routers.tasks import create_task_in_session
-from app.api.routers.weekly_planner_short import exclude_task, get_plan, include_task, task_candidates
+from app.api.routers.weekly_planner_short import (
+    NoteSelectionInput, PlaceTaskInput, current_tasks, exclude_task, get_plan,
+    include_note, include_task, move_assignment, place_task, task_candidates,
+)
 from app.db import Base
 from app.models.department import Department
 from app.models.plan_note import PlanNote
+from app.models.system_task_template import SystemTaskTemplate
 from app.models.task import Task
 from app.models.user import User
 from app.models.weekly_planner_short import WeeklyPlannerShortSelection
 from app.schemas.task import TaskCreate
+from app.services.weekly_planner_short_plan import MoveAssignment, Slot
 
 
 @unittest.skipUnless(os.environ.get("VOICE_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
@@ -48,9 +53,31 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             await conn.execute(text(f'DROP SCHEMA IF EXISTS {self.schema} CASCADE'))
         await self.engine.dispose()
 
+    async def test_pin_note_sets_kush_without_creating_task_and_saves_range(self):
+        week = date(2026, 11, 30)
+        note_id = uuid.uuid4()
+        async with self.sessions() as db:
+            db.add(PlanNote(id=note_id, content="Materialet PX", department_id=self.did, planning_brief={"sq": "Ruaje"}))
+            await db.commit()
+            await include_note(week, note_id, NoteSelectionInput(user_ids=[self.uid]), db, None)
+            await include_note(week, note_id, NoteSelectionInput(user_ids=[self.uid]), db, None)
+            card, = await get_plan(week, db, None)
+            self.assertTrue(card.is_note)
+            self.assertEqual(card.assignments[0].user_id, self.uid)
+            self.assertIsNone(await db.scalar(select(Task.id).where(Task.plan_note_origin_id == note_id)))
+            note = await db.get(PlanNote, note_id)
+            self.assertEqual(note.planning_brief, {"sq": "Ruaje", "kush": "Autori i planit", "kush_user_ids": [str(self.uid)]})
+            through = Slot(day=date(2026, 12, 3), period="pm")
+            await move_assignment(week, "px_jav", note_id, MoveAssignment(
+                day=week, period="pm", through=through, task_id=note_id, user_id=self.uid,
+            ), db, None)
+            saved, = await get_plan(week, db, None)
+            self.assertEqual(saved.placement.overrides[f"{note_id}:{self.uid}"].through, through)
+
     async def test_create_px_jav_selection_groups_live_assignments_and_can_remove_only_the_link(self):
         first_week = date(2026, 11, 30)
         second_week = date(2026, 12, 7)
+        third_week = date(2026, 12, 14)
         note_id, other_id = uuid.uuid4(), uuid.uuid4()
         async with self.sessions() as db:
             db.add(User(id=other_id, username="short_plan_test", full_name="Përgjegjësi tjetër",
@@ -90,6 +117,53 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual({entry.due_date.day for entry in cards[0].assignments}, {1, 2})
             self.assertEqual({entry.user_id for entry in cards[0].assignments}, {self.uid, other_id})
             self.assertEqual(len(await get_plan(second_week, db, None)), 1)
+            fourth_week = date(2026, 12, 21)
+            template = SystemTaskTemplate(title="Detyrë sistemi", frequency="DAILY", department_id=self.did)
+            db.add(template)
+            await db.flush()
+            system_task = Task(title=template.title, department_id=self.did, assigned_to=self.uid,
+                               system_template_origin_id=template.id)
+            db.add(system_task)
+            await db.commit()
+            current, = await current_tasks(fourth_week, self.uid, db, None)
+            other_task, = await current_tasks(fourth_week, other_id, db, None)
+            target_day = date(2026, 12, 23)
+            self.assertEqual(await task_candidates(fourth_week, db, None, template.title), [])
+            with self.assertRaises(HTTPException):
+                await place_task(fourth_week, system_task.id, PlaceTaskInput(
+                    user_id=self.uid, day=target_day, period="pm",
+                ), db, None)
+            await place_task(fourth_week, current.id, PlaceTaskInput(
+                user_id=self.uid, day=target_day, period="pm",
+            ), db, None)
+            partial, = await get_plan(fourth_week, db, None)
+            self.assertEqual([entry.user_id for entry in partial.assignments], [self.uid])
+            self.assertEqual(partial.placement.overrides[f"{current.id}:{self.uid}"].day, target_day)
+            await place_task(fourth_week, other_task.id, PlaceTaskInput(
+                user_id=other_id, day=fourth_week, period="am",
+            ), db, None)
+            complete, = await get_plan(fourth_week, db, None)
+            self.assertEqual({entry.user_id for entry in complete.assignments}, {self.uid, other_id})
+            self.assertEqual(len(complete.placement.overrides), 2)
+            await include_task(third_week, copy_ids[0], db, None, default_monday=True)
+            placed = (await get_plan(third_week, db, None))[0]
+            self.assertTrue(placed.placement.default_monday)
+            self.assertEqual(placed.placement.overrides, {})
+            assignment = placed.assignments[0]
+            moved = MoveAssignment(day=date(2026, 12, 17), period="pm",
+                task_id=assignment.task_id, user_id=assignment.user_id)
+            await move_assignment(third_week, "px_jav", note_id, moved, db, None)
+            await include_task(third_week, copy_ids[1], db, None, default_monday=True)
+            reloaded = (await get_plan(third_week, db, None))[0]
+            override = reloaded.placement.overrides
+            self.assertEqual(list(override), [f"{assignment.task_id}:{assignment.user_id}"])
+            self.assertEqual((next(iter(override.values())).day, next(iter(override.values())).period),
+                             (date(2026, 12, 17), "pm"))
+            self.assertEqual({entry.due_date.day for entry in reloaded.assignments}, {1, 2})
+            with self.assertRaises(HTTPException) as invalid:
+                await move_assignment(third_week, "px_jav", note_id,
+                    moved.model_copy(update={"day": second_week}), db, None)
+            self.assertEqual(invalid.exception.status_code, 422)
             await exclude_task(first_week, "px_jav", note_id, db, None)
             self.assertEqual(await get_plan(first_week, db, None), [])
             self.assertIsNotNone(await db.get(WeeklyPlannerShortSelection, (second_week, "px_jav", note_id)))

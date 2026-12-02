@@ -35,12 +35,26 @@ export function realizationDepartmentTag(department: { name?: string | null; cod
   return code || (department.name || "—").slice(0, 3).toUpperCase()
 }
 
-export function compareRealizationDepartments(
+export function compareDepartments(
   first: Parameters<typeof realizationDepartmentTag>[0],
   second: Parameters<typeof realizationDepartmentTag>[0]
 ) {
-  const firstTag = realizationDepartmentTag(first)
-  const secondTag = realizationDepartmentTag(second)
-  const order: Record<string, number> = { DEV: 0, GD: 1, PCM: 2 }
-  return (order[firstTag] ?? 3) - (order[secondTag] ?? 3) || firstTag.localeCompare(secondTag)
+  return departmentRank(first) - departmentRank(second) || (first?.name || "").localeCompare(second?.name || "")
+}
+
+const departmentRanks = new Map<string, number>([
+  ["DEV", 0], ["DEVELOPMENT", 0], ["ZHV", 0], ["ZHVILLIM", 0],
+  ["GD", 1], ["GDS", 1], ["DSG", 1], ["GRAPHIC DESIGN", 1], ["DIZAJN", 1],
+  ["PCM", 2], ["PRODUCT CONTENT", 2], ["PROJECT CONTENT", 2],
+  ["PRODUCT CONTENT MANAGER", 2], ["PROJECT CONTENT MANAGER", 2],
+  ["GA", 3], ["FIN", 4], ["FINANCE", 4],
+])
+
+export const OTHER_DEPARTMENT_RANK = 5
+
+export function departmentRank(department: Parameters<typeof realizationDepartmentTag>[0]) {
+  const code = department?.code?.trim().toUpperCase() ?? ""
+  const name = department?.name?.trim().toUpperCase() ?? ""
+  return departmentRanks.get(code) ?? departmentRanks.get(name) ??
+    departmentRanks.get(realizationDepartmentTag(department)) ?? OTHER_DEPARTMENT_RANK
 }

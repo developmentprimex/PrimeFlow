@@ -1,5 +1,6 @@
 "use client"
 
+import { compareDepartments } from "@/lib/department-name"
 import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
 import { AddToWeeklyShortButton } from "@/components/weekly-planner-short-plan"
@@ -525,8 +526,7 @@ export default function WeeklyPlannerPage() {
 
   const [deletingTaskId, setDeletingTaskId] = React.useState<string | null>(null)
   const [deletingProjectId, setDeletingProjectId] = React.useState<string | null>(null)
-  const [taskTitleDialogOpen, setTaskTitleDialogOpen] = React.useState(false)
-  const [taskTitleDialogContent, setTaskTitleDialogContent] = React.useState<string | null>(null)
+  const [taskTitleDialog, setTaskTitleDialog] = React.useState<{ title: string; taskId: string | null; week: string | null } | null>(null)
 
   const buildCurrentWeekParams = React.useCallback((deptId?: string) => {
     const qs = new URLSearchParams()
@@ -719,11 +719,10 @@ export default function WeeklyPlannerPage() {
     setOrderDirtyByDept((prev) => ({ ...prev, [deptId]: true }))
   }, [])
 
-  const openTaskTitle = React.useCallback((taskTitle?: string | null) => {
+  const openTaskTitle = (taskTitle: string | null | undefined, taskId: string | null) => {
     if (!taskTitle?.trim()) return
-    setTaskTitleDialogContent(taskTitle)
-    setTaskTitleDialogOpen(true)
-  }, [])
+    setTaskTitleDialog({ title: taskTitle, taskId, week: data?.week_start ?? null })
+  }
 
   React.useEffect(() => {
     const boot = async () => {
@@ -991,7 +990,7 @@ export default function WeeklyPlannerPage() {
   }, [plannerTask?.department_id, plannerTaskAssigneeIds, users])
 
   const availableDepartments = React.useMemo(() => {
-    return departments.slice().sort((a, b) => a.name.localeCompare(b.name))
+    return departments.slice().sort(compareDepartments)
   }, [departments])
 
   const pvFestByUserDate = React.useMemo(() => {
@@ -3685,7 +3684,12 @@ export default function WeeklyPlannerPage() {
             </div>
             <div className="mt-1 flex items-start gap-1.5 text-sm font-semibold leading-snug text-slate-900" title={task.title}>
               <TaskOneHMarkerEditor taskId={task.id} marker={task.one_h_marker} markerByGa={task.one_h_marker_by_ga} markerComment={task.one_h_marker_comment} />
-              <span className="min-w-0"><TaskMarkerComment comment={task.one_h_marker_comment} taskId={task.id} /><span className="line-clamp-2">{task.title}</span></span>
+              <span className="min-w-0">
+                <TaskMarkerComment comment={task.one_h_marker_comment} taskId={task.id} />
+                <button type="button" className="line-clamp-2 text-left hover:underline" onClick={() => openTaskTitle(task.title, task.id)}>
+                  {task.title}
+                </button>
+              </span>
             </div>
           </div>
         </div>
@@ -3704,7 +3708,6 @@ export default function WeeklyPlannerPage() {
         </div>
 
         <div className="mt-3 flex flex-wrap gap-2">
-          {data?.week_start && <AddToWeeklyShortButton apiFetch={apiFetch} taskId={task.id} week={data.week_start} />}
           <Button size="sm" className="h-7 px-2 text-xs" onClick={() => openPlannerTaskDialog(task, planned ? "edit" : "plan")}>
             {planned ? "Edit" : "Plan next week"}
           </Button>
@@ -3964,13 +3967,8 @@ export default function WeeklyPlannerPage() {
       </div>
 
       <Dialog
-        open={taskTitleDialogOpen}
-        onOpenChange={(open) => {
-          setTaskTitleDialogOpen(open)
-          if (!open) {
-            setTaskTitleDialogContent(null)
-          }
-        }}
+        open={taskTitleDialog !== null}
+        onOpenChange={(open) => { if (!open) setTaskTitleDialog(null) }}
       >
         <DialogContent className="sm:max-w-2xl z-[120]">
           <DialogHeader>
@@ -3978,12 +3976,16 @@ export default function WeeklyPlannerPage() {
           </DialogHeader>
           <div className="space-y-4">
             <div className="max-h-[60vh] overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-slate-50 p-4 text-base font-semibold leading-relaxed text-slate-800">
-              {renderMarkedNoteContent(taskTitleDialogContent, "Untitled task")}
+              {renderMarkedNoteContent(taskTitleDialog?.title, "Untitled task")}
             </div>
             <div className="flex justify-end gap-2">
+              {taskTitleDialog?.taskId && taskTitleDialog.week && (
+                <AddToWeeklyShortButton key={`${taskTitleDialog.week}:${taskTitleDialog.taskId}`}
+                  apiFetch={apiFetch} taskId={taskTitleDialog.taskId} week={taskTitleDialog.week} />
+              )}
               <Button
                 variant="outline"
-                onClick={() => setTaskTitleDialogOpen(false)}
+                onClick={() => setTaskTitleDialog(null)}
                 className="rounded-xl"
               >
                 Close
@@ -4820,7 +4822,7 @@ export default function WeeklyPlannerPage() {
                                                     <TaskMarkerComment comment={task.one_h_marker_comment} />
                                                     <button
                                                     type="button"
-                                                    onClick={() => openTaskTitle(fullTitle)}
+                                                    onClick={() => openTaskTitle(fullTitle, task.task_id)}
                                                     className={[
                                                       "block w-full min-w-0 truncate whitespace-nowrap font-semibold text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 rounded",
                                                       "weekly-task-title",
@@ -4832,7 +4834,6 @@ export default function WeeklyPlannerPage() {
                                                     </button>
                                                   </span>
                                                 <div className="flex shrink-0 items-center gap-1">
-                                                  {data?.week_start && <AddToWeeklyShortButton apiFetch={apiFetch} taskId={task.task_id} week={data.week_start} compact />}
                                                   {task.is_paused && <TaskPauseBadge reportLabel={task.pause_label} />}
                                                   {isNewTask && (
                                                     <span className="inline-flex h-4 items-center justify-center rounded-full border border-blue-300 bg-blue-100 px-1 text-[9px] font-semibold tracking-tight text-blue-700">
@@ -4919,7 +4920,7 @@ export default function WeeklyPlannerPage() {
                                               <TaskMarkerComment comment={task.one_h_marker_comment} />
                                               <button
                                               type="button"
-                                              onClick={() => openTaskTitle(fullTitle)}
+                                              onClick={() => openTaskTitle(fullTitle, task.task_id)}
                                               className={[
                                                 "block w-full min-w-0 truncate whitespace-nowrap font-semibold text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 rounded",
                                                 "weekly-task-title",
@@ -4931,7 +4932,6 @@ export default function WeeklyPlannerPage() {
                                               </button>
                                             </span>
                                           <div className="flex shrink-0 items-center gap-1">
-                                            {task.task_id && data?.week_start && <AddToWeeklyShortButton apiFetch={apiFetch} taskId={task.task_id} week={data.week_start} compact />}
                                             {task.is_paused && <TaskPauseBadge reportLabel={task.pause_label} />}
                                             {isNewTask && (
                                               <span className="inline-flex h-4 items-center justify-center rounded-full border border-blue-300 bg-blue-100 px-1 text-[9px] font-semibold tracking-tight text-blue-700">
@@ -5000,7 +5000,7 @@ export default function WeeklyPlannerPage() {
                                           <TaskMarkerComment comment={task.one_h_marker_comment} />
                                           <button
                                           type="button"
-                                          onClick={() => openTaskTitle(fullTitle)}
+                                          onClick={() => openTaskTitle(fullTitle, task.task_id)}
                                           className={[
                                             "block w-full min-w-0 truncate whitespace-nowrap font-semibold text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 rounded",
                                             "weekly-task-title",
@@ -5012,7 +5012,6 @@ export default function WeeklyPlannerPage() {
                                           </button>
                                         </span>
                                           <div className="flex shrink-0 items-center gap-1">
-                                            {task.task_id && data?.week_start && <AddToWeeklyShortButton apiFetch={apiFetch} taskId={task.task_id} week={data.week_start} compact />}
                                             {task.is_paused && <TaskPauseBadge reportLabel={task.pause_label} />}
                                             {isNewTask && (
                                               <span className="inline-flex h-4 items-center justify-center rounded-full border border-blue-300 bg-blue-100 px-1 text-[9px] font-semibold tracking-tight text-blue-700">

@@ -558,8 +558,8 @@ class CaptureAndWorkflowTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(service, "build_live_daily_realization", new=AsyncMock(side_effect=build)) as live:
             capture = await service.build_realization_capture(db, DAY)
         self.assertEqual(live.await_count, 6)
-        self.assertEqual({item["code"] for item in capture["departments"]},
-                         {"DEV", "FIN", "GA", "GD", "HR", "PCM"})
+        self.assertEqual([item["code"] for item in capture["departments"]],
+                         ["DEV", "GD", "PCM", "GA", "FIN", "HR"])
         self.assertEqual(capture["percent"], 37.5)
         self.assertEqual(capture["metrics"]["original_planned_count"], 2)
         self.assertEqual(capture["metrics"]["total_completed_today_count"], 1)

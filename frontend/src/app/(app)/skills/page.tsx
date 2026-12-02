@@ -1,5 +1,6 @@
 "use client"
 
+import { compareDepartments } from "@/lib/department-name"
 import * as React from "react"
 import { CheckCircle2, CircleDashed, Save, Sparkles, UserRoundSearch } from "lucide-react"
 import { toast } from "sonner"
@@ -150,7 +151,7 @@ function TeamMatrix() {
   const [selected, setSelected] = React.useState<TeamSkillsMatrixItem | null>(null)
 
   React.useEffect(() => { void apiFetch("/skills/matrix").then(async (res) => { if (res.ok) setItems((await res.json()) as TeamSkillsMatrixItem[]); setLoading(false) }) }, [apiFetch])
-  const departments = [...new Set(items.map((item) => item.department).filter(Boolean) as string[])].sort()
+  const departments = [...new Set(items.map((item) => item.department).filter(Boolean) as string[])].sort((a, b) => compareDepartments({ name: a }, { name: b }))
   const filtered = items.filter((item) => {
     if (department !== "all" && item.department !== department) return false
     if (completion === "complete" && !item.is_complete) return false

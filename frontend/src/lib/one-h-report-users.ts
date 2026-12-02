@@ -1,3 +1,5 @@
+import { departmentRank, OTHER_DEPARTMENT_RANK } from "@/lib/department-name"
+
 export function isReportTaskDone(task: HTMLElement): boolean {
   const status = task.dataset.taskStatus?.trim().toUpperCase()
   if (status) return ["DONE", "COMPLETED", "COMPLETE"].includes(status)
@@ -35,12 +37,10 @@ type PlannerUser = { full_name?: string | null; username?: string | null; email:
 type PlannerDepartment = { id: string; code: string; name: string }
 
 export function reportPlannerNameOrder(users: PlannerUser[], departments: PlannerDepartment[]): string[] {
-  const ranks: Record<string, number> = { DEV: 0, DEVELOPMENT: 0, ZHV: 0, ZHVILLIM: 0, GD: 1, GDS: 1, DSG: 1, "GRAPHIC DESIGN": 1, DIZAJN: 1, PCM: 2, "PRODUCT CONTENT": 2, "PROJECT CONTENT MANAGER": 2 }
-  const departmentRanks = new Map(departments.map((department) => [department.id,
-    ranks[department.code.trim().toUpperCase()] ?? ranks[department.name.trim().toUpperCase()] ?? 99]))
+  const departmentRanks = new Map(departments.map((department) => [department.id, departmentRank(department)]))
   const name = (person: PlannerUser) => person.full_name || person.username || person.email
   return [...users].sort((a, b) =>
-    (departmentRanks.get(a.department_id || "") ?? 99) - (departmentRanks.get(b.department_id || "") ?? 99)
+    (departmentRanks.get(a.department_id || "") ?? OTHER_DEPARTMENT_RANK) - (departmentRanks.get(b.department_id || "") ?? OTHER_DEPARTMENT_RANK)
     || Number(a.weekly_planner_sort_order == null) - Number(b.weekly_planner_sort_order == null)
     || (a.weekly_planner_sort_order ?? 0) - (b.weekly_planner_sort_order ?? 0)
     || name(a).localeCompare(name(b))

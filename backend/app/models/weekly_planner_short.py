@@ -4,6 +4,7 @@ import uuid
 from datetime import date, datetime
 
 from sqlalchemy import Date, DateTime, ForeignKey, Index, String, Text, Uuid, func
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -38,3 +39,4 @@ class WeeklyPlannerShortSelection(Base):
     week_start: Mapped[date] = mapped_column(Date, primary_key=True)
     kind: Mapped[str] = mapped_column(String(12), primary_key=True)
     reference_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    placement: Mapped[dict | None] = mapped_column(JSONB)

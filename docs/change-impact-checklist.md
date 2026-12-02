@@ -71,7 +71,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 | Taska - nga takimet | Meetings, My View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, 1H Reports, System Tasks, Weekly Planner, Realization, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT, Department Views, Task Details |
 | Projekte - ndryshime të përgjithshme | Projects, Department Views, My View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, PX Notes, PX JAV, Weekly Planner, Monthly Planner, Meeting Scheduler, Realization, Reports, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT, Task Details, Open Tasks, Weekly Planning Check |
 | Projekte - faza / checklista | Projects, Meetings, Common View, Department Views, My View, Exports, Task Details |
-| Takime externe | Common View, My View, Department Views, 1H SHTYPI Today, 1H SHTYPI Tomorrow, Meeting Scheduler, Projects, Admin Tasks, M1 / M2 / M3 |
+| Takime externe | Weekly Planner Short, Common View, My View, Department Views, 1H SHTYPI Today, 1H SHTYPI Tomorrow, Meeting Scheduler, Projects, Admin Tasks, M1 / M2 / M3 |
 | Takime interne | Common View, My View, Department Views, 1H SHTYPI Today, 1H SHTYPI Tomorrow, Meeting Scheduler, Admin Tasks, M1 / M2 / M3 |
 | Checklista takimesh | Projects, Meetings, Common View, Department Views, My View, Exports |
 | PX Notes | PX Notes, My View, Department Views, Finance View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, 1H Reports, Projects, Weekly Planner, Reports, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT |
@@ -101,6 +101,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 | Mira Host / takimet 1H | Mira (nisje/ndalim/status), Discord 1H (hyrja, prania, radha, audioja), PX Notes, Common View, 1H SHTYPI Today, 1H Reports (Done dhe strike), Task Details |
 | Raporte / email / eksporte | Reports, 1H SHTYPI Today, 1H SHTYPI Tomorrow, 1H Reports, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT, PX JAV Kontrolli, Weekly Planning Check, Kontrolli ditor RLZ, Print Preview, Print, Email, Exports, History |
 | Përdorues dhe përgjegjës | Users, My View, Department Views, Finance View, Projects, PX Notes, PX JAV, Common View, Weekly Planner, Monthly Planner, Meeting Scheduler, Reports |
+| Renditja e departamenteve | Menyja Departments, Weekly Planner, Weekly Planner Short, Monthly Planner, Common View, Admin Tasks, Realization, filtrat që lexojnë `/departments`, përzgjedhësit e takimeve/projekteve te regjistrimet, Weekly Planning Check dhe Excel, 1H SHTYPI Today/Tomorrow, M1/M2/M3 |
 | GA PERSONAL - grupet dhe filtrat | Pamja ditore dhe javore e GA PERSONAL, filtri i grupeve dhe etiketat e tabelave; klasifikimi i eventeve ndahet përmes `frontend/src/lib/ga-personal-week.ts`, përfshirë eventet e vjetra të volejbollit. Të dhënat e modulit mbeten të ndara nga detyrat dhe raportet e kompanisë. |
 
 ## Varësi që nuk duhen harruar
@@ -1067,12 +1068,39 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   gjetjeve, PX Notes, diktimi i detyrave dhe raportet kanë rrjedhat e tyre.
   Çdo përdorues i autentikuar mund ta lexojë kolonën dhe të komentojë.
   Poshtë agjendës, Plani i konfirmuar i javës ruan lidhjet me detyrat
-  ekzistuese sipas javës së zgjedhur. Kontrollo shtimin nga Weekly Planner,
-  kërkimin në Short dhe zgjedhjen në Create Task nga PX JAV. Kopjet me
-  origjinë të përbashkët PX JAV ose grup të detyrës shfaqen në një kartë,
-  me afatin dhe statusin e secilit përgjegjës. Heqja nga Short fshin vetëm
+  ekzistuese sipas javës së zgjedhur. Kontrollo shtimin nga dritarja që
+  hapet kur klikon titullin e detyrës në Weekly Planner,
+  kërkimin në Short dhe zgjedhjen në Create Task nga PX JAV. Butoni
+  “Shto në Short” te PX JAV zgjedh përgjegjës, përditëson KUSH dhe ruan
+  lidhjen e shënimit në Short në të njëjtin transaksion. Kontrollo KUSH te
+  PX JAV dhe paraplotësimin e përgjegjësve në Create Task. Tabela Short
+  përdor detyrat e përzgjedhura dhe vendosjet e ruajtura në Short. Kolonat
+  përfshijnë përdoruesit aktivë të punës nga `/users/lookup`, edhe pa detyra.
+  Short dhe Weekly Planner respektojnë të njëjtin cilësim `weekly_planner_hidden`.
+  Detyra shfaqet një herë për secilin përgjegjës, të hënën AM kur
+  s'ka vendosje të ruajtur. Drag-and-drop dhe menuja Lëviz ruajnë ditën dhe
+  AM/PM në Short, për të njëjtin përgjegjës.
+  Doreza në këndin e kartës shtrin vendosjen deri në qelizën ku lëshohet,
+  përfshirë të gjitha periudhat AM/PM ndërmjet. Intervali ruhet në `placement`
+  dhe kontrollohet pas rifreskimit, bashkë me vendosjet e mëparshme njëqelizore.
+  Paneli “Detyrat aktuale” lexon detyrat aktive të personit të zgjedhur.
+  Paneli dhe kërkimi “Shto detyrë ekzistuese” përjashtojnë detyrat e sistemit.
+  Kontrollo kalimin mes personave, faqosjen, vendosjen nga paneli te dita dhe
+  AM/PM e zgjedhur dhe ruajtjen vetëm për përgjegjësin e zgjedhur në Short.
+  Renditja e departamenteve është Development, Graphic Design, PCM, GA, Finance,
+  pastaj departamentet e tjera. Short nuk ka seksion “Pa departament”.
+  Kontrollo që zhvendosja të ruhet pas rifreskimit dhe që përgjegjësit e
+  tjerë të së njëjtës detyrë të ruajnë vendosjet e tyre. Kopjet me origjinë të përbashkët
+  shfaqen sipas vendosjes së secilit përgjegjës. Detyrat ose përgjegjësit
+  që mungojnë në tabelën e javës mbeten te “Pa vendosje në tabelë”.
+  Heqja nga Short fshin vetëm
   lidhjen. My View, pamjet e departamenteve, Finance, Common View, 1H dhe
   M1/M2/M3 vazhdojnë të lexojnë detyrat origjinale.
+  Plani i konfirmuar lexon takimet externe dhe statuset nga `/meetings` dhe
+  `/meetings/occurrence-statuses` për javën e zgjedhur. Kontrollo që takimi shfaqet
+  te secili pjesëmarrës sipas datës dhe AM/PM, që takimet pa përgjegjës shfaqen
+  një herë në panelin e përbashkët dhe që rastet e anuluara fshihen nga plani.
+  Kontrollo edhe takimet periodike dhe që pikat 6/7 tregojnë javën pasuese.
   Pika 1 lexon PV/festat nga kalendari Microsoft dhe përdor PV/FEST
   të PrimeFlow kur Microsoft nuk përgjigjet. Pika 2 lexon PRJK nga Common View
   për të hënën deri të premten, bashkon projektet e përsëritura sipas ID-së

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.services.department_order import department_sort_key
 from app.services.report_reorganization_reasons import (
     REORGANIZATION_REASONS, load_reorganization_reasons, reorganization_comment_lines, reorganization_reason_blocks,
 )
@@ -319,10 +320,7 @@ async def build_realization_capture(db: AsyncSession, day: date) -> dict:
     users = [user for user in users if not policy.excludes(user.id)]
     department_by_id = {item.id: item for item in (await db.execute(select(Department))).scalars().all()}
     people, missing, departments = [], [], []
-    for department_id in sorted(department_by_id, key=lambda value: (
-        {"DEV": 0, "GD": 1, "PCM": 2}.get(getattr(department_by_id.get(value), "code", ""), 3),
-        getattr(department_by_id.get(value), "code", str(value)),
-    )):
+    for department_id in sorted(department_by_id, key=lambda value: department_sort_key(department_by_id[value])):
         live = await build_live_daily_realization(db, department_id=department_id, day=day)
         if not live.get("baseline_available"):
             missing.append(str(department_id))

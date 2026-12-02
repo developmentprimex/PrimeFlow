@@ -21,6 +21,7 @@ from app.db import get_db
 from app.models.department import Department
 from app.models.enums import UserRole
 from app.schemas.department import DepartmentOut, DepartmentRealizationModeUpdate
+from app.services.department_order import department_sort_key
 from app.services.audit import add_audit_log
 from app.services.development_m1 import build_development_m1
 from app.services.development_m2 import build_development_m2
@@ -141,14 +142,13 @@ async def list_departments(db: AsyncSession = Depends(get_db), _=Depends(get_cur
         await db.execute(
             select(Department)
             .options(load_only(Department.id, Department.name, Department.code, Department.realization_mode))
-            .order_by(Department.name)
         )
     ).scalars().all()
     return [
         DepartmentOut(
             id=d.id, name=d.name, code=d.code, realization_mode=d.realization_mode
         )
-        for d in departments
+        for d in sorted(departments, key=department_sort_key)
     ]
 
 

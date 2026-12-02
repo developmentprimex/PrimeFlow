@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.services.department_order import DEPARTMENT_ORDER, canonical_department_code
 from app.services.task_pause import TASK_PAUSE_BACKGROUND, TASK_PAUSE_LABEL
 from app.services.report_attendance import attendance_from_items
 
@@ -469,15 +470,6 @@ def _missing_task_initials(
         for row in payload.get("departments") or []
         if isinstance(row, dict) and row.get("id") is not None
     }
-    department_aliases = {
-        "DEVELOPMENT": "DEV",
-        "GRAPHIC DESIGN": "GD",
-        "GDS": "GD",
-        "PRODUCT CONTENT": "PCM",
-        "PROJECT CONTENT MANAGER": "PCM",
-    }
-    department_ranks = {"DEV": 0, "GD": 1, "PCM": 2}
-
     def identity_values(row: dict[str, Any]) -> list[str]:
         email_name = str(row.get("email") or "").split("@", 1)[0]
         return [
@@ -502,10 +494,10 @@ def _missing_task_initials(
         if not user_initials:
             continue
         department_code = department_codes.get(str(row.get("department_id") or ""), "-")
-        department_code = department_aliases.get(department_code, department_code or "-")
+        department_code = canonical_department_code(department_code)
         order = row.get("weekly_planner_sort_order")
         eligible.append((
-            department_ranks.get(department_code, len(department_ranks)),
+            DEPARTMENT_ORDER.get(department_code, len(DEPARTMENT_ORDER)),
             department_code.casefold(),
             1 if order is None else 0,
             int(order or 0),

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.services.department_order import DEPARTMENT_ORDER, canonical_department_code
 from app.services.report_rich_text import (
     mark_wrapped_title_lines, marked_note_runs, project_selected_title_strikes, runs_html,
 )
@@ -266,7 +267,7 @@ MEETING_TONE_PATTERN = re.compile(
 )
 TASK_TONE_PATTERN = re.compile(r"\s*\[\[\s*pt\s*:\s*(deadline|eight_am)\s*\]\]", re.I)
 ALL_ASSIGNEES_DISPLAY_THRESHOLD = 10
-WEEKLY_PLANNER_DEPARTMENT_ORDER = {"DEV": 0, "GD": 1, "PCM": 2}
+WEEKLY_PLANNER_DEPARTMENT_ORDER = DEPARTMENT_ORDER
 
 
 def _compact_section_title(value: str | None) -> str:
@@ -827,15 +828,7 @@ async def _effective_task_assignee_ids(db: AsyncSession, tasks: list[Task]) -> d
 
 
 def _weekly_planner_department_code(department_id: Any, department_codes: dict[Any, str]) -> str:
-    code = str(department_codes.get(department_id) or "").strip().upper()
-    aliases = {
-        "DEVELOPMENT": "DEV",
-        "GRAPHIC DESIGN": "GD",
-        "GDS": "GD",
-        "PRODUCT CONTENT": "PCM",
-        "PROJECT CONTENT MANAGER": "PCM",
-    }
-    return aliases.get(code, code or "-")
+    return canonical_department_code(department_codes.get(department_id))
 
 
 async def apply_weekly_planner_task_order(
@@ -846,9 +839,8 @@ async def apply_weekly_planner_task_order(
 ) -> None:
     """Attach the Weekly Planner department/person order to report task rows.
 
-    The Weekly Planner is the source of truth: department order is DEV, GD,
-    PCM, and users use their saved ``weekly_planner_sort_order`` within each
-    department.  The attribute is request-local on the loaded ORM objects and
+    Departments use the shared order and users use their saved
+    ``weekly_planner_sort_order`` within each department. The attribute is request-local on the loaded ORM objects and
     is consumed by the existing task table renderers.
     """
     if not tasks:
@@ -1185,7 +1177,7 @@ M3_DEPARTMENT_ORDER = WEEKLY_PLANNER_DEPARTMENT_ORDER
 
 
 def _m3_department_sort_key(task: Task, department_codes: dict[Any, str] | None) -> int:
-    """Keep M3 department tables in the requested DEV, GD, PCM order."""
+    """Keep M3 department tables in the shared department order."""
     return M3_DEPARTMENT_ORDER.get(_m3_department_label(task, department_codes), len(M3_DEPARTMENT_ORDER))
 
 

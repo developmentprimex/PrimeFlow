@@ -1,5 +1,6 @@
 "use client"
 
+import { departmentRank, OTHER_DEPARTMENT_RANK } from "@/lib/department-name"
 import { titleHasEightAmIndicator as hasEightAmIndicator } from "@/lib/task-title-rules"
 import { taskMarkerLabel, splitTaskMarkers, type TaskMarkerValue } from "@/lib/task-markers"
 
@@ -2020,12 +2021,7 @@ export default function CommonViewPage() {
     (departmentId?: string) => {
       const dept = departmentId ? departmentsById.get(departmentId) : undefined
       const name = (dept?.name || "").trim()
-      const code = (dept?.code || "").trim().toUpperCase()
-      const lower = name.toLowerCase()
-      let rank = 3
-      if (lower.includes("development")) rank = 0
-      else if (lower.includes("graphic design")) rank = 1
-      else if (code === "PCM" || lower.includes("project content") || lower.includes("content manager")) rank = 2
+      const rank = departmentRank(dept)
       const sortName = name || "ZZZ"
       return { rank, name: sortName }
     },
@@ -2061,7 +2057,7 @@ export default function CommonViewPage() {
       const metaA = getDepartmentMeta(a.departmentId)
       const metaB = getDepartmentMeta(b.departmentId)
       if (metaA.rank !== metaB.rank) return metaA.rank - metaB.rank
-      if (metaA.rank === 3) {
+      if (metaA.rank === OTHER_DEPARTMENT_RANK) {
         const nameCmp = metaA.name.localeCompare(metaB.name)
         if (nameCmp) return nameCmp
       }
@@ -2207,7 +2203,7 @@ export default function CommonViewPage() {
       const metaA = getDepartmentMeta(a.departmentId)
       const metaB = getDepartmentMeta(b.departmentId)
       if (metaA.rank !== metaB.rank) return metaA.rank - metaB.rank
-      if (metaA.rank === 3) {
+      if (metaA.rank === OTHER_DEPARTMENT_RANK) {
         const nameCmp = metaA.name.localeCompare(metaB.name)
         if (nameCmp) return nameCmp
       }
@@ -8705,7 +8701,7 @@ export default function CommonViewPage() {
             const aDepartment = getDepartmentMeta(a.department_id || undefined)
             const bDepartment = getDepartmentMeta(b.department_id || undefined)
             if (aDepartment.rank !== bDepartment.rank) return aDepartment.rank - bDepartment.rank
-            if (aDepartment.rank === 3) {
+            if (aDepartment.rank === OTHER_DEPARTMENT_RANK) {
               const departmentNameComparison = aDepartment.name.localeCompare(bDepartment.name)
               if (departmentNameComparison) return departmentNameComparison
             }
