@@ -695,9 +695,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 - Knowledge PX → Struktura u lejon menaxherëve dhe administratorëve të
   krijojnë dhe të riemërtojnë dosje bosh në rrënjën e konfiguruar, të hapin
   PDF, imazhe dhe tekst dhe të shkarkojnë skedarët origjinalë. Kontrollo kufijtë
-  e shtigjeve, dosjet e rezervuara dhe lejet e leximit dhe shkrimit. Shto
-  dokumente zbulon dosjet e projektuara nga e njëjta pemë.
-- Knowledge PX → Shto dokumente dërgon draftet me burime te Propozimet.
+  e shtigjeve, dosjet e rezervuara dhe lejet e leximit dhe shkrimit.
+- Faqja Knowledge PX bashkon Bibliotekën, Propozo knowledge, propozimet e
+  autorit dhe pamjet e menaxhimit. Biblioteka lexon Knowledge General dhe
+  publikimet sipas lejeve të projektit. Propozo knowledge zbulon destinacionet
+  nga pema e serverit dhe dërgon draftet me burime për shqyrtim. Pas miratimit,
+  drafti dhe skedarët burimorë të ngarkimit ruhen në të njëjtën nëndosje private.
   Kontrollo lejen e autorit në projekt, skedarët PDF/DOCX/XLSX, burimet
   në draft, folderin e propozuar, shkarkimin e origjinaleve nga shqyrtuesi
   dhe leximin përmes connector-it pas miratimit. Raportet dhe eksportet

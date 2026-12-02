@@ -1,5 +1,5 @@
-import { KnowledgeProposalsPage } from "@/components/knowledge/knowledge-proposals-page"
+import { redirect } from "next/navigation"
 
 export default function ProposalsPage() {
-  return <KnowledgeProposalsPage />
+  redirect("/knowledge?pamja=shqyrtim")
 }

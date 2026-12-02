@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.api.deps import require_manager_or_admin
+from app.api.deps import get_current_user, require_manager_or_admin
 from app.config import settings
 from app.models.user import User
 
@@ -33,7 +33,9 @@ PREVIEW_TYPES = {
 }
 WINDOWS_DEVICE = re.compile(r"(?i)(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³])")
 Reviewer = Annotated[User, Depends(require_manager_or_admin)]
+Reader = Annotated[User, Depends(get_current_user)]
 RelativePath = Annotated[str, Query(min_length=1, max_length=4096)]
+SHARED_PATH = "00_PX_BASICS/Knowledge_General"
 _mutation_lock = Lock()
 
 
@@ -97,7 +99,7 @@ def directory_names(parent: Path):
     return sorted(directories, key=str.casefold)
 
 
-def folder_tree(root: Path):
+def folder_tree(root: Path, visible_roots=VISIBLE_ROOTS):
     count = 0
     truncated = False
 
@@ -106,7 +108,7 @@ def folder_tree(root: Path):
         nodes = []
         names = directory_names(parent)
         if depth == 0:
-            names = [name for name in names if name in VISIBLE_ROOTS]
+            names = [name for name in names if name in visible_roots]
         for name in names:
             if depth >= MAX_DEPTH or count >= MAX_FOLDERS:
                 truncated = True
@@ -191,6 +193,10 @@ def preview_type(path: Path, size: int) -> str | None:
 
 @router.get("/structure/files")
 def structure_files(path: RelativePath, _: Reviewer) -> JSONResponse:
+    return list_files(path, editable=True)
+
+
+def list_files(path: str, *, editable: bool) -> JSONResponse:
     directory = existing_path(structure_root(), path)
     files = []
     empty = True
@@ -210,7 +216,7 @@ def structure_files(path: RelativePath, _: Reviewer) -> JSONResponse:
         raise HTTPException(503, "Skedarët nuk janë të disponueshëm.") from None
     files.sort(key=lambda item: item["name"].casefold())
     return JSONResponse({"files": files[:MAX_FILES], "truncated": len(files) > MAX_FILES,
-                         "can_rename": not protected_folder(path) and empty},
+                         "can_rename": editable and not protected_folder(path) and empty},
                         headers=PRIVATE_HEADERS)
 
 
@@ -227,6 +233,10 @@ def valid_preview(media: str, prefix: bytes) -> bool:
 
 @router.get("/structure/file")
 def structure_file(path: RelativePath, _: Reviewer, preview: bool = False) -> StreamingResponse:
+    return send_file(path, preview)
+
+
+def send_file(path: str, preview: bool) -> StreamingResponse:
     root = structure_root()
     file = existing_path(root, path, file=True)
     handle = None
@@ -258,3 +268,29 @@ def structure_file(path: RelativePath, _: Reviewer, preview: bool = False) -> St
     headers = {**PRIVATE_HEADERS, "Content-Length": str(info.st_size),
                "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(file.name, safe='')}"}
     return StreamingResponse(chunks(), media_type=media, headers=headers)
+
+
+def shared_path(path: str) -> str:
+    if path != SHARED_PATH and not path.startswith(SHARED_PATH + "/"):
+        raise HTTPException(404, "Shtegu nuk u gjet.")
+    return path
+
+
+@router.get("/shared/structure")
+def shared_structure(_: Reader) -> JSONResponse:
+    root = structure_root()
+    shared = existing_path(root, SHARED_PATH)
+    try:
+        return JSONResponse(folder_tree(shared.parent, {shared.name}), headers=PRIVATE_HEADERS)
+    except OSError:
+        raise HTTPException(503, "Knowledge General nuk është i disponueshëm.") from None
+
+
+@router.get("/shared/structure/files")
+def shared_files(path: RelativePath, _: Reader) -> JSONResponse:
+    return list_files(shared_path(path), editable=False)
+
+
+@router.get("/shared/structure/file")
+def shared_file(path: RelativePath, _: Reader, preview: bool = False) -> StreamingResponse:
+    return send_file(shared_path(path), preview)

@@ -1,5 +1,5 @@
-import { KnowledgeIntakePage } from "@/components/knowledge/knowledge-intake-page"
+import { redirect } from "next/navigation"
 
 export default function KnowledgeIntakeRoute() {
-  return <KnowledgeIntakePage />
+  redirect("/knowledge?pamja=propozo")
 }

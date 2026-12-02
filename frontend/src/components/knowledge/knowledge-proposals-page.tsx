@@ -108,7 +108,7 @@ function ProposalOutcome({ proposal }: { proposal: Proposal }) {
   )
 }
 
-function ProposalAttachments({ proposalId, attachments }: { proposalId: string; attachments: ProposalAttachment[] }) {
+function ProposalAttachments({ proposalPath, attachments }: { proposalPath: string; attachments: ProposalAttachment[] }) {
   const { apiFetch } = useAuth()
   const [downloading, setDownloading] = useState<string | null>(null)
   const [downloadError, setDownloadError] = useState("")
@@ -118,7 +118,7 @@ function ProposalAttachments({ proposalId, attachments }: { proposalId: string; 
     setDownloading(attachment.sha256)
     setDownloadError("")
     try {
-      const path = `${proposalsPath}/${encodeURIComponent(proposalId)}/attachments/${encodeURIComponent(attachment.sha256)}`
+      const path = `${proposalPath}/attachments/${encodeURIComponent(attachment.sha256)}`
       const response = await apiFetch(path, { cache: "no-store" })
       if (!response.ok) throw new Error("Attachment download failed")
       const url = URL.createObjectURL(await response.blob())
@@ -155,10 +155,11 @@ function ProposalAttachments({ proposalId, attachments }: { proposalId: string; 
   )
 }
 
-function ProposalReview({ summary, onClose, onDecision }: {
+function ProposalReview({ summary, onClose, onDecision, mine }: {
   summary: Proposal
   onClose: () => void
   onDecision: () => void
+  mine: boolean
 }) {
   const { apiFetch } = useAuth()
   const [result, setResult] = useState<Result<ProposalDetail>>()
@@ -170,7 +171,7 @@ function ProposalReview({ summary, onClose, onDecision }: {
   const [outcome, setOutcome] = useState("")
   const rejectionComment = useRef<HTMLTextAreaElement>(null)
   const proposal = result?.ok ? result.value : undefined
-  const proposalPath = `${proposalsPath}/${summary.id}`
+  const proposalPath = `${mine ? "/knowledge/intake/mine" : proposalsPath}/${summary.id}`
 
   useEffect(() => {
     const controller = new AbortController()
@@ -229,7 +230,7 @@ function ProposalReview({ summary, onClose, onDecision }: {
       <DialogContent className="sm:max-w-3xl" showCloseButton={!saving}>
         <DialogHeader>
           <DialogTitle className="pr-5 wrap-anywhere">{proposal?.title ?? summary.title}</DialogTitle>
-          <DialogDescription>Shqyrtimi i propozimit për Knowledge PX</DialogDescription>
+          <DialogDescription>{mine ? "Detajet e propozimit tënd" : "Shqyrtimi i propozimit për Knowledge PX"}</DialogDescription>
         </DialogHeader>
         {result?.ok === false ? (
           <div role="alert" className="space-y-3 text-sm">
@@ -241,7 +242,7 @@ function ProposalReview({ summary, onClose, onDecision }: {
         ) : (
           <>
             <ProposalText proposal={proposal} />
-            {proposal.attachments?.length ? <ProposalAttachments proposalId={proposal.id} attachments={proposal.attachments} /> : null}
+            {proposal.attachments?.length ? <ProposalAttachments proposalPath={proposalPath} attachments={proposal.attachments} /> : null}
             <ProposalOutcome proposal={proposal} />
             {outcome ? <p role="status" className="text-sm font-medium">{outcome}</p> : null}
             {proposal.history?.length ? (
@@ -260,7 +261,7 @@ function ProposalReview({ summary, onClose, onDecision }: {
                 </div>
               </details>
             ) : null}
-            {proposal.status === "PENDING" ? (
+            {!mine && proposal.status === "PENDING" ? (
               <>
                 <div className="space-y-2 border-t pt-4">
                   <label htmlFor="proposal-decision-comment" className="text-sm font-medium">Komenti i vendimit</label>
@@ -292,7 +293,7 @@ function ProposalReview({ summary, onClose, onDecision }: {
   )
 }
 
-function ProposalList() {
+export function ProposalList({ mine = false }: { mine?: boolean }) {
   const { apiFetch } = useAuth()
   const [status, setStatus] = useState<ProposalStatus>("PENDING")
   const [offsets, setOffsets] = useState([0])
@@ -304,12 +305,14 @@ function ProposalList() {
 
   useEffect(() => {
     const controller = new AbortController()
-    const query = new URLSearchParams({ status, offset: String(offset) })
-    void readResult<ProposalPage>(apiFetch(`${proposalsPath}?${query}`, { cache: "no-store", signal: controller.signal })).then((next) => {
+    const query = new URLSearchParams({ offset: String(offset) })
+    if (!mine) query.set("status", status)
+    const path = mine ? "/knowledge/intake/mine" : proposalsPath
+    void readResult<ProposalPage>(apiFetch(`${path}?${query}`, { cache: "no-store", signal: controller.signal })).then((next) => {
       if (!controller.signal.aborted) setResult(next)
     })
     return () => controller.abort()
-  }, [apiFetch, status, offset, reload])
+  }, [apiFetch, status, offset, reload, mine])
 
   function refreshList() {
     setResult(undefined)
@@ -326,7 +329,7 @@ function ProposalList() {
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div ref={filters} className="flex flex-wrap gap-2" role="group" aria-label="Filtro sipas statusit">
+        {!mine && <div ref={filters} className="flex flex-wrap gap-2" role="group" aria-label="Filtro sipas statusit">
           {(Object.keys(statusLabels) as ProposalStatus[]).map((filter) => (
             <Button key={filter} size="sm" variant={filter === status ? "default" : "outline"} aria-pressed={filter === status} onClick={() => {
               if (filter !== status) {
@@ -335,7 +338,7 @@ function ProposalList() {
               }
             }}>{statusLabels[filter]}</Button>
           ))}
-        </div>
+        </div>}
         <Button variant="outline" size="sm" onClick={refreshList}><RotateCw /> Rifresko</Button>
       </div>
       <div className="overflow-auto rounded-lg border bg-card" aria-busy={!result}>
@@ -364,7 +367,7 @@ function ProposalList() {
             </tbody>
           </table>
         ) : (
-          <p className="p-6 text-sm text-muted-foreground">Nuk ka propozime me këtë status.</p>
+          <p className="p-6 text-sm text-muted-foreground">{mine ? "Ende nuk ke dërguar propozime." : "Nuk ka propozime me këtë status."}</p>
         )}
       </div>
       {offsets.length > 1 || typeof nextOffset === "number" ? (
@@ -378,23 +381,7 @@ function ProposalList() {
           }}>Faqja tjetër</Button>
         </div>
       ) : null}
-      {selected ? <ProposalReview summary={selected} onClose={closeReview} onDecision={refreshList} /> : null}
+      {selected ? <ProposalReview summary={selected} onClose={closeReview} onDecision={refreshList} mine={mine} /> : null}
     </>
-  )
-}
-
-export function KnowledgeProposalsPage() {
-  const { user, loading } = useAuth()
-  const allowed = user?.role === "ADMIN" || user?.role === "MANAGER"
-
-  return (
-    <div className="mx-auto max-w-[1600px] space-y-5">
-      <header>
-        <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Knowledge PX</p>
-        <h1 className="text-2xl font-bold tracking-tight">Propozimet</h1>
-        {allowed ? <p className="mt-1 text-sm text-muted-foreground">Shqyrto propozimet për publikim në Knowledge PX.</p> : null}
-      </header>
-      {loading ? <p role="status" className="text-sm text-muted-foreground">Po kontrollohet qasja…</p> : allowed ? <ProposalList /> : <p role="alert" className="text-sm">Kjo faqe është vetëm për menaxherët dhe administratorët.</p>}
-    </div>
   )
 }

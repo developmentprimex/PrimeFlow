@@ -1,0 +1,233 @@
+"use client"
+
+import Link from "next/link"
+import { useSearchParams } from "next/navigation"
+import { useEffect, useState } from "react"
+import { BookOpen, ClipboardCheck, Download, Eye, FileText, FolderTree, History, Plus } from "lucide-react"
+
+import { IntakeForm } from "@/components/knowledge/knowledge-intake-page"
+import { ProposalList } from "@/components/knowledge/knowledge-proposals-page"
+import { StructureTree } from "@/components/knowledge/knowledge-structure-page"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { useAuth } from "@/lib/auth"
+import { cn } from "@/lib/utils"
+
+const sections = [
+  { id: "", label: "Biblioteka", icon: BookOpen },
+  { id: "te-mijat", label: "Propozimet e mia", icon: History },
+  { id: "shqyrtim", label: "Për shqyrtim", icon: ClipboardCheck, reviewer: true },
+  { id: "struktura", label: "Dosjet e serverit", icon: FolderTree, reviewer: true },
+] as const
+const base = "/knowledge/intake/library"
+const general = "PX_GLOBAL"
+const projectName = (id: string) => id === general ? "Knowledge General" : id
+const sectionHref = (id: string) => id ? `/knowledge?pamja=${id}` : "/knowledge"
+const dates = new Intl.DateTimeFormat("sq", { dateStyle: "medium" })
+
+type DocumentItem = { id: string; title: string; approval_date: string; version: number }
+type Attachment = { name: string; sha256: string }
+type LibraryPage = { projects: string[]; documents: DocumentItem[]; next_offset: number | null }
+type LibraryDocument = DocumentItem & { text: string; attachments: Attachment[] }
+
+function PublishedDocument({ project, item, onClose }: { project: string; item: DocumentItem; onClose: () => void }) {
+  const { apiFetch } = useAuth()
+  const [document, setDocument] = useState<LibraryDocument>()
+  const [error, setError] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [pdf, setPdf] = useState<{ name: string; url: string }>()
+  const query = new URLSearchParams({ project_id: project, document_id: item.id }).toString()
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void apiFetch(`${base}/document?${query}`, { cache: "no-store", signal: controller.signal }).then(async (response) => {
+      if (!response.ok) throw new Error()
+      const value: LibraryDocument = await response.json()
+      if (!controller.signal.aborted) setDocument(value)
+    }).catch(() => { if (!controller.signal.aborted) setError("Dokumenti nuk u hap.") })
+    return () => controller.abort()
+  }, [query, apiFetch])
+
+  useEffect(() => () => { if (pdf) URL.revokeObjectURL(pdf.url) }, [pdf])
+
+  async function openSource(source: Attachment, preview: boolean) {
+    setBusy(true)
+    setError("")
+    try {
+      const response = await apiFetch(`${base}/attachment?${query}&sha256=${source.sha256}&preview=${preview}`, { cache: "no-store" })
+      if (!response.ok) throw new Error()
+      const url = URL.createObjectURL(await response.blob())
+      if (preview) setPdf({ name: source.name, url })
+      else {
+        const link = window.document.createElement("a")
+        link.href = url
+        link.download = source.name
+        window.document.body.append(link)
+        link.click()
+        link.remove()
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      }
+    } catch {
+      setError(preview ? "Parapamja nuk u hap." : "Skedari nuk u shkarkua.")
+    } finally { setBusy(false) }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
+      <DialogContent className="max-h-[90dvh] overflow-auto sm:max-w-4xl">
+        <DialogHeader>
+          <DialogTitle className="pr-5 wrap-anywhere">{pdf?.name ?? item.title}</DialogTitle>
+          <DialogDescription>{projectName(project)} · Versioni {item.version}</DialogDescription>
+        </DialogHeader>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        {pdf ? (
+          <>
+            <Button variant="outline" size="sm" className="w-fit" onClick={() => setPdf(undefined)}>Kthehu te dokumenti</Button>
+            <iframe src={pdf.url} title={pdf.name} className="h-[65dvh] w-full rounded-md border" />
+          </>
+        ) : document ? (
+          <>
+            <div className="max-h-[50dvh] overflow-auto whitespace-pre-wrap wrap-anywhere rounded-md border bg-muted/30 p-4 text-sm leading-relaxed">{document.text}</div>
+            {document.attachments.length > 0 && (
+              <section className="space-y-2">
+                <h3 className="text-sm font-semibold">Skedarët burimorë</h3>
+                <ul className="divide-y rounded-md border">
+                  {document.attachments.map((source) => (
+                    <li key={source.sha256} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                      <span className="min-w-0 flex-1 wrap-anywhere text-sm">{source.name}</span>
+                      <div className="flex gap-1">
+                        {/\.pdf$/i.test(source.name) && <Button size="sm" variant="ghost" disabled={busy}
+                          aria-label={`Shiko ${source.name}`} onClick={() => void openSource(source, true)}><Eye /> Shiko</Button>}
+                        <Button size="sm" variant="ghost" disabled={busy} aria-label={`Shkarko ${source.name}`}
+                          onClick={() => void openSource(source, false)}><Download /> Shkarko</Button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </>
+        ) : !error && <p role="status" className="text-sm text-muted-foreground">Po hapet dokumenti…</p>}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function Library() {
+  const { apiFetch } = useAuth()
+  const [project, setProject] = useState(general)
+  const [catalog, setCatalog] = useState<LibraryPage>()
+  const [projects, setProjects] = useState([general])
+  const [offsets, setOffsets] = useState([0])
+  const [reload, setReload] = useState(0)
+  const [error, setError] = useState(false)
+  const [selected, setSelected] = useState<DocumentItem>()
+  const offset = offsets.at(-1) ?? 0
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const query = new URLSearchParams({ project_id: project, offset: String(offset) })
+    void apiFetch(`${base}?${query}`, { signal: controller.signal, cache: "no-store" }).then(async (response) => {
+      if (!response.ok) throw new Error()
+      const result: LibraryPage = await response.json()
+      if (!controller.signal.aborted) {
+        setCatalog(result)
+        setProjects(result.projects)
+      }
+    }).catch(() => { if (!controller.signal.aborted) setError(true) })
+    return () => controller.abort()
+  }, [apiFetch, project, offset, reload])
+
+  function moveTo(nextOffsets: number[]) {
+    setCatalog(undefined)
+    setError(false)
+    setOffsets(nextOffsets)
+  }
+
+  return (
+    <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(11rem,1fr)_minmax(0,3.3fr)]">
+      <nav aria-label="Koleksionet e Knowledge PX" className="space-y-1">
+        <h2 className="mb-2 text-sm font-semibold">Koleksionet</h2>
+        {projects.map((id) => (
+          <button key={id} type="button" aria-current={project === id ? "location" : undefined} onClick={() => {
+            if (id !== project) { setProject(id); moveTo([0]) }
+          }} className={cn("block w-full rounded-md px-3 py-2 text-left text-sm wrap-anywhere hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring",
+            id === project && "bg-accent font-semibold text-accent-foreground")}>{projectName(id)}</button>
+        ))}
+      </nav>
+      <div className="min-w-0 space-y-5">
+        <section className="overflow-hidden rounded-lg border bg-card" aria-label="Knowledge i publikuar">
+          <div className="space-y-1 border-b px-4 py-3">
+            <h2 className="font-semibold">{projectName(project)}</h2>
+            <p className="text-sm text-muted-foreground">Dokumentet e miratuara dhe skedarët e tyre burimorë</p>
+          </div>
+          {error ? <div className="space-y-2 p-4 text-sm">
+            <p role="alert">Dokumentet nuk u ngarkuan.</p>
+            <Button variant="outline" size="sm" onClick={() => { setError(false); setReload((value) => value + 1) }}>Provo përsëri</Button>
+          </div> : !catalog ? <p role="status" className="p-4 text-sm text-muted-foreground">Po ngarkohet biblioteka…</p>
+            : catalog.documents.length ? (
+              <ul className="divide-y">
+                {catalog.documents.map((doc) => (
+                  <li key={doc.id}>
+                    <button type="button" onClick={() => setSelected(doc)}
+                      className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring">
+                      <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                      <span className="min-w-0 flex-1 wrap-anywhere text-sm font-medium">{doc.title}</span>
+                      <span className="shrink-0 text-xs text-muted-foreground">{dates.format(new Date(doc.approval_date))}</span>
+                      <Eye className="size-4 shrink-0" aria-hidden />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="p-4 text-sm text-muted-foreground">Ende s’ka propozime të publikuara në këtë koleksion.</p>}
+          {catalog && (offsets.length > 1 || catalog.next_offset !== null) && (
+            <div className="flex justify-end gap-2 border-t p-3">
+              <Button variant="outline" size="sm" disabled={offsets.length < 2} onClick={() => moveTo(offsets.slice(0, -1))}>Mbrapa</Button>
+              <Button variant="outline" size="sm" disabled={catalog.next_offset === null} onClick={() => {
+                if (catalog.next_offset !== null) moveTo([...offsets, catalog.next_offset])
+              }}>Tjetra</Button>
+            </div>
+          )}
+        </section>
+        {project === general && <StructureTree shared />}
+      </div>
+      {selected && <PublishedDocument project={project} item={selected} onClose={() => setSelected(undefined)} />}
+    </div>
+  )
+}
+
+export function KnowledgeWorkspace() {
+  const { user, loading } = useAuth()
+  const params = useSearchParams()
+  const reviewer = user?.role === "ADMIN" || user?.role === "MANAGER"
+  const visible = sections.filter((item) => !("reviewer" in item) || reviewer)
+  const requested = params.get("pamja") || ""
+  const selected = requested === "propozo" || visible.some((section) => section.id === requested) ? requested : ""
+
+  if (loading || !user) return <p role="status" className="text-sm text-muted-foreground">Po kontrollohet qasja…</p>
+  return (
+    <div className="mx-auto max-w-[1440px] space-y-5">
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="text-3xl font-semibold tracking-tight">Knowledge PX</h1>
+          <p className="text-sm text-muted-foreground">Shfleto knowledge-in e publikuar dhe ndiq propozimet e tua.</p>
+        </div>
+        <Button asChild variant={selected === "propozo" ? "outline" : "default"}>
+          <Link href={sectionHref("propozo")} aria-current={selected === "propozo" ? "page" : undefined}><Plus /> Propozo knowledge</Link>
+        </Button>
+      </header>
+      <nav aria-label="Pamjet e Knowledge PX" className="flex flex-wrap gap-x-5 gap-y-1 border-b">
+        {visible.map(({ id, label, icon: Icon }) => (
+          <Link key={id} href={sectionHref(id)} aria-current={id === selected ? "page" : undefined}
+            className={cn("-mb-px flex items-center gap-2 border-b-2 border-transparent px-1 py-3 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+              id === selected && "border-primary text-foreground")}><Icon className="size-4" aria-hidden /> {label}</Link>
+        ))}
+      </nav>
+      {selected === "propozo" ? <div className="max-w-3xl"><IntakeForm key={user.id} /></div>
+        : selected === "te-mijat" ? <section className="space-y-3" aria-label="Propozimet e mia"><ProposalList key="mine" mine /></section>
+        : selected === "shqyrtim" ? <section className="space-y-3" aria-label="Për shqyrtim"><ProposalList key="review" /></section>
+        : selected === "struktura" ? <StructureTree />
+        : <Library />}
+    </div>
+  )
+}
