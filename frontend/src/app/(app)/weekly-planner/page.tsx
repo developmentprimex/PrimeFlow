@@ -2,6 +2,8 @@
 
 import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
+import { AddToWeeklyShortButton } from "@/components/weekly-planner-short-plan"
+import { weeklyPlannerStatusClasses as getStatusCardClasses } from "@/lib/weekly-planner-card-style"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 
@@ -1483,27 +1485,6 @@ export default function WeeklyPlannerPage() {
     N: "border-slate-200 bg-slate-50 text-slate-700",
   }
 
-  const getStatusCardClasses = React.useCallback((status?: string | null) => {
-    const normalized = (status || "TODO").toUpperCase()
-    if (normalized === "PAUSED") return "border-[#64748B] bg-[#CBD5E1] text-[#1E293B]"
-    if (normalized === "IN_PROGRESS") {
-      return "border-[#000000] bg-[#FFFF00] text-[#000000]"
-    }
-    if (normalized === "WAITING_CONFIRMATION") {
-      return "border-[#0F766E] bg-[#CCFBF1] text-[#134E4A]"
-    }
-    if (normalized === "WAITING_CLIENT") {
-      return "border-[#B8860B] bg-[#E2C15B] text-[#4F3A00]"
-    }
-    if (normalized === "DONE") {
-      return "border-[#000000] bg-[#C4FDC4] text-[#000000]"
-    }
-    if (normalized === "TODO") {
-      return "border-[#000000] bg-[#FFC4ED] text-[#000000]"
-    }
-    return "border-[#000000] bg-[#f1f5f9] text-[#000000]"
-  }, [])
-
   const getStatusCardClassesForDay = React.useCallback(
     (
       status?: string | null,
@@ -1555,7 +1536,7 @@ export default function WeeklyPlannerPage() {
       }
       return getStatusCardClasses(normalized === "TODO" ? "TODO" : "IN_PROGRESS")
     },
-    [getStatusCardClasses]
+    []
   )
 
   const isTaskNewForWeek = React.useCallback((createdAt?: string | null, weekStart?: string | null) => {
@@ -1655,7 +1636,7 @@ export default function WeeklyPlannerPage() {
       }
       return getStatusCardClassesForDay(status, completedAt, dayDate, dailyStatus)
     },
-    [data?.week_start, getStatusCardClasses, getStatusCardClassesForDay, getStatusValueForDay, isTaskNewForWeek]
+    [data?.week_start, getStatusCardClassesForDay, getStatusValueForDay, isTaskNewForWeek]
   )
 
   const getTaskStatusBadge = React.useCallback((task: {
@@ -3723,6 +3704,7 @@ export default function WeeklyPlannerPage() {
         </div>
 
         <div className="mt-3 flex flex-wrap gap-2">
+          {data?.week_start && <AddToWeeklyShortButton apiFetch={apiFetch} taskId={task.id} week={data.week_start} />}
           <Button size="sm" className="h-7 px-2 text-xs" onClick={() => openPlannerTaskDialog(task, planned ? "edit" : "plan")}>
             {planned ? "Edit" : "Plan next week"}
           </Button>
@@ -4850,6 +4832,7 @@ export default function WeeklyPlannerPage() {
                                                     </button>
                                                   </span>
                                                 <div className="flex shrink-0 items-center gap-1">
+                                                  {data?.week_start && <AddToWeeklyShortButton apiFetch={apiFetch} taskId={task.task_id} week={data.week_start} compact />}
                                                   {task.is_paused && <TaskPauseBadge reportLabel={task.pause_label} />}
                                                   {isNewTask && (
                                                     <span className="inline-flex h-4 items-center justify-center rounded-full border border-blue-300 bg-blue-100 px-1 text-[9px] font-semibold tracking-tight text-blue-700">
@@ -4948,6 +4931,7 @@ export default function WeeklyPlannerPage() {
                                               </button>
                                             </span>
                                           <div className="flex shrink-0 items-center gap-1">
+                                            {task.task_id && data?.week_start && <AddToWeeklyShortButton apiFetch={apiFetch} taskId={task.task_id} week={data.week_start} compact />}
                                             {task.is_paused && <TaskPauseBadge reportLabel={task.pause_label} />}
                                             {isNewTask && (
                                               <span className="inline-flex h-4 items-center justify-center rounded-full border border-blue-300 bg-blue-100 px-1 text-[9px] font-semibold tracking-tight text-blue-700">
@@ -5028,6 +5012,7 @@ export default function WeeklyPlannerPage() {
                                           </button>
                                         </span>
                                           <div className="flex shrink-0 items-center gap-1">
+                                            {task.task_id && data?.week_start && <AddToWeeklyShortButton apiFetch={apiFetch} taskId={task.task_id} week={data.week_start} compact />}
                                             {task.is_paused && <TaskPauseBadge reportLabel={task.pause_label} />}
                                             {isNewTask && (
                                               <span className="inline-flex h-4 items-center justify-center rounded-full border border-blue-300 bg-blue-100 px-1 text-[9px] font-semibold tracking-tight text-blue-700">

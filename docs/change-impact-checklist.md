@@ -1066,6 +1066,13 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Kolona është vetëm për lexim. Ruajtja e komenteve dhe vendimeve, burimet e
   gjetjeve, PX Notes, diktimi i detyrave dhe raportet kanë rrjedhat e tyre.
   Çdo përdorues i autentikuar mund ta lexojë kolonën dhe të komentojë.
+  Poshtë agjendës, Plani i konfirmuar i javës ruan lidhjet me detyrat
+  ekzistuese sipas javës së zgjedhur. Kontrollo shtimin nga Weekly Planner,
+  kërkimin në Short dhe zgjedhjen në Create Task nga PX JAV. Kopjet me
+  origjinë të përbashkët PX JAV ose grup të detyrës shfaqen në një kartë,
+  me afatin dhe statusin e secilit përgjegjës. Heqja nga Short fshin vetëm
+  lidhjen. My View, pamjet e departamenteve, Finance, Common View, 1H dhe
+  M1/M2/M3 vazhdojnë të lexojnë detyrat origjinale.
   Pika 1 lexon PV/festat nga kalendari Microsoft dhe përdor PV/FEST
   të PrimeFlow kur Microsoft nuk përgjigjet. Pika 2 lexon PRJK nga Common View
   për të hënën deri të premten, bashkon projektet e përsëritura sipas ID-së

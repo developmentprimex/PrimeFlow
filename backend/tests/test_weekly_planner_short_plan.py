@@ -1,0 +1,96 @@
+import asyncio
+import os
+import unittest
+import uuid
+from datetime import date, datetime, timezone
+from unittest.mock import AsyncMock, patch
+
+from fastapi import HTTPException
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@127.0.0.1/primeflow_test")
+os.environ.setdefault("JWT_SECRET", "short-planner-tests")
+
+from app.api.routers.tasks import create_task_in_session
+from app.api.routers.weekly_planner_short import exclude_task, get_plan, include_task, task_candidates
+from app.db import Base
+from app.models.department import Department
+from app.models.plan_note import PlanNote
+from app.models.task import Task
+from app.models.user import User
+from app.models.weekly_planner_short import WeeklyPlannerShortSelection
+from app.schemas.task import TaskCreate
+
+
+@unittest.skipUnless(os.environ.get("VOICE_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
+class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.schema = "short_test_" + uuid.uuid4().hex
+        self.engine = create_async_engine(os.environ["VOICE_TEST_DATABASE_URL"],
+            execution_options={"schema_translate_map": {None: self.schema}})
+        self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
+        self.did, self.uid = uuid.uuid4(), uuid.uuid4()
+        self.addAsyncCleanup(self.cleanup_database)
+        tables = [table for table in Base.metadata.tables.values() if table.schema is None]
+        async with self.engine.begin() as conn:
+            await conn.execute(text(f'CREATE SCHEMA {self.schema}'))
+            await conn.run_sync(lambda connection: Base.metadata.create_all(connection, tables=tables))
+        async with self.sessions() as db:
+            db.add(Department(id=self.did, name="Short test", code="TEST"))
+            await db.flush()
+            db.add(User(id=self.uid, username="short_creator", full_name="Autori i planit",
+                email="creator@example.com", password_hash="test", department_id=self.did))
+            await db.commit()
+
+    async def cleanup_database(self):
+        async with self.engine.begin() as conn:
+            await conn.execute(text(f'DROP SCHEMA IF EXISTS {self.schema} CASCADE'))
+        await self.engine.dispose()
+
+    async def test_create_px_jav_selection_groups_live_assignments_and_can_remove_only_the_link(self):
+        first_week = date(2026, 11, 30)
+        second_week = date(2026, 12, 7)
+        note_id, other_id = uuid.uuid4(), uuid.uuid4()
+        async with self.sessions() as db:
+            db.add(User(id=other_id, username="short_plan_test", full_name="Përgjegjësi tjetër",
+                email="short-plan@example.com", password_hash="test", department_id=self.did))
+            db.add(PlanNote(id=note_id, content="Planifiko materialet", created_by=self.uid, department_id=self.did))
+            await db.commit()
+
+        self.enterContext(patch("app.api.routers.tasks.publish_notification", new_callable=AsyncMock))
+        async with self.sessions() as db:
+            user = await db.get(User, self.uid)
+            with self.assertRaises(HTTPException):
+                await create_task_in_session(TaskCreate(title="Planifiko materialet", department_id=self.did,
+                    plan_note_origin_id=note_id, assignees=[uuid.uuid4()], weekly_planner_short_week=first_week), db, user)
+            await db.rollback()
+            self.assertIsNone(await db.get(WeeklyPlannerShortSelection, (first_week, "px_jav", note_id)))
+            user = await db.get(User, self.uid, populate_existing=True)
+            await create_task_in_session(TaskCreate(title="Planifiko materialet", department_id=self.did,
+                plan_note_origin_id=note_id, assignees=[self.uid, other_id], weekly_planner_short_week=first_week), db, user)
+            copies = (await db.scalars(select(Task).where(Task.plan_note_origin_id == note_id))).all()
+            self.assertEqual(len(copies), 2)
+            copies[0].due_date = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
+            copies[1].due_date = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
+            await db.commit()
+            copy_ids = [task.id for task in copies]
+            self.assertEqual(await task_candidates(first_week, db, user, "materialet"), [])
+            candidates = await task_candidates(second_week, db, user, "Përgjegjësi tjetër")
+            self.assertEqual([card.reference_id for card in candidates], [note_id])
+
+        async def include(task_id):
+            async with self.sessions() as db:
+                await include_task(second_week, task_id, db, None)
+
+        await asyncio.gather(*(include(task_id) for task_id in copy_ids))
+        async with self.sessions() as db:
+            cards = await get_plan(first_week, db, None)
+            self.assertEqual(len(cards), 1)
+            self.assertEqual({entry.due_date.day for entry in cards[0].assignments}, {1, 2})
+            self.assertEqual({entry.user_id for entry in cards[0].assignments}, {self.uid, other_id})
+            self.assertEqual(len(await get_plan(second_week, db, None)), 1)
+            await exclude_task(first_week, "px_jav", note_id, db, None)
+            self.assertEqual(await get_plan(first_week, db, None), [])
+            self.assertIsNotNone(await db.get(WeeklyPlannerShortSelection, (second_week, "px_jav", note_id)))
+            self.assertEqual(len((await db.scalars(select(Task).where(Task.id.in_(copy_ids)))).all()), 2)

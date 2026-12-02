@@ -1962,6 +1962,9 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
     """
     if before_commit is not None and (payload.plan_note_origin_id or payload.dependency_task_id):
         raise ValueError("Provenance hook does not support plan notes or dependencies")
+    short_week = payload.weekly_planner_short_week
+    if short_week is not None and (payload.plan_note_origin_id is None or short_week.weekday() != 0):
+        raise HTTPException(422, "Zgjidh të hënën e javës për një detyrë nga PX JAV.")
     # ensures_manager_or_admin(user) - Removed to allow all department members to create tasks
     payload.title = _normalize_email_task_title(payload.title)
     _validate_eight_am_one_h_slot(payload.title, payload.one_h_report_slot)
@@ -2127,6 +2130,10 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
                         )
         if plan_note.project_id is not None and plan_note.project_id != payload.project_id:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Plan note project mismatch")
+        if short_week is not None:
+            from app.services.weekly_planner_short_plan import add_selection
+
+            await add_selection(db, short_week, "px_jav", plan_note.id)
         existing_plan_note_task = (
             await db.execute(
                 select(Task)
@@ -2137,7 +2144,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
             )
         ).scalar_one_or_none()
         if existing_plan_note_task is not None:
-            if not plan_note.is_converted_to_task:
+            if short_week is not None or not plan_note.is_converted_to_task:
                 plan_note.is_converted_to_task = True
                 await db.commit()
                 await db.refresh(existing_plan_note_task)

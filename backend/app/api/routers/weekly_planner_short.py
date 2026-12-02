@@ -5,9 +5,9 @@ from datetime import date, datetime, time, timedelta
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Path
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from pydantic import BaseModel, ConfigDict, StringConstraints
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import delete, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,8 +15,10 @@ from app.api.deps import get_current_user, require_manager_or_admin
 from app.config import settings
 from app.db import get_db
 from app.models.discord_voice_meeting import DiscordVoiceMeeting, DiscordVoiceSegment
+from app.models.task import Task
 from app.models.user import User
-from app.models.weekly_planner_short import WeeklyPlannerShortComment, WeeklyPlannerShortPoint
+from app.models.weekly_planner_short import WeeklyPlannerShortComment, WeeklyPlannerShortPoint, WeeklyPlannerShortSelection
+from app.services import weekly_planner_short_plan as plan
 from app.services.weekly_planner_short_agenda import QUESTIONS, RESULT_KEY
 
 router = APIRouter()
@@ -72,6 +74,57 @@ def monday(week_start: date) -> date:
     if week_start.weekday() != 0:
         raise HTTPException(422, "Zgjidh një datë që bie të hënën.")
     return week_start
+
+
+@router.get("/{week_start}/plan", response_model=list[plan.ShortTask])
+async def get_plan(
+    week_start: Annotated[date, Depends(monday)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+):
+    return await plan.load_cards(db, await plan.read_selections(db, week_start))
+
+
+@router.get("/{week_start}/task-candidates", response_model=list[plan.ShortTask])
+async def task_candidates(
+    week_start: Annotated[date, Depends(monday)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+    q: Annotated[str, Query(max_length=160)] = "",
+):
+    return await plan.candidates(db, q, await plan.read_selections(db, week_start))
+
+
+@router.put("/{week_start}/plan/tasks/{task_id}", status_code=204)
+async def include_task(
+    week_start: Annotated[date, Depends(monday)],
+    task_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+):
+    task = await db.scalar(select(Task).where(Task.id == task_id, Task.is_active.is_(True), Task.work_staff_filter()))
+    if task is None:
+        raise HTTPException(404, "Detyra nuk u gjet.")
+    await plan.add_selection(db, week_start, *plan.task_reference(task))
+    await db.commit()
+    return Response(status_code=204)
+
+
+@router.delete("/{week_start}/plan/{kind}/{reference_id}", status_code=204)
+async def exclude_task(
+    week_start: Annotated[date, Depends(monday)],
+    kind: plan.SelectionKind,
+    reference_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+):
+    await db.execute(delete(WeeklyPlannerShortSelection).where(
+        WeeklyPlannerShortSelection.week_start == week_start,
+        WeeklyPlannerShortSelection.kind == kind,
+        WeeklyPlannerShortSelection.reference_id == reference_id,
+    ))
+    await db.commit()
+    return Response(status_code=204)
 
 
 @router.get("/{week_start}", response_model=WeekOut)

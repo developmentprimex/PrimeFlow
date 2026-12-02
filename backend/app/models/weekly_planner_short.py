@@ -30,3 +30,11 @@ class WeeklyPlannerShortComment(Base):
     author_name: Mapped[str] = mapped_column(String(100))
     body: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class WeeklyPlannerShortSelection(Base):
+    __tablename__ = "weekly_planner_short_selections"
+
+    week_start: Mapped[date] = mapped_column(Date, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(12), primary_key=True)
+    reference_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)

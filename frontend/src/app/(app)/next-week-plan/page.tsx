@@ -978,6 +978,8 @@ export default function NextWeekPlanPage() {
   const [deletingAttachmentIds, setDeletingAttachmentIds] = React.useState<string[]>([])
   const [taskDialogNoteId, setTaskDialogNoteId] = React.useState<string | null>(null)
   const [creatingTask, setCreatingTask] = React.useState(false)
+  const [includeInShort, setIncludeInShort] = React.useState(false)
+  const [shortWeekOverride, setShortWeekOverride] = React.useState("")
   const [taskStatusFilter, setTaskStatusFilter] = React.useState<TaskStatusFilter>("all")
   const [contentFilter, setContentFilter] = React.useState<ContentFilter>("all")
   const [nextWeekFilter, setNextWeekFilter] = React.useState<NextWeekFilter>("all")
@@ -993,6 +995,10 @@ export default function NextWeekPlanPage() {
   )
   const [taskDueDate, setTaskDueDate] = React.useState("")
   const [taskStartDate, setTaskStartDate] = React.useState("")
+  const shortWeekDay = taskStartDate || taskDueDate
+  const shortWeek = shortWeekOverride || (shortWeekDay
+    ? toISODate(getMonday(new Date(`${shortWeekDay.slice(0, 10)}T12:00:00`)))
+    : mondayISO())
   const [taskDeadlineImportant, setTaskDeadlineImportant] = React.useState(false)
   const [taskIsRepetitive, setTaskIsRepetitive] = React.useState(false)
   const [taskAssigneeIds, setTaskAssigneeIds] = React.useState<string[]>([])
@@ -2141,6 +2147,8 @@ export default function NextWeekPlanPage() {
     setTaskOneHMarker(note.one_h_marker ?? ONE_H_MARKER_NONE)
     setTaskOneHMarkerComment(note.one_h_marker_comment ?? "")
     setTaskDialogNoteId(note.id)
+    setIncludeInShort(false)
+    setShortWeekOverride("")
     setTaskTitle(defaultTitle)
     setTaskDescription("") // start empty so creator can add detailed description
     setTaskPriority(plannedType && validTypes.includes(plannedType) ? plannedType : note.priority === "HIGH" ? "HIGH" : "NORMAL")
@@ -2268,6 +2276,7 @@ export default function NextWeekPlanPage() {
           assigned_to: taskAssigneeIds[0] ?? null,
           assignees: taskAssigneeIds,
           plan_note_origin_id: note.id,
+          ...(includeInShort ? { weekly_planner_short_week: shortWeek } : {}),
           department_id: primaryDepartmentId,
           project_id: taskProjectId !== "NONE" ? taskProjectId : null,
           is_bllok: isBllok,
@@ -2346,7 +2355,13 @@ export default function NextWeekPlanPage() {
         return next
       })
       setTaskDialogNoteId(null)
-      toast.success("Task created from note")
+      if (includeInShort) {
+        toast.success("Detyra u krijua dhe u shtua në planin Short.", {
+          action: { label: "Hap planin", onClick: () => window.location.assign(`/weekly-planner-short?week=${shortWeek}#confirmed-week-plan`) },
+        })
+      } else {
+        toast.success("Task created from note")
+      }
     } finally {
       setCreatingTask(false)
     }
@@ -4619,13 +4634,29 @@ export default function NextWeekPlanPage() {
                 ) : null}
               </div>
             </div>
-              <div className="flex shrink-0 justify-end gap-2 border-t bg-background pt-3">
-                <Button variant="outline" onClick={() => setTaskDialogNoteId(null)}>
-                  Cancel
-                </Button>
-                <Button disabled={creatingTask || taskAssigneeIds.length === 0} onClick={() => void createTaskFromNote(taskDialogNote)}>
-                  {creatingTask ? "Creating..." : "Create task"}
-                </Button>
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t bg-background pt-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={includeInShort} disabled={creatingTask}
+                      onChange={(event) => setIncludeInShort(event.target.checked)} />
+                    Përfshije në planin Short
+                  </label>
+                  {includeInShort && <label className="flex items-center gap-2 text-sm">
+                    Java
+                    <input type="date" value={shortWeek} disabled={creatingTask}
+                      className="rounded-md border bg-background px-2 py-1"
+                      onChange={(event) => setShortWeekOverride(event.target.value
+                        ? toISODate(getMonday(new Date(`${event.target.value}T12:00:00`))) : "")} />
+                  </label>}
+                </div>
+                <div className="ml-auto flex gap-2">
+                  <Button variant="outline" onClick={() => setTaskDialogNoteId(null)}>
+                    Cancel
+                  </Button>
+                  <Button disabled={creatingTask || taskAssigneeIds.length === 0} onClick={() => void createTaskFromNote(taskDialogNote)}>
+                    {creatingTask ? "Creating..." : "Create task"}
+                  </Button>
+                </div>
               </div>
             </>
           ) : null}

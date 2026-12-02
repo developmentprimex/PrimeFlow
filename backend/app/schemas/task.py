@@ -130,6 +130,7 @@ class TaskCreate(BaseModel):
     assignees: list[uuid.UUID] | None = None
     ga_note_origin_id: uuid.UUID | None = None
     plan_note_origin_id: uuid.UUID | None = None
+    weekly_planner_short_week: date | None = Field(default=None, exclude=True)
     status: TaskStatus | None = None
     pause_days: int | None = Field(default=None, strict=True, ge=1, le=365, exclude=True)
     pause_reason: str | None = Field(default=None, max_length=120, exclude=True)

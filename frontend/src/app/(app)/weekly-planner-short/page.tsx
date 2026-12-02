@@ -9,6 +9,7 @@ import { toast } from "sonner"
 import { InternalMeetingCreateDialog } from "@/components/internal-meeting-create-dialog"
 import { useConfirm } from "@/components/providers/confirm-dialog-provider"
 import { Button } from "@/components/ui/button"
+import { WeeklyPlannerShortPlan } from "@/components/weekly-planner-short-plan"
 import { useAuth } from "@/lib/auth"
 import { getPersonalTaskGroup } from "@/lib/common-personal-task"
 import { internalMeetingDateOn } from "@/lib/internal-meeting-list"
@@ -920,12 +921,14 @@ function WeeklyPlannerShort() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-semibold">Weekly Planner Short</h1>
         <div className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="outline" size="sm"><a href="#confirmed-week-plan">Plani i javës</a></Button>
           <Button variant="outline" size="sm" onClick={() => setWeek(shiftDate(week, -7))}>Java e kaluar</Button>
           <input aria-label="Zgjidh javën" type="date" className="rounded-md border border-input bg-background px-2 py-1 text-sm" value={week} onChange={(event) => { if (event.target.value) setWeek(monday(event.target.value)) }} />
           <Button variant="outline" size="sm" onClick={() => setWeek(shiftDate(week, 7))}>Java tjetër</Button>
         </div>
       </header>
       <WeekContent key={week} week={week} apiFetch={apiFetch} user={user} />
+      <WeeklyPlannerShortPlan key={week} week={week} />
     </section>
   )
 }
