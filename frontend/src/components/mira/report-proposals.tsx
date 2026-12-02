@@ -106,8 +106,14 @@ function ProposalCard({ item, taskId }: { item: Proposal; taskId?: string }) {
   if (done) return null
   return <div className="space-y-2 rounded-md border border-violet-200 bg-background p-3 text-sm text-foreground">
     {!taskId && <p className="font-semibold">{item.task_title || item.suggested_task_title || item.reference}</p>}
-    <p className="font-medium">{item.task_id ? "Përditësim i aprovuar" : "Mira propozon"}{reason && ` · ${dailyRlzReasonLabel(reason)}`}</p>
-    <p>{comment}{continuation && ` · Vazhdon në PM: ${continuation === "PO" ? "Po" : "Jo"}`}</p>
+    <p className="font-semibold">{item.task_id ? "Përditësim i aprovuar" : "Mira propozon"}</p>
+    {!editing && <dl className="grid gap-x-4 gap-y-1.5 rounded-md bg-muted/60 px-2.5 py-2 sm:grid-cols-[max-content_minmax(0,1fr)]">
+      <dt className="font-semibold">{item.task_id ? "Arsyeja" : "Arsyeja e propozuar"}</dt>
+      <dd className={reason ? "text-foreground" : "text-muted-foreground"}>{dailyRlzReasonLabel(reason) || "Pa arsye"}</dd>
+      <dt className="font-semibold">{item.task_id ? "Komenti" : "Komenti i propozuar"}</dt>
+      <dd className="whitespace-pre-wrap break-words">{comment}</dd>
+      {continuation && <><dt className="font-semibold">Vazhdon në PM</dt><dd>{continuation === "PO" ? "Po" : "Jo"}</dd></>}
+    </dl>}
     <div className="flex flex-wrap gap-x-3 text-xs">
       <Link className="underline" href={item.source_url}>Shiko burimin · {item.speaker}</Link>
       {item.reference_url && <Link className="underline" href={item.reference_url}>Konteksti i detyrës</Link>}
@@ -117,14 +123,18 @@ function ProposalCard({ item, taskId }: { item: Proposal; taskId?: string }) {
     </div>
     {!item.task_id && <>
       {editing && <div className="flex flex-wrap gap-2">
-        <select aria-label="Arsyeja" className="rounded-md border bg-background p-1" value={reason} onChange={e => setReason(e.target.value)}>
+        <label className="flex flex-col gap-1 font-medium">Arsyeja e propozuar
+        <select className="rounded-md border bg-background p-1 font-normal" value={reason} onChange={e => setReason(e.target.value)}>
           <option value="">Pa arsye</option>
           {TASK_POSTPONEMENT_REASONS.map(([code, label]) => <option value={code} key={code}>{label}</option>)}
-        </select>
-        <select aria-label="Vazhdon në PM" className="rounded-md border bg-background p-1" value={continuation} onChange={e => setContinuation(e.target.value as Proposal["continuation"])}>
+        </select></label>
+        <label className="flex flex-col gap-1 font-medium">Vazhdon në PM
+        <select className="rounded-md border bg-background p-1 font-normal" value={continuation} onChange={e => setContinuation(e.target.value as Proposal["continuation"])}>
           <option value="">PM pa përgjigje</option><option value="PO">Vazhdon në PM</option><option value="JO">Nuk vazhdon në PM</option>
-        </select>
-        <textarea aria-label="Komenti" className="w-full rounded-md border bg-background p-2" value={comment} maxLength={500} onChange={e => setComment(e.target.value)} />
+        </select></label>
+        <label className="flex w-full flex-col gap-1 font-medium">Komenti i propozuar
+          <textarea className="w-full rounded-md border bg-background p-2 font-normal" value={comment} maxLength={500} onChange={e => setComment(e.target.value)} />
+        </label>
       </div>}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={busy || !selected || !comment.trim()} onClick={() => void act("save")}>Aprovo</Button>

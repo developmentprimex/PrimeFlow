@@ -15,13 +15,13 @@ export default function MiraApprovalsPage() {
   return <div className="space-y-4">
     <Link className="text-sm underline" href="/reports">Raportet</Link>
     <h1 className="text-2xl font-semibold">Për aprovim nga Mira</h1>
-    {loading ? <p>Duke ngarkuar…</p> : user && ["ADMIN", "MANAGER"].includes(user.role) ? <>
+    {loading ? <p>Duke ngarkuar…</p> : user ? <>
       <label className="flex items-center gap-2 text-sm">
         Data e raportit
         <input type="date" value={day} onChange={event => { if (event.target.value) setDay(event.target.value) }}
           className="rounded-md border bg-background p-2" />
       </label>
       <MiraReportInbox key={day} day={day} />
-    </> : <p>Kjo pamje është për administratorët dhe menaxherët e raporteve.</p>}
+    </> : <p>Kyçu për të parë propozimet.</p>}
   </div>
 }

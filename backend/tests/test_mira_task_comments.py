@@ -8,6 +8,9 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
+from app.api.deps import get_current_user
+from app.api.routers.mira import router
+from app.models.enums import UserRole
 from app.services import mira_task_comments as comments
 from app.services import discord_voice_openai as ai
 
@@ -120,6 +123,29 @@ def test_one_h_approval_cannot_replace_the_linked_task(monkeypatch):
         asyncio.run(comments.save(db, uuid4(), 'p', uuid4(), object()))
     assert error.value.status_code == 409
     write.assert_not_awaited()
+
+
+def test_one_h_inbox_and_dismissal_require_a_signed_in_user():
+    paths = {'/report-proposals', '/report-proposals/{meeting_id}/{proposal_id}/dismiss'}
+    endpoints = [route for route in router.routes if route.path in paths]
+    assert len(endpoints) == len(paths)
+    assert all(get_current_user in [dependency.call for dependency in route.dependant.dependencies]
+               for route in endpoints)
+
+
+def test_staff_can_approve_linked_one_h_task_from_another_department(monkeypatch):
+    meeting = SimpleNamespace(recorder='primary', request_id='auto1h-202612021149')
+    task = uuid4()
+    info = {'id': 'p', 'suggested_task_id': str(task)}
+    record = SimpleNamespace(proposals=[info])
+    staff = SimpleNamespace(id=uuid4(), role=UserRole.STAFF)
+    db = SimpleNamespace(get=AsyncMock(return_value=record), scalar=AsyncMock(return_value=task), commit=AsyncMock())
+    monkeypatch.setattr(comments, 'get_meeting', AsyncMock(return_value=meeting))
+    assert asyncio.run(comments.save(db, uuid4(), 'p', task, staff)) == {'saved_task_id': str(task)}
+    scope = str(db.scalar.call_args.args[0])
+    assert 'assigned_to' not in scope
+    assert record.proposals[0]['approved_by'] == str(staff.id)
+    db.commit.assert_awaited_once()
 
 
 def test_same_approval_fills_both_points_reports_without_overwriting_manual_answers(monkeypatch):

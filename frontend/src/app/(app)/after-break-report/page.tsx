@@ -502,7 +502,7 @@ export default function AfterBreakReportPage() {
 
   return (
     <ReportProposalScope key={reportDate} day={reportDate}
-      enabled={!!user && ["ADMIN", "MANAGER"].includes(user.role) && Boolean(draft && !draft.sent_at)}
+      enabled={!!user && Boolean(draft && !draft.sent_at)}
       onApproved={() => { void loadDraft() }}>
     <div className="mx-auto max-w-[1400px] space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-4">

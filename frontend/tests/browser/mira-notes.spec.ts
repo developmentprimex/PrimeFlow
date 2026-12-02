@@ -173,8 +173,8 @@ test("the Mira comments tab shows provenance and links a pending comment", async
   await expect(table.getByRole("link", { name: "Katalogu" })).toHaveAttribute("href", "/tasks/catalog")
 })
 
-test("the report inbox approves a 1H reason once", async ({ page }) => {
-  await shell(page, { role: "MANAGER" })
+test("a staff member can approve a 1H reason once from the report inbox", async ({ page }) => {
+  await shell(page)
   const taskId = "99999999-1111-4222-8333-999999999999"
   let saved = false
   const item = { id: "proposal", meeting_id: meetingId, meeting_title: "Mira 1H",
@@ -193,15 +193,92 @@ test("the report inbox approves a 1H reason once", async ({ page }) => {
     return route.fulfill({ json: { saved_task_id: taskId } })
   })
   await page.goto("/reports/mira-approvals?date=2026-12-01")
-  await expect(page.getByText("Mira propozon · Problem teknik")).toBeVisible()
+  await expect(page.getByText("Mira propozon", { exact: true })).toBeVisible()
+  await expect(page.getByText("Arsyeja e propozuar", { exact: true })).toBeVisible()
+  await expect(page.getByText("Problem teknik", { exact: true })).toBeVisible()
+  await expect(page.getByText("Komenti i propozuar", { exact: true })).toBeVisible()
   await expect(page.getByText("XXXLutz", { exact: true })).toBeVisible()
   await expect(page.getByRole("combobox", { name: "Detyra", exact: true })).toHaveCount(0)
   await expect(page.getByRole("link", { name: "Hap te M2 PIKAT" })).toHaveAttribute("href", "/m2-reporting-points?date=2026-12-01")
   await page.getByRole("button", { name: "Aprovo" }).click()
   await expect(page.getByText("Nuk ka propozime për këtë datë dhe gjendje.")).toBeVisible()
   await page.getByRole("combobox", { name: "Gjendja" }).selectOption("saved")
-  await expect(page.getByText("Përditësim i aprovuar · Problem teknik")).toBeVisible()
+  await expect(page.getByText("Përditësim i aprovuar", { exact: true })).toBeVisible()
   await expect(page.getByRole("button", { name: "Aprovo" })).toHaveCount(0)
+})
+
+test("staff see and approve 1H proposals in M2 and M3", async ({ page }) => {
+  await shell(page)
+  const day = "2026-12-01"
+  const examples = [
+    { id: "web", title: "XXXLutz – Importi i produkteve", reason: "TECHNICAL_PROBLEM", comment: "Importi nuk vazhdoi sepse faqja e XXXLutz ende nuk punon.", continuation: "", reports: ["M2", "M3"] },
+    { id: "photos", title: "PURIS – Fotot e katalogut", reason: "WAITING_CLIENT", comment: "Presim fotot e katalogut nga klienti.", continuation: "", reports: ["M3"] },
+    { id: "pm", title: "HOME24 – Kontrolli i çmimeve", reason: "OTHER_URGENCY", comment: "Kontrolli mbeti për pas pauzës për shkak të një urgjence tjetër.", continuation: "PO", reports: ["M2"] },
+  ]
+  const saved = new Set<string>()
+  const proposals = examples.map(example => ({ ...example, meeting_id: meetingId, meeting_title: "Mira 1H",
+    meeting_date: day, speaker: "Arta", reference: example.title, suggested_task_title: example.title,
+    suggested_task_id: `task-${example.id}`, task_title: example.title,
+    source_url: `/mira?tab=takimet&meeting=${meetingId}&source=discord&view=transcript#segment-demo-${example.id}` }))
+  await page.route("**/api/mira/report-proposals?*", route => {
+    const status = new URL(route.request().url()).searchParams.get("status")
+    const items = proposals.filter(item => status === "saved" ? saved.has(item.id) : !saved.has(item.id))
+      .map(item => ({ ...item, task_id: saved.has(item.id) ? item.suggested_task_id : null }))
+    return route.fulfill({ json: { items, has_more: false, recordings: [] } })
+  })
+  await page.route(`**/api/mira/meeting-catalog/discord/${meetingId}/task-comments/*`, route => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-1)!
+    const item = proposals.find(proposal => proposal.id === id)!
+    expect(route.request().postDataJSON()).toMatchObject({ task_id: item.suggested_task_id, reason: item.reason })
+    saved.add(id)
+    return route.fulfill({ json: { saved_task_id: item.suggested_task_id } })
+  })
+  const rowsFor = (kind: string) => proposals.filter(item => item.reports.includes(kind)).map(item => ({
+    task_id: item.suggested_task_id, title: item.title, assignees: "AK", department: "DEV", project: "Katalogë",
+    am_pm: "AM", task_type: "1H", status: "TODO", priority: "08:00", due_label: "SOT", progress: 0,
+    reason: saved.has(item.id) ? "Problem teknik" : "-", comment: saved.has(item.id) ? item.comment : "-",
+    mira_source_url: saved.has(item.id) ? item.source_url : undefined,
+  }))
+  for (const kind of ["M2", "M3"]) {
+    const path = kind.toLowerCase()
+    await page.route(`**/api/${path}-reporting-points?*`, route => route.fulfill({ json: {
+      id: `demo-${path}`, report_date: day, subject: `PIKAT PËR RAPORTIM ${kind}`, status: "DRAFT", sent_at: null,
+      generated_at: `${day}T10:00:00Z`, manual_answers: {},
+      data: kind === "M2" ? { unfinished_priority: rowsFor(kind) } : { untouched: rowsFor(kind) },
+    } }))
+  }
+  const screenshotDir = process.env.MIRA_DEMO_OUTPUT
+  const capture = async (name: string, target = page.locator("main")) => {
+    if (screenshotDir) await target.screenshot({ path: `${screenshotDir}/${name}.png`, animations: "disabled" })
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto(`/reports/mira-approvals?date=${day}`)
+  await expect(page.getByRole("button", { name: "Aprovo", exact: true })).toHaveCount(3)
+  await expect(page.getByText("Në pritje të klientit", { exact: true })).toBeVisible()
+  await expect(page.getByText("Vazhdon në PM", { exact: true })).toBeVisible()
+  await capture("01-propozimet")
+
+  await page.goto(`/m3-reporting-points?date=${day}`)
+  const m3Pending = page.getByRole("row").filter({ hasText: examples[0].title })
+  await expect(m3Pending.getByText("Arsyeja e propozuar", { exact: true })).toBeVisible()
+  await expect(m3Pending.getByText("Komenti i propozuar", { exact: true })).toBeVisible()
+
+  await page.goto(`/m2-reporting-points?date=${day}`)
+  const m2 = page.getByRole("row").filter({ hasText: examples[0].title })
+  await expect(m2.getByRole("button", { name: "Aprovo" })).toBeVisible()
+  await expect(m2.getByText("Arsyeja e propozuar", { exact: true })).toBeVisible()
+  await expect(m2.getByText("Komenti i propozuar", { exact: true })).toBeVisible()
+  await capture("02-m2-para-aprovimit", m2)
+  await m2.getByRole("button", { name: "Aprovo" }).click()
+  await expect(m2.getByRole("link", { name: "Burimi · Mira" })).toBeVisible()
+  await capture("03-m2-pas-aprovimit", m2)
+
+  await page.goto(`/m3-reporting-points?date=${day}`)
+  const m3 = page.getByRole("row").filter({ hasText: examples[0].title })
+  await expect(m3.getByText("Problem teknik", { exact: true })).toBeVisible()
+  await expect(m3.getByRole("button", { name: "Aprovo" })).toHaveCount(0)
+  await capture("04-m3-i-njejti-aprovim", m3)
+  expect([...saved]).toEqual(["web"])
 })
 
 test("a manager can rename a Discord recording from the catalog", async ({ page }) => {

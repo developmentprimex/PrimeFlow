@@ -244,9 +244,9 @@ export default function M2ReportingPointsPage() {
           {saveError ? `Ruajtja automatike dështoi: ${saveError} Provo Ruaj përgjigjet.` : savingAnswers || dirty ? "Duke ruajtur përgjigjet…" : "Përgjigjet ruhen automatikisht për datën e këtij raporti."}
         </p> : null}
     {loading ? <p className="py-10 text-center text-muted-foreground">Duke ngarkuar raportin…</p> : report ? <>
-      <ReportProposalScope key={day} day={day} enabled={!!user && ["ADMIN", "MANAGER"].includes(user.role) && !report.sent_at}
+      <ReportProposalScope key={day} day={day} enabled={!!user && !report.sent_at}
         onApproved={() => { void apiFetch(`${API}?report_date=${day}`).then(responseJson<ReportingPointsReport>).then(acceptReport).catch(() => {}) }}>
-        {user && ["ADMIN", "MANAGER"].includes(user.role) && <Link className="text-sm underline"
+        {user && <Link className="text-sm underline"
           href={`/reports/mira-approvals?date=${day}`}>Të gjitha propozimet e Mira-s</Link>}
         <M2ReportingPointsView report={report} answers={answers} disabled={!canManage || !!busy} onAnswerChange={changeAnswer} />
       </ReportProposalScope>

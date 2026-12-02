@@ -171,6 +171,9 @@ async def place_task(
     if row is None:
         raise HTTPException(409, "Plani u ndryshua ndërkohë. Provo përsëri.")
     placement = plan.Placement.model_validate(row.placement or {})
+    if placement.automatic_only:
+        placement.automatic_only = False
+        placement.assignment_keys = []
     if placement.assignment_keys is not None and key not in placement.assignment_keys:
         placement.assignment_keys.append(key)
     placement.overrides[key] = slot
@@ -232,16 +235,24 @@ async def move_assignment(
         if getattr(exc.orig, "sqlstate", None) != "42703" or "placement" not in str(exc.orig):
             raise
         raise HTTPException(503, "Ruajtja e zhvendosjeve kërkon migrimin 0229 të bazës së të dhënave.") from exc
-    if row is None:
-        raise HTTPException(404, "Detyra nuk është në planin e kësaj jave.")
-    placement = plan.Placement.model_validate(row.placement or {})
-    cards = await plan.load_cards(db, [(kind, reference_id)], {(kind, reference_id): placement})
-    if not cards or not any(entry.task_id == payload.task_id and entry.user_id == payload.user_id
-                           for entry in cards[0].assignments):
-        raise HTTPException(404, "Përgjegjësi i detyrës nuk u gjet.")
+    placement = plan.Placement.model_validate(row.placement or {}) if row else plan.Placement(automatic_only=True)
     key = plan.assignment_key(payload.task_id, payload.user_id)
-    if placement.assignment_keys is not None and key not in placement.assignment_keys:
-        raise HTTPException(404, "Përgjegjësi i detyrës nuk është në këtë plan.")
+    if placement.automatic_only or (placement.assignment_keys is not None and key not in placement.assignment_keys):
+        cards = await plan.cards_for_week(db, week_start)
+    else:
+        cards = await plan.load_cards(db, [(kind, reference_id)], {(kind, reference_id): placement})
+    if not any(entry.task_id == payload.task_id and entry.user_id == payload.user_id
+               for card in cards if (card.kind, card.reference_id) == (kind, reference_id)
+               for entry in card.assignments):
+        raise HTTPException(404, "Përgjegjësi i detyrës nuk u gjet.")
+    if row is None:
+        await db.execute(insert(WeeklyPlannerShortSelection).values(
+            week_start=week_start, kind=kind, reference_id=reference_id, placement=placement.model_dump(mode="json"),
+        ).on_conflict_do_nothing())
+        row = await db.get(WeeklyPlannerShortSelection, (week_start, kind, reference_id), with_for_update=True)
+        if row is None:
+            raise HTTPException(409, "Plani u ndryshua ndërkohë. Provo përsëri.")
+        placement = plan.Placement.model_validate(row.placement or {})
     placement.overrides[key] = plan.SlotRange(day=payload.day, period=payload.period, through=payload.through)
     row.placement = placement.model_dump(mode="json")
     await db.commit()

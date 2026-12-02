@@ -52,7 +52,9 @@
     ".next-recorder-test/finance-local/types/**/*.ts",
     ".next-recorder-test/finance-local/dev/types/**/*.ts",
     ".next-recorder-test/postponements/types/**/*.ts",
-    ".next-recorder-test/postponements/dev/types/**/*.ts"
+    ".next-recorder-test/postponements/dev/types/**/*.ts",
+    ".next-recorder-test/short-plan-dev/types/**/*.ts",
+    ".next-recorder-test/short-plan-dev/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

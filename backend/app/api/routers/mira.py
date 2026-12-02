@@ -109,7 +109,7 @@ async def list_mira_task_comments(status: Literal['all', 'pending', 'saved'] = '
 @router.get('/report-proposals')
 async def list_report_proposals(day: date, status: Literal['all', 'pending', 'saved'] = 'pending',
         offset: int = Query(default=0, ge=0), db: AsyncSession = Depends(get_db),
-        user=Depends(require_manager_or_admin)):
+        user=Depends(get_current_user)):
     result = await mira_task_comments.list_comments(db, user, status=status, offset=offset, limit=50,
         report_day=day, reporting=True)
     result['recordings'] = await mira_task_comments.unprocessed_recordings(db, day)
@@ -142,7 +142,7 @@ async def save_meeting_task_comment(meeting_id: uuid.UUID, proposal_id: str, pay
 
 @router.post('/report-proposals/{meeting_id}/{proposal_id}/dismiss')
 async def dismiss_report_proposal(meeting_id: uuid.UUID, proposal_id: str, db: AsyncSession = Depends(get_db),
-        user=Depends(require_manager_or_admin)):
+        user=Depends(get_current_user)):
     await mira_task_comments.dismiss(db, meeting_id, proposal_id, user)
     return {'dismissed': True}
 

@@ -84,8 +84,7 @@ def meeting_access(user):
         return true()
     own_recording = or_(DiscordVoiceMeeting.user_id == user.id, and_(
         DiscordVoiceMeeting.department_id.is_not(None), DiscordVoiceMeeting.department_id == user.department_id))
-    # 1H reporting is cross-department. Review and approval use the existing report roles.
-    return and_(DiscordVoiceMeeting.recorder == 'ai_agent', own_recording)
+    return or_(one_h_scope(), and_(DiscordVoiceMeeting.recorder == 'ai_agent', own_recording))
 
 
 async def get_meeting(db, meeting_id, user, *, lock=False):
@@ -267,7 +266,9 @@ async def extract(segments, day, *, one_h=False, slot=None, period=None):
 
 
 async def append_comment(db, meeting, proposal, task_id, user):
-    task = await db.scalar(select(Task.id).where(Task.id == task_id, task_scope(meeting, user)).with_for_update())
+    # A 1H approval can only apply to the exact task already linked to the proposal.
+    scope = true() if is_one_h(meeting) and proposal.get('suggested_task_id') == str(task_id) else task_scope(meeting, user)
+    task = await db.scalar(select(Task.id).where(Task.id == task_id, scope).with_for_update())
     if task is None:
         raise HTTPException(404, 'Detyra e zgjedhur nuk është e disponueshme për këtë takim.')
     return {**proposal, 'saved_task_id': str(task_id)}
@@ -639,6 +640,6 @@ async def dismiss(db, meeting_id, proposal_id, user):
         raise HTTPException(404, 'Propozimi nuk u gjet.')
     if proposal.get('saved_task_id'):
         raise HTTPException(409, 'Propozimi është aprovuar.')
-    record.proposals = [{**p, 'dismissed_at': datetime.now(report_timezone()).isoformat()}
+    record.proposals = [{**p, 'dismissed_at': datetime.now(report_timezone()).isoformat(), 'dismissed_by': str(user.id)}
                         if p['id'] == proposal_id else p for p in record.proposals]
     await db.commit()

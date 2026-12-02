@@ -26,7 +26,7 @@ type ShortTask = {
   project_id: string | null
   project_title: string | null
   department_id?: string | null
-  assignments: { user_id: string | null; name: string | null; task_id: string; due_date: string | null; status: string }[]
+  assignments: { user_id: string | null; name: string | null; task_id: string; due_date: string | null; status: string; urgent?: boolean; automatic?: boolean }[]
   is_bllok: boolean
   is_r1: boolean
   is_1h_report: boolean
@@ -199,41 +199,42 @@ function ExternalMeetingSidebar({ shared, outside }: {
   )
 }
 
-const taskPageSize = 40
+const taskPageSize = 100
 
 function CurrentTaskList({ owner, apiFetch, week, days, planned, busy, onDrag, onPlace }: {
   owner: UserLookup; apiFetch: ApiFetch; week: string; days: string[]; planned: Set<string>; busy: boolean
   onDrag: (target: DragTarget | null) => void
   onPlace: (target: SidebarTask, slot: Slot) => void
 }) {
-  const [page, setPage] = useState(0)
-  const [result, setResult] = useState<{ page: number; items: CurrentTask[]; more: boolean }>({ page: -1, items: [], more: false })
+  const [result, setResult] = useState<CurrentTask[] | "error" | null>(null)
   const [retry, setRetry] = useState(0)
-  const [error, setError] = useState(false)
-  const loading = !error && page !== result.page
 
   useEffect(() => {
     const controller = new AbortController()
-    const params = new URLSearchParams({
-      limit: String(taskPageSize), offset: String(page * taskPageSize),
-    })
-    void apiFetch(`${root(week)}/current-tasks/${owner.id}?${params}`, { signal: controller.signal }).then(async (response) => {
-      if (!response.ok) throw new Error()
-      const items = await response.json() as CurrentTask[]
-      if (!controller.signal.aborted) setResult((previous) => ({
-        page, items: page === 0 ? items : [...previous.items, ...items.filter((item) => !previous.items.some((old) => old.id === item.id))],
-        more: items.length === taskPageSize,
-      }))
-    }).catch(() => { if (!controller.signal.aborted) setError(true) })
+    async function loadTasks() {
+      const tasks = new Map<string, CurrentTask>()
+      for (let offset = 0; !controller.signal.aborted; offset += taskPageSize) {
+        const response = await apiFetch(
+          `${root(week)}/current-tasks/${owner.id}?limit=${taskPageSize}&offset=${offset}`, { signal: controller.signal },
+        )
+        if (!response.ok) throw new Error()
+        const items = await response.json() as CurrentTask[]
+        for (const task of items) tasks.set(task.id, task)
+        if (items.length < taskPageSize) break
+      }
+      if (!controller.signal.aborted) setResult([...tasks.values()])
+    }
+    void loadTasks().catch(() => { if (!controller.signal.aborted) setResult("error") })
     return () => controller.abort()
-  }, [apiFetch, owner.id, page, retry, week])
+  }, [apiFetch, owner.id, retry, week])
 
   return (
     <>
-      <ul className="max-h-72 space-y-1 overflow-y-auto pr-1">
-        {result.items.map((task) => {
+      <ul className="space-y-1">
+        {Array.isArray(result) && result.map((task) => {
           const target = { taskId: task.id, ownerId: owner.id, column: `${owner.department_id}:${owner.id}` }
-          const title = getPlainMarkedText(task.title).split(/\r?\n/).find((line) => line.trim())?.trim() || "Detyrë pa titull"
+          const title = getPlainMarkedText(task.title.replace(/<br\s*\/?>|<\/(?:p|div)>/gi, "\n"))
+            .split(/\r?\n/).find((line) => line.trim())?.trim() || "Detyrë pa titull"
           return (
             <li key={task.id} draggable={!busy}
               className="flex cursor-grab items-center gap-1 rounded border bg-background p-1.5 text-xs active:cursor-grabbing"
@@ -246,12 +247,13 @@ function CurrentTaskList({ owner, apiFetch, week, days, planned, busy, onDrag, o
               onDragEnd={() => onDrag(null)}>
               <GripVertical className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               <div className="min-w-0 flex-1">
-                <Link href={`/tasks/${task.id}`} draggable={false} title={title} className="block truncate font-medium hover:underline">{title}</Link>
+                <Link href={`/tasks/${task.id}`} draggable={false}
+                  className="block whitespace-normal font-medium [overflow-wrap:anywhere] hover:underline">{title}</Link>
                 {planned.has(task.id) && <span className="text-muted-foreground">Në plan</span>}
               </div>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <button type="button" disabled={busy} className="rounded p-1 hover:bg-muted"
+                  <button type="button" disabled={busy} className="shrink-0 rounded p-1 hover:bg-muted"
                     aria-label={`Vendose në plan: ${title}`} title="Zgjidh ditën dhe periudhën">
                     <CalendarDays className="size-4" aria-hidden="true" />
                   </button>
@@ -268,10 +270,10 @@ function CurrentTaskList({ owner, apiFetch, week, days, planned, busy, onDrag, o
           )
         })}
       </ul>
-      {loading && <p role="status" className="text-xs text-muted-foreground">Duke ngarkuar detyrat…</p>}
-      {error && <Button type="button" variant="outline" size="sm" onClick={() => { setError(false); setRetry((value) => value + 1) }}>Provo përsëri</Button>}
-      {!loading && !error && result.items.length === 0 && <p className="text-xs text-muted-foreground">S’ka detyra aktive.</p>}
-      {!loading && !error && result.more && <Button type="button" variant="outline" size="sm" onClick={() => setPage(page + 1)}>Shfaq të tjera</Button>}
+      {result === null && <p role="status" className="text-xs text-muted-foreground">Duke ngarkuar detyrat…</p>}
+      {result === "error" && <Button type="button" variant="outline" size="sm"
+        onClick={() => { setResult(null); setRetry((value) => value + 1) }}>Provo përsëri</Button>}
+      {Array.isArray(result) && result.length === 0 && <p className="text-xs text-muted-foreground">S’ka detyra aktive.</p>}
     </>
   )
 }
@@ -318,6 +320,7 @@ function ShortCard({ entry: { task, assignments, taskId, status }, busy, onRemov
   onMove: (target: MoveTarget, slot: Slot) => void
 }) {
   const flags = [
+    [assignments.some((entry) => entry.urgent), "!!!", "border-red-300 bg-red-50 text-red-800"],
     [task.is_bllok, "BLL", "border-red-200 bg-red-50 text-red-800"],
     [task.is_r1, "R1", "border-indigo-200 bg-indigo-50 text-indigo-800"],
     [task.is_1h_report, "1H", "border-amber-200 bg-amber-50 text-amber-800"],
@@ -364,10 +367,10 @@ function ShortCard({ entry: { task, assignments, taskId, status }, busy, onRemov
               )))}
             </DropdownMenuContent>
           </DropdownMenu>}
-          <button type="button" className="inline-flex size-5 items-center justify-center rounded hover:bg-black/10 disabled:opacity-50"
+          {!assignments.every((entry) => entry.automatic) && <button type="button" className="inline-flex size-5 items-center justify-center rounded hover:bg-black/10 disabled:opacity-50"
             aria-label={`Hiqe nga plani Short: ${heading}`} title="Hiqe nga parashikimi" disabled={busy} onClick={onRemove}>
             <X className="size-3.5" aria-hidden="true" />
-          </button>
+          </button>}
         </div>
       </div>
       {showOwner && task.project_title && <p className="truncate">{task.project_title}</p>}
@@ -657,7 +660,15 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
                                     ("taskId" in dragged || slotKey(dragged.slot) !== slotKey(slot))
                                   const meetings = meetingsByCell.get(meetingCell(row.day, period, id)) ?? []
                                   const groups = row.periods[period].get(id) ?? []
-                                  return <td key={id} className={cn("space-y-1 border-b px-1.5 py-1.5 align-top", canDrop && "bg-primary/10")}
+                                  return <td key={id} className={cn(
+                                    "space-y-1 border-b px-1.5 py-1.5 align-top",
+                                    id && "cursor-pointer hover:bg-muted/60",
+                                    canDrop ? "bg-primary/10" : pickedOwner?.id === id && "bg-muted/40",
+                                  )}
+                                    onClick={id ? (event) => {
+                                      if (dragTarget.current || (event.target as Element).closest("a, button, [role='menuitem'], [draggable='true']")) return
+                                      setTaskOwnerId(id)
+                                    } : undefined}
                                     onDragOver={(event) => {
                                       const target = dragTarget.current
                                       if (isWorkday && target?.column === column && !pending) {
@@ -700,7 +711,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
             </ul>
           </div>}
         </div>
-        <aside className="space-y-3 @min-[58rem]:sticky @min-[58rem]:top-3 @min-[58rem]:max-h-[calc(100dvh-2rem)] @min-[58rem]:overflow-y-auto">
+        <aside className="min-w-0 space-y-3">
           <section aria-labelledby="short-current-tasks-title" className="space-y-2 rounded-lg border bg-muted/30 p-3">
             <h3 id="short-current-tasks-title" className="text-sm font-semibold">Detyrat aktuale</h3>
             <select aria-label="Zgjidh personin për detyrat aktuale" value={pickedOwner?.id ?? ""}

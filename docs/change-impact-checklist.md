@@ -1096,12 +1096,21 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Detyra shfaqet një herë për secilin përgjegjës, të hënën AM kur
   s'ka vendosje të ruajtur. Drag-and-drop dhe menuja Lëviz ruajnë ditën dhe
   AM/PM në Short, për të njëjtin përgjegjës.
+  Detyrat aktive me kodin `CLIENT_URGENT` (`!!!`) shfaqen automatikisht
+  sipas javës. Kontrollo simbolin e vetëm dhe atë të kombinuar, shmangien e
+  kopjeve kur detyra është zgjedhur tashmë, ruajtjen e vendosjes dhe heqjen e
+  shfaqjes automatike kur simboli hiqet. Java aktuale përfshin afatet e kaluara.
   Doreza në këndin e kartës shtrin vendosjen deri në qelizën ku lëshohet,
   përfshirë të gjitha periudhat AM/PM ndërmjet. Intervali ruhet në `placement`
   dhe kontrollohet pas rifreskimit, bashkë me vendosjet e mëparshme njëqelizore.
   Paneli “Detyrat aktuale” lexon detyrat aktive të personit të zgjedhur.
+  Klikimi te emri ose te hapësira e lirë e kolonës e zgjedh personin në filtër.
+  Titulli në panel paraqet të plotë rreshtin e parë të detyrës dhe mbështillet
+  në gjerësinë e panelit.
+  Paneli ngarkon automatikisht të gjitha faqet e detyrave dhe zgjatet me
+  përmbajtjen, me lëvizje në nivel faqeje.
   Paneli dhe kërkimi “Shto detyrë ekzistuese” përjashtojnë detyrat e sistemit.
-  Kontrollo kalimin mes personave, faqosjen, vendosjen nga paneli te dita dhe
+  Kontrollo kalimin mes personave, listat me mbi një faqe, vendosjen nga paneli te dita dhe
   AM/PM e zgjedhur dhe ruajtjen vetëm për përgjegjësin e zgjedhur në Short.
   Renditja e departamenteve është Development, Graphic Design, PCM, GA, Finance,
   pastaj departamentet e tjera. Short nuk ka seksion “Pa departament”.
@@ -1474,7 +1483,8 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   nga Discord. Mira lidh detyrën nga citimi i përgjigjes ose pyetjes së afërt,
   lista e folësit dhe sloti i datës. Rastet pa lidhje të mbështetur nuk
   shfaqen. Detyra dhe përditësimi aprovohen bashkë te lista ose te rreshti në
-  M2/M3 PIKAT. Arsyeja, komenti dhe vazhdimi PM përdoren si plotësim i
+  M2/M3 PIKAT. Përdoruesit e kyçur mund të shohin, aprovojnë ose heqin
+  propozimet 1H në të gjitha departamentet. Arsyeja, komenti dhe vazhdimi PM përdoren si plotësim i
   fushave boshe, me përparësi për përgjigjet e ruajtura në raport.
   Kontrollo M2 Post-Break, M3 Meetings Report, Task Details, Daily Report,
   Realization ditor/javor dhe Excel-in ditor, si edhe preview, emailin,

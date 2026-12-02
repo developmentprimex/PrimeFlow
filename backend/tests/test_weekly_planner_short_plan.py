@@ -2,7 +2,7 @@ import asyncio
 import os
 import unittest
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
@@ -52,6 +52,44 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
         async with self.engine.begin() as conn:
             await conn.execute(text(f'DROP SCHEMA IF EXISTS {self.schema} CASCADE'))
         await self.engine.dispose()
+
+    async def test_urgent_tasks_appear_without_duplicate_and_keep_short_position(self):
+        week = date(2026, 11, 30)
+        start = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
+        async with self.sessions() as db:
+            urgent = Task(title="Urgjente", assigned_to=self.uid, department_id=self.did,
+                          start_date=start, due_date=start, one_h_marker="FLAG,CLIENT_URGENT")
+            normal = Task(title="Prioritet tjetër", assigned_to=self.uid, department_id=self.did,
+                          start_date=start, due_date=start, one_h_marker="DOUBLE_EXCLAM")
+            done = Task(title="E kryer", assigned_to=self.uid, department_id=self.did,
+                        start_date=start, due_date=start, one_h_marker="CLIENT_URGENT", status="DONE")
+            db.add_all([urgent, normal, done])
+            await db.commit()
+
+            automatic, = await get_plan(week, db, None)
+            self.assertTrue(automatic.assignments[0].urgent)
+            self.assertTrue(automatic.assignments[0].automatic)
+            self.assertEqual(automatic.task_id, urgent.id)
+            self.assertEqual(await get_plan(week - timedelta(days=7), db, None), [])
+            self.assertIsNone(await db.get(WeeklyPlannerShortSelection, (week, "task", urgent.id)))
+            await move_assignment(week, "task", urgent.id, MoveAssignment(
+                task_id=urgent.id, user_id=self.uid, day=start.date(), period="pm",
+            ), db, None)
+            moved, = await get_plan(week, db, None)
+            self.assertEqual(moved.placement.overrides[f"{urgent.id}:{self.uid}"].period, "pm")
+            urgent.one_h_marker = None
+            await db.commit()
+            self.assertEqual(await get_plan(week, db, None), [])
+            urgent.one_h_marker = "CLIENT_URGENT"
+            await db.commit()
+            await include_task(week, urgent.id, db, None)
+            selected, = await get_plan(week, db, None)
+            self.assertFalse(selected.assignments[0].automatic)
+            self.assertEqual(selected.placement.overrides[f"{urgent.id}:{self.uid}"].period, "pm")
+            urgent.one_h_marker = None
+            await db.commit()
+            manual, = await get_plan(week, db, None)
+            self.assertFalse(manual.assignments[0].urgent)
 
     async def test_pin_note_sets_kush_without_creating_task_and_saves_range(self):
         week = date(2026, 11, 30)

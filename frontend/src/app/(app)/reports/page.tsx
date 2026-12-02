@@ -306,7 +306,7 @@ export default function ReportsPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-lg font-semibold">Reports & Exports</div>
-        {canViewAllDepartments && <Button asChild variant="outline"><Link href="/reports/mira-approvals">Për aprovim nga Mira</Link></Button>}
+        {user && <Button asChild variant="outline"><Link href="/reports/mira-approvals">Për aprovim nga Mira</Link></Button>}
       </div>
       <Card>
         <CardHeader>

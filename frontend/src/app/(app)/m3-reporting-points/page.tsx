@@ -244,9 +244,9 @@ export default function M3ReportingPointsPage() {
           {saveError ? `Ruajtja automatike dështoi: ${saveError} Provo ${canManage ? "Ruaj përgjigjet" : "Ruaj komentet"}.` : savingAnswers || dirty ? "Duke ruajtur përgjigjet…" : "Përgjigjet ruhen automatikisht për datën e këtij raporti."}
         </p> : null}
     {loading ? <p className="py-10 text-center text-muted-foreground">Duke ngarkuar raportin…</p> : report ? <>
-      <ReportProposalScope key={day} day={day} enabled={!!user && ["ADMIN", "MANAGER"].includes(user.role) && !report.sent_at}
+      <ReportProposalScope key={day} day={day} enabled={!!user && !report.sent_at}
         onApproved={() => { void apiFetch(`${API}?report_date=${day}`).then(responseJson<ReportingPointsReport>).then(acceptReport).catch(() => {}) }}>
-        {user && ["ADMIN", "MANAGER"].includes(user.role) && <Link className="text-sm underline"
+        {user && <Link className="text-sm underline"
           href={`/reports/mira-approvals?date=${day}`}>Të gjitha propozimet e Mira-s</Link>}
         <M3ReportingPointsView report={report} answers={answers} disabled={!canManage || !!busy} meetingCommentsDisabled={!canAccess}
           onAnswerChange={changeAnswer} realizationCommentsDisabled={!!busy || savingAnswers}
