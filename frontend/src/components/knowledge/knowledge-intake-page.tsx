@@ -1,8 +1,9 @@
 "use client"
 
 import { useEffect, useState, type FormEvent } from "react"
-import { CheckCircle2, FileText, Loader2, Send, Sparkles, X } from "lucide-react"
+import { CheckCircle2, FileText, Folder, Loader2, Send, Sparkles, X } from "lucide-react"
 
+import { KnowledgeDestination } from "@/components/knowledge/knowledge-destination"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card"
@@ -24,10 +25,12 @@ type Draft = {
   files: { name: string; sha256: string }[]
   sources: string[]
   warnings: string[]
+  target_path?: string | null
 }
 
-type Receipt = { id: string; project_id: string; status: "PENDING"; revision: number }
+type Receipt = { id: string; project_id: string; status: "PENDING"; revision: number; target_path?: string | null }
 type Result<T> = { ok: true; value: T } | { ok: false; error: string }
+type FolderNode = { name: string; path: string; selectable: boolean; children: Map<string, FolderNode> }
 
 const errorsByStatus: Record<number, string> = {
   401: "Sesioni ka skaduar. Hyr përsëri në PrimeFlow.",
@@ -83,11 +86,65 @@ function DraftSources({ draft }: { draft: Draft }) {
   )
 }
 
+function folderTree(paths: string[]) {
+  const roots = new Map<string, FolderNode>()
+  for (const path of paths) {
+    const segments = path.split("/")
+    let branch = roots
+    for (const [index, name] of segments.entries()) {
+      let node = branch.get(name)
+      if (!node) {
+        node = { name, path: segments.slice(0, index + 1).join("/"), selectable: false, children: new Map() }
+        branch.set(name, node)
+      }
+      if (index === segments.length - 1) node.selectable = true
+      branch = node.children
+    }
+  }
+  return roots
+}
+
+function FolderChoices({ nodes, selected, onChange }: {
+  nodes: Map<string, FolderNode>
+  selected: string
+  onChange: (path: string) => void
+}) {
+  return (
+    <ul className="space-y-1">
+      {[...nodes.values()].map((node) => (
+        <li key={node.path}>
+          {node.selectable ? (
+            <label className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted has-checked:bg-muted">
+              <input type="radio" name="target_folder" value={node.path} checked={selected === node.path} aria-label={node.path}
+                className="shrink-0 accent-primary" required onChange={() => onChange(node.path)} />
+              <Folder className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="min-w-0 wrap-anywhere">{node.name}</span>
+            </label>
+          ) : (
+            <div className="flex items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground">
+              <Folder className="size-4 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 wrap-anywhere">{node.name}</span>
+            </div>
+          )}
+          {node.children.size ? (
+            <div className="ml-3 border-l pl-2">
+              <FolderChoices nodes={node.children} selected={selected} onChange={onChange} />
+            </div>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function IntakeForm() {
   const { apiFetch } = useAuth()
   const [projectResult, setProjectResult] = useState<Result<{ projects: string[] }>>()
   const [retry, setRetry] = useState(0)
   const [project, setProject] = useState("")
+  const [folderResult, setFolderResult] = useState<{ project: string; result: Result<{ folders: string[] }> }>()
+  const [folderRetry, setFolderRetry] = useState(0)
+  const [targetFolder, setTargetFolder] = useState("")
   const [files, setFiles] = useState<File[]>([])
   const [instruction, setInstruction] = useState("")
   const [draft, setDraft] = useState<Draft>()
@@ -104,6 +161,21 @@ function IntakeForm() {
     })
     return () => controller.abort()
   }, [apiFetch, retry])
+
+  useEffect(() => {
+    if (!project) return
+    const controller = new AbortController()
+    const query = new URLSearchParams({ project_id: project })
+    const request = apiFetch(`${intakePath}/folders?${query}`, { cache: "no-store", signal: controller.signal })
+    void readResult<{ folders: string[] }>(request, "Folderët nuk u ngarkuan.").then((result) => {
+      if (!controller.signal.aborted) setFolderResult({ project, result })
+    })
+    return () => controller.abort()
+  }, [apiFetch, project, folderRetry])
+
+  const projectFolders = folderResult?.project === project ? folderResult.result : undefined
+  const allowedFolders = projectFolders?.ok ? projectFolders.value.folders : []
+  const hasTarget = targetFolder !== "" && allowedFolders.includes(targetFolder)
 
   function addFiles(selected: File[]) {
     setFileError("")
@@ -129,6 +201,10 @@ function IntakeForm() {
   async function createDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy) return
+    if (!hasTarget) {
+      setError("Zgjidh folderin e destinacionit.")
+      return
+    }
     if (!files.length || !instruction.trim()) {
       setError("Shto të paktën një skedar dhe shkruaj udhëzimin për draftin.")
       return
@@ -138,6 +214,7 @@ function IntakeForm() {
     setBusy(true)
     const form = new FormData()
     form.set("project_id", project)
+    form.set("target_folder", targetFolder)
     form.set("instruction", instruction.trim())
     files.forEach((file) => form.append("files", file))
     const result = await readResult<Draft>(apiFetch(`${intakePath}/draft`, { method: "POST", body: form }), "Drafti nuk u krijua. Provo përsëri.")
@@ -166,7 +243,7 @@ function IntakeForm() {
     }), "Propozimi nuk u dërgua. Provo përsëri.")
     setBusy(false)
     if (result.ok) {
-      setReceipt(result.value)
+      setReceipt({ ...result.value, target_path: result.value.target_path ?? draft.target_path })
       setDraft(undefined)
       setInstruction("")
     } else {
@@ -202,6 +279,7 @@ function IntakeForm() {
           <dt className="text-muted-foreground">ID e propozimit</dt>
           <dd className="font-mono wrap-anywhere">{receipt.id}</dd>
         </dl>
+        {receipt.target_path ? <KnowledgeDestination path={receipt.target_path} /> : null}
         <Button variant="outline" onClick={() => setReceipt(undefined)}>Shto dokumente të tjera</Button>
       </CardContent>
     </Card>
@@ -216,6 +294,7 @@ function IntakeForm() {
       <CardContent>
         <form onSubmit={submitDraft} aria-busy={busy}>
           <fieldset disabled={busy} className="space-y-5">
+            {draft.target_path ? <KnowledgeDestination path={draft.target_path} /> : null}
             <div className="space-y-2">
               <Label htmlFor="intake-title">Titulli</Label>
               <Input id="intake-title" value={draft.title} maxLength={160} required onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
@@ -248,11 +327,32 @@ function IntakeForm() {
           <fieldset disabled={busy} className="space-y-5">
             <div className="space-y-2">
               <Label htmlFor="intake-project">Projekti</Label>
-              <select id="intake-project" className="border-input bg-background focus-visible:ring-ring/50 h-9 w-full rounded-md border px-3 text-sm shadow-xs focus-visible:ring-[3px] focus-visible:outline-none sm:max-w-xs" value={project} required onChange={(event) => setProject(event.target.value)}>
+              <select id="intake-project" className="border-input bg-background focus-visible:ring-ring/50 h-9 w-full rounded-md border px-3 text-sm shadow-xs focus-visible:ring-[3px] focus-visible:outline-none sm:max-w-xs" value={project} required onChange={(event) => {
+                setProject(event.target.value)
+                setTargetFolder("")
+                setFolderResult(undefined)
+                setError("")
+              }}>
                 <option value="">Zgjidh projektin</option>
                 {projectResult.value.projects.map((id) => <option key={id} value={id}>{id}</option>)}
               </select>
             </div>
+            {project ? (
+              <fieldset className="min-w-0 space-y-2">
+                <legend className="text-sm font-medium">Folderi i destinacionit</legend>
+                {!projectFolders ? <p role="status" className="text-sm text-muted-foreground">Po ngarkohen folderët…</p> : projectFolders.ok === false ? (
+                  <div className="space-y-2 text-sm">
+                    <p role="alert">{projectFolders.error}</p>
+                    <Button type="button" size="sm" variant="outline" onClick={() => { setFolderResult(undefined); setFolderRetry((current) => current + 1) }}>Riprovo ngarkimin e folderëve</Button>
+                  </div>
+                ) : allowedFolders.length ? (
+                  <div className="max-h-60 overflow-y-auto rounded-md border p-2">
+                    <FolderChoices nodes={folderTree(allowedFolders)} selected={targetFolder} onChange={(path) => { setTargetFolder(path); setError("") }} />
+                  </div>
+                ) : <p className="text-sm text-muted-foreground">Ky projekt nuk ka folderë të disponueshëm për publikim.</p>}
+                {hasTarget ? <KnowledgeDestination path={`02_PROJECTS/${project}/${targetFolder}`} folder /> : null}
+              </fieldset>
+            ) : null}
             <div className="space-y-2">
               <Label htmlFor="intake-files">Dokumentet</Label>
               <Input id="intake-files" type="file" multiple accept=".pdf,.docx,.xlsx" aria-describedby="intake-file-help" onChange={(event) => {
@@ -282,7 +382,7 @@ function IntakeForm() {
               <Textarea id="intake-instruction" value={instruction} maxLength={2000} required rows={4} placeholder="Çfarë dokumenti dëshiron të përgatitësh nga këta skedarë?" onChange={(event) => setInstruction(event.target.value)} />
             </div>
             {error ? <p role="alert" className="text-sm text-destructive wrap-anywhere">{error}</p> : null}
-            <Button type="submit"><Sparkles />Krijo draftin</Button>
+            <Button type="submit" disabled={!hasTarget}><Sparkles />Krijo draftin</Button>
           </fieldset>
           {busy ? <p role="status" className="mt-3 flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" aria-hidden="true" />Po përpunohen dokumentet dhe po krijohet drafti…</p> : null}
         </form>

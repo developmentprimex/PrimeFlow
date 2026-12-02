@@ -368,6 +368,11 @@ jobs:
           echo MCP_ASSISTANT_ALLOWED_EMAILS=%MCP_ASSISTANT_ALLOWED_EMAILS% >> backend\.env
           echo MCP_ASSISTANT_INTERNAL_SECRET=%MCP_ASSISTANT_INTERNAL_SECRET% >> backend\.env
           echo MCP_ASSISTANT_RESOURCE_URL=https://mcp-flow.primexeu.com/mcp >> backend\.env
+          if exist "D:\PrimeFlowKnowledge\secrets\review-secret.txt" (
+            echo KNOWLEDGE_PROPOSALS_INTERNAL_URL=http://127.0.0.1:8772/internal/knowledge-proposals>>backend\.env
+            echo KNOWLEDGE_PROPOSALS_INTERNAL_SECRET_FILE=D:/PrimeFlowKnowledge/secrets/review-secret.txt>>backend\.env
+            echo KNOWLEDGE_STRUCTURE_ROOT=F:/FILES/PRIMEX_AI_KNOWLEDGE>>backend\.env
+          )
           echo OAUTH_ISSUER_URL=https://api-flow.primexeu.com >> backend\.env
           echo GA_TIMEZONE=Europe/Belgrade >> backend\.env
           echo MS_TODO_ENABLED=%MS_TODO_ENABLED% >> backend\.env

@@ -696,8 +696,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   zgjerimin e pemës dhe kufizimin e API-së. Pamja lexon vetëm folderët.
 - Knowledge PX → Shto dokumente dërgon draftet me burime te Propozimet.
   Kontrollo lejen e autorit në projekt, skedarët PDF/DOCX/XLSX, burimet
-  në draft, shkarkimin e origjinaleve nga shqyrtuesi dhe leximin përmes
-  connector-it pas miratimit. Raportet dhe eksportet nuk përdorin këtë API.
+  në draft, folderin e propozuar, shkarkimin e origjinaleve nga shqyrtuesi
+  dhe leximin përmes connector-it pas miratimit. Raportet dhe eksportet
+  nuk përdorin këtë API.
 - Asistentja e GA-së (MCP, `docs/mcp-assistant.md`): `app/services/ga_assistant.py` përsërit
   në Python rregullat e tabelës së parë të **Admin Tasks** (GA TASKS / BZ ME GA TASKS,
   `koha_bz`, dita e planifikuar), të **GA Time Table** për takimet (externe + interne manuale,

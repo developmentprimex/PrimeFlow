@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import { Check, Download, FileText, Loader2, RotateCw, X } from "lucide-react"
 
+import { KnowledgeDestination } from "@/components/knowledge/knowledge-destination"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -25,6 +26,7 @@ type Proposal = {
   submitted_by: string
   created_at: string
   document_id: string | null
+  target_path?: string | null
   decided_by: string | null
   decided_at: string | null
   decision_comment: string | null
@@ -73,6 +75,7 @@ function ProposalText({ proposal }: { proposal: Proposal }) {
         <div><dt className="text-muted-foreground">Data e dërgimit</dt><dd>{dateLabel(proposal.created_at)}</dd></div>
         <div><dt className="text-muted-foreground">Versioni</dt><dd>{proposal.revision}</dd></div>
       </dl>
+      {proposal.target_path ? <KnowledgeDestination path={proposal.target_path} /> : null}
       <section className="space-y-1">
         <h3 className="text-sm font-semibold">Përmbajtja</h3>
         <div className="max-h-80 overflow-auto rounded-md border bg-muted/30 p-4 text-sm whitespace-pre-wrap wrap-anywhere" tabIndex={0}>{proposal.content}</div>
@@ -203,7 +206,12 @@ function ProposalReview({ summary, onClose, onDecision }: {
     if (next.ok) {
       setResult({
         ...next,
-        value: { ...next.value, history: next.value.history ?? proposal.history, attachments: next.value.attachments ?? proposal.attachments },
+        value: {
+          ...next.value,
+          history: next.value.history ?? proposal.history,
+          attachments: next.value.attachments ?? proposal.attachments,
+          target_path: next.value.target_path ?? proposal.target_path,
+        },
       })
       setOutcome(decision === "APPROVE" ? "Propozimi u publikua." : "Propozimi u refuzua.")
       onDecision()
@@ -221,7 +229,7 @@ function ProposalReview({ summary, onClose, onDecision }: {
       <DialogContent className="sm:max-w-3xl" showCloseButton={!saving}>
         <DialogHeader>
           <DialogTitle className="pr-5 wrap-anywhere">{proposal?.title ?? summary.title}</DialogTitle>
-          <DialogDescription>Shqyrtimi i propozimit nga Claude</DialogDescription>
+          <DialogDescription>Shqyrtimi i propozimit për Knowledge PX</DialogDescription>
         </DialogHeader>
         {result?.ok === false ? (
           <div role="alert" className="space-y-3 text-sm">
@@ -384,7 +392,7 @@ export function KnowledgeProposalsPage() {
       <header>
         <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Knowledge PX</p>
         <h1 className="text-2xl font-bold tracking-tight">Propozimet</h1>
-        {allowed ? <p className="mt-1 text-sm text-muted-foreground">Shqyrto propozimet e dërguara nga Claude për publikim në Knowledge PX.</p> : null}
+        {allowed ? <p className="mt-1 text-sm text-muted-foreground">Shqyrto propozimet për publikim në Knowledge PX.</p> : null}
       </header>
       {loading ? <p role="status" className="text-sm text-muted-foreground">Po kontrollohet qasja…</p> : allowed ? <ProposalList /> : <p role="alert" className="text-sm">Kjo faqe është vetëm për menaxherët dhe administratorët.</p>}
     </div>

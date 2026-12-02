@@ -5,9 +5,9 @@ from collections.abc import AsyncIterator
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError, field_validator
 from python_multipart.exceptions import MultipartParseError
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
@@ -24,21 +24,34 @@ MAX_TOTAL_BYTES = 20 * 1024 * 1024
 # Allow multipart framing above the file data limit and escaped Unicode in JSON.
 MAX_DRAFT_BODY = MAX_TOTAL_BYTES + 64 * 1024
 MAX_SUBMIT_BODY = 640 * 1024
+PROJECT_ID_PATTERN = r"^[A-Z0-9][A-Z0-9_\-]{0,79}$"
 
-_draft_invalid = "Zgjidh projektin, shkruaj udhëzimin dhe ngarko 1 deri në 5 skedarë PDF, DOCX ose XLSX."
+_draft_invalid = "Zgjidh projektin dhe dosjen, shkruaj udhëzimin dhe ngarko 1 deri në 5 skedarë PDF, DOCX ose XLSX."
 _upload_too_large = "Çdo skedar duhet të jetë deri në 8 MiB. Kufiri për të gjithë skedarët është 20 MiB."
 _intake_errors = {
     404: "Projekti ose drafti nuk u gjet, ose nuk ke qasje.",
     409: "Gjendja e draftit ka ndryshuar. Kontrollo propozimet ose krijo një draft të ri.",
     413: _upload_too_large,
-    422: "Kontrollo skedarët dhe të dhënat e draftit. Skedarët duhet të hapen dhe të kenë përmbajtje të lexueshme.",
+    422: "Kontrollo dosjen, skedarët dhe të dhënat e draftit. Skedarët duhet të hapen dhe të kenë përmbajtje të lexueshme.",
     503: "Shërbimi i Knowledge PX nuk është i disponueshëm. Mund të mungojë çelësi i modelit ose modeli të mos përgjigjet.",
 }
 
 
 class DraftInput(BaseModel):
-    project_id: Annotated[str, StringConstraints(pattern=r"^[A-Z0-9][A-Z0-9_\-]{0,79}$")]
+    project_id: Annotated[str, StringConstraints(pattern=PROJECT_ID_PATTERN)]
     instruction: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    target_folder: Annotated[str, StringConstraints(min_length=1, max_length=1024)]
+
+    @field_validator("target_folder")
+    @classmethod
+    def relative_folder(cls, folder: str) -> str:
+        if (
+            not folder.isprintable()
+            or any(character in folder for character in '\\:*?"<>|')
+            or any(not part or part.endswith((".", " ")) for part in folder.split("/"))
+        ):
+            raise ValueError("Expected a relative folder path")
+        return folder
 
 
 class SubmitInput(BaseModel):
@@ -68,13 +81,15 @@ async def _body_chunks(request: Request, maximum: int) -> AsyncIterator[bytes]:
 async def _draft_files(request: Request) -> tuple[DraftInput, list[dict[str, str]]]:
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "multipart/form-data":
         raise HTTPException(422, _draft_invalid)
-    parser = MultiPartParser(request.headers, _body_chunks(request, MAX_DRAFT_BODY), max_files=MAX_FILES, max_fields=2)
+    parser = MultiPartParser(request.headers, _body_chunks(request, MAX_DRAFT_BODY), max_files=MAX_FILES, max_fields=3)
     try:
         form = await parser.parse()
         try:
-            if set(form) != {"project_id", "instruction", "files"}:
+            if set(form) != {"project_id", "instruction", "target_folder", "files"}:
                 raise HTTPException(422, _draft_invalid)
-            fields = DraftInput(project_id=form["project_id"], instruction=form["instruction"])
+            fields = DraftInput(
+                project_id=form["project_id"], instruction=form["instruction"], target_folder=form["target_folder"],
+            )
             files: list[dict[str, str]] = []
             total = 0
             for upload in form.getlist("files"):
@@ -100,6 +115,14 @@ async def _draft_files(request: Request) -> tuple[DraftInput, list[dict[str, str
 async def list_intake_projects(author: Author) -> JSONResponse:
     return await _service_request(
         "POST", "/intake/projects", errors=_intake_errors, json={"author_id": str(author.id)},
+    )
+
+
+@router.get("/folders")
+async def list_intake_folders(author: Author, project_id: Annotated[str, Query(pattern=PROJECT_ID_PATTERN)]) -> JSONResponse:
+    return await _service_request(
+        "POST", "/intake/folders", errors=_intake_errors,
+        json={"author_id": str(author.id), "project_id": project_id},
     )
 
 

@@ -28,7 +28,10 @@ class KnowledgeIntakeTests(IsolatedAsyncioTestCase):
         self.addCleanup(app.dependency_overrides.pop, get_current_user, None)
         self.path = "/api/knowledge/intake"
         self.draft_id = uuid4().hex
-        self.data = {"project_id": "MST", "instruction": "Përmblidh specifikimet."}
+        self.data = {
+            "project_id": "MST", "instruction": "Përmblidh specifikimet.",
+            "target_folder": "05_Source_Data/Për punë",
+        }
         self.uploads = [("files", ("Spec.PDF", b"%PDF-1.7", "application/pdf"))]
         self.service_url = "http://127.0.0.1:8771/internal/knowledge-proposals"
         self.secret = "intake-test-service-secret"
@@ -46,6 +49,7 @@ class KnowledgeIntakeTests(IsolatedAsyncioTestCase):
     async def test_requires_authentication_before_access(self):
         for response in (
             await self.client.get(f"{self.path}/projects"),
+            await self.client.get(f"{self.path}/folders", params={"project_id": "MST"}),
             await self.client.post(f"{self.path}/draft", data=self.data, files=self.uploads),
             await self.client.post(f"{self.path}/submit", json={"draft_id": self.draft_id, "title": "Title", "content": "Content"}),
         ):
@@ -67,11 +71,31 @@ class KnowledgeIntakeTests(IsolatedAsyncioTestCase):
         self.assertEqual(response.json(), {"projects": ["MST"]})
         self.assertEqual(response.headers["Cache-Control"], "no-store")
 
+    async def test_staff_folders_uses_authenticated_author_and_requested_project(self):
+        self.authenticate()
+        folders = {"folders": ["01_Instructions", "05_Source_Data/Për punë"]}
+
+        def handle(request):
+            self.assertEqual(request.method, "POST")
+            self.assertEqual(str(request.url), f"{self.service_url}/intake/folders")
+            self.assertEqual(request.headers["X-Knowledge-Proposals-Secret"], self.secret)
+            self.assertEqual(json.loads(request.content), {"author_id": str(self.user.id), "project_id": "MST"})
+            return httpx.Response(200, json=folders)
+
+        self.mock_service(handle)
+        malformed = await self.client.get(f"{self.path}/folders", params={"project_id": "../MST"})
+        self.assertEqual(malformed.status_code, 422, malformed.text)
+        response = await self.client.get(f"{self.path}/folders", params={"project_id": "MST", "author_id": "someone-else"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), folders)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+
     async def test_draft_forwards_exact_upload_data_under_current_account(self):
         self.authenticate()
         draft = {
             "draft_id": self.draft_id, "title": "Specifikimet", "content": "Përmbajtja",
             "files": [{"name": "Spec.PDF", "sha256": "a" * 64}], "sources": [], "warnings": [],
+            "target_path": "02_PROJECTS/MST/05_Source_Data/Për punë",
         }
 
         def handle(request):
@@ -91,11 +115,21 @@ class KnowledgeIntakeTests(IsolatedAsyncioTestCase):
 
     async def test_invalid_draft_fields_files_and_size_are_rejected_locally(self):
         self.authenticate()
+        missing_target = {key: value for key, value in self.data.items() if key != "target_folder"}
         for data, uploads, status in (
+            (missing_target, self.uploads, 422),
             ({**self.data, "author_id": "someone-else"}, self.uploads, 422),
             ({**self.data, "instruction": "  "}, self.uploads, 422),
             ({**self.data, "instruction": "x" * 2001}, self.uploads, 422),
             ({**self.data, "project_id": "../MST"}, self.uploads, 422),
+            *(
+                ({**self.data, "target_folder": folder}, self.uploads, 422)
+                for folder in (
+                    "", " ", "/05_Source_Data", "../05_Source_Data", "05_Source_Data/../01_Instructions",
+                    "05_Source_Data/./Q4", "05_Source_Data//Q4", "05_Source_Data/Q4/",
+                    "C:/05_Source_Data", r"05_Source_Data\Q4", r"\\server\folder",
+                )
+            ),
             (self.data, [("files", ("malware.exe", b"x", "application/octet-stream"))], 422),
             (self.data, [("files", ("../Spec.pdf", b"x", "application/pdf"))], 422),
             (self.data, [("files", ("Spec.docx", b"", "application/octet-stream"))], 422),

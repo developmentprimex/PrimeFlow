@@ -4,6 +4,8 @@ import base64
 import hashlib
 import os
 from types import SimpleNamespace
+from tempfile import TemporaryDirectory
+from pathlib import Path
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 from uuid import uuid4
@@ -52,6 +54,20 @@ class KnowledgeProposalReviewTests(IsolatedAsyncioTestCase):
             patch.object(settings, "KNOWLEDGE_PROPOSALS_INTERNAL_SECRET", SecretStr("test-service-secret")),
         ):
             self.assertEqual((await self.client.get(self.path)).status_code, 503)
+
+    async def test_loads_private_secret_file_when_env_secret_is_empty(self):
+        with TemporaryDirectory() as directory:
+            secret_file = Path(directory) / "review.txt"
+            secret_file.write_text(self.service_secret, encoding="utf-8")
+            def handle(request):
+                self.assertEqual(request.headers["X-Knowledge-Proposals-Secret"], self.service_secret)
+                return httpx.Response(200, json={"proposals": [], "next_offset": None})
+            self.mock_service(handle)
+            with (
+                patch.object(settings, "KNOWLEDGE_PROPOSALS_INTERNAL_SECRET", SecretStr("")),
+                patch.object(settings, "KNOWLEDGE_PROPOSALS_INTERNAL_SECRET_FILE", str(secret_file)),
+            ):
+                self.assertEqual((await self.client.get(self.path)).status_code, 200)
 
     async def test_invalid_rejection_and_spoofed_reviewer_are_rejected(self):
         for payload in (

@@ -6,6 +6,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from pathlib import PurePath
+from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import quote, urlsplit
 from uuid import UUID
@@ -45,6 +46,14 @@ class DecisionRequest(BaseModel):
 def _service_config() -> tuple[str, str]:
     url = settings.KNOWLEDGE_PROPOSALS_INTERNAL_URL.strip().rstrip("/")
     secret = settings.KNOWLEDGE_PROPOSALS_INTERNAL_SECRET.get_secret_value()
+    if not secret and settings.KNOWLEDGE_PROPOSALS_INTERNAL_SECRET_FILE:
+        secret_path = Path(settings.KNOWLEDGE_PROPOSALS_INTERNAL_SECRET_FILE)
+        try:
+            if secret_path.is_absolute():
+                with secret_path.open(encoding="utf-8-sig") as handle:
+                    secret = handle.read(1025).strip()
+        except (OSError, UnicodeError):
+            raise HTTPException(status_code=503, detail=_unavailable) from None
     try:
         target = urlsplit(url)
         valid_url = (
@@ -58,7 +67,7 @@ def _service_config() -> tuple[str, str]:
             and not target.fragment
             and url == f"http://{target.netloc}{target.path}"
         )
-        valid_secret = bool(secret and all(33 <= ord(character) <= 126 for character in secret))
+        valid_secret = bool(0 < len(secret) <= 1024 and all(33 <= ord(character) <= 126 for character in secret))
     except ValueError:
         valid_url = valid_secret = False
     if not valid_url or not valid_secret:
