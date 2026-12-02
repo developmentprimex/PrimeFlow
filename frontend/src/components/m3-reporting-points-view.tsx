@@ -2,6 +2,8 @@
 
 import { ReorganizationReasonSummary, ReportReorganizationReasons, useReorganizationReasons, type ReorganizationReason } from "@/components/report-reorganization-reasons"
 import { titleHasEightAmIndicator } from "@/lib/task-title-rules"
+import { ReportProposalForTask } from "@/components/mira/report-proposals"
+import Link from "next/link"
 import * as React from "react"
 import { DiscordDeliveryDetails, type DiscordDelivery } from "@/components/discord-delivery-details"
 import { Badge } from "@/components/ui/badge"
@@ -48,6 +50,7 @@ export type TaskRow = {
   old_due_date?: string | null
   comment?: string
   reason?: string
+  mira_source_url?: string
   risk?: "OK" | "RREZIK"
   category?: string
   completed_today?: number
@@ -168,7 +171,9 @@ function TaskGrid({ rows, kind, movement, manualComments }: { rows: TaskRow[]; k
         disabled={manualComments.disabled} maxLength={10000} rows={1} autoResize className="min-h-9 bg-white text-black" placeholder="Shëno komentin."
         onChange={(event) => manualComments.onAnswerChange(key, event.target.value)} />
     }
-    if (column.key === "title") return <div className="w-full whitespace-normal break-words font-medium">{row.marker ? <strong className={`mr-1 text-sm font-black ${!row.is_paused && (row.deadline_important || row.category?.includes("Deadline Important")) ? "text-white" : "text-red-600"}`} data-task-symbol="true">{row.marker}</strong> : null}{taskTitle(row.title)}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}</div>
+    if (column.key === "title") return <div className="w-full whitespace-normal break-words font-medium">{row.marker ? <strong className={`mr-1 text-sm font-black ${!row.is_paused && (row.deadline_important || row.category?.includes("Deadline Important")) ? "text-white" : "text-red-600"}`} data-task-symbol="true">{row.marker}</strong> : null}{taskTitle(row.title)}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}
+      {row.mira_source_url && <Link href={row.mira_source_url} className="ml-1 underline">Burimi · Mira</Link>}
+      {(kind === "untouched" || kind === "same_day") && <ReportProposalForTask taskId={row.task_id} />}</div>
     if (column.key === "from" || column.key === "to") return dateRange(row, column.key === "to", movement)
     if (column.key.endsWith("_date")) return reportDate(row[column.key as "created_date" | "start_date" | "due_date"])
     return String(row[column.key] || "—")

@@ -9,6 +9,7 @@ import { toast } from "sonner"
 import { InternalMeetingCreateDialog } from "@/components/internal-meeting-create-dialog"
 import { useConfirm } from "@/components/providers/confirm-dialog-provider"
 import { Button } from "@/components/ui/button"
+import { WeeklyPlannerShortPlan, type ShortExternalMeeting } from "@/components/weekly-planner-short-plan"
 import { useAuth } from "@/lib/auth"
 import { getPersonalTaskGroup } from "@/lib/common-personal-task"
 import { internalMeetingDateOn } from "@/lib/internal-meeting-list"
@@ -32,13 +33,8 @@ type RecordedDiscussion = {
 type Finding = { id: string; label: string; href?: string; body?: string; comment?: string; planning?: string; discussed?: boolean; waitingFor?: string; personalGroup?: "KA" | "GT" }
 type NoteAction = "close" | "discuss" | "undiscuss"
 type NoteActions = { pendingId: string | null; run: (id: string, action: NoteAction) => Promise<void> }
-type MeetingFinding = {
-  id: string
-  date: string
-  title: string
-  startTime: string | null
+type MeetingFinding = ShortExternalMeeting & {
   detail: string
-  occurrence?: MeetingOccurrenceStatus
 }
 type MeetingFindings = MeetingFinding[] | "error"
 type FindingResult = Finding[] | { items: Finding[]; source: "PrimeFlow" } | "error"
@@ -317,28 +313,31 @@ async function waitingFindings(apiFetch: ApiFetch, week: string): Promise<Findin
   })
 }
 
-async function externalMeetingFindings(apiFetch: ApiFetch, week: string): Promise<MeetingFinding[]> {
-  const nextDays = Array.from({ length: 7 }, (_, index) => shiftDate(week, 7 + index))
-  const [meetings, statuses] = await Promise.all([
-    request<Meeting[]>(apiFetch, "/meetings?include_all_departments=true&meeting_type=external"),
-    Promise.all(nextDays.map((day) => request<MeetingOccurrenceStatus[]>(apiFetch, `/meetings/occurrence-statuses?occurrence_date=${day}`))),
-  ])
-  const occurrences = new Map(statuses.flat().map((row) => [`${row.meeting_id}:${row.occurrence_date}`, row]))
-  return nextDays.flatMap((day) => meetings
-    .filter((meeting) => meeting.recurrence_type && meeting.recurrence_type !== "none"
+async function externalMeetingFindings(apiFetch: ApiFetch, week: string, source: Promise<Meeting[]>): Promise<MeetingFinding[]> {
+  const days = Array.from({ length: 7 }, (_, index) => shiftDate(week, index))
+  const meetings = await source
+  const results = await Promise.all(days.map(async (day) => {
+    const dailyMeetings = meetings.filter((meeting) => meeting.recurrence_type && meeting.recurrence_type !== "none"
         ? Boolean(internalMeetingDateOn(meeting, day))
         : taskDateKey(meeting.starts_at || meeting.created_at) === day)
-    .map((meeting) => {
+    if (!dailyMeetings.length) return []
+
+    const statuses = await request<MeetingOccurrenceStatus[]>(apiFetch, `/meetings/occurrence-statuses?occurrence_date=${day}`)
+    const occurrences = new Map(statuses.map((row) => [row.meeting_id, row]))
+    return dailyMeetings.map((meeting) => {
       const start = Date.parse(calendarTimestamp(meeting.starts_at ?? null) ?? "")
       return {
         id: meeting.id,
         date: day,
         title: meeting.title.trim().replace(/^\.+$/, "") || "Takim pa titull",
         startTime: Number.isFinite(start) ? meetingStartFormat.format(start) : null,
+        participantIds: meeting.participant_ids ?? [],
         detail: meeting.platform?.toLowerCase().includes("teams") && !meeting.meeting_url ? "Pa lidhje Teams" : "",
-        occurrence: occurrences.get(`${meeting.id}:${day}`),
+        occurrence: occurrences.get(meeting.id),
       }
-    }))
+    }).sort((a, b) => (a.startTime ?? "").localeCompare(b.startTime ?? "") || a.title.localeCompare(b.title, "sq"))
+  }))
+  return results.flat()
 }
 
 function ExpandableFinding({ item, noteActions }: { item: Finding; noteActions?: NoteActions }) {
@@ -687,6 +686,7 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
   const [findingsRevision, setFindingsRevision] = useState(0)
   const [findingBatch, setFindingBatch] = useState<{ revision: number; results: Findings }>({ revision: 0, results: {} })
   const [meetingBatch, setMeetingBatch] = useState<{ revision: number; results: MeetingFindings }>()
+  const [shortMeetingBatch, setShortMeetingBatch] = useState<{ revision: number; results: MeetingFindings }>()
   const [pendingMeeting, setPendingMeeting] = useState<MeetingFinding | null>(null)
   const [pendingNoteId, setPendingNoteId] = useState<string | null>(null)
   const [createdInternalMeetings, setCreatedInternalMeetings] = useState<Meeting[]>([])
@@ -818,7 +818,12 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
     const publishMeetings = (results: MeetingFindings) => {
       if (!controller.signal.aborted) setMeetingBatch({ revision: findingsRevision, results })
     }
-    void externalMeetingFindings(fetchForWeek, week).then(publishMeetings, () => publishMeetings("error"))
+    const externalSource = request<Meeting[]>(fetchForWeek, "/meetings?include_all_departments=true&meeting_type=external")
+    void externalMeetingFindings(fetchForWeek, shiftDate(week, 7), externalSource).then(publishMeetings, () => publishMeetings("error"))
+    const publishShortMeetings = (results: MeetingFindings) => {
+      if (!controller.signal.aborted) setShortMeetingBatch({ revision: findingsRevision, results })
+    }
+    void externalMeetingFindings(fetchForWeek, week, externalSource).then(publishShortMeetings, () => publishShortMeetings("error"))
     void noteFindings(fetchForWeek, week, today).then((items) => publish({ 8: items }), () => publish({ 8: "error" }))
     void waitingFindings(fetchForWeek, week).then((items) => publish({ 9: items }), () => publish({ 9: "error" }))
     void projectContinuationFindings(fetchForWeek, week, role, departmentId)
@@ -901,6 +906,8 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
           </table>
         </div>
       )}
+      <WeeklyPlannerShortPlan week={week}
+        externalMeetings={shortMeetingBatch?.revision === findingsRevision ? shortMeetingBatch.results : undefined} />
     </>
   )
 }
@@ -920,6 +927,7 @@ function WeeklyPlannerShort() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-semibold">Weekly Planner Short</h1>
         <div className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="outline" size="sm"><a href="#confirmed-week-plan">Plani i javës</a></Button>
           <Button variant="outline" size="sm" onClick={() => setWeek(shiftDate(week, -7))}>Java e kaluar</Button>
           <input aria-label="Zgjidh javën" type="date" className="rounded-md border border-input bg-background px-2 py-1 text-sm" value={week} onChange={(event) => { if (event.target.value) setWeek(monday(event.target.value)) }} />
           <Button variant="outline" size="sm" onClick={() => setWeek(shiftDate(week, 7))}>Java tjetër</Button>

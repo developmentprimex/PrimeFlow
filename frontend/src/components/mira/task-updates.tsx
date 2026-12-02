@@ -1,5 +1,6 @@
 import Link from "next/link"
 import type { MiraTaskUpdate } from "@/lib/types"
+import { dailyRlzReasonLabel } from "@/lib/daily-rlz-ui"
 
 export function MiraTaskUpdates({ updates, showDate = false }: {
   updates?: MiraTaskUpdate[]
@@ -12,7 +13,8 @@ export function MiraTaskUpdates({ updates, showDate = false }: {
       {showDate && <time dateTime={update.date} className="ml-1 text-muted-foreground">
         {update.date.split("-").reverse().join(".")}
       </time>}
-      <p>{update.comment}</p>
+      <p>{update.reason && <strong>{dailyRlzReasonLabel(update.reason)} · </strong>}{update.comment}</p>
+      {update.continuation && <p>Vazhdon në PM: {update.continuation === "PO" ? "Po" : "Jo"}</p>}
     </li>)}
   </ul>
 }

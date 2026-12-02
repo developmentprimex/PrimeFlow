@@ -35,6 +35,7 @@ from app.services.meetings_report import (
     SECTION_TITLES,
     apply_hv_task_explanations,
     build_meetings_report_sections,
+    with_approved_mira_meeting_updates,
     is_tomorrow_symbols_section,
     meetings_sections_for_snapshot,
     normalize_meetings_report_sections,
@@ -182,6 +183,7 @@ async def _draft_content(db: AsyncSession, row: MeetingsReportDraft, *, refresh_
         db, sections, section_title=SECTION_TITLES[4], report_day=row.report_date,
         leave_day=row.tomorrow_date, snapshot=snapshot,
     )
+    sections = await with_approved_mira_meeting_updates(db, sections, snapshot, row.report_date, sent_at=row.sent_at)
     if refresh_symbols and _is_current_report_day(row.report_date):
         return await refresh_meetings_symbols(db, row.tomorrow_date, sections, snapshot)
     return sections, snapshot

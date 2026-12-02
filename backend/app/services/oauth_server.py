@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import secrets
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl
 
 from app.config import settings
@@ -99,6 +100,19 @@ class ResourceGrant:
         return bool(email) and email.strip().casefold() in self.allowed_emails
 
 
+def knowledge_introspection_secret() -> str:
+    configured = settings.MCP_KNOWLEDGE_INTROSPECTION_SECRET
+    if configured:
+        return configured.get_secret_value()
+    if settings.MCP_KNOWLEDGE_INTROSPECTION_SECRET_FILE:
+        try:
+            path = Path(settings.MCP_KNOWLEDGE_INTROSPECTION_SECRET_FILE)
+            return path.read_text(encoding="utf-8-sig").strip()
+        except (OSError, UnicodeError):
+            return ""
+    return ""
+
+
 def knowledge_resource() -> ResourceGrant | None:
     if not settings.MCP_KNOWLEDGE_ENABLED:
         return None
@@ -118,9 +132,9 @@ def knowledge_resource() -> ResourceGrant | None:
         or any(character.isspace() for character in url)
     ):
         return None
-    secret = settings.MCP_KNOWLEDGE_INTROSPECTION_SECRET
+    secret = knowledge_introspection_secret()
     if not secret or hmac.compare_digest(
-        secret.get_secret_value().encode("utf-8"),
+        secret.encode("utf-8"),
         (settings.MCP_ASSISTANT_INTERNAL_SECRET or "").encode("utf-8"),
     ):
         return None

@@ -558,8 +558,8 @@ class CaptureAndWorkflowTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(service, "build_live_daily_realization", new=AsyncMock(side_effect=build)) as live:
             capture = await service.build_realization_capture(db, DAY)
         self.assertEqual(live.await_count, 6)
-        self.assertEqual({item["code"] for item in capture["departments"]},
-                         {"DEV", "FIN", "GA", "GD", "HR", "PCM"})
+        self.assertEqual([item["code"] for item in capture["departments"]],
+                         ["DEV", "GD", "PCM", "GA", "FIN", "HR"])
         self.assertEqual(capture["percent"], 37.5)
         self.assertEqual(capture["metrics"]["original_planned_count"], 2)
         self.assertEqual(capture["metrics"]["total_completed_today_count"], 1)
@@ -742,6 +742,7 @@ class CaptureAndWorkflowTests(unittest.IsolatedAsyncioTestCase):
         smtp = MagicMock()
         gmail = GmailService(sender=REPORT_SENDER_EMAIL, password="test-only-password")
         with (patch.object(service, "GmailService", return_value=gmail),
+              patch("app.services.mira_task_comments.approved_for_day", new=AsyncMock(return_value={})),
               patch("app.services.primeflow_report.smtplib.SMTP") as transport):
             transport.return_value.__enter__.return_value = smtp
             await service.send_report(AsyncMock(), row, recipients)

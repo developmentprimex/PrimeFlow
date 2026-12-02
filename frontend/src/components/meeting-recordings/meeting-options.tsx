@@ -1,4 +1,5 @@
 import type { Department, Meeting } from "@/lib/types"
+import { compareDepartments } from "@/lib/department-name"
 import { CommandGroup, CommandItem } from "@/components/ui/command"
 
 export function RecordingMeetingOptions({ meetings, departments, onSelect }: {
@@ -6,7 +7,7 @@ export function RecordingMeetingOptions({ meetings, departments, onSelect }: {
   departments: Department[]
   onSelect: (id: string) => void
 }) {
-  const names = new Map(departments.map(department => [department.id, department.name]))
+  const byId = new Map(departments.map(department => [department.id, department]))
   const groups = new Map<string, Meeting[]>()
   for (const meeting of meetings) {
     const key = meeting.department_id || ""
@@ -14,15 +15,13 @@ export function RecordingMeetingOptions({ meetings, departments, onSelect }: {
     group.push(meeting)
     groups.set(key, group)
   }
-  const label = (id: string) => id ? names.get(id) || "Departament tjetër" : "Pa departament"
+  const label = (id: string) => id ? byId.get(id)?.name || "Departament tjetër" : "Pa departament"
   const timestamp = (meeting: Meeting) => {
     const value = meeting.starts_at ? Date.parse(meeting.starts_at) : NaN
     return Number.isFinite(value) ? value : -Infinity
   }
   return <>{[...groups].sort(([a], [b]) => {
-    if (!a) return 1
-    if (!b) return -1
-    return label(a).localeCompare(label(b), "sq")
+    return Number(!a) - Number(!b) || compareDepartments(byId.get(a), byId.get(b))
   }).map(([id, items]) => <CommandGroup key={id} heading={label(id)}>
     {[...items].sort((a, b) => timestamp(b) - timestamp(a) || a.title.localeCompare(b.title, "sq"))
       .map(meeting => {

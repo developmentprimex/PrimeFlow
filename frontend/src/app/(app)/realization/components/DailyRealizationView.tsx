@@ -6,7 +6,7 @@ import * as React from "react"
 import { DailyStaffTable } from "./DailyStaffTable"
 import { RealizationDailyPersonComment } from "@/components/realization-daily-person-comment"
 import { RealizationProposalNotice } from "@/components/realization-proposal-notice"
-import { compareRealizationDepartments } from "@/lib/department-name"
+import { compareDepartments } from "@/lib/department-name"
 import { dailyExtraTaskState } from "@/lib/realization-extras"
 import { AlertTriangle, ArrowLeft, CalendarDays, History, RefreshCw } from "lucide-react"
 import { toast } from "sonner"
@@ -355,7 +355,7 @@ export function DailyRealizationView() {
    const departmentMap = new Map(departments.map(department => [department.id, department]))
    const plannerOrder = Object.fromEntries(plannerUsers.map(plannerUser => [plannerUser.id, plannerUser.weekly_planner_sort_order]))
    return [...(data?.people || [])].sort((a, b) => {
-     const departmentOrder = compareRealizationDepartments(departmentMap.get(a.department_id), departmentMap.get(b.department_id))
+     const departmentOrder = compareDepartments(departmentMap.get(a.department_id), departmentMap.get(b.department_id))
      if (departmentOrder) return departmentOrder
      const withinDepartment = sort === "planner" ? compareWeeklyPlannerUsers(a, b, plannerOrder)
        : sort === "postponed" ? b.metrics.postponed_count - a.metrics.postponed_count

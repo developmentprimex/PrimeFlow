@@ -40,6 +40,7 @@ from app.models.weekly_plan import WeeklyPlan
 from app.models.weekly_planner_snapshot import WeeklyPlannerSnapshot
 from app.models.weekly_planner_legend_entry import WeeklyPlannerLegendEntry
 from app.models.department import Department
+from app.services.department_order import department_sort_key
 from app.services.task_classification import is_fast_task as is_fast_task_model
 from app.services.task_marker import active_one_h_marker_comment, historical_marker_for_day, visible_one_h_marker_comment
 from app.services.task_pause import pause_label_on_day
@@ -1872,7 +1873,7 @@ async def weekly_table_planner(
         if saved_plan:
             saved_plan_id = saved_plan.id
     
-    departments = (await db.execute(dept_stmt.order_by(Department.name))).scalars().all()
+    departments = sorted((await db.execute(dept_stmt)).scalars().all(), key=department_sort_key)
     
     # Get all users - filter by department if a specific department is selected
     users_stmt = select(User).where(User.work_staff_filter()).where(User.is_active == True)

@@ -209,6 +209,7 @@ async def _draft_with_questions(db: AsyncSession, row: AfterBreakReportDraft) ->
         db, sections, row.report_date,
         explanation_overrides=(row.generated_snapshot or {}).get(UNFINISHED_EXPLANATION_OVERRIDES),
         explanation_rows=explanation_rows,
+        mira_cutoff=row.sent_at,
     )
     draft = _draft(row, sections)
     draft["unfinished_task_explanations"] = explanation_rows
@@ -294,6 +295,7 @@ async def get_task_explanations(
     table = await build_unfinished_priority_task_rows(
         db, report_date, include_morning_progress=True, explanation_rows=explanations,
         explanation_overrides=(draft.generated_snapshot or {}).get(UNFINISHED_EXPLANATION_OVERRIDES),
+        mira_cutoff=draft.sent_at,
     )
     dept = (department or "").strip().casefold()
     rows = []
@@ -498,6 +500,7 @@ async def preview_draft(
     )
     sections = await apply_unfinished_priority_task_table(
         db, sections, row.report_date, explanation_overrides=(row.generated_snapshot or {}).get(UNFINISHED_EXPLANATION_OVERRIDES),
+        mira_cutoff=row.sent_at,
     )
     sections = await apply_waiting_client_task_table(db, sections, row.report_date)
     sections = await filter_report_sections(db, sections, row.report_date)

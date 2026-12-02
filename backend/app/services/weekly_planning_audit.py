@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.services.department_order import department_name_sort_key
 from app.services.report_attendance import load_report_attendance
 
 import json
@@ -1121,8 +1122,10 @@ async def build_weekly_planning_audit(
         generated_at=generated,
         timezone=timezone_name,
         slot=slot,
-        people=sorted(people, key=lambda item: (item.department.casefold(), item.employee.casefold())),
-        errors=sorted(errors, key=lambda item: (item.department.casefold(), item.employee.casefold(), item.task_date or date.min, item.rule_code)),
+        people=sorted(people, key=lambda item: (department_name_sort_key(item.department), item.employee.casefold())),
+        errors=sorted(errors, key=lambda item: (
+            department_name_sort_key(item.department), item.employee.casefold(), item.task_date or date.min, item.rule_code
+        )),
         title_cleanup=sorted(title_cleanup, key=lambda item: (item["employee"].casefold(), item["task_id"] or "")),
         excluded_full_leave=sorted((user.full_name or user.username or user.email) for user in excluded_users),
         partial_leave_users=sorted(

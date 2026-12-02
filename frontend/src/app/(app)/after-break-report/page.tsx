@@ -1,5 +1,7 @@
 "use client"
 
+import { ReportProposalForTask, ReportProposalScope } from "@/components/mira/report-proposals"
+
 import * as React from "react"
 import { useReportDate } from "@/lib/report-link-date"
 import { ReportTaskSymbolsPanel } from "@/components/report-task-symbols-panel"
@@ -500,6 +502,9 @@ export default function AfterBreakReportPage() {
   if (!canAccess) return <div className="rounded-lg border p-8">{REPORT_LABEL} access required.</div>
 
   return (
+    <ReportProposalScope key={reportDate} day={reportDate}
+      enabled={!!user && Boolean(draft && !draft.sent_at)}
+      onApproved={() => { void loadDraft() }}>
     <div className="mx-auto max-w-[1400px] space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -829,7 +834,7 @@ export default function AfterBreakReportPage() {
                           if (header === "KOMENT") {
                             const comment = task.comment === "-" ? "" : task.comment
                             return (
-                              <Textarea
+                              <><Textarea
                                 key={`${task.task_id}:${comment}`}
                                 aria-label={`Komenti për ${taskLabel}`}
                                 className="min-w-48 min-h-14 bg-background text-foreground"
@@ -837,7 +842,7 @@ export default function AfterBreakReportPage() {
                                 maxLength={4000}
                                 defaultValue={comment}
                                 onBlur={(event) => saveTaskExplanation(task, "comment", event.target.value)}
-                              />
+                              /><ReportProposalForTask taskId={task.task_id} /></>
                             )
                           }
                           return null
@@ -928,5 +933,6 @@ export default function AfterBreakReportPage() {
       <ReportNoteAttachmentDialog files={noteFiles} onClose={() => setNoteFiles(null)} />
 
     </div>
+    </ReportProposalScope>
   )
 }

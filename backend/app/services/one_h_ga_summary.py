@@ -68,7 +68,7 @@ def build_ga_summary(payload: dict, entries: Iterable[tuple[dict, bool]]) -> lis
         name = str(user.get("full_name") or user.get("username") or user.get("email") or "")
         person = _initials(name)
         department = _weekly_planner_department_code(str(user.get("department_id") or ""), departments)
-        if not person or department not in WEEKLY_PLANNER_DEPARTMENT_ORDER:
+        if not person or department not in ("DEV", "GD", "PCM"):
             continue
         key = str(user.get("id") or name.casefold())
         order = user.get("weekly_planner_sort_order")

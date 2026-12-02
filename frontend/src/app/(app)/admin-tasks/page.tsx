@@ -1,5 +1,6 @@
 "use client"
 
+import { departmentRank, OTHER_DEPARTMENT_RANK } from "@/lib/department-name"
 import { NextWorkdayTaskFeedback } from "@/components/next-workday-task-feedback"
 
 import * as React from "react"
@@ -2471,12 +2472,7 @@ export default function AdminTasksPage() {
     (departmentId?: string) => {
       const dept = departmentId ? commonDepartmentsById.get(departmentId) : undefined
       const name = (dept?.name || "").trim()
-      const code = (dept?.code || "").trim().toUpperCase()
-      const lower = name.toLowerCase()
-      let rank = 3
-      if (lower.includes("development")) rank = 0
-      else if (lower.includes("graphic design")) rank = 1
-      else if (code === "PCM" || lower.includes("project content") || lower.includes("content manager")) rank = 2
+      const rank = departmentRank(dept)
       const sortName = name || "ZZZ"
       return { rank, name: sortName }
     },
@@ -2506,7 +2502,7 @@ export default function AdminTasksPage() {
       const metaA = getDepartmentMeta(a.departmentId)
       const metaB = getDepartmentMeta(b.departmentId)
       if (metaA.rank !== metaB.rank) return metaA.rank - metaB.rank
-      if (metaA.rank === 3) {
+      if (metaA.rank === OTHER_DEPARTMENT_RANK) {
         const nameCmp = metaA.name.localeCompare(metaB.name)
         if (nameCmp) return nameCmp
       }

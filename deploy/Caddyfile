@@ -27,6 +27,15 @@ http://:19019 {
 http://:13000 {
 	bind 127.0.0.1
 	route {
+		@knowledge_px {
+			host primeflow.primexeu.com
+			path /mcp /.well-known/oauth-protected-resource/mcp /.well-known/oauth-protected-resource
+		}
+		handle @knowledge_px {
+			reverse_proxy 127.0.0.1:8772 {
+				flush_interval -1
+			}
+		}
 		@standby file {
 			root "{$PRIMEFLOW_GATEWAY_STATE}"
 			try_files /web-standby

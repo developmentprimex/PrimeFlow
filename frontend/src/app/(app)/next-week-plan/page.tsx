@@ -15,7 +15,7 @@ import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -977,7 +977,16 @@ export default function NextWeekPlanPage() {
   const [uploadingAttachments, setUploadingAttachments] = React.useState(false)
   const [deletingAttachmentIds, setDeletingAttachmentIds] = React.useState<string[]>([])
   const [taskDialogNoteId, setTaskDialogNoteId] = React.useState<string | null>(null)
+  const [shortNoteId, setShortNoteId] = React.useState<string | null>(null)
+  const [shortNoteOwners, setShortNoteOwners] = React.useState<string[]>([])
+  const [shortOwnerSearch, setShortOwnerSearch] = React.useState("")
+  const [savingShortNote, setSavingShortNote] = React.useState(false)
+  const shortEligibleUsers = React.useMemo(() => users
+    .filter((entry) => entry.is_active !== false && !entry.weekly_planner_hidden && entry.department_id)
+    .sort((a, b) => (a.full_name || a.username || a.email).localeCompare(b.full_name || b.username || b.email)), [users])
   const [creatingTask, setCreatingTask] = React.useState(false)
+  const [includeInShort, setIncludeInShort] = React.useState(false)
+  const [shortWeekOverride, setShortWeekOverride] = React.useState("")
   const [taskStatusFilter, setTaskStatusFilter] = React.useState<TaskStatusFilter>("all")
   const [contentFilter, setContentFilter] = React.useState<ContentFilter>("all")
   const [nextWeekFilter, setNextWeekFilter] = React.useState<NextWeekFilter>("all")
@@ -993,6 +1002,10 @@ export default function NextWeekPlanPage() {
   )
   const [taskDueDate, setTaskDueDate] = React.useState("")
   const [taskStartDate, setTaskStartDate] = React.useState("")
+  const shortWeekDay = taskStartDate || taskDueDate
+  const shortWeek = shortWeekOverride || (shortWeekDay
+    ? toISODate(getMonday(new Date(`${shortWeekDay.slice(0, 10)}T12:00:00`)))
+    : mondayISO())
   const [taskDeadlineImportant, setTaskDeadlineImportant] = React.useState(false)
   const [taskIsRepetitive, setTaskIsRepetitive] = React.useState(false)
   const [taskAssigneeIds, setTaskAssigneeIds] = React.useState<string[]>([])
@@ -1034,6 +1047,45 @@ export default function NextWeekPlanPage() {
   const [internalMeetingTaskStartsAt, setInternalMeetingTaskStartsAt] = React.useState("")
   const [creatingInternalMeetingFromTask, setCreatingInternalMeetingFromTask] = React.useState(false)
   const internalMeetingDepartmentIdRef = React.useRef<string | null>(null)
+
+  function openShortNote(note: PlanNote) {
+    const brief = note.planning_brief
+    const previous = brief?.kush_user_ids?.length ? brief.kush_user_ids : planningUsers(brief?.kush, shortEligibleUsers)
+    setShortNoteOwners(previous.filter((id) => shortEligibleUsers.some((entry) => entry.id === id)))
+    setShortOwnerSearch("")
+    setShortNoteId(note.id)
+  }
+
+  async function saveShortNote() {
+    if (!shortNoteId || !shortNoteOwners.length || savingShortNote) return
+    const targetWeek = mondayISO()
+    const noteId = shortNoteId
+    const ids = shortNoteOwners
+    setSavingShortNote(true)
+    try {
+      const response = await apiFetch(`/weekly-planner-short/${targetWeek}/plan/px-jav-notes/${noteId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user_ids: ids }),
+      })
+      if (!response.ok) {
+        const error = await response.json().catch(() => null)
+        throw new Error(typeof error?.detail === "string" ? error.detail : "Shënimi nuk u shtua në Short.")
+      }
+      const names = new Map(shortEligibleUsers.map((entry) => [entry.id, entry.full_name || entry.username || entry.email]))
+      setNotes((current) => current.map((note) => note.id === noteId ? {
+        ...note, planning_brief: { ...note.planning_brief, kush: ids.map((id) => names.get(id)).join(", "), kush_user_ids: ids },
+      } : note))
+      setShortNoteId(null)
+      toast.success("Shënimi u shtua në planin Short.", {
+        action: { label: "Hap planin", onClick: () => window.location.assign(`/weekly-planner-short?week=${targetWeek}#confirmed-week-plan`) },
+      })
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Shënimi nuk u shtua në Short.")
+    } finally {
+      setSavingShortNote(false)
+    }
+  }
 
   const savePlanningBrief = React.useCallback(async (
     noteId: string,
@@ -2141,6 +2193,8 @@ export default function NextWeekPlanPage() {
     setTaskOneHMarker(note.one_h_marker ?? ONE_H_MARKER_NONE)
     setTaskOneHMarkerComment(note.one_h_marker_comment ?? "")
     setTaskDialogNoteId(note.id)
+    setIncludeInShort(false)
+    setShortWeekOverride("")
     setTaskTitle(defaultTitle)
     setTaskDescription("") // start empty so creator can add detailed description
     setTaskPriority(plannedType && validTypes.includes(plannedType) ? plannedType : note.priority === "HIGH" ? "HIGH" : "NORMAL")
@@ -2268,6 +2322,7 @@ export default function NextWeekPlanPage() {
           assigned_to: taskAssigneeIds[0] ?? null,
           assignees: taskAssigneeIds,
           plan_note_origin_id: note.id,
+          ...(includeInShort ? { weekly_planner_short_week: shortWeek } : {}),
           department_id: primaryDepartmentId,
           project_id: taskProjectId !== "NONE" ? taskProjectId : null,
           is_bllok: isBllok,
@@ -2346,7 +2401,13 @@ export default function NextWeekPlanPage() {
         return next
       })
       setTaskDialogNoteId(null)
-      toast.success("Task created from note")
+      if (includeInShort) {
+        toast.success("Detyra u krijua dhe u shtua në planin Short.", {
+          action: { label: "Hap planin", onClick: () => window.location.assign(`/weekly-planner-short?week=${shortWeek}#confirmed-week-plan`) },
+        })
+      } else {
+        toast.success("Task created from note")
+      }
     } finally {
       setCreatingTask(false)
     }
@@ -4029,7 +4090,7 @@ export default function NextWeekPlanPage() {
                           )}
                         </td>
                         <td className="border border-slate-600 p-2 align-middle whitespace-nowrap min-w-[70px] w-[70px] max-w-[70px]" style={{ verticalAlign: 'bottom' }}>
-                          <div className="flex justify-center">
+                          <div className="flex flex-col items-center gap-1">
                             {hasTask ? (
                               <Badge variant="outline" className="text-xs font-semibold px-2 py-0.5 bg-purple-50 text-purple-800 border-purple-200 h-7 flex items-center text-center">
                                 Task Created
@@ -4051,6 +4112,12 @@ export default function NextWeekPlanPage() {
                               <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-slate-50 text-slate-600 border-slate-200 h-7 flex items-center">
                                 Closed
                               </Badge>
+                            )}
+                            {!isClosed && (
+                              <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs"
+                                disabled={isSavingPlanning} onClick={() => openShortNote(note)}>
+                                <CalendarIcon aria-hidden="true" /> Shto në Short
+                              </Button>
                             )}
                           </div>
                         </td>
@@ -4321,6 +4388,34 @@ export default function NextWeekPlanPage() {
               <img src={previewUrl} alt={previewTitle || "Attachment preview"} className="max-h-[66vh] w-auto object-contain" />
             </div>
           ) : null}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(shortNoteId)} onOpenChange={(open) => { if (!open && !savingShortNote) setShortNoteId(null) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Shto në Weekly Planner Short</DialogTitle>
+            <DialogDescription>Zgjidh për kë është shënimi. Personat e zgjedhur plotësojnë fushën KUSH në PX JAV.</DialogDescription>
+          </DialogHeader>
+          <Input value={shortOwnerSearch} onChange={(event) => setShortOwnerSearch(event.target.value)}
+            placeholder="Kërko përgjegjës" aria-label="Kërko përgjegjës" />
+          <div className="max-h-64 space-y-1 overflow-y-auto">
+            {shortEligibleUsers.filter((entry) =>
+              (entry.full_name || entry.username || entry.email).toLowerCase().includes(shortOwnerSearch.trim().toLowerCase()),
+            ).map((entry) => (
+              <label key={entry.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-muted">
+                <Checkbox checked={shortNoteOwners.includes(entry.id)} disabled={savingShortNote}
+                  onCheckedChange={(checked) => setShortNoteOwners((previous) => checked === true
+                    ? [...previous, entry.id] : previous.filter((id) => id !== entry.id))} />
+                {entry.full_name || entry.username || entry.email}
+              </label>
+            ))}
+          </div>
+          <div className="flex justify-end">
+            <Button type="button" disabled={!shortNoteOwners.length || savingShortNote} onClick={() => void saveShortNote()}>
+              {savingShortNote ? "Duke ruajtur…" : "Konfirmo dhe shto"}
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
 
@@ -4619,13 +4714,29 @@ export default function NextWeekPlanPage() {
                 ) : null}
               </div>
             </div>
-              <div className="flex shrink-0 justify-end gap-2 border-t bg-background pt-3">
-                <Button variant="outline" onClick={() => setTaskDialogNoteId(null)}>
-                  Cancel
-                </Button>
-                <Button disabled={creatingTask || taskAssigneeIds.length === 0} onClick={() => void createTaskFromNote(taskDialogNote)}>
-                  {creatingTask ? "Creating..." : "Create task"}
-                </Button>
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t bg-background pt-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={includeInShort} disabled={creatingTask}
+                      onChange={(event) => setIncludeInShort(event.target.checked)} />
+                    Përfshije në planin Short
+                  </label>
+                  {includeInShort && <label className="flex items-center gap-2 text-sm">
+                    Java
+                    <input type="date" value={shortWeek} disabled={creatingTask}
+                      className="rounded-md border bg-background px-2 py-1"
+                      onChange={(event) => setShortWeekOverride(event.target.value
+                        ? toISODate(getMonday(new Date(`${event.target.value}T12:00:00`))) : "")} />
+                  </label>}
+                </div>
+                <div className="ml-auto flex gap-2">
+                  <Button variant="outline" onClick={() => setTaskDialogNoteId(null)}>
+                    Cancel
+                  </Button>
+                  <Button disabled={creatingTask || taskAssigneeIds.length === 0} onClick={() => void createTaskFromNote(taskDialogNote)}>
+                    {creatingTask ? "Creating..." : "Create task"}
+                  </Button>
+                </div>
               </div>
             </>
           ) : null}

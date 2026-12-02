@@ -269,10 +269,12 @@ def report_payload(row: M2ReportingPointsReport) -> dict:
 
 async def current_report_payload(db: AsyncSession, row: M2ReportingPointsReport) -> dict:
     from app.services.discord_task_deliveries import with_discord_delivery
+    from app.services.mira_task_comments import with_approved_points
 
     payload = await m3.with_current_task_explanations(
         db, report_payload(row), "unfinished_priority", "ga_progress", "postponed", "postponed_am",
     )
+    payload = await with_approved_points(db, payload, row.report_date, "M2", sent_at=row.sent_at)
     return await with_discord_delivery(db, await filter_points_payload(db, payload), "M2")
 
 

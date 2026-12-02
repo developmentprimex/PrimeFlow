@@ -18,6 +18,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.access import ensure_department_access
+from app.services.department_order import DEPARTMENT_ORDER, canonical_department_code, department_sort_key
 from app.services.task_pause import pause_label_on_day
 from app.services.ga_identity import is_ga_username
 from app.api.deps import get_current_user
@@ -617,7 +618,7 @@ async def _build_common_view(
     needs_departments = any(name in requested for name in ["departments", "meetings", "tasks"])
     if needs_departments:
         ts = _time_start()
-        departments = (await db.execute(select(Department).order_by(Department.name))).scalars().all()
+        departments = sorted((await db.execute(select(Department))).scalars().all(), key=department_sort_key)
         departments_map = {d.id: d for d in departments}
         _time_end("departments", ts)
         if "departments" in requested:
@@ -1260,7 +1261,6 @@ async def _build_common_view(
         # again from display initials.
         department_by_id = {str(department.id): department for department in departments_map.values()}
         users_by_id = {str(user.id): user for user in users_map.values()}
-        department_rank_by_code = {"DEV": 0, "GD": 1, "PCM": 2}
 
         def weekly_planner_sort(item: dict[str, Any]) -> tuple[int, str, int, int, str]:
             user = users_by_id.get(str(item.get("user_id") or item.get("userId") or ""))
@@ -1268,19 +1268,11 @@ async def _build_common_view(
                 str(user.department_id) if user and user.department_id else str(item.get("department_id") or item.get("departmentId") or "")
             )
             department = department_by_id.get(department_id)
-            code = ((department.code or "") if department else "").strip().upper()
-            aliases = {
-                "DEVELOPMENT": "DEV",
-                "GRAPHIC DESIGN": "GD",
-                "GDS": "GD",
-                "PRODUCT CONTENT": "PCM",
-                "PROJECT CONTENT MANAGER": "PCM",
-            }
-            code = aliases.get(code, code or "-")
+            code = canonical_department_code(department.code if department else None)
             order = user.weekly_planner_sort_order if user else None
             name = (user.full_name or user.username or user.email) if user else (item.get("person") or item.get("owner") or "")
             return (
-                department_rank_by_code.get(code, len(department_rank_by_code)),
+                DEPARTMENT_ORDER.get(code, len(DEPARTMENT_ORDER)),
                 code.casefold(),
                 1 if order is None else 0,
                 order or 0,

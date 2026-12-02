@@ -7,7 +7,7 @@ import { RealizationPlanSummary } from "@/components/realization-plan-summary"
 import { RealizationDeadlineStatusGrid, RealizationExtraStatusGrid, RealizationPlanStatusGrid, RealizationStatusLegend, metricBand, metricCell, metricHeadline } from "@/components/realization-plan-status-grid"
 import { RealizationDeadlineTasksPopover, criticalDeadlineCounts, criticalDeadlineSummary, deadlineAlarmCount, sortDeadlineTasks } from "@/components/realization-deadline-tasks"
 import type { RealizationDeadlineTask, RealizationPersonResult, RealizationWeeklyResponse } from "@/lib/types"
-import { compareRealizationDepartments, realizationDepartmentTag } from "@/lib/department-name"
+import { compareDepartments, realizationDepartmentTag } from "@/lib/department-name"
 import { cn } from "@/lib/utils"
 import { weeklyRealizationPercent } from "@/lib/weekly-realization-percent"
 import { mergeWeeklyDeadlineTasks, weeklyDeadlineTotals } from "@/lib/weekly-realization-deadlines"
@@ -90,7 +90,7 @@ export function WeeklyRealizationTable({ reports, personId, onSelect, loading, o
   const rows = reports.flatMap((report) => report.people.map((person) => ({ report, person })))
     .filter(({ person }) => personId === "ALL" || person.user_id === personId)
     .filter(({ person }) => hasWeeklyActivity(person))
-    .sort((a, b) => compareRealizationDepartments({ name: a.report.department_name }, { name: b.report.department_name }) || compareWeeklyPlannerUsers(a.person, b.person, plannerOrderByUserId))
+    .sort((a, b) => compareDepartments({ name: a.report.department_name }, { name: b.report.department_name }) || compareWeeklyPlannerUsers(a.person, b.person, plannerOrderByUserId))
 
   const total = rows.reduce((sum, { person }) => {
     const value = weeklyMetrics(person)

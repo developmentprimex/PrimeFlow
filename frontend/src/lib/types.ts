@@ -318,6 +318,8 @@ export interface MiraTaskUpdate {
   date: string
   comment: string
   source_url: string
+  reason?: string
+  continuation?: string
 }
 
 export interface Task {

@@ -152,7 +152,7 @@ async def process_voice_meetings():
             # The passive 1H recorder saves its original notes before generating
             # the independent Notetaker summary.
             quick_lease = service.reserve_quick_summary(current) if verbatim and not smart_notes else None
-            prepare_task_comments = current.recorder == 'ai_agent' and not error
+            prepare_task_comments = (current.recorder == 'ai_agent' or mira_task_comments.is_one_h(current)) and not error
             await db.commit();stats['failed' if error else 'ready']+=1
         if quick_lease:
             await service.generate_saved_quick_summary(sid, quick_lease, sessions=SessionLocal)

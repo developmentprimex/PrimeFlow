@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.services.department_order import department_sort_key
 from app.services.report_reorganization_reasons import (
     REORGANIZATION_REASONS, load_reorganization_reasons, reorganization_comment_lines, reorganization_reason_blocks,
     preserve_removed_reorganization_reasons,
@@ -320,10 +321,7 @@ async def build_realization_capture(db: AsyncSession, day: date) -> dict:
     users = [user for user in users if not policy.excludes(user.id)]
     department_by_id = {item.id: item for item in (await db.execute(select(Department))).scalars().all()}
     people, missing, departments = [], [], []
-    for department_id in sorted(department_by_id, key=lambda value: (
-        {"DEV": 0, "GD": 1, "PCM": 2}.get(getattr(department_by_id.get(value), "code", ""), 3),
-        getattr(department_by_id.get(value), "code", str(value)),
-    )):
+    for department_id in sorted(department_by_id, key=lambda value: department_sort_key(department_by_id[value])):
         live = await build_live_daily_realization(db, department_id=department_id, day=day)
         if not live.get("baseline_available"):
             missing.append(str(department_id))
@@ -522,11 +520,13 @@ async def with_current_task_explanations(db: AsyncSession, payload: dict, sectio
 
 async def current_report_payload(db: AsyncSession, row: M3ReportingPointsReport) -> dict:
     from app.services.discord_task_deliveries import with_discord_delivery
+    from app.services.mira_task_comments import with_approved_points
 
     payload = report_payload(row)
     if row.report_date == datetime.now(report_timezone()).date() and "underload" not in payload["data"]:
         payload["data"]["underload"] = await build_underload_staff(db, row.report_date)
     payload = await with_current_task_explanations(db, payload, "untouched", "same_day", "postponed", "postponed_today")
+    payload = await with_approved_points(db, payload, row.report_date, "M3", sent_at=row.sent_at)
     payload["data"] = await add_saved_meeting_appearance(db, payload["data"])
     return await with_discord_delivery(db, await filter_points_payload(db, payload), "M3")
 

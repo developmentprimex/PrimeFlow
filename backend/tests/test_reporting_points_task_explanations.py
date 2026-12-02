@@ -254,11 +254,15 @@ def test_post_break_explanations_use_same_rows_as_the_report():
 
     db = AsyncMock()
     overrides = {"task": {"comment": "A | B"}}
-    db.scalar.return_value = SimpleNamespace(sections=[], generated_snapshot={api.UNFINISHED_EXPLANATION_OVERRIDES: overrides})
+    sent_at = datetime(2026, 10, 19, 12, tzinfo=timezone.utc)
+    db.scalar.return_value = SimpleNamespace(
+        sections=[], generated_snapshot={api.UNFINISHED_EXPLANATION_OVERRIDES: overrides}, sent_at=sent_at,
+    )
 
     async def build(db, day, **kwargs):
         assert day == DAY and kwargs["include_morning_progress"]
         assert kwargs["explanation_overrides"] == overrides
+        assert kwargs["mira_cutoff"] == sent_at
         kwargs["explanation_rows"].append({"task_id": "task", "reason": "-", "comment": "A | B", "continued_only": False})
         return [["3", "HS", "FIN", "AM", "TODO", "08:00", "SYS", "Task", "SOT", "TODO", "-", "A ¦ B", "-"]]
 

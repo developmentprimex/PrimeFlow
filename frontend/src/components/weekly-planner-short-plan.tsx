@@ -1,0 +1,762 @@
+"use client"
+
+import Link from "next/link"
+import { CalendarDays, GripVertical, Plus, X } from "lucide-react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { toast } from "sonner"
+
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Input } from "@/components/ui/input"
+import { useAuth } from "@/lib/auth"
+import { compareDepartments, formatDepartmentName } from "@/lib/department-name"
+import { getPlainMarkedText } from "@/lib/note-markup"
+import type { Department, MeetingOccurrenceStatus, UserLookup } from "@/lib/types"
+import { fetchUsersLookupCached } from "@/lib/users-cache"
+import { weeklyPlannerStatusClasses } from "@/lib/weekly-planner-card-style"
+import { cn } from "@/lib/utils"
+
+type ApiFetch = ReturnType<typeof useAuth>["apiFetch"]
+type ShortTask = {
+  kind: "px_jav" | "task"
+  reference_id: string
+  task_id: string
+  title: string
+  project_id: string | null
+  project_title: string | null
+  department_id?: string | null
+  assignments: { user_id: string | null; name: string | null; task_id: string; due_date: string | null; status: string; urgent?: boolean; automatic?: boolean }[]
+  is_bllok: boolean
+  is_r1: boolean
+  is_1h_report: boolean
+  is_deadline_important: boolean
+  placement?: { default_monday: boolean; overrides: Record<string, SlotRange> } | null
+  is_note?: boolean
+}
+type Assignment = ShortTask["assignments"][number]
+export type ShortExternalMeeting = {
+  id: string
+  date: string
+  title: string
+  startTime: string | null
+  participantIds: string[]
+  occurrence?: MeetingOccurrenceStatus
+}
+type PlacedTask = { task: ShortTask; assignments: Assignment[]; taskId: string; status: string; range?: SlotRange }
+const periods = ["am", "pm"] as const
+type Period = typeof periods[number]
+type Slot = { day: string; period: Period }
+type SlotRange = Slot & { through?: Slot | null }
+type MoveTarget = { task: ShortTask; assignment: Assignment; column: string; slot: Slot; range: SlotRange; fill?: boolean }
+type SidebarTask = { taskId: string; ownerId: string; column: string }
+type CurrentTask = { id: string; title: string }
+type DragTarget = MoveTarget | SidebarTask
+type CellGroup = { id: string; title: string; entries: PlacedTask[] }
+type DayRow = { day: string; periods: Record<Period, Map<string, CellGroup[]>> }
+
+const assignmentKey = (entry: Assignment) => `${entry.task_id}:${entry.user_id ?? ""}`
+const slotKey = (slot: Slot) => `${slot.day}:${slot.period}`
+const noteSection = "px-jav-notes"
+
+const userName = (user: UserLookup) => user.full_name || user.username || user.email
+function weekDays(week: string) {
+  return Array.from({ length: 5 }, (_, index) => {
+    const date = new Date(`${week}T12:00:00Z`)
+    date.setUTCDate(date.getUTCDate() + index)
+    return date.toISOString().slice(0, 10)
+  })
+}
+
+function arrangeWeek(week: string, cards: ShortTask[], roster: UserLookup[], departments: Department[]) {
+  const days = weekDays(week)
+  const departmentById = new Map(departments.map((department) => [department.id, department]))
+  const columnsByDepartment = new Map<string, Map<string, string>>()
+  const departmentByUser = new Map<string, string>()
+  function addColumn(department: string, id: string, name: string) {
+    const columns = columnsByDepartment.get(department) ?? new Map<string, string>()
+    columns.set(id, name)
+    columnsByDepartment.set(department, columns)
+  }
+  for (const user of [...roster].sort((a, b) =>
+    (a.weekly_planner_sort_order ?? Number.MAX_SAFE_INTEGER) - (b.weekly_planner_sort_order ?? Number.MAX_SAFE_INTEGER) ||
+    userName(a).localeCompare(userName(b), "sq"))) {
+    if (user.is_active === false || user.weekly_planner_hidden || !user.department_id) continue
+    const department = user.department_id
+    departmentByUser.set(user.id, department)
+    addColumn(department, user.id, userName(user))
+  }
+  const slotFor = (task: ShortTask, entry: Assignment): SlotRange => {
+    const override = task.placement?.overrides[assignmentKey(entry)]
+    return override && days.includes(override.day) ? override : { day: week, period: "am" }
+  }
+  const placed = new Set<string>()
+  const manual = new Map<string, { column: string; range: SlotRange; entry: PlacedTask }[]>()
+  for (const task of cards) {
+    for (const assignment of task.assignments) {
+      const range = slotFor(task, assignment)
+      const column = assignment.user_id ?? ""
+      const department = assignment.user_id ? departmentByUser.get(assignment.user_id) : task.department_id || (task.is_note ? noteSection : null)
+      if (!department) continue
+      if (!column) addColumn(department, column, "Pa përgjegjës")
+      const entries = manual.get(department) ?? []
+      entries.push({ column, range, entry: { task, assignments: [assignment], taskId: assignment.task_id, status: assignment.status, range } })
+      manual.set(department, entries)
+      placed.add(assignmentKey(assignment))
+    }
+  }
+  const sections = [...columnsByDepartment].map(([department, users]) => {
+    const rows: DayRow[] = days.map((date) => {
+      const row: DayRow = { day: date, periods: { am: new Map(), pm: new Map() } }
+      for (const item of manual.get(department) ?? []) {
+        for (const period of periods) {
+          const key = slotKey({ day: date, period })
+          if (key < slotKey(item.range) || key > slotKey(item.range.through ?? item.range)) continue
+          const cells = row.periods[period]
+          const groups = cells.get(item.column) ?? []
+          const groupId = item.entry.task.project_id ?? "standalone"
+          const group = groups.find((entry) => entry.id === groupId)
+          if (group) group.entries.push(item.entry)
+          else groups.push({ id: groupId, title: item.entry.task.project_title ?? "", entries: [item.entry] })
+          cells.set(item.column, groups)
+        }
+      }
+      return row
+    })
+    return {
+      id: department,
+      name: department === noteSection ? "Shënime PX JAV" : formatDepartmentName(departmentById.get(department)?.name) || "Departamenti",
+      columns: [...users], rows,
+    }
+  }).sort((a, b) => compareDepartments(departmentById.get(a.id), departmentById.get(b.id)))
+  const unplaced = cards.flatMap((task): PlacedTask[] => task.assignments
+    .filter((entry) => !placed.has(assignmentKey(entry)))
+    .map((entry) => ({ task, assignments: [entry], taskId: entry.task_id, status: entry.status })))
+  return { sections, unplaced }
+}
+
+const statusLabels: Record<string, string> = {
+  TODO: "Për t’u bërë", IN_PROGRESS: "Në punë", DONE: "Kryer",
+  WAITING_CLIENT: "Në pritje të klientit", WAITING_CONFIRMATION: "Në pritje të konfirmimit", PAUSED: "Pauzë",
+}
+const dateFormat = new Intl.DateTimeFormat("sq-AL", { day: "numeric", month: "short", timeZone: "Europe/Budapest" })
+const weekdayFormat = new Intl.DateTimeFormat("sq-AL", { weekday: "long", timeZone: "UTC" })
+const root = (week: string) => `/weekly-planner-short/${week}`
+const selectionKey = (task: ShortTask) => `${task.kind}/${task.reference_id}`
+const meetingPeriod = (meeting: ShortExternalMeeting) => meeting.startTime && meeting.startTime >= "12:00" ? "pm" : "am"
+const meetingCell = (day: string, period: Period, userId: string) => `${day}:${period}:${userId}`
+
+function ExternalMeetingCard({ meeting }: { meeting: ShortExternalMeeting }) {
+  return (
+    <Link href={`/meetings/${meeting.id}`} title={meeting.title}
+      className="flex min-w-0 items-start gap-1.5 rounded border border-blue-300 bg-blue-50 px-1.5 py-1 text-xs text-blue-950 hover:border-blue-500 hover:bg-blue-100 dark:border-blue-700 dark:bg-blue-950/60 dark:text-blue-100 dark:hover:bg-blue-900/60">
+      <CalendarDays className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+      <span className="min-w-0">
+        <span className="block font-medium tabular-nums">
+          {meeting.startTime ?? "Pa orë"} · TAK EXT{meeting.occurrence?.status === "held" ? " · Mbajtur" : ""}
+        </span>
+        <span className="block truncate">{meeting.title}</span>
+      </span>
+    </Link>
+  )
+}
+
+function ExternalMeetingSidebar({ shared, outside }: {
+  shared: ShortExternalMeeting[]
+  outside: ShortExternalMeeting[]
+}) {
+  const groups = [
+    { title: "Takime externe për të gjithë", meetings: shared },
+    { title: "Takime me përgjegjës jashtë tabelës", meetings: outside },
+  ]
+  return (
+    <section aria-label="Takimet externe" className="space-y-3">
+      {groups.filter((group) => group.meetings.length).map((group) => {
+        const days = new Map<string, ShortExternalMeeting[]>()
+        for (const meeting of group.meetings) {
+          const entries = days.get(meeting.date) ?? []
+          entries.push(meeting)
+          days.set(meeting.date, entries)
+        }
+        return (
+          <section key={group.title} className="space-y-3 rounded-lg border bg-muted/30 p-3">
+            <h3 className="text-sm font-semibold">{group.title}</h3>
+            {[...days].map(([date, meetings]) => {
+              const day = new Date(`${date}T12:00:00Z`)
+              return (
+                <div key={date} className="space-y-1">
+                  <h4 className="text-xs font-medium capitalize text-muted-foreground">
+                    {weekdayFormat.format(day)} · {dateFormat.format(day)}
+                  </h4>
+                  {meetings.map((meeting) => <ExternalMeetingCard key={meeting.id} meeting={meeting} />)}
+                </div>
+              )
+            })}
+          </section>
+        )
+      })}
+    </section>
+  )
+}
+
+const taskPageSize = 100
+
+function CurrentTaskList({ owner, apiFetch, week, days, planned, busy, onDrag, onPlace }: {
+  owner: UserLookup; apiFetch: ApiFetch; week: string; days: string[]; planned: Set<string>; busy: boolean
+  onDrag: (target: DragTarget | null) => void
+  onPlace: (target: SidebarTask, slot: Slot) => void
+}) {
+  const [result, setResult] = useState<CurrentTask[] | "error" | null>(null)
+  const [retry, setRetry] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    async function loadTasks() {
+      const tasks = new Map<string, CurrentTask>()
+      for (let offset = 0; !controller.signal.aborted; offset += taskPageSize) {
+        const response = await apiFetch(
+          `${root(week)}/current-tasks/${owner.id}?limit=${taskPageSize}&offset=${offset}`, { signal: controller.signal },
+        )
+        if (!response.ok) throw new Error()
+        const items = await response.json() as CurrentTask[]
+        for (const task of items) tasks.set(task.id, task)
+        if (items.length < taskPageSize) break
+      }
+      if (!controller.signal.aborted) setResult([...tasks.values()])
+    }
+    void loadTasks().catch(() => { if (!controller.signal.aborted) setResult("error") })
+    return () => controller.abort()
+  }, [apiFetch, owner.id, retry, week])
+
+  return (
+    <>
+      <ul className="space-y-1">
+        {Array.isArray(result) && result.map((task) => {
+          const target = { taskId: task.id, ownerId: owner.id, column: `${owner.department_id}:${owner.id}` }
+          const title = getPlainMarkedText(task.title.replace(/<br\s*\/?>|<\/(?:p|div)>/gi, "\n"))
+            .split(/\r?\n/).find((line) => line.trim())?.trim() || "Detyrë pa titull"
+          return (
+            <li key={task.id} draggable={!busy}
+              className="flex cursor-grab items-center gap-1 rounded border bg-background p-1.5 text-xs active:cursor-grabbing"
+              onDragStart={(event) => {
+                if (busy) { event.preventDefault(); return }
+                event.dataTransfer.effectAllowed = "copy"
+                event.dataTransfer.setData("text/plain", task.id)
+                onDrag(target)
+              }}
+              onDragEnd={() => onDrag(null)}>
+              <GripVertical className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <Link href={`/tasks/${task.id}`} draggable={false}
+                  className="block whitespace-normal font-medium [overflow-wrap:anywhere] hover:underline">{title}</Link>
+                {planned.has(task.id) && <span className="text-muted-foreground">Në plan</span>}
+              </div>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" disabled={busy} className="shrink-0 rounded p-1 hover:bg-muted"
+                    aria-label={`Vendose në plan: ${title}`} title="Zgjidh ditën dhe periudhën">
+                    <CalendarDays className="size-4" aria-hidden="true" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {days.flatMap((day) => periods.map((period) => (
+                    <DropdownMenuItem key={slotKey({ day, period })} onSelect={() => onPlace(target, { day, period })}>
+                      {weekdayFormat.format(new Date(`${day}T12:00:00Z`))} · {period.toUpperCase()}
+                    </DropdownMenuItem>
+                  )))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </li>
+          )
+        })}
+      </ul>
+      {result === null && <p role="status" className="text-xs text-muted-foreground">Duke ngarkuar detyrat…</p>}
+      {result === "error" && <Button type="button" variant="outline" size="sm"
+        onClick={() => { setResult(null); setRetry((value) => value + 1) }}>Provo përsëri</Button>}
+      {Array.isArray(result) && result.length === 0 && <p className="text-xs text-muted-foreground">S’ka detyra aktive.</p>}
+    </>
+  )
+}
+
+async function addToShort(apiFetch: ApiFetch, week: string, id: string) {
+  const response = await apiFetch(`${root(week)}/plan/tasks/${id}`, { method: "PUT" })
+  if (!response.ok) throw new Error("Përzgjedhja nuk u ruajt.")
+}
+
+export function AddToWeeklyShortButton({ apiFetch, taskId, week }: {
+  apiFetch: ApiFetch
+  taskId: string
+  week: string
+}) {
+  const [saving, setSaving] = useState(false)
+  const label = "Shto te plani Short"
+  return (
+    <Button type="button" variant="outline"
+      disabled={saving}
+      onClick={async (event) => {
+        event.stopPropagation()
+        setSaving(true)
+        try {
+          await addToShort(apiFetch, week, taskId)
+          toast.success("Detyra është në planin Short.", {
+            action: { label: "Hap planin", onClick: () => window.location.assign(`/weekly-planner-short?week=${week}#confirmed-week-plan`) },
+          })
+        } catch {
+          toast.error("Detyra nuk u shtua në planin Short.")
+        } finally {
+          setSaving(false)
+        }
+      }}>
+      <Plus aria-hidden="true" />{label}
+    </Button>
+  )
+}
+
+function ShortCard({ entry: { task, assignments, taskId, status }, busy, onRemove, showOwner = false,
+  days, moveTarget, onDragStart, onDragEnd, onMove }: {
+  entry: PlacedTask; busy: boolean; onRemove: () => void; showOwner?: boolean
+  days: string[]; moveTarget: MoveTarget | null
+  onDragStart: (target: MoveTarget) => void; onDragEnd: () => void
+  onMove: (target: MoveTarget, slot: Slot) => void
+}) {
+  const flags = [
+    [assignments.some((entry) => entry.urgent), "!!!", "border-red-300 bg-red-50 text-red-800"],
+    [task.is_bllok, "BLL", "border-red-200 bg-red-50 text-red-800"],
+    [task.is_r1, "R1", "border-indigo-200 bg-indigo-50 text-indigo-800"],
+    [task.is_1h_report, "1H", "border-amber-200 bg-amber-50 text-amber-800"],
+    [task.is_deadline_important, "DL", "border-red-200 bg-red-50 text-red-800"],
+  ] as const
+  const title = getPlainMarkedText(task.title.replace(/<br\s*\/?>|<\/(?:p|div)>/gi, "\n"))
+  const heading = title.split(/\r?\n/).find((line) => line.trim())?.trim() || "Detyrë pa titull"
+  const color = task.is_note ? "border-sky-300 bg-sky-50 text-sky-950 dark:border-sky-700 dark:bg-sky-950 dark:text-sky-100"
+    : task.is_deadline_important && status !== "DONE"
+    ? "border-red-800 bg-red-600 text-white"
+    : weeklyPlannerStatusClasses(status)
+  return (
+    <li className={cn("relative min-w-0 rounded border px-1.5 py-0.5 text-xs", color, moveTarget && "cursor-grab")}
+      draggable={Boolean(moveTarget) && !busy}
+      onDragStart={(event) => {
+        if (!moveTarget || busy) { event.preventDefault(); return }
+        event.dataTransfer.effectAllowed = "move"
+        event.dataTransfer.setData("text/plain", assignmentKey(moveTarget.assignment))
+        onDragStart(moveTarget)
+      }}
+      onDragEnd={onDragEnd}>
+      <div className="flex items-center gap-1">
+        <Link draggable={false} className="min-w-0 flex-1 truncate font-semibold hover:underline" title={heading}
+          href={task.is_note ? `/next-week-plan#ga-note-content-${task.reference_id}` : `/tasks/${taskId}`}>{heading}</Link>
+        <div className="flex shrink-0 items-center gap-0.5">
+          {flags.map(([enabled, label, style]) => enabled && <span key={label}
+            className={cn("rounded-full border px-1 text-[10px] font-medium", style)}>{label}</span>)}
+          {moveTarget && <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" aria-label={`Zhvendose: ${heading}`} disabled={busy}
+                title="Lëviz detyrën"
+                className="inline-flex cursor-grab items-center gap-0.5 rounded px-1 py-0.5 font-medium hover:bg-black/10 active:cursor-grabbing">
+                <GripVertical className="size-3.5" aria-hidden="true" />
+                Lëviz
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {days.flatMap((day) => periods.map((period) => (
+                <DropdownMenuItem key={`${day}:${period}`}
+                  disabled={moveTarget.slot.day === day && moveTarget.slot.period === period}
+                  onSelect={() => onMove(moveTarget, { day, period })}>
+                  {weekdayFormat.format(new Date(`${day}T12:00:00Z`))} · {period.toUpperCase()}
+                </DropdownMenuItem>
+              )))}
+            </DropdownMenuContent>
+          </DropdownMenu>}
+          {!assignments.every((entry) => entry.automatic) && <button type="button" className="inline-flex size-5 items-center justify-center rounded hover:bg-black/10 disabled:opacity-50"
+            aria-label={`Hiqe nga plani Short: ${heading}`} title="Hiqe nga parashikimi" disabled={busy} onClick={onRemove}>
+            <X className="size-3.5" aria-hidden="true" />
+          </button>}
+        </div>
+      </div>
+      {showOwner && task.project_title && <p className="truncate">{task.project_title}</p>}
+      {assignments.length > 0 && <ul className="space-y-0.5">
+        {assignments.map((entry) => {
+          const displayedStatus = showOwner ? entry.status : status
+          return (
+            <li key={assignmentKey(entry)} className="flex flex-wrap gap-x-1.5">
+              {showOwner && (entry.task_id === taskId ? <span>{entry.name ?? "Pa përgjegjës"}</span>
+                : <Link className="underline underline-offset-2" href={`/tasks/${entry.task_id}`}>{entry.name ?? "Pa përgjegjës"}</Link>)}
+              <span>{entry.due_date ? `Afati ${dateFormat.format(new Date(entry.due_date))}` : "Pa afat"}</span>
+              <span>· {task.is_note ? "PX JAV" : statusLabels[displayedStatus] ?? displayedStatus}</span>
+            </li>
+          )
+        })}
+      </ul>}
+      {moveTarget && slotKey(moveTarget.slot) === slotKey(moveTarget.range.through ?? moveTarget.range) && (
+        <span draggable={!busy} title="Tërhiq për ta shtrirë në disa qeliza"
+          className="absolute -bottom-px -right-px grid size-5 cursor-crosshair place-items-end p-0.5"
+          onDragStart={(event) => {
+            event.stopPropagation()
+            if (busy) { event.preventDefault(); return }
+            event.dataTransfer.effectAllowed = "copy"
+            event.dataTransfer.setData("text/plain", assignmentKey(moveTarget.assignment))
+            onDragStart({ ...moveTarget, fill: true })
+          }}
+          onDragEnd={(event) => { event.stopPropagation(); onDragEnd() }}>
+          <span className="size-2.5 rounded-[1px] border border-white bg-blue-700" />
+        </span>
+      )}
+    </li>
+  )
+}
+
+export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
+  week: string
+  externalMeetings?: ShortExternalMeeting[] | "error"
+}) {
+  const { apiFetch } = useAuth()
+  const [cards, setCards] = useState<ShortTask[]>([])
+  const [departments, setDepartments] = useState<Department[]>([])
+  const [roster, setRoster] = useState<UserLookup[]>([])
+  const [tableFailed, setTableFailed] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState("")
+  const [results, setResults] = useState<ShortTask[] | null>(null)
+  const [searchError, setSearchError] = useState(false)
+  const [pending, setPending] = useState<string | null>(null)
+  const [taskOwnerId, setTaskOwnerId] = useState("")
+  const [dragged, setDragged] = useState<DragTarget | null>(null)
+  const dragTarget = useRef<DragTarget | null>(null)
+  function markDrag(target: DragTarget | null) {
+    dragTarget.current = target
+    setDragged(target)
+  }
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let requestNumber = 0
+    async function load() {
+      const request = ++requestNumber
+      const isCurrent = () => !controller.signal.aborted && request === requestNumber
+      try {
+        const response = await apiFetch(`${root(week)}/plan`, { signal: controller.signal })
+        if (!response.ok) throw new Error()
+        const items = await response.json() as ShortTask[]
+        const [directory, teams] = await Promise.allSettled([
+          fetchUsersLookupCached(apiFetch).then((users) => {
+            if (!users) throw new Error()
+            return users as UserLookup[]
+          }),
+          apiFetch("/departments", { signal: controller.signal }).then(async (reply) => {
+            if (!reply.ok) throw new Error()
+            return await reply.json() as Department[]
+          }),
+        ])
+        if (isCurrent()) {
+          setCards(items)
+          if (directory.status === "fulfilled") setRoster(directory.value)
+          if (teams.status === "fulfilled") setDepartments(teams.value)
+          setTableFailed([directory, teams].some((result) => result.status === "rejected"))
+          setFailed(false)
+        }
+      } catch {
+        if (isCurrent()) setFailed(true)
+      } finally {
+        if (isCurrent()) setLoading(false)
+      }
+    }
+    void load()
+    window.addEventListener("focus", load)
+    return () => { controller.abort(); window.removeEventListener("focus", load) }
+  }, [apiFetch, week, revision])
+
+  useEffect(() => {
+    if (!open) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await apiFetch(`${root(week)}/task-candidates?q=${encodeURIComponent(query.trim())}`, { signal: controller.signal })
+        if (!response.ok) throw new Error()
+        const items = await response.json() as ShortTask[]
+        if (!controller.signal.aborted) {
+          setResults(items)
+          setSearchError(false)
+        }
+      } catch {
+        if (!controller.signal.aborted) setSearchError(true)
+      }
+    }, 200)
+    return () => { controller.abort(); window.clearTimeout(timer) }
+  }, [apiFetch, open, query, week, revision])
+
+  async function update(task: ShortTask, include: boolean) {
+    if (pending) return
+    setPending(selectionKey(task))
+    try {
+      if (include) {
+        await addToShort(apiFetch, week, task.task_id)
+        setResults((items) => items?.filter((item) => selectionKey(item) !== selectionKey(task)) ?? null)
+      } else {
+        const response = await apiFetch(`${root(week)}/plan/${selectionKey(task)}`, { method: "DELETE" })
+        if (!response.ok) throw new Error()
+      }
+      setRevision((value) => value + 1)
+    } catch {
+      toast.error(include ? "Detyra nuk u shtua në planin Short." : "Detyra nuk u hoq nga plani Short.")
+    } finally {
+      setPending(null)
+    }
+  }
+
+  async function move(target: MoveTarget, slot: Slot) {
+    if (pending || (target.slot.day === slot.day && target.slot.period === slot.period)) return
+    const anchor = { day: target.range.day, period: target.range.period }
+    const range = target.fill
+      ? (slotKey(slot) < slotKey(anchor) ? { ...slot, through: anchor } : { ...anchor, through: slot })
+      : slot
+    const key = selectionKey(target.task)
+    setPending(key)
+    try {
+      const response = await apiFetch(`${root(week)}/plan/${key}/placement`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...range, task_id: target.assignment.task_id, user_id: target.assignment.user_id }),
+      })
+      if (response.status === 503) {
+        const error = await response.json().catch(() => null)
+        if (typeof error?.detail === "string") {
+          toast.error(error.detail)
+          return
+        }
+      }
+      if (!response.ok) throw new Error()
+      const placement = await response.json() as ShortTask["placement"]
+      setCards((items) => items.map((item) => selectionKey(item) === key ? { ...item, placement } : item))
+    } catch {
+      toast.error("Zhvendosja nuk u ruajt.")
+    } finally {
+      setPending(null)
+    }
+  }
+
+  async function placeCurrentTask(target: SidebarTask, slot: Slot) {
+    if (pending) return
+    setPending(target.taskId)
+    try {
+      const response = await apiFetch(`${root(week)}/plan/tasks/${target.taskId}/slot`, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...slot, user_id: target.ownerId }),
+      })
+      if (!response.ok) {
+        const error = await response.json().catch(() => null)
+        throw new Error(typeof error?.detail === "string" ? error.detail : "Detyra nuk u vendos në plan.")
+      }
+      setRevision((value) => value + 1)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Detyra nuk u vendos në plan.")
+    } finally {
+      setPending(null)
+    }
+  }
+
+  const days = weekDays(week)
+  const { sections, unplaced } = useMemo(() => arrangeWeek(week, cards, roster, departments), [week, cards, roster, departments])
+  const { meetingsByCell, sharedMeetings, outsideMeetings, meetingDaysByUser } = useMemo(() => {
+    const users = new Set(sections.flatMap((section) => section.columns.map(([id]) => id)))
+    const meetingsByCell = new Map<string, ShortExternalMeeting[]>()
+    const meetingDaysByUser = new Map<string, Set<string>>()
+    const sharedMeetings: ShortExternalMeeting[] = []
+    const outsideMeetings: ShortExternalMeeting[] = []
+    for (const meeting of Array.isArray(externalMeetings) ? externalMeetings : []) {
+      if (meeting.occurrence?.status === "canceled") continue
+      if (!meeting.participantIds.length) {
+        sharedMeetings.push(meeting)
+        continue
+      }
+      const participants = [...new Set(meeting.participantIds)].filter((id) => users.has(id))
+      if (!participants.length) outsideMeetings.push(meeting)
+      for (const id of participants) {
+        const key = meetingCell(meeting.date, meetingPeriod(meeting), id)
+        const entries = meetingsByCell.get(key) ?? []
+        entries.push(meeting)
+        meetingsByCell.set(key, entries)
+        const days = meetingDaysByUser.get(id) ?? new Set()
+        days.add(meeting.date)
+        meetingDaysByUser.set(id, days)
+      }
+    }
+    return { meetingsByCell, sharedMeetings, outsideMeetings, meetingDaysByUser }
+  }, [externalMeetings, sections])
+  const showMeetingSidebar = sharedMeetings.length > 0 || (outsideMeetings.length > 0 && !loading)
+  const pickedOwner = roster.find((entry) => entry.id === taskOwnerId && entry.is_active !== false &&
+    !entry.weekly_planner_hidden && entry.department_id)
+  const plannedTaskIds = new Set(cards.flatMap((card) => card.assignments
+    .filter((entry) => entry.user_id === pickedOwner?.id).map((entry) => entry.task_id)))
+  const renderTask = (entry: PlacedTask, cell?: { column: string; slot: Slot }) => {
+    const assignment = entry.assignments.length === 1 ? entry.assignments[0] : null
+    return <ShortCard key={`${selectionKey(entry.task)}:${entry.taskId}:${assignment?.user_id ?? ""}`} entry={entry} showOwner={!cell}
+      busy={pending !== null} days={days} moveTarget={assignment && cell && entry.range
+        ? { task: entry.task, assignment, range: entry.range, ...cell } : null}
+      onDragStart={markDrag} onDragEnd={() => markDrag(null)}
+      onMove={(target, slot) => void move(target, slot)} onRemove={() => void update(entry.task, false)} />
+  }
+
+  return (
+    <section id="confirmed-week-plan" className="scroll-mt-5 space-y-3 border-t pt-5" aria-labelledby="confirmed-week-plan-title">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="confirmed-week-plan-title" className="text-lg font-semibold">Plani i konfirmuar i javës</h2>
+        <Button type="button" size="sm" onClick={() => { setQuery(""); setResults(null); setSearchError(false); setOpen(true) }}>
+          <Plus aria-hidden="true" /> Shto detyrë ekzistuese
+        </Button>
+      </div>
+      <p className="text-sm text-muted-foreground">Detyrat nisin të hënën AM. Tërhiqe kartën për ta lëvizur ose kap këndin blu për ta shtrirë në disa qeliza.</p>
+      {loading && <p role="status" className="text-sm text-muted-foreground">Duke ngarkuar planin…</p>}
+      {failed && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+        Plani nuk u ngarkua.<Button type="button" size="sm" variant="outline" onClick={() => setRevision((value) => value + 1)}>Provo përsëri</Button>
+      </div>}
+      {!loading && !failed && cards.length === 0 && <p className="text-sm text-muted-foreground">Ende s’ka detyra të konfirmuara për këtë javë.</p>}
+      {tableFailed && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+        Ndarja sipas ditëve nuk u ngarkua.
+        <Button type="button" size="sm" variant="outline" onClick={() => setRevision((value) => value + 1)}>Provo përsëri</Button>
+      </div>}
+      {externalMeetings === "error" && <p role="alert" className="text-sm text-destructive">Takimet externe nuk u ngarkuan.</p>}
+      <div className="grid min-w-0 items-start gap-4 @min-[58rem]:grid-cols-[minmax(0,1fr)_17rem]">
+        <div className="min-w-0 space-y-3">
+          {sections.map((department) => {
+            const representedDays = new Set(department.rows.map((row) => row.day))
+            const extraDays = [...new Set(department.columns.flatMap(([id]) => [...(meetingDaysByUser.get(id) ?? [])]))]
+              .filter((day) => !representedDays.has(day)).sort()
+            const rows = [...department.rows, ...extraDays.map((day): DayRow => ({ day, periods: { am: new Map(), pm: new Map() } }))]
+            return (
+                <div key={department.id} className="min-w-0 space-y-2">
+                  <h3 className="font-semibold">{department.name}</h3>
+                  <div className="max-w-full overflow-x-auto rounded-lg border">
+                    <table className="w-full table-fixed border-collapse text-sm" style={{ minWidth: 150 + department.columns.length * 208 }}
+                      aria-label={`Plani Short · ${department.name}`}>
+                      <thead className="bg-muted/50">
+                        <tr>
+                          <th scope="col" className="sticky left-0 z-10 w-24 border-b bg-muted px-2 py-2 text-left">Dita</th>
+                          <th scope="col" className="w-14 border-b px-2 py-2 text-left">Koha</th>
+                          {department.columns.map(([id, name]) => <th key={id} scope="col" className="border-b px-2 py-2 text-left">
+                            {id ? <button type="button" className={cn("rounded px-1 text-left hover:underline", pickedOwner?.id === id && "bg-primary/10")}
+                              aria-pressed={pickedOwner?.id === id} title="Shfaq detyrat aktuale"
+                              onClick={() => setTaskOwnerId(id)}>{name}</button> : name}
+                          </th>)}
+                        </tr>
+                      </thead>
+                      {rows.map((row) => {
+                        const day = new Date(`${row.day}T12:00:00Z`)
+                        return (
+                          <tbody key={row.day} className="border-b last:border-b-0">
+                            {periods.map((period) => (
+                              <tr key={period}>
+                                {period === "am" && <th scope="rowgroup" rowSpan={2} className="sticky left-0 z-10 bg-muted px-2 py-2 text-left align-top">
+                                  <span className="block capitalize">{weekdayFormat.format(day)}</span>
+                                  <time className="text-xs font-normal" dateTime={row.day}>{dateFormat.format(day)}</time>
+                                </th>}
+                                <th scope="row" className="border-b px-2 py-2 text-left align-top text-xs">{period.toUpperCase()}</th>
+                                {department.columns.map(([id]) => {
+                                  const column = `${department.id}:${id}`
+                                  const isWorkday = days.includes(row.day)
+                                  const slot = { day: row.day, period }
+                                  const canDrop = isWorkday && dragged?.column === column && !pending &&
+                                    ("taskId" in dragged || slotKey(dragged.slot) !== slotKey(slot))
+                                  const meetings = meetingsByCell.get(meetingCell(row.day, period, id)) ?? []
+                                  const groups = row.periods[period].get(id) ?? []
+                                  return <td key={id} className={cn(
+                                    "space-y-1 border-b px-1.5 py-1.5 align-top",
+                                    id && "cursor-pointer hover:bg-muted/60",
+                                    canDrop ? "bg-primary/10" : pickedOwner?.id === id && "bg-muted/40",
+                                  )}
+                                    onClick={id ? (event) => {
+                                      if (dragTarget.current || (event.target as Element).closest("a, button, [role='menuitem'], [draggable='true']")) return
+                                      setTaskOwnerId(id)
+                                    } : undefined}
+                                    onDragOver={(event) => {
+                                      const target = dragTarget.current
+                                      if (isWorkday && target?.column === column && !pending) {
+                                        event.preventDefault()
+                                        event.dataTransfer.dropEffect = "taskId" in target || target.fill ? "copy" : "move"
+                                      }
+                                    }}
+                                    onDrop={(event) => {
+                                      const target = dragTarget.current
+                                      if (!isWorkday || target?.column !== column || pending) return
+                                      event.preventDefault()
+                                      if ("taskId" in target) void placeCurrentTask(target, slot)
+                                      else void move(target, slot)
+                                      markDrag(null)
+                                    }}>
+                                    {meetings.map((meeting) => <ExternalMeetingCard key={meeting.id} meeting={meeting} />)}
+                                    {groups.map((group) => group.title ? (
+                                      <div key={group.id} className="min-w-0 rounded-md border bg-muted/60 p-1">
+                                        <p className="mb-0.5 truncate px-0.5 text-xs font-semibold" title={group.title}>{group.title}</p>
+                                        <ul className="space-y-0.5">{group.entries.map((entry) => renderTask(entry, { column, slot }))}</ul>
+                                      </div>
+                                    ) : <ul key={group.id} className="space-y-0.5">{group.entries.map((entry) => renderTask(entry, { column, slot }))}</ul>)}
+                                    {meetings.length === 0 && groups.length === 0 && <span className="px-1 text-muted-foreground">—</span>}
+                                  </td>
+                                })}
+                              </tr>
+                            ))}
+                          </tbody>
+                        )
+                      })}
+                    </table>
+                  </div>
+                </div>
+            )
+          })}
+          {unplaced.length > 0 && <div className="space-y-2">
+            <h3 className="font-semibold">{tableFailed ? "Detyrat e përzgjedhura" : "Pa vendosje në tabelë"}</h3>
+            <ul className="grid gap-2 @min-[44rem]:grid-cols-2 @min-[68rem]:grid-cols-3">
+              {unplaced.map((entry) => renderTask(entry))}
+            </ul>
+          </div>}
+        </div>
+        <aside className="min-w-0 space-y-3">
+          <section aria-labelledby="short-current-tasks-title" className="space-y-2 rounded-lg border bg-muted/30 p-3">
+            <h3 id="short-current-tasks-title" className="text-sm font-semibold">Detyrat aktuale</h3>
+            <select aria-label="Zgjidh personin për detyrat aktuale" value={pickedOwner?.id ?? ""}
+              className="w-full rounded border bg-background px-2 py-1.5 text-sm"
+              onChange={(event) => setTaskOwnerId(event.target.value)}>
+              <option value="">Zgjidh personin</option>
+              {sections.filter((department) => department.columns.some(([id]) => id)).map((department) => (
+                <optgroup key={department.id} label={department.name}>
+                  {department.columns.filter(([id]) => id).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                </optgroup>
+              ))}
+            </select>
+            {pickedOwner && <CurrentTaskList key={pickedOwner.id} apiFetch={apiFetch} owner={pickedOwner} week={week}
+              days={days} planned={plannedTaskIds} busy={pending !== null} onDrag={markDrag}
+              onPlace={(target, slot) => void placeCurrentTask(target, slot)} />}
+          </section>
+          {showMeetingSidebar && <ExternalMeetingSidebar shared={sharedMeetings} outside={loading ? [] : outsideMeetings} />}
+        </aside>
+      </div>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Shto detyrë në planin Short</DialogTitle>
+            <DialogDescription>Kërko sipas titullit, projektit ose përgjegjësit.</DialogDescription>
+          </DialogHeader>
+          <Input aria-label="Kërko detyrë" value={query} maxLength={160} onChange={(event) => {
+            setResults(null); setSearchError(false); setQuery(event.target.value)
+          }} />
+          {searchError ? <p role="alert" className="text-sm">Kërkimi dështoi. Provo përsëri.</p>
+            : results === null ? <p role="status" className="text-sm text-muted-foreground">Duke kërkuar…</p>
+              : results.length === 0 ? <p className="text-sm text-muted-foreground">S’u gjetën detyra për të shtuar.</p>
+                : <ul className="max-h-80 divide-y overflow-y-auto">
+                  {results.map((task) => (
+                    <li key={selectionKey(task)} className="flex items-center gap-2 py-2">
+                      <div className="min-w-0 flex-1 break-words">
+                        <p className="text-sm font-medium">{getPlainMarkedText(task.title)}</p>
+                        <p className="text-xs text-muted-foreground">{[task.project_title, ...task.assignments.map((entry) => entry.name)].filter(Boolean).join(" · ")}</p>
+                      </div>
+                      <Button type="button" size="sm" variant="outline" aria-label={`Shto ${getPlainMarkedText(task.title)}`}
+                        disabled={pending !== null} onClick={() => void update(task, true)}>Shto</Button>
+                    </li>
+                  ))}
+                </ul>}
+        </DialogContent>
+      </Dialog>
+    </section>
+  )
+}

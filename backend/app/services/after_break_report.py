@@ -517,6 +517,7 @@ async def build_unfinished_priority_task_rows(
     db: AsyncSession, report_day: date, *, include_task_id: bool = False,
     include_morning_progress: bool = False,
     explanation_overrides: dict | None = None, explanation_rows: list | None = None,
+    mira_cutoff: datetime | None = None,
 ) -> list[list[str]]:
     """Load unfinished morning work at the configured M2 send cutoff."""
     tasks = (await db.execute(select(Task).where(Task.work_staff_filter()).where(Task.is_active.is_(True)))).scalars().all()
@@ -546,6 +547,7 @@ async def build_unfinished_priority_task_rows(
         db, rows, tasks, report_day, names, assignee_ids_by_task,
         overrides=explanation_overrides, explanation_rows=explanation_rows,
         include_morning_progress=include_morning_progress,
+        mira_cutoff=mira_cutoff,
     )
 
 
@@ -557,11 +559,15 @@ async def _append_unfinished_priority_explanations(
     names: dict[Any, str],
     assignee_ids_by_task: dict[Any, set[Any]],
     *, overrides: dict | None = None, explanation_rows: list | None = None,
-    include_morning_progress: bool = False,
+    include_morning_progress: bool = False, mira_cutoff: datetime | None = None,
 ) -> list[list[str]]:
     row_ids = {row[-1] for row in rows}
     selected = [task for task in tasks if str(task.id) in row_ids]
     values = await _daily_rlz_values_by_task(db, selected, report_day, names, assignee_ids_by_task)
+    from app.services.mira_task_comments import approved_for_day, report_fallback
+
+    mira_updates = await approved_for_day(db, [task.id for task in selected], report_day, sent_at=mira_cutoff)
+    mira_by_id = {str(task_id): update for task_id, update in mira_updates.items()}
     by_id = {str(task_id): fields for task_id, fields in values.items()}
     follow_up = await load_follow_up_comments(db, report_day, FOLLOW_UP_BY_SLOT) if include_morning_progress and rows else {}
     discord_comments: dict[str, list[str]] = {}
@@ -604,6 +610,11 @@ async def _append_unfinished_priority_explanations(
         reason = manual.get("reason", reason) or "-"
         confirmation = progress_confirmations.get(task_id, [])
         comment = manual.get("comment", "; ".join(dict.fromkeys([*sources, *confirmation]))) or "-"
+        mira_reason, mira_comment = report_fallback(reason, comment, mira_by_id.get(task_id))
+        if "reason" not in manual:
+            reason = mira_reason or "-"
+        if "comment" not in manual:
+            comment = mira_comment or "-"
         if explanation_rows is not None:
             explanation_rows.append({
                 "row_number": row[0], "task_id": task_id, "title": row[7],
@@ -625,11 +636,13 @@ async def apply_unfinished_priority_task_table(
     sections: list[dict[str, str]],
     report_day: date,
     *, explanation_overrides: dict | None = None, explanation_rows: list | None = None,
+    mira_cutoff: datetime | None = None,
 ) -> list[dict[str, str]]:
     """Refresh M2 section 7 from the task state at the configured send cutoff."""
     rows = await build_unfinished_priority_task_rows(
         db, report_day, include_morning_progress=True,
         explanation_overrides=explanation_overrides, explanation_rows=explanation_rows,
+        mira_cutoff=mira_cutoff,
     )
     body = _normalize_section(
         _ascii_table(
