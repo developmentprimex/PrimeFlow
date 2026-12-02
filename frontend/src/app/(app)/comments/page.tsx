@@ -11,6 +11,7 @@ import { MiraCommentInbox } from "@/components/mira/comment-inbox"
 import { getPlainMarkedText } from "@/lib/note-markup"
 import { personInitials } from "@/lib/person-initials"
 import { useAuth } from "@/lib/auth"
+import { useTeamMarkerCommentsRefresh } from "@/lib/team-marker-comments-refresh"
 
 function CommentsInbox() {
   const comments = useMarkerComments()
@@ -30,28 +31,33 @@ function CommentsInbox() {
   const [allLoading, setAllLoading] = React.useState(true)
   const [allCount, setAllCount] = React.useState<number | null>(null)
   const [allError, setAllError] = React.useState<string | null>(null)
-  const allRequest = React.useRef(0)
+  const lastTeamResponse = React.useRef<string | null>(null)
+  const teamRevision = React.useRef(0)
   const [search, setSearch] = React.useState("")
   const [reading, setReading] = React.useState<string | null>(null)
   const [savingDiscussion, setSavingDiscussion] = React.useState<string | null>(null)
-  const loadAll = React.useCallback(async () => {
-    const request = ++allRequest.current
-    setAllLoading(true)
+  const loadAll = React.useCallback(async (signal: AbortSignal) => {
+    const revision = teamRevision.current
     try {
-      const response = await apiFetch("/marker-comments?scope=all&table_order=true")
+      const response = await apiFetch("/marker-comments?scope=all&table_order=true", { cache: "no-store", signal })
+      if (signal.aborted || revision !== teamRevision.current) return
       if (!response?.ok) throw new Error("Komentet e ekipit nuk u ngarkuan. Provo përsëri.")
-      const data = await response.json() as { items: MarkerComment[] }
-      if (request !== allRequest.current) return
-      setAllItems(data.items)
-      setAllCount(data.items.length)
+      const body = await response.text()
+      if (signal.aborted || revision !== teamRevision.current) return
+      if (lastTeamResponse.current !== body) {
+        const data = JSON.parse(body) as { items: MarkerComment[] }
+        lastTeamResponse.current = body
+        setAllItems(data.items)
+        setAllCount(data.items.length)
+      }
       setAllError(null)
     } catch (failure) {
-      if (request === allRequest.current) setAllError(failure instanceof Error ? failure.message : "Komentet nuk u ngarkuan.")
+      if (!signal.aborted) setAllError(failure instanceof Error ? failure.message : "Komentet nuk u ngarkuan.")
     } finally {
-      if (request === allRequest.current) setAllLoading(false)
+      if (!signal.aborted) setAllLoading(false)
     }
   }, [apiFetch])
-  React.useEffect(() => { void loadAll() }, [comments?.items, loadAll])
+  const refreshAll = useTeamMarkerCommentsRefresh(loadAll, scope === "all" ? 5_000 : 10_000)
   const changeFilters = (nextScope: "mine" | "all", nextRead: string, nextUser = userFilter, nextAuthor = authorFilter, nextDiscussion = discussionFilter) => {
     const next = new URLSearchParams(params.toString())
     next.set("scope", nextScope)
@@ -66,12 +72,13 @@ function CommentsInbox() {
     router.replace(`/comments?${next.toString()}`, { scroll: false })
   }
   React.useEffect(() => {
-    if (!comments || comments.loading || comments.error || (scope === "all" && allLoading && !allItems.length) || !requestedId || handledId.current === requestedId) return
+    if (!comments || !requestedId || handledId.current === requestedId) return
     const item = comments.items.find((row) => row.id === requestedId) || allItems.find((row) => row.id === requestedId)
+    if (!item && (comments.loading || comments.error || allLoading || allError)) return
     handledId.current = requestedId
     if (item) comments.open(item)
     else toast.error("Ky koment nuk është më i disponueshëm.")
-  }, [comments, requestedId, allItems, allLoading, scope])
+  }, [comments, requestedId, allItems, allLoading, allError])
   if (!comments) return null
   const changeDiscussion = async (item: MarkerComment) => {
     setSavingDiscussion(item.id)
@@ -81,13 +88,15 @@ function CommentsInbox() {
         body: JSON.stringify({ revision: item.revision, discussed: !item.discussed_at }),
       })
       if (response?.status === 409) {
+        refreshAll()
         await comments.refresh()
         throw new Error("Rreshti ka ndryshuar. Kontrollo versionin e ri.")
       }
       if (!response?.ok) throw new Error("Gjendja e diskutimit nuk u ruajt.")
       const { discussed_at } = await response.json() as { discussed_at: string | null }
+      teamRevision.current += 1
       setAllItems((rows) => rows.map((row) => row.task_id === item.task_id ? { ...row, discussed_at } : row))
-      await comments.refresh()
+      lastTeamResponse.current = null
       window.dispatchEvent(new Event("primex:notification"))
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Gjendja e diskutimit nuk u ruajt.")
@@ -133,7 +142,7 @@ function CommentsInbox() {
     <div className="w-full space-y-4">
       <div className="flex items-start justify-between gap-3">
         <p className="text-sm text-muted-foreground">{scope === "all" ? "Simbolet dhe komentet e të gjithë përdoruesve, pavarësisht departamentit." : "Simbolet dhe komentet që të përkasin, pavarësisht datës së detyrës."} Leximin e konfirmojnë vetëm personat përgjegjës të detyrës.</p>
-        <Button variant="outline" disabled={comments.loading || allLoading} onClick={() => { void comments.refresh(); void loadAll() }}><RefreshCw className="size-4" />Ringarko</Button>
+        <Button variant="outline" disabled={loading} onClick={() => { void comments.refresh(); refreshAll() }}><RefreshCw className="size-4" />Ringarko</Button>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex gap-1 rounded-md border border-slate-300 bg-slate-50 p-1" role="group" aria-label="Komentet sipas personave">

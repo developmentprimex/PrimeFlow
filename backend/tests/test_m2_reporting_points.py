@@ -20,6 +20,24 @@ from app.models.enums import UserRole
 from app.services.reporting_points_excel import XLSX_MIME
 from openpyxl import load_workbook
 
+
+def test_my_view_uses_the_m2_progress_rule_for_future_due_tasks():
+    from app.services.daily_realization_explanation import require_report_progress_explanation
+
+    day = date(2026, 10, 19)
+    dates = {"start": day, "due": date(2026, 10, 20), "day": day}
+    assert service.is_ga_progress_row(**dates, period="AM", marker="F", personal_ga=False)
+    assert service.is_ga_progress_row(**dates, period="AM/PM", marker=None, personal_ga=True)
+    assert not service.is_ga_progress_row(**dates, period="PM", marker="F", personal_ga=True)
+    assert not service.is_ga_progress_row(**dates, period="AM", marker=None, personal_ga=False)
+
+    unfilled = SimpleNamespace(reason_code=None, comment=None)
+    require_report_progress_explanation(unfilled)
+    assert unfilled.reason_missing and unfilled.comment_missing
+    pv = SimpleNamespace(reason_code="PV", comment=None)
+    require_report_progress_explanation(pv)
+    assert pv.reason_required and not pv.reason_missing and not pv.comment_required
+
 DAY = date(2026, 10, 6)
 
 
@@ -501,11 +519,12 @@ class ReportPersistenceTests(unittest.IsolatedAsyncioTestCase):
         assert word.tables[0].rows[2].cells[7].text == "SOT"
         assert word.tables[0].rows[3].cells[5].text == "SYS"
 
-    async def test_discord_question_source_adds_planned_morning_rows_to_its_own_list(self):
-        today_id, planned_id, done_id = (str(uuid.uuid4()) for _ in range(3))
+    async def test_discord_question_source_requests_morning_explanations_only_on_due_date(self):
+        today_id, planned_id, due_priority_id, done_id = (str(uuid.uuid4()) for _ in range(4))
         rows = [
             ["1", "EF", "DEV", "AM", "TODO", "DUE SOT", "FT", "Today", "SOT", "TODO", today_id],
             ["2", "EF", "DEV", "AM", "IN_PROGRESS", "DEADLINE", "FT", "Planned", "30.10.2026", "IN PROGRESS", planned_id],
+            ["3", "EF", "DEV", "AM", "IN_PROGRESS", "DEADLINE / 08:00", "FT", "Priority due today", "SOT", "IN PROGRESS", due_priority_id],
             ["3", "EF", "DEV", "AM", "DONE", "08:00", "FT", "Done", "SOT", "DONE", done_id],
         ]
         db = AsyncMock()
@@ -518,9 +537,9 @@ class ReportPersistenceTests(unittest.IsolatedAsyncioTestCase):
              patch.object(service, "build_unfinished_priority_task_rows", AsyncMock(return_value=rows)) as shared_rows:
             data = await service.build_task_data(db, DAY, include_discord_morning=True)
         shared_rows.assert_awaited_once_with(db, DAY, include_task_id=True, include_morning_progress=True)
-        assert [row["task_id"] for row in data["unfinished_priority"]] == [today_id]
+        assert [row["task_id"] for row in data["unfinished_priority"]] == [today_id, due_priority_id]
         assert [(row["task_id"], row["priority_follow_up"]) for row in data["discord_morning_priority"]] == [
-            (today_id, False), (planned_id, True),
+            (today_id, False), (due_priority_id, True),
         ]
 
     async def test_email_preparation_uses_full_html_word_png_and_excel_without_real_email(self):

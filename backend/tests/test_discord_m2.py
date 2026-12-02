@@ -62,9 +62,9 @@ class M2RulesTests(unittest.TestCase):
         explained = {**row, 'status': 'TODO', 'postponement_explanation': True, 'comment': 'Already explained'}
         self.assertEqual(service.question_rows({'postponed': [explained]}), [])
 
-    def test_planned_morning_work_adds_discord_questions_without_changing_m2_points(self):
+    def test_due_morning_work_uses_the_discord_question_list(self):
         today = {'task_id': str(uuid.uuid4()), 'status': 'TODO', 'due_label': 'SOT'}
-        tracked = {'task_id': str(uuid.uuid4()), 'status': 'IN_PROGRESS', 'due_label': '29.10.2026',
+        tracked = {'task_id': str(uuid.uuid4()), 'status': 'IN_PROGRESS', 'due_label': 'SOT',
                    'priority_follow_up': True}
         data = {'unfinished_priority': [today], 'discord_morning_priority': [today, tracked]}
         self.assertEqual(service.question_rows(data), [('unfinished', today), ('unfinished', tracked)])
@@ -183,17 +183,23 @@ class M2DiscordTests(unittest.TestCase):
 
         async def check():
             job = {'id': str(uuid.uuid4()), 'kind': 'unfinished', 'discord_user_id': '3',
+                   'reasons': [{'value': 'OTHER', 'label': 'Tjetër'}],
+                   'platform_status': service.DUE_DATE_ONLY_MESSAGE,
                    'snapshot': {'title': '08:00 Oferta', 'priority_follow_up': True, 'due_label': '29.10.2026'}}
+            self.assertIn(service.DUE_DATE_ONLY_MESSAGE, client.prompt(job))
+            self.assertEqual([item.label for item in client.controls(job).children], ['Hap detyrën'])
+            job.pop('platform_status')
+            job['snapshot'].update(due_label='SOT', am_pm='AM')
             job['task_status'] = 'TODO'
             self.assertIn('Pse nuk ke vazhduar', client.prompt(job))
-            self.assertNotIn('Po, ka vazhduar', [button.label for button in client.controls(job).children])
+            self.assertNotIn('Po, ka vazhduar', [getattr(item, 'label', None) for item in client.controls(job).children])
             job['task_status'] = 'IN_PROGRESS'
             self.assertIn('A ke vazhduar sot', client.prompt(job))
-            self.assertIn('Po, ka vazhduar', [button.label for button in client.controls(job).children])
-            self.assertNotIn('Pse nuk është kryer?', client.prompt(job))
-            job['snapshot'].update(due_label='SOT', am_pm='AM')
+            children = client.controls(job).children
+            self.assertIn('Po, ka vazhduar', [getattr(item, 'label', None) for item in children])
+            self.assertIn(f"pf:m2:reason:{job['id']}", [item.custom_id for item in children])
             self.assertIn('Pse nuk është kryer?', client.prompt(job))
-            self.assertIn('Vazhdon në PM', [button.label for button in client.controls(job).children])
+            self.assertIn('Vazhdon në PM', [getattr(item, 'label', None) for item in children])
             interaction = SimpleNamespace(id=77, guild_id=1, channel_id=2, user=SimpleNamespace(id=3),
                 data={'custom_id': f"pf:m2:worked:{job['id']}"}, message=SimpleNamespace(),
                 response=SimpleNamespace(defer=AsyncMock()))

@@ -48,15 +48,21 @@ def test_morning_coverage_accepts_any_of_the_three_requested_cases():
 
 def test_missing_slots_respect_daily_and_personal_choices(monkeypatch):
     first, second = uuid4(), uuid4()
-    shared = SimpleNamespace(id=uuid4(), assigned_to=first, one_h_report_slot="11:00")
-    empty = SimpleNamespace(id=uuid4(), assigned_to=None, one_h_report_slot=None)
-    dated = SimpleNamespace(id=uuid4(), assigned_to=first, one_h_report_slot=None)
-    personal_only = SimpleNamespace(id=uuid4(), assigned_to=first, one_h_report_slot=None)
+    def task(owner, slot=None, pause_periods=None):
+        return SimpleNamespace(id=uuid4(), assigned_to=owner, one_h_report_slot=slot,
+                               status="IN_PROGRESS", pause_periods=pause_periods)
+
+    shared = task(first, "11:00")
+    empty = task(None)
+    dated = task(first)
+    personal_only = task(first)
+    paused = task(first, pause_periods=[{"from": DAY.isoformat(), "until": DAY.isoformat()}])
     database = SimpleNamespace(scalars=AsyncMock(return_value=Mock(**{
-        "all.return_value": [shared, empty, dated, personal_only],
+        "all.return_value": [shared, empty, dated, personal_only, paused],
     })))
     monkeypatch.setattr(deliveries, "choice_members", AsyncMock(return_value=(
-        {shared.id: {first, second}, empty.id: set(), dated.id: {first}, personal_only.id: {first, second}},
+        {shared.id: {first, second}, empty.id: set(), dated.id: {first}, personal_only.id: {first, second},
+         paused.id: {first}},
         {first: "First Person", second: "Second Person"},
     )))
     monkeypatch.setattr(deliveries, "slot_values", AsyncMock(return_value={dated.id: "10:00"}))
@@ -347,5 +353,5 @@ def test_report_rows_use_planner_order_and_standard_task_appearance():
     assert rows[1]["eight_am"] is True
     assert rows[1]["title"] == "08:00 EM: Porosia"
     assert rows[2]["is_paused"] is True
-    assert rows[2]["fill"] == "#F1F3F5"
+    assert rows[2]["fill"] == "#CBD2DA"
     assert rows[2]["title"] == "A e zakonshme"

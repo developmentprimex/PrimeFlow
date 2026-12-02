@@ -12,6 +12,24 @@ from app.models.enums import UserRole
 
 
 class TestAllTasksReportExport(unittest.IsolatedAsyncioTestCase):
+    def test_daily_project_subtype_matches_my_view_nll(self):
+        from app.api.routers.exports import _project_subtype_short
+
+        for flags, expected in (
+            ({}, "-"),
+            ({"ga_note_origin_id": "note"}, "-"),
+            ({"is_bllok": True}, "BLL"),
+            ({"is_1h_report": True}, "1H"),
+            ({"is_r1": True}, "R1"),
+            ({"is_personal": True}, "P"),
+        ):
+            with self.subTest(expected=expected, flags=flags):
+                task = SimpleNamespace(**({
+                    "is_bllok": False, "is_1h_report": False, "is_r1": False,
+                    "is_personal": False, "ga_note_origin_id": None,
+                } | flags))
+                self.assertEqual(_project_subtype_short(task), expected)
+
     async def test_common_view_distinguishes_the_waiting_rows(self):
         response = await export_common_view_xlsx(
             CommonViewExportIn(

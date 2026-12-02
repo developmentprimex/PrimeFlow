@@ -26,6 +26,8 @@ def form_date(value, current):
 
 
 def prompt(job, page=0):
+    if job.get('retired'):
+        return job['resolved']
     row, kind = job['snapshot'], job['kind']
     if kind == 'tomorrow_task':
         title = discord.utils.escape_markdown(task_ui.heading(row))
@@ -98,6 +100,8 @@ def prompt(job, page=0):
 
 def controls(job, page=0):
     view = discord.ui.View(timeout=None)
+    if job.get('retired'):
+        return view
     kind, qid, row = job['kind'], job['id'], job['snapshot']
 
     def button(label, action, style=discord.ButtonStyle.secondary, row=0):

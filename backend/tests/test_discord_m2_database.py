@@ -127,6 +127,62 @@ class M2DatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('Koment për sistemoren', report.manual_answers[f'delivery:{self.task_id}'])
             self.assertEqual(report.manual_answers[f'delivery_choice:{self.task_id}'], 'PO')
 
+    async def test_daily_report_and_discord_merge_per_assignee_pm_choices(self):
+        from app.api.routers import m2_reporting_points as web
+        from app.services import report_attendance
+
+        row = {"task_id": str(self.task_id), "title": "Test M2", "status": "TODO"}
+        async with self.sessions() as db:
+            task = await db.get(Task, self.task_id)
+            task.finish_period = "PM"
+            db.add(TaskAssignee(task_id=self.task_id, user_id=self.uid2))
+            db.add(M2ReportingPointsReport(report_date=self.day, status="DRAFT",
+                                           data={"pm_continuation": [row]}, manual_answers={}))
+            other_link = await db.scalar(select(DiscordLink).where(DiscordLink.user_id == self.uid2))
+            questions = [Question(
+                link_id=link_id, day=self.day, task_id=self.task_id, kind="continuation",
+                context_key=api.service.context_key("continuation", row),
+                snapshot=row, lease_until=datetime.now(timezone.utc),
+            ) for link_id in (self.link_id, other_link.id)]
+            db.add_all(questions)
+            await db.commit()
+            own_question_id, other_question_id = [question.id for question in questions]
+
+        with patch.object(report_attendance, "load_report_attendance",
+                          return_value=report_attendance.ReportAttendance()):
+            async with self.sessions() as db:
+                user = await db.get(User, self.uid)
+                assert await web.daily_pm_continuations(self.day, db, user) == {str(self.task_id): None}
+                for choice in ("JO", "JO"):
+                    reply = await web.save_daily_pm_continuation(
+                        self.task_id, web.DailyPmChoice(report_date=self.day, choice=choice, comment="Arsye nga My View"), db, user,
+                    )
+                    assert reply == {"choice": "JO"}
+                assert await web.daily_pm_continuations(self.day, db, user) == {str(self.task_id): "JO"}
+                question = await db.get(Question, own_question_id)
+                assert question.platform_answer["choice"] == "JO"
+                assert await db.scalar(select(func.count()).where(AuditLog.action == web.pm.DAILY_PM_ANSWER)) == 1
+                queued = await api.open_question(own_question_id, self.actor, db)
+                assert queued["my_view_pm_choice"] == "JO"
+
+        self.data = {"pm_continuation": [row]}
+        with patch.object(api, "load_report_attendance", return_value=report_attendance.ReportAttendance()):
+            jobs = await self.claim()
+            assert [(job["id"], job["discord_user_id"]) for job in jobs] == [(str(other_question_id), "44")]
+            async with self.sessions() as db:
+                assert (await api.personal_report(self.actor, db))["jobs"] == []
+
+        async with self.sessions() as db:
+            await api.answer(other_question_id, api.Answer(
+                discord_user_id="44", guild_id="22", channel_id="55",
+                choice="PO", comment="Koment nga Discord",
+            ), db)
+            report = await db.scalar(select(M2ReportingPointsReport))
+            assert report.manual_answers[f"pm_choice:{self.task_id}"] == "JO"
+            assert "Koment nga Discord" in report.manual_answers[f"pm_comment:{self.task_id}"]
+            assert "Arsye nga My View" in report.manual_answers[f"pm_my_view_comment:{self.task_id}:{self.uid}"]
+            assert (await db.get(Task, self.task_id)).finish_period == "PM"
+
     async def test_standalone_comment_saves_once_without_answering_or_changing_task(self):
         qid = uuid.UUID((await self.claim())[0]['id'])
         value = api.Comment(**self.actor.model_dump(), comment='Koment për AM', request_id='12345')

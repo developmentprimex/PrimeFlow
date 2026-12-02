@@ -3,7 +3,7 @@ from __future__ import annotations
 from app.services.report_rich_text import (
     mark_wrapped_title_lines, marked_note_runs, project_selected_title_strikes, runs_html,
 )
-from app.services.task_pause import TASK_PAUSE_BACKGROUND, TASK_PAUSE_LABEL, pause_label_on_day, pause_until_on_day
+from app.services.task_pause import TASK_PAUSE_BACKGROUND, TASK_PAUSE_FOREGROUND, TASK_PAUSE_LABEL, pause_label_on_day, pause_on_day, pause_until_on_day
 
 from app.services.report_attendance import LEAVE_TABLE_COLUMNS, filter_task_context, filter_report_sections
 from app.services.ga_identity import is_ga_username, resolve_ga_user
@@ -52,11 +52,17 @@ from app.services.system_task_schedule import matches_template_date
 from app.services.task_title_rules import normalize_email_task_title, title_has_eight_am_indicator
 from app.services.task_marker import active_one_h_marker
 from app.services.task_plan_feedback import CONTINUATION_ICONS
+from app.services.report_columns import without_task_continuation_column
 from app.services.task_product_counts import task_product_counts
 
 REPORT_TYPE = "meetings_report"
 HV_DONE_TITLE = "DET DONE TE HV"
 HV_TOMORROW_TITLE = "N- DET HV"
+PAUSED_TOMORROW_TITLE = "N- DET NE PAUZE"
+PAUSED_TODAY_TITLE = "DET NE PAUZE"
+PAUSED_TASKS_NOT_GENERATED = "Gjenero raportin për të parë detyrat në pauzë."
+PAUSE_DAYS_HEADER = "DITË NË PAUZË"
+PAUSE_COMMENT_SUFFIX = re.compile(r"\[Pauzë\](?:( Arsyeja: .*?) ·)? Komenti: (.+)$")
 LEGACY_HV_TOMORROW_TITLE = "HV TASKS PËR NESËR"
 HV_TASK_IDS = "hv_task_ids"
 HV_TASK_EXPLANATIONS = "hv_task_explanations"
@@ -79,6 +85,7 @@ SECTION_TITLES = [
     "N- WFC INT ME KA/GENTIN?",
     "SHIKO DET ME SIMBOLE NE 1H SHTYPI NESER",
     HV_DONE_TITLE,
+    PAUSED_TOMORROW_TITLE,
 ]
 DISPLAY_SECTION_TITLES = [
     SECTION_TITLES[15],  # Tomorrow's marked tasks first among auto-filled sections
@@ -93,6 +100,7 @@ DISPLAY_SECTION_TITLES = [
     SECTION_TITLES[6],
     SECTION_TITLES[5],
     SECTION_TITLES[8],
+    PAUSED_TOMORROW_TITLE,
     SECTION_TITLES[9],
     HV_TOMORROW_TITLE,
     SECTION_TITLES[13],
@@ -189,6 +197,13 @@ def _split_saved_hv_tomorrow_section(sections: list[dict[str, Any]]) -> list[dic
 
 def meetings_sections_for_snapshot(sections: list[dict[str, Any]] | None, snapshot: dict | None) -> list[dict[str, Any]]:
     visible = with_meetings_reorganization(_split_saved_hv_tomorrow_section(without_retired_meetings_sections(sections)))
+    visible = [
+        {**section, "body": _normalize_meetings_section_body(
+            canonical_meetings_section_title(section.get("section_key") or section.get("title")),
+            str(section.get("body") or ""),
+        )}
+        for section in visible
+    ]
     if "tomorrow_symbols_html" in (snapshot or {}):
         return visible
     return [{**section, "title": TOMORROW_SYMBOLS_TITLE, "body": TOMORROW_SYMBOLS_PENDING}
@@ -347,6 +362,14 @@ def with_meetings_reorganization(
     ]
 
 
+def _normalize_meetings_section_body(title: str, body: str) -> str:
+    if title == HV_TOMORROW_TITLE:
+        return without_task_continuation_column(body)
+    if title == PAUSED_TOMORROW_TITLE:
+        return with_pause_comment_column(body)
+    return body
+
+
 def normalize_meetings_report_sections(sections: list[dict[str, Any]] | None) -> list[dict[str, str]]:
     """Keep saved drafts aligned with the current M3 question list without losing edits."""
     existing_sections = _split_saved_hv_tomorrow_section(without_retired_meetings_sections(sections))
@@ -360,7 +383,7 @@ def normalize_meetings_report_sections(sections: list[dict[str, Any]] | None) ->
         title = TOMORROW_SYMBOLS_TITLE if is_tomorrow_symbols_section(section) else canonical_meetings_section_title(identity)
         if not title:
             continue
-        body = str(section.get("body") or "")
+        body = _normalize_meetings_section_body(title, str(section.get("body") or ""))
         visible_title = raw_title if section_key else title
         if title == SECTION_TITLES[14]:
             body = re.sub(r"(?m)^WFC (?=KA:|GENTI:)", "WFC INT ", body)
@@ -1215,6 +1238,7 @@ def _m3_status_table(
     continuation_by_task: dict[Any, str] | None = None,
     ga_roles_by_task: dict[Any, str] | None = None,
     pause_day: date | None = None,
+    pause_days_by_task: dict[Any, int] | None = None,
     escape_ascii_delimiters: bool = False,
     task_ids_in_order: list[str] | None = None,
 ) -> list[str]:
@@ -1235,6 +1259,8 @@ def _m3_status_table(
         columns.append(("PRODUKTE", 12))
     if include_late_days:
         columns.append(("T/Y/O", 5))
+    if pause_days_by_task is not None:
+        columns.append((PAUSE_DAYS_HEADER, 13))
     columns.append(("TITULLI", 64))
     if ga_roles_by_task is not None:
         columns.append(("GA", 22))
@@ -1280,6 +1306,8 @@ def _m3_status_table(
         if products_by_task is not None:
             values.append("-")
         if include_late_days:
+            values.append("-")
+        if pause_days_by_task is not None:
             values.append("-")
         values.append(empty_title)
         if ga_roles_by_task is not None:
@@ -1346,8 +1374,12 @@ def _m3_status_table(
         comment_lines = _wrap_fixed_width(comment or "-", 36) if daily_rlz_by_task is not None or comments_by_task is not None else []
         status = _normalize_report_status(task.status) if with_status else None
         padded_titles = _append_status_marker_to_lines(title_lines, status, 64)
-        if pause_day and (pause_label := pause_label_on_day(getattr(task, "pause_periods", None), pause_day)):
-            padded_titles[-1] = f"{padded_titles[-1].rstrip()} {pause_label}"
+        if pause_day:
+            pause_label = pause_label_on_day(
+                getattr(task, "pause_periods", None), pause_day, include_comment=pause_days_by_task is None,
+            )
+            if pause_label:
+                padded_titles[-1] = f"{padded_titles[-1].rstrip()} {pause_label}"
         if include_priority_tone:
             priority_tone = (
                 "eight_am"
@@ -1378,6 +1410,8 @@ def _m3_status_table(
             values.append(products_by_task.get(task.id, "-"))
         if include_late_days:
             values.append(_late_days_tyo_label(_late_days(task)))
+        if pause_days_by_task is not None:
+            values.append(str(pause_days_by_task[task.id]))
         values.append(padded_titles[0])
         if ga_roles_by_task is not None:
             values.append(ga_roles_by_task.get(task.id, "—"))
@@ -1412,6 +1446,8 @@ def _m3_status_table(
             if products_by_task is not None:
                 continuation.append("")
             if include_late_days:
+                continuation.append("")
+            if pause_days_by_task is not None:
                 continuation.append("")
             continuation.append(padded_titles[line_index] if line_index < len(padded_titles) else "")
             if ga_roles_by_task is not None:
@@ -1568,7 +1604,6 @@ async def _haxhere_tomorrow_table(
             selected.append(task)
 
     comments_by_task: dict[Any, str] = {}
-    continuation_by_task: dict[Any, str] = {}
     ga_roles_by_task: dict[Any, str] = {}
     if selected:
         ga_user = await resolve_ga_user(db, work_staff_only=True)
@@ -1602,8 +1637,6 @@ async def _haxhere_tomorrow_table(
         for task in selected:
             _, daily_comment = daily.get(task.id, ("-", "-"))
             hv_answers = [answer for user_id, answer in planned.get(task.id, {}).items() if user_id in haxhere_ids]
-            actions = {action for action, _ in hv_answers}
-            tomorrow_action = "JO" if "JO" in actions else "PO" if "PO" in actions else ""
             tomorrow_comment = " / ".join(
                 comment.strip() for _, comment in hv_answers if comment.strip()
             )
@@ -1614,18 +1647,73 @@ async def _haxhere_tomorrow_table(
                 cleaned for value in (plan_comment, daily_comment)
                 if (cleaned := (value or "").strip()) and cleaned != "-"
             )
-            continuation_by_task[task.id] = manual.get("continuation", tomorrow_action or saved.get("continuation", ""))
             comments_by_task[task.id] = " / ".join(comments).replace("|", "¦") or "-"
 
     return _m3_status_table(
         HV_TOMORROW_TITLE, selected, names, with_status=True, include_department=True,
         include_am_pm=True, include_type=True, department_codes=department_codes,
         assignee_ids_by_task=assignee_ids_by_task, comments_by_task=comments_by_task,
-        continuation_by_task=continuation_by_task,
         ga_roles_by_task=ga_roles_by_task,
         pause_day=tomorrow, escape_ascii_delimiters=True,
         task_ids_in_order=task_ids_in_order,
     )
+
+
+def paused_tasks_report_section(
+    tasks: list[Task], names: dict[Any, str], report_day: date, *,
+    title: str = PAUSED_TODAY_TITLE,
+    department_codes: dict[Any, str] | None = None,
+    assignee_ids_by_task: dict[Any, set[Any]] | None = None,
+    all_participant_ids: set[Any] | None = None,
+) -> tuple[dict[str, str], int]:
+    paused = []
+    durations = {}
+    comments = {}
+    for task in tasks:
+        period = pause_on_day(getattr(task, "pause_periods", None), report_day)
+        if period and _is_open(task):
+            paused.append(task)
+            durations[task.id] = (date.fromisoformat(period["until"]) - date.fromisoformat(period["from"])).days + 1
+            comments[task.id] = (period.get("comment") or "-").replace("|", "¦")
+
+    lines = _m3_status_table(
+        title, paused, names, include_department=True,
+        department_codes=department_codes, assignee_ids_by_task=assignee_ids_by_task,
+        all_participant_ids=all_participant_ids, pause_day=report_day,
+        pause_days_by_task=durations, comments_by_task=comments, escape_ascii_delimiters=True,
+    )
+    return {"section_key": title, "title": title, "body": _normalize_section(lines[1:])}, len(paused)
+
+
+def with_pause_comment_column(body: str) -> str:
+    """Move the generated pause suffix in older drafts into its own cell."""
+    lines = body.split("\n")
+    legacy_header = ["NR", "KUSH", "DEP", PAUSE_DAYS_HEADER, "TITULLI"]
+    for start, line in enumerate(lines):
+        if not line.lstrip().startswith("+-"):
+            continue
+        block = _ascii_table_block(lines, start)
+        if block is None:
+            continue
+        table, end = block
+        header = next(row for row in table if row.startswith("|"))
+        if _parse_ascii_cells(header) != legacy_header:
+            continue
+        for index in range(start, end):
+            row = lines[index].strip()
+            if row.startswith("+-"):
+                lines[index] = row + "-" * 38 + "+"
+            elif row == header:
+                lines[index] = f"{row} {'KOMENT':<36} |"
+            elif row.startswith("|") and row.endswith("|") and row.count("|") == len(legacy_header) + 1:
+                prefix, title = row[:-1].rsplit("|", 1)
+                match = PAUSE_COMMENT_SUFFIX.search(title.strip())
+                if match:
+                    title = f" {title.strip()[:match.start()]}{TASK_PAUSE_LABEL}{match[1] or ''} "
+                comment = match[2].strip() if match else ""
+                lines[index] = f"{prefix}|{title}| {comment:<36} |"
+        return "\n".join(lines)
+    return body
 
 
 def _tomorrow_one_h_no_slot(tasks: list[Task], common_view: dict[str, Any], tomorrow: date) -> list[Task]:
@@ -1803,6 +1891,9 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
         "assignee_ids_by_task": assignee_ids_by_task,
         "all_participant_ids": all_participant_ids,
     }
+    paused_section, paused_count = paused_tasks_report_section(
+        tasks, names, tomorrow, title=PAUSED_TOMORROW_TITLE, department_codes=department_codes, **table_kwargs,
+    )
     section_1 = _m3_status_table(
         "LATE",
         system_late,
@@ -2000,6 +2091,7 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
                 **table_kwargs,
             )
         ),
+        PAUSED_TOMORROW_TITLE: paused_section["body"],
         HV_TOMORROW_TITLE: _normalize_section(haxhere_tomorrow[1:]),
         SECTION_TITLES[13]: _normalize_section(
             [
@@ -2063,6 +2155,7 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
         "counts": {section["title"]: section["body"].count("\n- ") + (1 if section["body"].startswith("- ") else 0) for section in sections},
     }
     snapshot["counts"][HV_DONE_TITLE] = hv_done_count
+    snapshot["counts"][PAUSED_TOMORROW_TITLE] = paused_count
     return tomorrow, await filter_report_sections(
         db, sections, report_day, tomorrow=tomorrow, preserve_row_numbers_for={HV_TOMORROW_TITLE},
     ), snapshot
@@ -3137,12 +3230,13 @@ def render_plain_text(subject: str, report_day: date, tomorrow: date, sections: 
     blocks = [subject, f"Sot: {report_day:%d.%m.%Y}", f"Neser: {tomorrow:%d.%m.%Y}", ""]
     current_group = ""
     for index, section in enumerate(sections, 1):
+        body = without_task_continuation_column(section.get("body") or "")
         group = _section_group_label(section["title"], section.get("section_key"))
         if group != current_group:
             blocks.append(group)
             current_group = group
         blocks.append(
-            f"{index}. {section['title']}\n{_strip_status_markers(section.get('body') or '')}".strip()
+            f"{index}. {section['title']}\n{_strip_status_markers(body)}".strip()
         )
     return TECHNICAL_TAG.sub("", "\n\n".join(blocks))
 
@@ -3415,7 +3509,7 @@ def _table_tone_styles(tone: str) -> tuple[str, str]:
     if tone == "todo":
         return "#fbcfe8", "#111827"
     if tone == "paused":
-        return TASK_PAUSE_BACKGROUND, "#334155"
+        return TASK_PAUSE_BACKGROUND, TASK_PAUSE_FOREGROUND
     if tone == "in-progress":
         return "#fef3c7", "#111827"
     if tone == "waiting":
@@ -3607,7 +3701,8 @@ def _render_ascii_table_html(lines: list[str], tone: str = "", caption: str = ""
         ]
     column_widths = _email_column_widths(header, body_rows)
     header_html = "".join(
-        f"<th{_email_column_width_attr(column_widths[index])}{_email_column_class(cell)}>{html.escape(cell)}</th>"
+        f"<th{_email_column_width_attr(column_widths[index])}{_email_column_class(cell)}>"
+        + "<br>".join(html.escape(line) for line in _section_table_header_lines(cell)) + "</th>"
         for index, cell in enumerate(header)
     )
     colgroup_html = "".join(
@@ -3801,6 +3896,12 @@ def _normalize_meeting_status_table(header: list[str], body_rows: list[list[str]
     return new_header, new_rows
 
 
+def _section_table_header_lines(header: str) -> list[str]:
+    if _normalized_table_header(header) == PAUSE_DAYS_HEADER:
+        return ["DITË NË", "PAUZË"]
+    return [header]
+
+
 def _email_column_width_attr(width: str) -> str:
     return "" if width == "auto" else f" width=\"{width}\""
 
@@ -3853,6 +3954,7 @@ def _email_column_widths(
         "DISK": "42",
         "LATE": "54",
         "T/Y/O": "42",
+        PAUSE_DAYS_HEADER: "56",
         "KATEGORIA": "1%",
         "LISTA": "1%",
         "MBAJTUR": "58",
@@ -4088,7 +4190,7 @@ def render_html(subject: str, report_day: date, tomorrow: date, sections: list[d
             section_chunks.append(_render_group_label_html(group))
             current_group = group
         section_chunks.append(
-            _render_section_block_html(index, section["title"], section.get("body") or "",
+            _render_section_block_html(index, section["title"], without_task_continuation_column(section.get("body") or ""),
                                        table_html=tomorrow_symbols_html if is_tomorrow_symbols_section(section) else None)
         )
     return _wrap_report_email_html(
@@ -4408,6 +4510,8 @@ def render_section_report_docx(
     tomorrow: date | None = None,
 ) -> bytes:
     """Native Word equivalent of the M1/M2/M3 email report."""
+    if report_code.upper() in {"M1", "M3"}:
+        sections = [{**section, "body": without_task_continuation_column(section.get("body") or "")} for section in sections]
     from docx import Document
     from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT
     from docx.oxml import OxmlElement
@@ -4561,7 +4665,7 @@ def render_section_report_docx(
             grid_column.w = Twips(column_widths[index])
         for index, value in enumerate(header):
             cell = table.rows[0].cells[index]
-            cell.text = value
+            cell.text = "\n".join(_section_table_header_lines(value))
             cell_style(cell, "#E5E7EB", bold=True, size=8)
             set_width(cell, column_widths[index])
         for row_index, values in enumerate(block["rows"]):
@@ -4654,6 +4758,8 @@ def render_section_report_png(
     preserve_empty_tables: bool = False,
 ) -> bytes:
     """Bitmap equivalent of the email report; tables remain real cell grids."""
+    if report_code.upper() in {"M1", "M3"}:
+        sections = [{**section, "body": without_task_continuation_column(section.get("body") or "")} for section in sections]
     from PIL import Image, ImageDraw, ImageFont
 
     width, margin = 1200, 46
@@ -4708,6 +4814,9 @@ def render_section_report_png(
             )
         )
 
+    def table_header_height(header: list[str]) -> int:
+        return 54 if PAUSE_DAYS_HEADER in header else 34
+
     def block_height(block: dict[str, Any]) -> int:
         if block["kind"] == "group":
             return 39
@@ -4716,7 +4825,7 @@ def render_section_report_png(
         if block["kind"] == "text":
             return 8 + sum(23 * len(wrap(line.strip(), font, width - 2 * margin)) for line in block["lines"] if line.strip())
         column_widths = widths(block["header"], block["rows"])
-        rows = 34 + (32 if block["caption"] else 0)
+        rows = table_header_height(block["header"]) + (32 if block["caption"] else 0)
         for row in block["rows"]:
             row_height = max(31, 8 + max(len(wrap(str(value), font, max(20, column_widths[index] - 12))) for index, value in enumerate(row)) * 22)
             if any(
@@ -4767,13 +4876,15 @@ def render_section_report_png(
                 y += 32
             header, column_widths = block["header"], widths(block["header"], block["rows"])
             highlight_due_today = _is_priority_progress_table(header)
+            header_height = table_header_height(header)
             x = margin
             for index, value in enumerate(header):
                 right = x + column_widths[index]
-                draw.rectangle((x, y, right, y + 34), fill="#E5E7EB", outline="#CBD5E1")
-                draw.text((x + 6, y + 7), value, fill="#111827", font=bold)
+                draw.rectangle((x, y, right, y + header_height), fill="#E5E7EB", outline="#CBD5E1")
+                for line_index, line in enumerate(_section_table_header_lines(value)):
+                    draw.text((x + 6, y + 7 + line_index * 20), line, fill="#111827", font=bold)
                 x = right
-            y += 34
+            y += header_height
             for row_index, row in enumerate(block["rows"]):
                 cells = [
                     wrap(

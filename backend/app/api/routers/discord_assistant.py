@@ -298,7 +298,8 @@ async def daily_tasks(db: AsyncSession, user: User, bucket: str | None = None, *
 async def me(user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     link = (await db.execute(select(DiscordLink).where(DiscordLink.user_id == user.id))).scalar_one_or_none()
     return {"configured": configured(), "timezone": settings.APP_TIMEZONE,
-        "schedule": [{"bucket": b, "at": at.isoformat(timespec="minutes")} for b, at in tools.REMINDERS],
+        "schedule": [{"bucket": b, "at": at.isoformat(timespec="minutes")} for b, at in tools.REMINDERS
+                     if b in one_h.INVITATION_SLOTS],
         "linked": bool(link and link.enabled), "channel_id": link.channel_id if link and link.enabled else None,
         "guild_id": link.guild_id if link and link.enabled else None}
 
@@ -605,9 +606,12 @@ async def command(payload: Command, db: AsyncSession = Depends(get_db)):
 @router.post("/bot/reminders/claim", dependencies=[Depends(require_bot)])
 async def claim_reminders(db: AsyncSession = Depends(get_db)):
     now = datetime.now(ZoneInfo(settings.APP_TIMEZONE))
+    buckets = [bucket for bucket in tools.due_buckets(now) if bucket in one_h.INVITATION_SLOTS]
+    if not buckets:
+        return {"jobs": []}
     jobs = []
     policy = await load_report_attendance(db, now.date())
-    for bucket in tools.due_buckets(now):
+    for bucket in buckets:
         links = (await db.execute(select(DiscordLink).join(User, User.id == DiscordLink.user_id).where(
             DiscordLink.enabled.is_(True), DiscordLink.channel_id.is_not(None),
             DiscordLink.guild_id == settings.DISCORD_GUILD_ID, User.is_active.is_(True)))).scalars().all()
@@ -621,13 +625,8 @@ async def claim_reminders(db: AsyncSession = Depends(get_db)):
                 where=(DiscordReminder.sent_at.is_(None) & (DiscordReminder.lease_until < now))).returning(DiscordReminder.id)
             reminder_id = (await db.execute(stmt)).scalar_one_or_none()
             if reminder_id:
-                # The bot retires the previous report's buttons when it was left unanswered.
-                previous = (await db.execute(select(DiscordReminder.bucket, DiscordReminder.message_ids).where(
-                    DiscordReminder.link_id == link.id, DiscordReminder.day == now.date(), DiscordReminder.id != reminder_id,
-                    DiscordReminder.sent_at.is_not(None)).order_by(DiscordReminder.sent_at.desc()).limit(1))).first()
                 jobs.append({"id": str(reminder_id), "bucket": bucket, "discord_user_id": link.discord_user_id,
-                    "guild_id": link.guild_id, "channel_id": link.channel_id,
-                    "previous": {"bucket": previous.bucket, "message_ids": previous.message_ids or []} if previous else None})
+                    "guild_id": link.guild_id, "channel_id": link.channel_id})
     await db.commit()
     return {"jobs": jobs}
 
@@ -638,18 +637,19 @@ async def one_h_sync_jobs(db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/bot/reminders/{reminder_id}/tasks", dependencies=[Depends(require_bot)])
-async def reminder_tasks(reminder_id: uuid.UUID, payload: Actor, db: AsyncSession = Depends(get_db)):
+async def reminder_tasks(reminder_id: uuid.UUID, payload: Actor, db: AsyncSession = Depends(get_db),
+                         invite_only: bool = False):
     link, user = await identity(db, payload, lock=True)
     reminder = await db.get(DiscordReminder, reminder_id, with_for_update=True)
     if not reminder or reminder.link_id != link.id or reminder.day != datetime.now(ZoneInfo(settings.APP_TIMEZONE)).date():
         raise HTTPException(404, "Ky raportim ka skaduar. Përdor /detyrat.")
+    if invite_only:
+        eligible = reminder.bucket in one_h.INVITATION_SLOTS and bool(await daily_tasks(db, user, reminder.bucket))
+        return {"tasks": [], "bucket": reminder.bucket, "one_h_invite": eligible}
     if reminder.bucket in one_h.SLOTS:
-        tasks = await daily_tasks(db, user, include_done=True)
         if reminder.one_h_report is None:
-            planned = one_h.planned_tasks(tasks, reminder.day, reminder.bucket)
-            if reminder.bucket in one_h.FOLLOW_UP_ONLY_SLOTS and not planned:
-                return {'tasks': [], 'bucket': reminder.bucket}
-            reminder.one_h_report = one_h.snapshot(planned, datetime.now(ZoneInfo(settings.APP_TIMEZONE)), slot=reminder.bucket)
+            return {"tasks": [], "bucket": reminder.bucket}
+        tasks = await daily_tasks(db, user, include_done=True)
         reminder.one_h_report = one_h.refresh(reminder.one_h_report, tasks, slot=reminder.bucket)
         result = one_h.presentation(reminder)
         await db.commit()

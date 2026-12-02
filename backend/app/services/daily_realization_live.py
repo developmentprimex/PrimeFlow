@@ -35,6 +35,7 @@ from app.services.daily_realization_quantities import daily_task_quantity
 from app.services.task_pause import pause_label_on_day
 from app.services.daily_realization_events import semantic_local_day
 from app.services.daily_realization_explanation import requires_daily_explanation
+from app.services.morning_task_follow_up import is_morning_priority_task
 from app.services.daily_realization_close_state import resolve_daily_close_state
 from app.services.one_h_slots import effective_slot_date
 from app.services.realization_people import (
@@ -563,6 +564,7 @@ async def build_live_daily_realization(
                 status=status_on_day, selected_day=day,
                 deadline=current_due, deadline_was_today=deadline_was_today,
                 postponed_today=postponed_today, reason_code=state.reason_code if state else None,
+                is_morning_priority=is_morning_priority_task(task),
             )
             classification = classify_daily_task(DailyClassificationInput(
                 day=day, in_baseline=bool(original), original_due_date=original_due or current_due,

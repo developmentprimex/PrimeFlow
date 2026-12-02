@@ -27,6 +27,7 @@ from app.models.task_one_h_report_slot import TaskOneHReportSlot
 from app.services.meeting_system_tasks import TAK_INT_ONE_H_TASK_KINDS
 from app.services.one_h_slots import effective_slot_date
 from app.services.task_marker import active_one_h_marker
+from app.services.task_reporting_choices import apply_personal_choices, personal_choices, shared_assignees
 from app.models.task_user_comment import TaskUserComment
 from app.models.task_daily_rlz_state import TaskDailyRlzState
 from app.models.realization import RealizationDailyCloseEvent, RealizationPeriod
@@ -58,7 +59,8 @@ from app.services.daily_rlz_compliance import (
     is_explanation_editable_day,
 )
 from app.services.audit import add_audit_log
-from app.services.daily_realization_explanation import requires_daily_explanation
+from app.services.daily_realization_explanation import require_report_progress_explanation, requires_daily_explanation
+from app.services.morning_task_follow_up import is_morning_priority_task
 from app.services.daily_realization_events import semantic_local_day
 
 
@@ -305,6 +307,18 @@ async def _department_code_for_id(db: AsyncSession, department_id: uuid.UUID | N
     return _infer_department_code(dept.name)
 
 
+def _regular_daily_task_window(day: date):
+    start = datetime.combine(day, time.min, tzinfo=timezone.utc)
+    end = start + timedelta(days=1)
+    # Compare timestamps to UTC day boundaries, as planned_range_for_daily_report does.
+    return or_(
+        and_(Task.completed_at >= start, Task.completed_at < end),
+        and_(Task.due_date >= start, Task.due_date < end),
+        and_(Task.due_date >= end, Task.start_date < end),
+        and_(Task.due_date < start, Task.completed_at.is_(None), Task.status != TaskStatus.DONE),
+    )
+
+
 @router.get("/daily", response_model=DailyReportResponse)
 async def daily_report(
     day: date,
@@ -328,8 +342,6 @@ async def daily_report(
 
     # --- Regular tasks (non-system) ---
     dept_code = await _department_code_for_id(db, department_id)
-    day_start = datetime.combine(day, time.min, tzinfo=timezone.utc)
-    day_end = day_start + timedelta(days=1)
 
     task_stmt = (
         select(Task).where(Task.work_staff_filter())
@@ -337,6 +349,7 @@ async def daily_report(
         .where(Task.is_active.is_(True))
         .where(Task.system_template_origin_id.is_(None))
         .where(Task.due_date.is_not(None))
+        .where(_regular_daily_task_window(day))
     )
     include_cross_department_assigned = user_id is not None
     if department_id is not None and not include_cross_department_assigned:
@@ -413,6 +426,18 @@ async def daily_report(
         p.id: (display_title_by_id.get(p.id) or p.title or p.name or "") for p in projects if (p.title or p.name)
     }
 
+    choices = await personal_choices(
+        db, [task.id for task in tasks if shared_assignees(task, assignee_out_map.get(task.id, []))],
+        effective_slot_date(day), user_id=user_id, marker_day=day,
+    )
+
+    def report_task(task: Task) -> TaskOut:
+        dto = _task_to_out(
+            task, assignee_out_map.get(task.id, []), user_comment=comment_map.get(task.id),
+            one_h_report_slot=one_h_slot_map.get(task.id), marker_report_date=day,
+        )
+        return apply_personal_choices(dto, choices, user_id or task.assigned_to, task)
+
     tasks_today: list[DailyReportTaskItem] = []
     tasks_overdue: list[DailyReportTaskItem] = []
     for t in tasks:
@@ -442,13 +467,7 @@ async def daily_report(
         if completed_today:
             tasks_today.append(
                 DailyReportTaskItem(
-                    task=_task_to_out(
-                        t,
-                        assignee_out_map.get(t.id, []),
-                        user_comment=comment_map.get(t.id),
-                        one_h_report_slot=one_h_slot_map.get(t.id),
-                        marker_report_date=day,
-                    ),
+                    task=report_task(t),
                     project_title=project_title_by_id.get(t.project_id) if t.project_id else None,
                     planned_start=planned_start,
                     planned_end=planned_end,
@@ -463,13 +482,7 @@ async def daily_report(
         if planned_start <= day <= planned_end:
             tasks_today.append(
                 DailyReportTaskItem(
-                    task=_task_to_out(
-                        t,
-                        assignee_out_map.get(t.id, []),
-                        user_comment=comment_map.get(t.id),
-                        one_h_report_slot=one_h_slot_map.get(t.id),
-                        marker_report_date=day,
-                    ),
+                    task=report_task(t),
                     project_title=project_title_by_id.get(t.project_id) if t.project_id else None,
                     planned_start=planned_start,
                     planned_end=planned_end,
@@ -485,13 +498,7 @@ async def daily_report(
             late_days = business_days_between(planned_end, day)
             tasks_overdue.append(
                 DailyReportTaskItem(
-                    task=_task_to_out(
-                        t,
-                        assignee_out_map.get(t.id, []),
-                        user_comment=comment_map.get(t.id),
-                        one_h_report_slot=one_h_slot_map.get(t.id),
-                        marker_report_date=day,
-                    ),
+                    task=report_task(t),
                     project_title=project_title_by_id.get(t.project_id) if t.project_id else None,
                     planned_start=planned_start,
                     planned_end=planned_end,
@@ -660,6 +667,8 @@ async def daily_report(
 
     compliance = await build_daily_rlz_compliance(db, user_id=user_id, day=day)
     requirement_by_task = {item["task_id"]: item for item in compliance.get("tasks", [])}
+    from app.services.m2_reporting_points import progress_explanation_task_ids
+    progress_ids = await progress_explanation_task_ids(db, tasks, day)
     # System-task inputs follow their occurrence's TODO status directly, including
     # occurrences excluded from Realization or carried over from a previous day.
     for collection in (tasks_today, tasks_overdue):
@@ -673,6 +682,8 @@ async def daily_report(
                     "deadline_is_overdue", "postponed_today",
                 ):
                     setattr(state, field, bool(requirement.get(field)))
+            if state is not None and item.task.id in progress_ids:
+                require_report_progress_explanation(state)
     policy = await load_report_attendance(db, day)
     from app.services.mira_task_comments import comments_for_tasks
     from app.schemas.task import MiraTaskUpdate
@@ -717,6 +728,7 @@ def _daily_rlz_state_out(
         status="DONE" if task.completed_at else str(getattr(task.status, "value", task.status)),
         selected_day=day, deadline=semantic_local_day(task.due_date),
         reason_code=row.reason_code if row else None,
+        is_morning_priority=is_morning_priority_task(task),
     ) if task is not None else None
     reason_required = bool(requirement and requirement.reason_required)
     comment_required = bool(requirement and requirement.comment_required)
@@ -750,11 +762,8 @@ async def upsert_daily_rlz_state(
     task = await db.get(Task, task_id)
     if task is None or not task.is_active:
         raise HTTPException(status_code=404, detail="Task not found")
-    target_user_id = payload.user_id or user.id
-    if target_user_id != user.id and user.role not in {UserRole.MANAGER, UserRole.ADMIN}:
-        raise HTTPException(status_code=403, detail="Only manager/admin can edit another employee's Daily Report")
-    if target_user_id != user.id and await db.get(User, target_user_id) is None:
-        raise HTTPException(status_code=404, detail="User not found")
+    from app.api.access import daily_report_subject_id
+    target_user_id = await daily_report_subject_id(db, user, payload.user_id)
     assigned = task.assigned_to == target_user_id or bool(await db.scalar(select(TaskAssignee.task_id).where(
         TaskAssignee.task_id == task_id, TaskAssignee.user_id == target_user_id,
     )))
@@ -777,7 +786,7 @@ async def upsert_daily_rlz_state(
             actor_user_id=user.id,
             entity_type="task_daily_rlz_state",
             entity_id=row.id,
-            action="MANAGER_DAILY_RLZ_UPDATE",
+            action="MANAGER_DAILY_RLZ_UPDATE" if _has_global_report_scope(user) else "DEPARTMENT_DAILY_RLZ_UPDATE",
             before=before,
             after={"reason_code": row.reason_code, "comment": row.comment, "user_id": str(target_user_id)},
         )
@@ -863,17 +872,11 @@ async def daily_ga_table(
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
 ) -> DailyReportGaTableResponse:
-    if user.role == UserRole.STAFF:
-        department_id = user.department_id
-        user_id = user.id
-
+    department_id, user_id = await _resolve_daily_report_scope(
+        db=db, current_user=user, requested_department_id=department_id, requested_user_id=user_id,
+    )
     if department_id is not None:
         ensure_department_access(user, department_id)
-    elif not _has_global_report_scope(user):
-        department_id = user.department_id
-
-    if user_id is None:
-        user_id = user.id
 
     entry = None
     if department_id is not None:
@@ -994,12 +997,9 @@ async def upsert_daily_ga_entry(
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
 ) -> DailyReportGaEntryOut:
-    department_id = payload.department_id
-    user_id = payload.user_id or user.id
-
-    if user.role == UserRole.STAFF:
-        user_id = user.id
-        department_id = user.department_id
+    department_id, user_id = await _resolve_daily_report_scope(
+        db=db, current_user=user, requested_department_id=payload.department_id, requested_user_id=payload.user_id,
+    )
 
     if department_id is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="department_id required")
@@ -1016,6 +1016,7 @@ async def upsert_daily_ga_entry(
         )
     ).scalar_one_or_none()
 
+    previous_content = entry.content if entry else None
     if entry is None:
         entry = DailyReportGaEntry(
             user_id=user_id,
@@ -1027,6 +1028,11 @@ async def upsert_daily_ga_entry(
     else:
         entry.content = payload.content
 
+    if user_id != user.id and previous_content != payload.content:
+        await db.flush()
+        add_audit_log(db=db, actor_user_id=user.id, entity_type="daily_report_ga_entry", entity_id=entry.id,
+                      action="DAILY_REPORT_GA_UPDATE", before={"content": previous_content},
+                      after={"content": payload.content, "user_id": str(user_id)})
     await db.commit()
     await db.refresh(entry)
 

@@ -4,25 +4,25 @@ import * as React from "react"
 import Link from "next/link"
 import { MessageCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { useMarkerComments, type MarkerComment } from "@/components/marker-comments-context"
+import type { MarkerComment } from "@/components/marker-comments-context"
 import { useAuth } from "@/lib/auth"
+import { useTeamMarkerCommentsRefresh } from "@/lib/team-marker-comments-refresh"
 
 export function TeamMarkerCommentsButton() {
   const { apiFetch } = useAuth()
-  const comments = useMarkerComments()
   const [items, setItems] = React.useState<MarkerComment[]>([])
 
-  React.useEffect(() => {
-    let cancelled = false
-    void apiFetch("/marker-comments?scope=all").then(async (response) => {
+  const load = React.useCallback(async (signal: AbortSignal) => {
+    try {
+      const response = await apiFetch("/marker-comments?scope=all", { cache: "no-store", signal })
       if (!response?.ok) return
       const data = await response.json() as { items: MarkerComment[] }
-      if (!cancelled) setItems(data.items)
-    }).catch(() => undefined)
-    return () => { cancelled = true }
-    // The provider refreshes on notifications, symbol changes, focus and every
-    // 30 seconds. Follow those updates without adding another polling timer.
-  }, [apiFetch, comments?.items])
+      if (!signal.aborted) setItems(data.items)
+    } catch {
+      // Keep the last count until the next successful refresh.
+    }
+  }, [apiFetch])
+  useTeamMarkerCommentsRefresh(load, 10_000)
 
   const unread = items.filter((item) => item.recipient_count > 0 && !item.all_read && !item.discussed_at).length
   return <Button asChild variant="outline" size="sm" className={`h-8 gap-2 text-xs ${unread

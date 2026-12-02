@@ -175,6 +175,32 @@ def apply_personal_choices(dto, values, user_id, task=None):
     return dto
 
 
+async def clear_marker_for_pause(db, task, user, day, *, owner_id=None):
+    from app.services.task_marker import sync_task_marker
+
+    owners, _ = await choice_members(db, [task])
+    members = owners[task.id]
+    if len(members) <= 1:
+        if task.one_h_marker:
+            await sync_task_marker(db, task, None, actor_email=user.email,
+                                   marker_comment=task.one_h_marker_comment)
+        return
+    owner_id = owner_id or user.id
+    if owner_id not in members:
+        return
+    choices = await personal_choices(db, [task.id], day, user_id=owner_id)
+    current = choices.get((task.id, str(owner_id), "marker"))
+    previous = current["value"] if current is not None else task.one_h_marker
+    if previous:
+        add_audit_log(db=db, actor_user_id=user.id, entity_type=ENTITY, entity_id=task.id, action="marker",
+                      before={"value": previous}, after={
+                          "field": "marker", "task_id": str(task.id), "owner_id": str(owner_id),
+                          "date": day.isoformat(), "value": None, "label": choice_label("marker", None),
+                          "reason": "", "peers": [], "personal": True, "marker_by_ga": False,
+                          "marker_comment": current.get("marker_comment") if current else task.one_h_marker_comment,
+                      })
+
+
 def same_choice(field, first, second):
     if field == "marker":
         return set((first or "").split(",")) == set((second or "").split(","))
@@ -215,12 +241,14 @@ async def slot_values(db, tasks, day):
 
 async def record_choice(
     db, task, group, user, *, field, value, day, confirmation=None, marker_comment=None, marker_by_ga=False,
+    subject_id=None,
 ):
     owners, names = await choice_members(db, group)
     members = owners[task.id]
     active_members = members.intersection(names)
-    personal = len(members) > 1 and user.id in active_members
-    owner = user.id if personal else next(iter(active_members)) if len(active_members) == 1 else None
+    subject_id = subject_id or user.id
+    personal = len(members) > 1 and subject_id in active_members
+    owner = subject_id if personal else next(iter(active_members)) if len(active_members) == 1 else None
     if owner not in names or len(names) < 2 or not task.is_active:
         return False
     slots = await slot_values(db, group, day) if field == "slot" else {}
@@ -324,7 +352,10 @@ async def check_note_reporting_choices(db, tasks, payload, user):
                     proposed[owner] = edits.get("one_h_report_slot", previous[owner])
                 else:
                     previous[owner] = task.one_h_marker
-                    proposed[owner] = edits.get("one_h_marker", previous[owner])
+                    proposed[owner] = (
+                        previous[owner] if edits.get("pause_days") or edits.get("status") == "PAUSED"
+                        else edits.get("one_h_marker", previous[owner])
+                    )
             for task in group:
                 owner = task.assigned_to
                 if same_choice(field, previous[owner], proposed[owner]):

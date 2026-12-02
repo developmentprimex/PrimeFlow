@@ -29,7 +29,7 @@ from app.models.task_assignee import TaskAssignee
 from app.models.task_one_h_marker_history import TaskOneHMarkerHistory
 from app.models.user import User
 from app.services.m3_reporting_points import task_row_appearance
-from app.services.task_pause import pause_label_on_day
+from app.services.task_pause import pause_label_on_day, pause_on_day
 from app.services.task_title_rules import title_has_eight_am_indicator
 from app.services.meetings_report import (
     WEEKLY_PLANNER_DEPARTMENT_ORDER,
@@ -481,6 +481,8 @@ async def _missing_slot_tasks(db: AsyncSession, day: date, slot_day: date) -> li
                                       slot_day, marker_day=day)
     rows = []
     for task in tasks:
+        if task.status == "PAUSED" or pause_on_day(task.pause_periods, slot_day):
+            continue
         assignees = owners[task.id].intersection(names)
         if not assignees and owners[task.id]:
             continue

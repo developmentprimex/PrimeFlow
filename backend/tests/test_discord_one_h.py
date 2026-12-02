@@ -61,7 +61,7 @@ class QuestionTests(unittest.TestCase):
                 self.assertTrue(all('pse nuk është kryer' in item['question'] for item in questions))
         self.assertEqual(service.planned_tasks([done, later], AT.date(), '16:00'), [])
 
-    def test_morning_follow_ups_ask_daily_progress_and_add_the_due_date_question(self):
+    def test_morning_follow_ups_ask_for_explanations_only_on_due_date(self):
         for slot, title, flags in (
             ('11:00', '08:00 Oferta', {}),
             ('11:50', 'Oferta AM', {'finish_period': 'AM', 'is_deadline_important': True}),
@@ -76,7 +76,13 @@ class QuestionTests(unittest.TestCase):
                         continue
                     report = service.snapshot(planned, at, slot=slot)
                     reminder = SimpleNamespace(id=uuid.uuid4(), day=at.date(), bucket=slot, one_h_report=report)
-                    prompt = service.presentation(reminder)['current']['question']
+                    current = service.presentation(reminder)['current']
+                    if offset != 2:
+                        self.assertIsNone(current)
+                        reminder.one_h_report = service.refresh(report, [{**tracked, 'status': 'IN_PROGRESS'}])
+                        self.assertIsNone(service.presentation(reminder)['current'])
+                        continue
+                    prompt = current['question']
                     self.assertIn('Pse nuk është punuar', prompt)
                     self.assertEqual('pse nuk është kryer' in prompt, offset == 2)
                     reminder.one_h_report = service.refresh(report, [{**tracked, 'status': 'IN_PROGRESS'}])
@@ -369,7 +375,9 @@ class ReportDatabaseTests(unittest.IsolatedAsyncioTestCase):
             p.start()
 
     async def daily(self, db, user, *args, **kwargs):
-        return self.items[user.id]
+        bucket = args[0] if args else None
+        return [item for item in self.items[user.id]
+                if bucket is None or api.tools.in_bucket(item, bucket, {})]
 
     async def asyncTearDown(self):
         for p in reversed(self.patchers):
@@ -384,7 +392,22 @@ class ReportDatabaseTests(unittest.IsolatedAsyncioTestCase):
 
     async def open(self, job, who=0):
         async with self.sessions() as db:
-            return await api.reminder_tasks(uuid.UUID(job['id']), self.actors[who], db)
+            reminder_id = uuid.UUID(job['id'])
+            reminder = await db.get(DiscordReminder, reminder_id)
+            if reminder and reminder.one_h_report is None and job['discord_user_id'] == self.actors[who].discord_user_id:
+                planned = service.planned_tasks(self.items[self.user_ids[who]], reminder.day, reminder.bucket)
+                reminder.one_h_report = service.snapshot(planned, AT, slot=reminder.bucket)
+                await db.commit()
+            return await api.reminder_tasks(reminder_id, self.actors[who], db)
+
+    async def test_scheduled_invitation_does_not_create_a_question_report(self):
+        for job in await self.collect():
+            who = int(job['discord_user_id']) - 11
+            async with self.sessions() as db:
+                reminder_id = uuid.UUID(job['id'])
+                result = await api.reminder_tasks(reminder_id, self.actors[who], db, invite_only=True)
+                self.assertEqual(result, {'tasks': [], 'bucket': '10:00', 'one_h_invite': who == 0})
+                self.assertIsNone((await db.get(DiscordReminder, reminder_id)).one_h_report)
 
     async def answer(self, job, request='200', text='Pres materialet', who=0, **extra):
         async with self.sessions() as db:

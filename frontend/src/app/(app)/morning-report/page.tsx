@@ -88,6 +88,7 @@ function sectionGroupLabel(section: Section) {
     TASK_FEEDBACK_SECTION,
     MORNING_FOLLOW_UP_SECTION,
     MORNING_UNSLOTTED_SECTION,
+    "DET NE PAUZE",
     "DET 08:00/DL AM/DUE SOT",
     "GA TASKS",
     "HV TASKS",
@@ -770,6 +771,7 @@ export default function MorningReportPage() {
                       <MorningReorganization
                         body={section.body}
                         reasons={draft.generated_snapshot?.reorganization_reasons ?? null}
+                        reportPath={`${API}/${draft.id}`}
                         hasAttendanceIssue={draft.has_absence_or_delay}
                         readOnly={!canEdit}
                         saving={saving}

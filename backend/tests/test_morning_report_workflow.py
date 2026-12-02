@@ -219,7 +219,7 @@ class GaHvDvTodayTaskRowsTests(unittest.TestCase):
             PHYSICAL_GA_TITLE, SECTION_TITLES[1],
             SECTION_TITLES[0], GA_REACTIONS_SECTION_KEY, comments, SECTION_TITLES[3],
             SECTION_TITLES[4], SECTION_TITLES[5], KA_GENT_QUESTIONS_TITLE, *SECTION_TITLES[7:9],
-            "DETYRAT 1H PA SLOT SOT", REORGANIZATION_TITLE,
+            "DET NE PAUZE", "DETYRAT 1H PA SLOT SOT", REORGANIZATION_TITLE,
         ]
         manual = {"title": "Pyetje manuale", "section_key": "manual:custom:1:test", "body": "Manual"}
         saved = [
@@ -405,7 +405,7 @@ class GaHvDvTodayTaskRowsTests(unittest.TestCase):
         self.assertNotIn("HV TASKS: 0", body)
         self.assertIn("(Asnje detyre)", body)
         self.assertIn("T/Y/O", body)
-        self.assertIn("VAZHDON?", body)
+        self.assertNotIn("VAZHDON?", body)
         self.assertIn("KOMENT", body)
         self.assertEqual(body.count("BZ ME"), 1)
         report_html = render_html(
@@ -441,7 +441,7 @@ class GaHvDvTodayTaskRowsTests(unittest.TestCase):
             [{"title": GA_HV_DV_TASKS_TITLE, "body": body}],
         )
 
-        self.assertEqual(report_html.count("am-pm-divider"), 10)
+        self.assertEqual(report_html.count("am-pm-divider"), 9)
         self.assertIn("border-top:3px solid #334155!important", report_html)
 
         unrelated_body = _ga_hv_dv_tables_body({
@@ -819,6 +819,17 @@ class MorningReportWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hv["rows"][6]["kind"], "BZ")
         self.assertEqual(filtered["groups"][0]["rows"], [])
         db.commit.assert_not_awaited()
+
+    def test_saved_hv_table_recovers_filtered_rows_from_snapshot(self) -> None:
+        from app.services.morning_report import _restore_saved_hv_table
+
+        body = _ga_hv_dv_tables_body({"DV TASKS": [["1", "DV", "PCM", "AM", "PRJK", "TODO", "T", "DV task", "DV comment"]]})
+        saved = {"nr": 1, "owners": "HS", "dept": "FIN", "am_pm": "AM", "kind": "FT", "status": "TODO",
+                 "type_yo": "T", "title": "Finance task", "comment": "Saved comment | uncropped"}
+        restored = _restore_saved_hv_table(body, [saved])
+        assert "Finance task" in restored and "Saved comment │ uncropped" in restored
+        assert restored.split("DV TASKS:", 1)[1] == body.split("DV TASKS:", 1)[1]
+        assert _restore_saved_hv_table(restored, [saved]) == restored
 
     async def test_structured_feedback_reads_legacy_sent_snapshot(self) -> None:
         day = date(2026, 11, 27)

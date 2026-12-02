@@ -163,6 +163,8 @@ class TaskRemoveFromDayRequest(BaseModel):
 
 
 class TaskUpdate(BaseModel):
+    daily_report_user_id: uuid.UUID | None = Field(default=None, exclude=True)
+    expected_title: str | None = Field(default=None, exclude=True)
     reporting_choice_confirmations: dict[str, dict[str, str]] = Field(default_factory=dict, exclude=True)
     postponement_reason_code: str | None = Field(default=None, max_length=40, exclude=True)
     postponement_comment: str | None = Field(default=None, max_length=10000, exclude=True)

@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from app.services.report_reorganization_reasons import (
     REORGANIZATION_REASONS, load_reorganization_reasons, reorganization_comment_lines, reorganization_reason_blocks,
+    preserve_removed_reorganization_reasons,
 )
 
-from app.services.task_pause import TASK_PAUSE_BACKGROUND, TASK_PAUSE_LABEL, pause_label_on_day
+from app.services.task_pause import TASK_PAUSE_BACKGROUND, TASK_PAUSE_FOREGROUND, TASK_PAUSE_LABEL, pause_label_on_day
 from app.services.report_attendance import filter_points_payload, filter_report_sections, load_report_attendance
 
 import asyncio
@@ -406,7 +407,7 @@ async def refresh_report(db: AsyncSession, row: M1ReportingPointsReport, now: da
     now = _local(now or datetime.now(report_timezone()))
     if row.report_date != now.date():
         raise ValueError("Raportet historike perdorin te dhenat e ruajtura te asaj dite.")
-    row.data = await build_data(db, row.report_date, now)
+    row.data = preserve_removed_reorganization_reasons(await build_data(db, row.report_date, now), row.data)
     row.generated_at = now
 
 
@@ -522,7 +523,7 @@ def _table_rows(report: dict, key: str) -> list[list[dict]]:
             if row.get("is_paused"):
                 values[5] = f"{values[5]} {row.get('pause_label') or TASK_PAUSE_LABEL}"
                 fill = TASK_PAUSE_BACKGROUND
-        rendered.append([{"text": str(value), "fill": fill, "color": "#000000",
+        rendered.append([{"text": str(value), "fill": fill, "color": TASK_PAUSE_FOREGROUND if fill == TASK_PAUSE_BACKGROUND else "#000000",
                           "bold": column == (1 if key in {"absences", "delays", "notes"} else 5 if key == "tasks" else -1), "divider": False}
                          for column, value in enumerate(values)])
         if key == "notes" and not row.get("email_preview"):

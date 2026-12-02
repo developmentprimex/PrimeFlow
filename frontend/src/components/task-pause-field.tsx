@@ -69,7 +69,7 @@ export function TaskPauseBadge({ label = "Pauzë", highlightTask = true, reportL
   return (
     <>
       <span data-task-pause-badge={highlightTask || undefined} className="task-pause-badge">
-        <Pause size={10} aria-hidden="true" />
+        <Pause size={12} aria-hidden="true" />
         {label}
       </span>
       {details && <span className="block whitespace-normal break-words text-xs">{details}</span>}

@@ -615,7 +615,7 @@ class PrimeFlowReportTests(unittest.TestCase):
         )
         self.assertIn("Afternoon bucket task", render_plain_text(document))
 
-    def test_paused_task_is_visible_as_stopped_in_report_outputs(self) -> None:
+    def test_legacy_paused_task_is_omitted_from_report_outputs(self) -> None:
         report_day = date(2026, 8, 13)
         document = build_report_document(
             {"items": {"oneH": [{
@@ -626,9 +626,9 @@ class PrimeFlowReportTests(unittest.TestCase):
             "10:00",
         )
         word_xml = zipfile.ZipFile(io.BytesIO(render_docx(document))).read("word/document.xml")
-        self.assertIn(b"[STOPPED]", word_xml)
-        self.assertIn("[STOPPED]", render_plain_text(document))
-        self.assertIn("[STOPPED]", render_html(document))
+        self.assertNotIn(b"Waiting for internal decision", word_xml)
+        self.assertNotIn("Waiting for internal decision", render_plain_text(document))
+        self.assertNotIn("Waiting for internal decision", render_html(document))
 
     def test_status_sort_numbering_order_and_description_preservation(self) -> None:
         tasks = [

@@ -83,6 +83,7 @@ function sectionGroupLabel(section: Section) {
     ...AUTOMATED_SECTIONS,
     "DET TE PAKRYERA, 08:00/DEADLINE",
     "DET E KRYERA NE AM",
+    "DET NE PAUZE",
     "TAK INT/EXT TE PAMBAJTURA",
     "A KEMI NEW SYSTEM TASKS/ PYETJE PER KONFIRMIM?",
     "(GA/KA) KUSH KA DET PERSONALISHT?",
@@ -769,6 +770,7 @@ export default function AfterBreakReportPage() {
                       <MorningReorganization
                         body={section.body}
                         reasons={draft.generated_snapshot?.reorganization_reasons ?? null}
+                        reportPath={`${API}/${draft.id}`}
                         showAllFollowUps
                         readOnly={!canEdit}
                         saving={saving}

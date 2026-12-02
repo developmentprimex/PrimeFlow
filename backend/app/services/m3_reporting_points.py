@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from app.services.report_reorganization_reasons import (
     REORGANIZATION_REASONS, load_reorganization_reasons, reorganization_comment_lines, reorganization_reason_blocks,
+    preserve_removed_reorganization_reasons,
 )
 
-from app.services.task_pause import TASK_PAUSE_BACKGROUND, TASK_PAUSE_LABEL, pause_label_on_day
+from app.services.task_pause import TASK_PAUSE_BACKGROUND, TASK_PAUSE_FOREGROUND, TASK_PAUSE_LABEL, pause_label_on_day
 from app.services.report_attendance import filter_points_payload, load_report_attendance
 
 import html
@@ -443,7 +444,7 @@ async def refresh_report(db: AsyncSession, row: M3ReportingPointsReport, now: da
     data["underload"] = await build_underload_staff(db, row.report_date)
     data["unheld_meetings"] = await build_unheld_meetings(db, row.report_date)
     data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, row.report_date, now, report="M3")
-    row.data = data
+    row.data = preserve_removed_reorganization_reasons(data, row.data)
     realization = await build_realization_capture(db, row.report_date)
     if now.time().replace(tzinfo=None) >= REALIZATION_CAPTURE_TIME:
         record_realization_capture(row, realization, now)
@@ -487,13 +488,14 @@ def daily_explanation_values(evidence, users: dict) -> dict:
     }
 
 
-async def with_current_task_explanations(db: AsyncSession, payload: dict, section: str) -> dict:
+async def with_current_task_explanations(db: AsyncSession, payload: dict, section: str, *other_sections: str) -> dict:
     # Today's My View edits appear on the next report refresh. Historical reports
     # keep their saved evidence, and manual report comments remain independent.
     if payload["report_date"] != datetime.now(report_timezone()).date().isoformat():
         return payload
-    rows = payload["data"].get(section, [])
-    task_ids = {uuid.UUID(row["task_id"]) for row in rows if row.get("task_id")}
+    sections = {key: payload["data"][key] for key in (section, *other_sections) if key in payload["data"]}
+    task_ids = {uuid.UUID(row["task_id"]) for rows in sections.values() for row in rows
+                if row.get("task_id") and not row.get("postponement_explanation")}
     if not task_ids:
         return payload
     policy = await load_report_attendance(db, date.fromisoformat(payload["report_date"]))
@@ -507,9 +509,15 @@ async def with_current_task_explanations(db: AsyncSession, payload: dict, sectio
     user_ids = {state.user_id for items in states.values() for state in items}
     users = {user.id: user.full_name or user.username or user.email
              for user in (await db.execute(select(User).where(User.work_staff_filter()).where(User.id.in_(user_ids)))).scalars().all()} if user_ids else {}
-    updated = [{**row, **daily_explanation_values(states[uuid.UUID(row["task_id"])], users)}
-               if row.get("task_id") else row for row in rows]
-    return {**payload, "data": {**payload["data"], section: updated}}
+    updated = {
+        key: [
+            {**row, **daily_explanation_values(states[uuid.UUID(row["task_id"])], users)}
+            if row.get("task_id") and not row.get("postponement_explanation") else row
+            for row in rows
+        ]
+        for key, rows in sections.items()
+    }
+    return {**payload, "data": {**payload["data"], **updated}}
 
 
 async def current_report_payload(db: AsyncSession, row: M3ReportingPointsReport) -> dict:
@@ -518,7 +526,7 @@ async def current_report_payload(db: AsyncSession, row: M3ReportingPointsReport)
     payload = report_payload(row)
     if row.report_date == datetime.now(report_timezone()).date() and "underload" not in payload["data"]:
         payload["data"]["underload"] = await build_underload_staff(db, row.report_date)
-    payload = await with_current_task_explanations(db, payload, "untouched")
+    payload = await with_current_task_explanations(db, payload, "untouched", "same_day", "postponed", "postponed_today")
     payload["data"] = await add_saved_meeting_appearance(db, payload["data"])
     return await with_discord_delivery(db, await filter_points_payload(db, payload), "M3")
 
@@ -565,7 +573,7 @@ def task_row_appearance(row: dict) -> tuple[str, str, bool]:
     if eight_am is None:
         eight_am = title_has_eight_am_indicator(row.get("title"), is_system_task=is_system_row(row))
     if row.get("is_paused"):
-        return TASK_PAUSE_BACKGROUND, "#334155", eight_am
+        return TASK_PAUSE_BACKGROUND, TASK_PAUSE_FOREGROUND, eight_am
     return ("#dc2626" if deadline else STATUS_COLORS.get(row.get("status"), "#ffffff"),
             "#ffffff" if deadline else "#000000", eight_am)
 

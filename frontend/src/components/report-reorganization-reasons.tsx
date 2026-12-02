@@ -1,4 +1,12 @@
+"use client"
+
+import { useState } from "react"
+import { Trash2 } from "lucide-react"
+import { toast } from "sonner"
+
+import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { useAuth } from "@/lib/auth"
 import { getPlainMarkedText } from "@/lib/note-markup"
 
 export type ReorganizationReason = {
@@ -9,16 +17,77 @@ export type ReorganizationReason = {
   comment: string
 }
 
-export function ReorganizationReasonSummary({ reasons }: { reasons?: ReorganizationReason[] | null }) {
-  const lines = new Set(reasons?.map(({ person, reason, title }) => {
-    const initials = (person.match(/\p{L}+/gu) ?? []).map((part) => Array.from(part)[0]).join("").toUpperCase()
-    return `${initials || "-"}: ${reason.toUpperCase()}- ${getPlainMarkedText(title).trim().replace(/\s+/g, " ")}`
-  }))
+function reasonTaskTitle(title: string) {
+  const heading = getPlainMarkedText(title).split(/\r\n?|\n/).map((line) => line.trim()).find(Boolean)
+  return heading?.replace(/\s+/g, " ") || "-"
+}
+
+function reasonSummary({ person, reason, title }: ReorganizationReason) {
+  const initials = (person.match(/\p{L}+/gu) ?? []).map((part) => Array.from(part)[0]).join("").toUpperCase()
+  return `${initials || "-"}: ${reason.toUpperCase()}- ${reasonTaskTitle(title)}`
+}
+
+export function useReorganizationReasons(reasons?: ReorganizationReason[] | null, reportPath?: string) {
+  const { apiFetch } = useAuth()
+  const [removedByReport, setRemovedByReport] = useState<Record<string, string[]>>({})
+  const [pending, setPending] = useState(false)
+  const removed = reportPath ? removedByReport[reportPath] : undefined
+
+  async function remove(item: ReorganizationReason) {
+    if (!reportPath || pending) return
+    setPending(true)
+    try {
+      const response = await apiFetch(`${reportPath}/reorganization-reasons/remove`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ person: item.person, title: item.title, reason: item.reason }),
+      })
+      if (!response.ok) throw new Error("Reason removal failed")
+      const result: { removed: ReorganizationReason[] } = await response.json()
+      setRemovedByReport((previous) => ({
+        ...previous,
+        [reportPath]: [...(previous[reportPath] ?? []), reasonSummary(item), ...result.removed.map(reasonSummary)],
+      }))
+    } catch {
+      toast.error("Pika nuk u hoq. Provo përsëri.")
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return {
+    visibleReasons: removed ? reasons?.filter((item) => !removed.includes(reasonSummary(item))) ?? reasons : reasons,
+    remove: reportPath ? remove : undefined,
+    pending,
+  }
+}
+
+export function ReorganizationReasonSummary({ reasons, onRemove, pending }: {
+  reasons?: ReorganizationReason[] | null
+  onRemove?: (item: ReorganizationReason) => Promise<void>
+  pending?: boolean
+}) {
+  const lines = new Map(reasons?.map((item) => [reasonSummary(item), item]))
   if (!lines.size) return null
   return (
-    <span className="block whitespace-pre-line break-words px-3 py-2 text-sm">
-      {Array.from(lines).join("\n")}
-    </span>
+    <div role="list" className="space-y-1 break-words px-3 py-2 text-sm">
+      {Array.from(lines, ([line, item], index) => (
+        <div key={line} role="listitem" className={onRemove
+          ? "grid grid-cols-[3ch_minmax(0,1fr)_auto] items-start gap-2"
+          : "grid grid-cols-[3ch_minmax(0,1fr)] gap-2"}>
+          <span className="text-right font-semibold tabular-nums text-muted-foreground">{index + 1})</span>
+          <span>{line}</span>
+          {onRemove && (
+            <Button type="button" variant="ghost" size="icon-sm"
+              className="h-6 w-6 text-muted-foreground hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring"
+              title="Hiqe pikën" aria-label={`Hiqe pikën ${index + 1}: ${line}`} disabled={pending}
+              onClick={() => void onRemove(item)}>
+              <Trash2 aria-hidden="true" className="size-3.5" />
+            </Button>
+          )}
+        </div>
+      ))}
+    </div>
   )
 }
 
@@ -53,7 +122,7 @@ export function ReportReorganizationReasons({ reasons }: { reasons?: Reorganizat
             <TableRow key={index}>
               <TableCell className="whitespace-nowrap">{item.day}</TableCell>
               <TableCell className="whitespace-normal">{item.person}</TableCell>
-              <TableCell className="whitespace-normal break-words">{getPlainMarkedText(item.title)}</TableCell>
+              <TableCell className="whitespace-normal break-words">{reasonTaskTitle(item.title)}</TableCell>
               <TableCell className="whitespace-normal">{item.reason}</TableCell>
               <TableCell className="whitespace-pre-wrap break-words">{getPlainMarkedText(item.comment) || "—"}</TableCell>
             </TableRow>

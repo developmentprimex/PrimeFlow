@@ -93,7 +93,7 @@ def tomorrow_rows(tasks, target: date, overrides: dict) -> list[dict]:
 def slot_questions(rows: list[dict], owners: dict, names: dict) -> list[dict]:
     groups = defaultdict(list)
     for row in rows:
-        if row['is_1h']:
+        if row['is_1h'] and not row.get('is_paused'):
             groups[row['group']].append(row)
     result = []
     for group in groups.values():

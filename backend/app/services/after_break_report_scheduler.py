@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from app.services.report_reorganization_reasons import REORGANIZATION_REASONS, with_reorganization_reasons
+from app.services.report_reorganization_reasons import (
+    REORGANIZATION_REASONS, preserve_removed_reorganization_reasons, with_reorganization_reasons,
+)
 
 import asyncio
 import logging
@@ -104,7 +106,7 @@ async def run_after_break_report_scheduler_once(now: datetime | None = None) -> 
                 row.subject = subject_for(report_day)
             row.recipients = recipients
             row.sections = sections
-            row.generated_snapshot = snapshot
+            row.generated_snapshot = preserve_removed_reorganization_reasons(snapshot, row.generated_snapshot)
 
         delivery_sections = with_reorganization_reasons(
             row.sections, (row.generated_snapshot or {}).get(REORGANIZATION_REASONS), kind="M2",

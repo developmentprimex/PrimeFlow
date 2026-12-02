@@ -806,6 +806,9 @@ export function ReportSectionPreview({
         : visible
     }
     const columnStyle = (header: string): React.CSSProperties | undefined => {
+      if (header === "DITË NË PAUZË") {
+        return { width: 64, maxWidth: 64, textAlign: "center", whiteSpace: "normal" }
+      }
       if (header === "PRJK") {
         return {
           width: projectColumnWidth || "1%",
@@ -952,6 +955,8 @@ export function ReportSectionPreview({
                                 <option value="last">Last W</option>
                               </select>
                             </label>
+                          ) : header === "DITË NË PAUZË" ? (
+                            <>DITË NË<br />PAUZË</>
                           ) : (
                             trimTableCell(cell) || "-"
                           )}

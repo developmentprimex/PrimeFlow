@@ -55,6 +55,8 @@ from app.services.report_note_visibility import is_mira_note, mira_note_expressi
 from app.services.microsoft_calendar_sync import is_common_view_visible_meeting
 from app.services.personal_task_owner import personal_task_owner
 from app.services.meetings_report import (
+    PAUSED_TASKS_NOT_GENERATED,
+    PAUSED_TODAY_TITLE,
     PERSONAL_GA,
     TECHNICAL_TAG,
     _all_participant_user_ids,
@@ -89,6 +91,8 @@ from app.services.meetings_report import (
     _wrap_fixed_width,
     _wrap_report_email_html,
     common_view_task_sort_key,
+    paused_tasks_report_section,
+    with_pause_comment_column,
     send_section_report,
 )
 from app.services.task_title_rules import title_has_eight_am_indicator
@@ -139,6 +143,7 @@ SECTION_TITLES = [
     GA_REACTIONS_SECTION_KEY,
     HV_GA_POSTPONED_TITLE,
     REORGANIZATION_TITLE,
+    PAUSED_TODAY_TITLE,
 ]
 MANUAL_SECTION_TITLES = {REORGANIZATION_TITLE}
 DISPLAY_SECTION_TITLES = [
@@ -150,6 +155,7 @@ DISPLAY_SECTION_TITLES = [
     SECTION_TITLES[6],  # Unheld internal/external meetings immediately after notes.
     SECTION_TITLES[4],
     SECTION_TITLES[12],  # Active tasks waiting for the client, after unfinished priority work.
+    PAUSED_TODAY_TITLE,
     SECTION_TITLES[5],
     SECTION_TITLES[7],
     SECTION_TITLES[8],
@@ -997,6 +1003,8 @@ def normalize_after_break_report_sections(sections: list[dict[str, Any]] | None)
             if title in by_title:
                 continue
         body = str(section.get("body") or "")
+        if title == PAUSED_TODAY_TITLE:
+            body = with_pause_comment_column(body)
         if title == UNFINISHED_PRIORITY_TABLE_LABEL and body.startswith(f"{UNFINISHED_PRIORITY_TABLE_LABEL}:"):
             body = M2_PRIORITY_PROGRESS_TITLE + body[len(UNFINISHED_PRIORITY_TABLE_LABEL):]
         if title == SECTION_TITLES[8]:
@@ -1054,6 +1062,8 @@ def normalize_after_break_report_sections(sections: list[dict[str, Any]] | None)
             body = ""
         elif title == HV_GA_POSTPONED_TITLE:
             body = HV_GA_POSTPONED_NOT_GENERATED
+        elif title == PAUSED_TODAY_TITLE:
+            body = PAUSED_TASKS_NOT_GENERATED
         elif title == SECTION_TITLES[4]:
             body = _normalize_section(
                 _ascii_table(
@@ -1464,6 +1474,9 @@ async def build_after_break_report_sections(db: AsyncSession, report_day: date) 
     await apply_weekly_planner_task_order(
         db, tasks, assignee_ids_by_task, department_codes
     )
+    paused_section, paused_count = paused_tasks_report_section(
+        tasks, names, report_day, department_codes=department_codes, assignee_ids_by_task=assignee_ids_by_task,
+    )
     cutoff, cutoff_timezone = await _after_break_cutoff(db, report_day)
     unfinished_priority_rows = _unfinished_priority_task_rows(
         tasks,
@@ -1583,6 +1596,7 @@ async def build_after_break_report_sections(db: AsyncSession, report_day: date) 
         {"title": SECTION_TITLES[11], "body": hv_section},
         {"section_key": HV_GA_POSTPONED_TITLE, "title": HV_GA_POSTPONED_TITLE,
          "body": hv_postponed_body},
+        paused_section,
         _reorganization_section(),
     ]
     sections_by_title = {section.get("section_key", section["title"]): section for section in sections}
@@ -1599,6 +1613,7 @@ async def build_after_break_report_sections(db: AsyncSession, report_day: date) 
             SECTION_TITLES[4]: len(unfinished_priority_rows),
             SECTION_TITLES[5]: len(done_am_rows),
             SECTION_TITLES[12]: len(waiting_client_rows),
+            PAUSED_TODAY_TITLE: paused_count,
             SECTION_TITLES[6]: unheld_meeting_count,
             SECTION_TITLES[7]: len(section_1),
             SECTION_TITLES[8]: len(section_2),

@@ -55,6 +55,20 @@ def test_friday_moves_to_monday():
                             day=date(2026, 8, 14)) == []
 
 
+@pytest.mark.parametrize("title,important,period", [("08:00 Ofertë", False, "PM"), ("Ofertë", True, "AM")])
+@pytest.mark.parametrize("status", ["TODO", "IN_PROGRESS", "DONE"])
+def test_morning_priority_explanations_are_required_only_on_due_day(title, important, period, status):
+    task = SimpleNamespace(title=title, is_deadline_important=important, finish_period=period,
+                           status=status, due_date=DAY, completed_at=None)
+    for day in (date(2026, 8, 11), DAY, date(2026, 8, 13)):
+        expected = day == DAY and status != "DONE"
+        state = _daily_rlz_state_out(None, day, task=task)
+        assert state.reason_required == state.comment_required == expected
+        issues = task_issue_codes(status=status, due_date=DAY, requires_one_h_slot=False,
+                                 one_h_report_slot=None, reason_code=None, day=day, is_morning_priority=True)
+        assert ("REASON_MISSING" in issues) == ("COMMENT_MISSING" in issues) == expected
+
+
 def test_reason_codes_are_stable_and_complete():
     assert len(REASON_DEFINITIONS) == 11
     assert REASON_LABELS["WEEKLY_PLANNING"] == "Planifikim javor"

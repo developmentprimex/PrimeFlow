@@ -6,7 +6,6 @@ import { ReportTaskSymbolsPanel } from "@/components/report-task-symbols-panel"
 import { M3TomorrowSymbolsTable } from "@/components/m3-tomorrow-symbols-table"
 import { isClosingReorganizationQuestion, type ReorganizationReason } from "@/components/report-reorganization-reasons"
 import { MorningReorganization } from "@/components/morning-reorganization"
-import { TaskContinuationSelect } from "@/components/morning-task-feedback"
 import { CalendarDays, CheckCircle2, Clock3, Eye, History, Mail, Pencil, RefreshCw, Save, Send, Settings, ShieldCheck } from "lucide-react"
 import { toast } from "sonner"
 
@@ -35,7 +34,8 @@ const MANUAL_PLACEHOLDER = "(Ploteso manualisht)"
 const TOMORROW_SYMBOLS_TITLE = "SHIKO DET ME SIMBOLE NE 1H SHTYPI NESER"
 const HV_DONE_TITLE = "DET DONE TE HV"
 const HV_TOMORROW_TITLE = "N- DET HV"
-type HvExplanationField = "continuation" | "comment" | "reason"
+const PAUSED_TOMORROW_TITLE = "N- DET NE PAUZE"
+type HvExplanationField = "comment" | "reason"
 
 function HvExplanationCell({ label, text, onSave }: {
   label: string
@@ -168,6 +168,7 @@ function collapseMeetingsSections(sections: Section[]): Section[] {
     "N- (GA) DET TE REJA LAST WEEK/THIS WEEK/08:00/ME DEADLINE?",
     "N- (GA) TAK EXT/TAK INT/BZ ME GA/BLLOK",
     "N- DETYRA 1H PA SLOT?",
+    PAUSED_TOMORROW_TITLE,
     "N- (GA) DET PERSONALISHT?",
     HV_TOMORROW_TITLE,
     "N- DET PERSONALISHT ME KA/GENTIN?",
@@ -241,6 +242,7 @@ function sectionGroupLabel(section: Section) {
     "N- (GA) DET TE REJA LAST WEEK/THIS WEEK/08:00/ME DEADLINE?",
     "TAK STATUSI?",
     "N- DETYRA 1H PA SLOT?",
+    PAUSED_TOMORROW_TITLE,
     "N- (GA) DET PERSONALISHT?",
     HV_TOMORROW_TITLE,
     "N- DET PERSONALISHT ME KA/GENTIN?",
@@ -754,6 +756,7 @@ export default function MeetingsReportPage() {
                           <MorningReorganization
                             body={section.body}
                             reasons={draft.generated_snapshot?.reorganization_reasons ?? null}
+                            reportPath={`${API}/${draft.id}`}
                             discussionLabel="BZ M3"
                             showAllFollowUps
                             legacyComment
@@ -783,13 +786,6 @@ export default function MeetingsReportPage() {
                             renderCell={hvTaskIds ? (_label, number, header, text) => {
                               const taskId = hvTaskIds[Number(number) - 1]
                               if (!taskId) return null
-                              if (header === "VAZHDON?") {
-                                return <TaskContinuationSelect
-                                  label={`Vazhdon? për detyrën ${number}`}
-                                  value={text === "✓" ? "PO" : text === "X" ? "JO" : ""}
-                                  onChange={(value) => void saveHvExplanation(draft.id, taskId, "continuation", value)}
-                                />
-                              }
                               const field = header === "ARSYEJA" ? "reason" : header === "KOMENT" ? "comment" : null
                               if (!field) return null
                               return <HvExplanationCell

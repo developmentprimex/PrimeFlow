@@ -96,6 +96,46 @@ def test_task_context_keeps_shared_work_and_never_edits_assignments():
     assert original_owners[shared.id] == {ABSENT, PRESENT}
 
 
+@pytest.mark.parametrize("all_users", [False, True])
+def test_report_filter_keeps_attendance_tables_and_still_filters_tasks(monkeypatch, all_users):
+    from app.services.morning_report import SECTION_TITLES, _attendance_section
+
+    full_day = entry(description="From: 08:00 - To: 23:00")
+    partial = entry(description="From: 15:30 - To: 16:30")
+    partial.assigned_to_user_id = PRESENT
+    delay = entry(CommonCategory.delays, "Start: 08:00 Until: 08:11")
+    attendance = _attendance_section([full_day, partial, delay], {u.id: u.full_name for u in USERS}, DAY)
+    tasks = "\n".join(_ascii_table("TASKS", [("NR", 2), ("KUSH", 8), ("TITULLI", 24)], [
+        ["1", "EF", "Absent person's task"],
+        ["2", "RA", "Present person's task"],
+    ]))
+    policy = service.attendance_from_entries([full_day, partial], DAY).with_users(USERS)
+    policy.all_users = all_users
+    monkeypatch.setattr(service, "load_report_attendance", AsyncMock(return_value=policy))
+
+    sections = [{"title": SECTION_TITLES[2], "body": attendance}, {"title": "TASKS", "body": tasks}]
+    filtered = asyncio.run(service.filter_report_sections(None, sections, DAY))
+    assert filtered[0]["body"] == attendance
+    assert "Absent person's task" not in filtered[1]["body"]
+    assert ("Present person's task" in filtered[1]["body"]) is not all_users
+
+
+def test_same_initials_do_not_hide_haxhere_in_meeting_reports(monkeypatch):
+    users = [SimpleNamespace(id=ABSENT, full_name="Haris Shaqiri"),
+             SimpleNamespace(id=PRESENT, full_name="Haxhere Spahiu")]
+    policy = service.ReportAttendance(user_ids={str(ABSENT)}).with_users(users, distinguish_initials=True)
+    load = AsyncMock(return_value=policy)
+    monkeypatch.setattr(service, "load_report_attendance", load)
+    table = "\n".join(_ascii_table("TASKS", [("NR", 2), ("KUSH", 8), ("TITULLI", 24)], [
+        ["1", "HSH", "Task of absent user"],
+        ["2", "HS", "Task of present user"],
+    ]))
+    filtered = asyncio.run(service.filter_report_sections(None, [{"title": "TASKS", "body": table}], DAY))
+    load.assert_awaited_once_with(None, DAY, distinguish_initials=True)
+    assert "Task of absent user" not in filtered[0]["body"]
+    assert "Task of present user" in filtered[0]["body"]
+
+
 @pytest.mark.parametrize("bucket,record", [
     ("absent", {"date": str(DAY), "userId": str(ABSENT), "from": "08:00", "to": "16:00"}),
     ("leave", {"startDate": str(DAY), "endDate": str(DAY), "userId": str(ABSENT), "fullDay": True}),
@@ -128,7 +168,7 @@ def test_shtypi_shared_owners_summary_comments_and_meetings_match_one_h(bucket, 
 def test_saved_m1_m2_m3_ascii_tables_filter_by_the_section_date(monkeypatch, owner_column):
     today = service.ReportAttendance(user_ids={str(ABSENT)}).with_users(USERS)
     tomorrow = service.ReportAttendance(user_ids={str(PRESENT)}).with_users(USERS)
-    async def load(_db, day):
+    async def load(_db, day, *, distinguish_initials=False):
         return today if day == DAY else tomorrow
     monkeypatch.setattr(service, "load_report_attendance", load)
     table = "\n".join(_ascii_table("TASKS", [("NR", 2), (owner_column, 8), ("TITULLI", 20)], [

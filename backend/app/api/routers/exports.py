@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from app.services.report_attendance import filter_export_tasks, filter_export_rows, load_report_attendance
 from app.config import settings
-from app.services.task_pause import TASK_PAUSE_BACKGROUND, TASK_PAUSE_LABEL, pause_until_on_day, task_title_with_pause
+from app.services.task_pause import PAUSED_ROW_LABEL, TASK_PAUSE_BACKGROUND, TASK_PAUSE_FOREGROUND, TASK_PAUSE_LABEL, pause_until_on_day, task_title_with_pause
 from zoneinfo import ZoneInfo
 
 import csv
@@ -1256,6 +1256,11 @@ def _fast_subtype_short(task: Task) -> str:
     if base == "Normal":
         return "N"
     return base
+
+
+def _project_subtype_short(task: Task) -> str:
+    base = _fast_subtype_short(task)
+    return {"N": "-", "GA": "-", "P:": "P"}.get(base, base)
 
 
 def _has_0800_marker(title: str | None, *, is_system_task: bool = False) -> bool:
@@ -3197,6 +3202,7 @@ async def export_open_tasks_xlsx(
                 cell.font = Font(bold=True)
             if is_paused:
                 cell.fill = pause_fill
+                cell.font = Font(color=TASK_PAUSE_FOREGROUND[1:], bold=col_idx == 1)
             elif col_idx == column_numbers["STATUS"]:
                 _color_waiting_status_cell(cell, task.status)
         if baseline:
@@ -3369,7 +3375,9 @@ async def export_common_view_xlsx(
     type_column = next((index for index, name in enumerate(payload.columns, 1) if name == "LLOJI"), None)
 
     # Data rows
+    pause_fill = PatternFill("solid", fgColor=TASK_PAUSE_BACKGROUND[1:])
     for row in payload.rows:
+        paused = type_column is not None and len(row) >= type_column and row[type_column - 1] == PAUSED_ROW_LABEL
         for col_idx, value in enumerate(row, start=1):
             cell = ws.cell(
                 row=data_row, column=col_idx,
@@ -3378,7 +3386,10 @@ async def export_common_view_xlsx(
             cell.alignment = Alignment(horizontal="left", vertical="bottom", wrap_text=True, readingOrder=1)
             if col_idx == 1:
                 cell.font = Font(bold=True)
-            if col_idx == type_column:
+            if paused:
+                cell.fill = pause_fill
+                cell.font = Font(color=TASK_PAUSE_FOREGROUND[1:], bold=col_idx <= 2)
+            elif col_idx == type_column:
                 _color_waiting_status_cell(cell, value)
         data_row += 1
 
@@ -4357,6 +4368,15 @@ async def export_checklist_xlsx(
     )
 
 
+def _daily_export_task_order(row: list[str]) -> int:
+    status = (row[7] or "").strip().upper()
+    if status == "DONE":
+        return 2
+    if status == "PAUSED" or f" {TASK_PAUSE_LABEL}" in row[5]:
+        return 1
+    return 0
+
+
 async def _daily_report_rows_for_user(
     *,
     db: AsyncSession,
@@ -4652,12 +4672,6 @@ async def _daily_report_rows_for_user(
         day_value = _as_utc_date(value)
         return _format_excel_date(day_value) if day_value else "-"
 
-    def row_is_done(row: list[str]) -> bool:
-        return len(row) > 7 and (row[7] or "").strip().upper() == "DONE"
-
-    def done_last(report_rows: list[list[str]]) -> list[list[str]]:
-        return [row for row in report_rows if not row_is_done(row)] + [row for row in report_rows if row_is_done(row)]
-
     for task in daily_tasks:
         base_dt = task.due_date or task.start_date or task.created_at
         planned_start, planned_end = planned_range_by_task_id.get(task.id, (None, None))
@@ -4711,7 +4725,7 @@ async def _daily_report_rows_for_user(
                 [
                     "",
                     "PRJK",
-                    "-",
+                    _project_subtype_short(task),
                     period,
                     department_label(task.department_id, None, bool(getattr(task, "ga_note_origin_id", None))),
                     task_title_with_pause(
@@ -4773,7 +4787,7 @@ async def _daily_report_rows_for_user(
         )
 
     for task, tmpl, occurrence_day in system_overdue_rows:
-        target = system_pm_rows if _resolve_period(tmpl.finish_period, occurrence_day) == "PM" else system_am_rows
+        target = system_pm_rows if (task.finish_period or tmpl.finish_period) == "PM" else system_am_rows
         add_system_row(target, task, tmpl, occurrence_day)
 
     merged_system_today_rows = sorted(
@@ -4782,7 +4796,7 @@ async def _daily_report_rows_for_user(
     )
 
     for task, tmpl, occurrence_day in merged_system_today_rows:
-        target = system_pm_rows if _resolve_period(tmpl.finish_period, occurrence_day) == "PM" else system_am_rows
+        target = system_pm_rows if (task.finish_period or tmpl.finish_period) == "PM" else system_am_rows
         add_system_row(target, task, tmpl, occurrence_day)
 
     fast_rows.sort(key=lambda item: (item[0], item[1], item[2]))
@@ -4790,7 +4804,7 @@ async def _daily_report_rows_for_user(
     rows.extend(system_am_rows)
     rows.extend(project_rows)
     rows.extend(system_pm_rows)
-    return done_last(rows)
+    return sorted(rows, key=_daily_export_task_order)
 
 
 async def _daily_ga_table_for_user(
@@ -4876,7 +4890,7 @@ async def export_daily_report_xlsx(
     # Sort by LL, NLL, AM/PM, and T/Y/O when combining users.
     if all_users:
         rows.sort(key=lambda r: (
-            1 if len(r) > 7 and (r[7] or "").strip().upper() == "DONE" else 0,
+            _daily_export_task_order(r),
             r[1] if len(r) > 1 else "",  # LL (typeLabel)
             r[2] if len(r) > 2 else "",  # NLL (subtype)
             _finish_period_rank(r[3] if len(r) > 3 else ""),  # AM/PM
@@ -4994,6 +5008,7 @@ async def export_daily_report_xlsx(
                 cell.font = Font(bold=True)
             if is_paused:
                 cell.fill = pause_fill
+                cell.font = Font(color=TASK_PAUSE_FOREGROUND[1:], bold=col_idx == 1)
             elif status_fill and col_idx == 8:
                 cell.fill = status_fill
         data_row += 1

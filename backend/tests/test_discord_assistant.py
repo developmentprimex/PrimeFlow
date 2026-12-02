@@ -57,6 +57,13 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(tools.due_buckets(winter), ["10:00"])
 
 
+class ScheduledInvitationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_follow_up_only_windows_have_no_scheduled_jobs(self):
+        for bucket in ("11:50", "16:00"):
+            with self.subTest(bucket=bucket), patch.object(tools, "due_buckets", return_value=[bucket]):
+                self.assertEqual(await api.claim_reminders(None), {"jobs": []})
+
+
 class PointTests(unittest.TestCase):
     def test_multiple_strikes_and_existing_history_preserved(self):
         original = "Detajet\n1. [[done]]E para[[/done]] 08:00 14.10\n2. E dyta\n3. E treta"

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from app.services.report_reorganization_reasons import (
     REORGANIZATION_REASONS, load_reorganization_reasons, reorganization_comment_lines, reorganization_reason_blocks,
+    preserve_removed_reorganization_reasons,
 )
 
 from app.services.task_pause import TASK_PAUSE_LABEL, pause_label_on_day
@@ -31,6 +32,7 @@ from app.services.meetings_report_scheduler import normalize_recipients
 from app.services.primeflow_report import GmailService, report_timezone
 from app.services.task_marker import active_one_h_marker, active_one_h_marker_by_ga, one_h_marker_label
 from app.services.daily_rlz_compliance import REASON_LABELS
+from app.services.morning_task_follow_up import is_morning_priority_task
 
 TITLE = "PIKAT PER RAPORTIM M2"
 MANUAL_POINTS = {
@@ -63,6 +65,51 @@ def is_m2_delivery_task(task, day: date) -> bool:
     return bool(start and due and start <= day <= due and (created is None or created <= day))
 
 
+def is_ga_progress_row(*, start, due, day, period, marker, personal_ga):
+    return bool(start and due and start <= day <= due and period in {"AM", "AM/PM"}
+                and (marker in {"F", "FLAG"} or personal_ga))
+
+
+async def load_personal_titles(db, tasks=None):
+    titles = {}
+    for model, origin, field in (
+        (GaNote, Task.ga_note_origin_id, "ga_note_origin_id"),
+        (PlanNote, Task.plan_note_origin_id, "plan_note_origin_id"),
+    ):
+        if tasks is None:
+            query = select(model.id, model.content).join(Task, origin == model.id).where(
+                Task.is_active.is_(True), Task.is_personal.is_(True),
+            )
+        else:
+            ids = {getattr(task, field) for task in tasks if task.is_personal and getattr(task, field)}
+            if not ids:
+                continue
+            query = select(model.id, model.content).where(model.id.in_(ids))
+        titles.update((await db.execute(query)).all())
+    return titles
+
+
+async def progress_explanation_task_ids(db, tasks, day):
+    from app.services.discord_task_status import is_wfe
+
+    titles = await load_personal_titles(db, tasks)
+    result = set()
+    for task in tasks:
+        if str(getattr(task.status, "value", task.status)).upper() == "DONE" or is_wfe(task.status):
+            continue
+        if is_morning_priority_task(task) and semantic_local_day(task.due_date) != day:
+            continue
+        source = titles.get(task.ga_note_origin_id) or titles.get(task.plan_note_origin_id) or task.title
+        personal_ga = bool(task.is_personal and personal_task_owner(parse_marked_note_content(source).text.strip()) == "GA")
+        created = semantic_local_day(task.created_at)
+        if (not created or created <= day) and is_ga_progress_row(
+            start=semantic_local_day(task.start_date), due=semantic_local_day(task.due_date), day=day,
+            period=_m3_am_pm_label(task), marker=active_one_h_marker(task, day), personal_ga=personal_ga,
+        ):
+            result.add(task.id)
+    return result
+
+
 def select_task_sections(tasks, events, day: date, *, personal_titles: dict | None = None) -> dict:
     # M2 reports outstanding postponements; completed tasks no longer need follow-up.
     sections = {"postponed": [row for row in m3.select_task_sections(tasks, events, day)["ga_postponed"]
@@ -82,14 +129,13 @@ def select_task_sections(tasks, events, day: date, *, personal_titles: dict | No
         am_pm = _m3_am_pm_label(task)
         start, due, created, completed = (semantic_local_day(getattr(task, field, None))
                                          for field in ("start_date", "due_date", "created_at", "completed_at"))
-        planned = bool(start and due and start <= day <= due)
         status = str(getattr(task.status, "value", task.status)).upper()
         # The task editor stores "None (all day)" as a null finish_period.
         # All-day work also needs an explicit confirmation about the afternoon.
         all_day = not str(getattr(task, 'finish_period', None) or '').strip()
         pm_continuation = status != 'DONE' and (am_pm in {'PM', 'AM/PM'} or all_day) and bool(due and (start or due) <= day <= due)
         pm_due_today = due == day and am_pm in {"PM", "AM/PM"}
-        ga_progress = planned and am_pm in {"AM", "AM/PM"} and (marker in {"F", "FLAG"} or personal_ga)
+        ga_progress = is_ga_progress_row(start=start, due=due, day=day, period=am_pm, marker=marker, personal_ga=personal_ga)
         delivery = is_m2_delivery_task(task, day)
         if not pm_due_today and not ga_progress and not delivery and not pm_continuation:
             continue
@@ -121,11 +167,7 @@ def select_task_sections(tasks, events, day: date, *, personal_titles: dict | No
 
 async def build_task_data(db: AsyncSession, day: date, *, include_discord_morning=False) -> dict:
     # Common View classifies note-based personal tasks using the original note text.
-    personal_titles = {}
-    for model, origin in ((GaNote, Task.ga_note_origin_id), (PlanNote, Task.plan_note_origin_id)):
-        personal_titles.update((await db.execute(select(model.id, model.content).join(
-            Task, origin == model.id,
-        ).where(Task.is_active.is_(True), Task.is_personal.is_(True)))).all())
+    personal_titles = await load_personal_titles(db)
     rows = await build_unfinished_priority_task_rows(
         db, day, include_task_id=True, include_morning_progress=include_discord_morning,
     )
@@ -150,7 +192,12 @@ async def build_task_data(db: AsyncSession, day: date, *, include_discord_mornin
             ]
             result["discord_morning_priority"] = [
                 {**row, "priority_follow_up": row["eight_am"] or (row["deadline_important"] and row["am_pm"] == "AM")}
-                for row in unfinished
+                for row in unfinished if row["due_label"] == "SOT"
+            ]
+            priority_ids = {str(task.id) for task in tasks if is_morning_priority_task(task)}
+            result["discord_ga_progress"] = [
+                row for row in result["ga_progress"]
+                if row["task_id"] not in priority_ids or row["due_date"] == report_day.isoformat()
             ]
         return result
 
@@ -202,7 +249,7 @@ async def refresh_report(db: AsyncSession, row: M2ReportingPointsReport, now: da
         raise ValueError("Raportet historike perdorin te dhenat e ruajtura te asaj dite.")
     data = await build_task_data(db, row.report_date)
     data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, row.report_date, now, report="M2")
-    row.data = data
+    row.data = preserve_removed_reorganization_reasons(data, row.data)
     row.generated_at = now
 
 
@@ -223,8 +270,9 @@ def report_payload(row: M2ReportingPointsReport) -> dict:
 async def current_report_payload(db: AsyncSession, row: M2ReportingPointsReport) -> dict:
     from app.services.discord_task_deliveries import with_discord_delivery
 
-    payload = await m3.with_current_task_explanations(db, report_payload(row), "unfinished_priority")
-    payload = await m3.with_current_task_explanations(db, payload, "ga_progress")
+    payload = await m3.with_current_task_explanations(
+        db, report_payload(row), "unfinished_priority", "ga_progress", "postponed", "postponed_am",
+    )
     return await with_discord_delivery(db, await filter_points_payload(db, payload), "M2")
 
 
@@ -276,7 +324,14 @@ def table_value(report, row, column, index, movement, section=""):
         return report.get("manual_answers", {}).get(f"{prefix}:{row.get('task_id')}") or "-"
     if column == "answer":
         prefix = 'pm_comment' if section == 'pm_continuation' else 'delivery'
-        return report.get("manual_answers", {}).get(f"{prefix}:{row.get('task_id')}") or "Pa pergjigje"
+        answers = report.get("manual_answers", {})
+        task_id = row.get("task_id")
+        empty = "-" if section == "pm_continuation" and answers.get(f"pm_choice:{task_id}") else "Pa pergjigje"
+        text = answers.get(f"{prefix}:{task_id}")
+        if section == "pm_continuation":
+            staff_comments = (value for key, value in answers.items() if key.startswith(f"pm_my_view_comment:{task_id}:"))
+            text = "\n".join(dict.fromkeys(part for part in (text, *staff_comments) if part))
+        return text or empty
     if not movement and column == "title":
         title = row.get("title") or "-"
         return f"{title} {row.get('pause_label') or TASK_PAUSE_LABEL}" if row.get("is_paused") else title
@@ -400,12 +455,10 @@ def report_attachments(report):
 
 
 async def send_report(db, row, recipients, *, automatic: bool = False):
-    from app.services.discord_task_deliveries import with_discord_delivery
-
     recipients = normalize_recipients(recipients)
     if not recipients["to"]:
         raise ValueError("Shto te pakten nje marres To ne konfigurimin e M2.")
-    report = await with_discord_delivery(db, report_payload(row), "M2")
+    report = await current_report_payload(db, row)
     try:
         gmail = GmailService()
         html_body = render_html(report)

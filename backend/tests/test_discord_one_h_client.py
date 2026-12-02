@@ -292,31 +292,26 @@ class CardTests(unittest.IsolatedAsyncioTestCase):
         click.edit_original_response.assert_not_awaited()
         self.assertTrue(click.response.defer.call_args.kwargs['thinking'])
 
-    async def test_scheduler_sends_next_question_even_with_no_current_tasks(self):
-        question, waiting, empty = data_of(), data_of('WAITING_CLIENT'), data_of(count=0)
-        datasets = {d['id']: d for d in [question, waiting, empty]}
-        jobs = [{'id': d['id'], 'bucket': '10:00', 'discord_user_id': str(11 + i), 'guild_id': '22', 'channel_id': str(33 + i)}
-                for i, d in enumerate([question, waiting, empty])]
+    async def test_scheduler_sends_only_a_meeting_invitation_for_eligible_staff(self):
+        jobs = [{'id': str(i), 'bucket': slot, 'discord_user_id': str(11 + i), 'guild_id': '22', 'channel_id': str(33 + i)}
+                for i, slot in enumerate(['10:00', '10:00', '11:50'])]
         async def bridge(path, payload):
             if path.endswith('/claim'):
                 return {'jobs': jobs}
-            if path.endswith('/tasks'):
-                d = next(d for rid, d in datasets.items() if rid in path)
-                return {'tasks': d['tasks'], 'bucket': '10:00', 'one_h': d}
+            if '/tasks' in path:
+                return {'tasks': [], 'one_h_invite': path.startswith('/bot/reminders/0/')}
             return {'ok': True}
         bot = SimpleNamespace(bridge=AsyncMock(side_effect=bridge), private_channel=AsyncMock(return_value=SimpleNamespace(id=33)),
-            one_h_url=Mock(return_value=None), http=SimpleNamespace(request=AsyncMock(return_value={'id': '900'})))
+            one_h_url=Mock(return_value='https://discord.com/channels/22/99'), http=SimpleNamespace(request=AsyncMock(return_value={'id': '900'})))
         await PrimeFlowBot.reminders.coro(bot)
-        self.assertEqual(bot.http.request.await_count, 6)
+        self.assertEqual(bot.http.request.await_count, 1)
         payload = bot.http.request.call_args_list[0].kwargs['json']
-        self.assertIn('Pse s’ke vazhdu', payload['content'])
+        self.assertIn('Takimi 1H', payload['content'])
+        self.assertNotIn('?', payload['content'])
         self.assertEqual(payload['allowed_mentions']['users'], ['11'])
         self.assertTrue(payload['enforce_nonce'])
-        for index in range(0, 6, 2):
-            main, following = [c.kwargs['json'] for c in bot.http.request.call_args_list[index:index + 2]]
-            self.assertNotIn(service.NEXT_QUESTION, main['content'])
-            self.assertIn(service.NEXT_QUESTION, following['content'])
-            self.assertNotEqual(main['nonce'], following['nonce'])
+        self.assertEqual(len(payload['components'][0]['components']), 1)
+        self.assertEqual(payload['components'][0]['components'][0]['url'], 'https://discord.com/channels/22/99')
 
     async def test_future_due_has_no_completion_time_field(self):
         for due, count in [('2026-10-27', 2), ('2026-10-30', 1), (None, 1)]:

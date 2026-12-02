@@ -11,11 +11,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
+from app.api.access import daily_report_subject_id
 from app.api.routers.primeflow_1h_reports import require_report_manager
 from app.db import get_db
 from app.models.m2_reporting_points import M2ReportingPointsReport
 from app.models.user import User
+from app.services.report_reorganization_reasons import (
+    ReorganizationReasonRemoval, remove_report_reorganization_reason,
+)
 from app.services.audit import add_audit_log
+from app.services import daily_m2_continuation as pm
 from app.services.daily_rlz_compliance import REASON_LABELS
 from app.services.meetings_report_scheduler import normalize_recipients
 from app.services.primeflow_report import report_timezone
@@ -74,6 +79,87 @@ class ManualAnswersPayload(BaseModel):
                 or any(len(answer) > 10_000 for key, answer in value.items() if key != "reorganization")):
             raise ValueError("Pergjigjja nuk mund te kete mbi 10000 karaktere.")
         return value
+
+
+class DailyPmChoice(BaseModel):
+    report_date: date
+    choice: Literal["PO", "JO"]
+    user_id: uuid.UUID | None = None
+    comment: str = Field(default="", max_length=4000)
+
+
+@router.get("/daily-pm-continuations")
+async def daily_pm_continuations(report_date: date, db: AsyncSession = Depends(get_db),
+                                 user: User = Depends(get_current_user), user_id: uuid.UUID | None = None) -> dict:
+    if report_date != datetime.now(report_timezone()).date():
+        return {}
+    subject_id = await daily_report_subject_id(db, user, user_id)
+    eligible = await pm.eligible_tasks(db, report_date, subject_id)
+    if not eligible:
+        return {}
+    task_ids = [uuid.UUID(task_id) for task_id in eligible]
+    daily = await pm.daily_answers(db, report_date, task_ids, subject_id)
+    discord = {}
+    for question, owner in await pm.discord_questions(db, report_date, task_ids, subject_id):
+        discord.setdefault(question.task_id, []).append((question, owner))
+    return {
+        str(task_id): pm.combine_answers(daily.get(task_id, {}), discord.get(task_id, ()))
+        .get(subject_id, (None, None))[1]
+        for task_id in task_ids
+    }
+
+
+@router.patch("/daily-pm-continuations/{task_id}")
+async def save_daily_pm_continuation(task_id: uuid.UUID, payload: DailyPmChoice,
+                                     db: AsyncSession = Depends(get_db),
+                                     user: User = Depends(get_current_user)) -> dict:
+    day = payload.report_date
+    if day != datetime.now(report_timezone()).date():
+        raise HTTPException(409, "Përgjigjja vlen vetëm për raportin e sotëm.")
+    comment = payload.comment.strip() if payload.choice == "JO" else ""
+    if payload.choice == "JO" and not comment:
+        raise HTTPException(422, "Shkruaj pse nuk vazhdon në PM.")
+    subject_id = await daily_report_subject_id(db, user, payload.user_id)
+    if str(task_id) not in await pm.eligible_tasks(db, day, subject_id, task_id):
+        raise HTTPException(403, "Kjo detyrë nuk është në listën tënde për PM.")
+    report = await locked_report(db, day)
+    if str(task_id) not in await pm.eligible_tasks(db, day, subject_id, task_id):
+        raise HTTPException(409, "Detyra ka ndryshuar. Rifresko Daily Report.")
+    daily = (await pm.daily_answers(db, day, [task_id])).get(task_id, {})
+    discord = await pm.discord_questions(db, day, [task_id])
+    choices = pm.combine_answers(daily, discord)
+    previous = choices.get(subject_id, (None, None))[1]
+    before = dict(report.manual_answers or {})
+    comment_key = f"pm_my_view_comment:{task_id}:{subject_id}"
+    subject = user if subject_id == user.id else await db.get(User, subject_id)
+    report_comment = f"{subject.full_name or subject.username}: {comment}" if comment else None
+    if previous == payload.choice and before.get(comment_key) == report_comment:
+        return {"choice": previous}
+    if not any(row["task_id"] == str(task_id) for row in (report.data or {}).get("pm_continuation", [])):
+        await refresh_report(db, report)
+        if not any(row["task_id"] == str(task_id) for row in (report.data or {}).get("pm_continuation", [])):
+            raise HTTPException(409, "Detyra nuk gjendet te vazhdimi në PM i raportit M2.")
+    recorded = add_audit_log(db=db, actor_user_id=user.id, entity_type="task", entity_id=task_id,
+                             action=pm.DAILY_PM_ANSWER, before={"choice": previous},
+                             after={"day": day.isoformat(), "choice": payload.choice, "user_id": str(subject_id),
+                                    "comment": comment})
+    choices[subject_id] = (recorded.created_at, payload.choice)
+    for question, owner in discord:
+        if owner == subject_id:
+            pm.sync_question(question, recorded.created_at, payload.choice)
+    answers = {**before, f"pm_choice:{task_id}": pm.report_choice(choices)}
+    if report_comment:
+        answers[comment_key] = report_comment
+    else:
+        answers.pop(comment_key, None)
+    report.manual_answers = answers
+    report.updated_by = user.id
+    report.status, report.last_error = "DRAFT", None
+    if report.manual_answers != before:
+        add_audit_log(db=db, actor_user_id=user.id, entity_type="m2_reporting_points", entity_id=report.id,
+                      action="SAVE_ANSWERS", before=before, after=report.manual_answers)
+    await db.commit()
+    return {"choice": payload.choice}
 
 
 async def _by_id(db: AsyncSession, report_id: uuid.UUID) -> M2ReportingPointsReport:
@@ -143,6 +229,18 @@ async def generate(report_date: date, db: AsyncSession = Depends(get_db),
                   action="GENERATE", after={"report_date": report_date.isoformat()})
     await db.commit()
     return await current_report_payload(db, row)
+
+
+@router.post("/{report_id}/reorganization-reasons/remove")
+async def remove_reorganization_reason(
+    report_id: uuid.UUID,
+    payload: ReorganizationReasonRemoval,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_report_manager),
+) -> dict:
+    return await remove_report_reorganization_reason(
+        db, M2ReportingPointsReport, report_id, "data", payload, lock_by_date=locked_report,
+    )
 
 
 @router.put("/{report_id}/answers")

@@ -4,7 +4,7 @@ import { taskRowHasEightAmIndicator } from "@/lib/task-title-rules"
 import { DailyProjectCoverageNotices } from "@/components/daily-project-coverage-notices"
 import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
-import { isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
+import { dailyReportTaskOrderRank, isTaskPausedOnDay, orderDailyReportTasks, taskPauseLabelOnDay } from "@/lib/task-pause"
 import { taskResponseError, updateTaskWithCompletion } from "@/lib/task-completion"
 import { MyViewTaskColumns } from "@/components/my-view-task-columns"
 import { CollapsibleTaskTitle } from "@/components/collapsible-task-title"
@@ -50,6 +50,13 @@ import { getPlainMarkedText, renderMarkedNoteContent } from "@/lib/note-markup"
 import { SourceNoteTaskEditDialog } from "@/components/comment-task-edit-dialog"
 import { TaskTitleStrikeEditor } from "@/components/task-title-strike-editor"
 import { getConfirmerCandidates, isWaitingConfirmation, validateWaitingConfirmation } from "@/lib/task-confirmation"
+import { DailyTaskStatusEditor } from "@/components/daily-task-status-editor"
+import { DailyTaskPlanningCells } from "@/components/daily-task-planning-cells"
+import { DailyTaskDates, DailyTaskDeadlineButton } from "@/components/daily-task-dates"
+import { DailyPmContinuationCell, useDailyPmContinuation } from "@/components/daily-pm-continuation"
+import { useDailyReportScope } from "@/lib/use-daily-report-scope"
+import { loadDailyReportWithCache } from "@/lib/daily-report-cache"
+import { DailyTaskTitleCell } from "@/components/daily-task-title-cell"
 import { weeklyPlanStatusBgClass } from "@/lib/weekly-plan-status"
 import { fetchProjectTitlesById } from "@/lib/project-title-lookup"
 import { resolveProjectTitle } from "@/lib/project-display-title"
@@ -222,7 +229,8 @@ const getDailyReportOneHSlotDisplay = (row: {
   subtype?: string | null
   status?: string | null
   oneHReportSlot?: string | null
-}) => {
+}, paused = false) => {
+  if (paused && (row.subtype === "1H" || row.subtype === "R1")) return "—"
   if (row.subtype === "1H") {
     return isWfeDailyReportRow(row) ? "WFE" : getOneHReportSlotLabel(row.oneHReportSlot)
   }
@@ -243,10 +251,6 @@ const orderOneHReportRowsBySlot = <T,>(rows: T[]) => {
   let oneHIndex = 0
   return rows.map((row) => (isOneHReportRow(row) ? orderedOneHRows[oneHIndex++]! : row))
 }
-const orderDoneReportRowsLast = <T extends { statusKey?: string | null; status?: string | null }>(rows: T[]) => [
-  ...rows.filter((row) => row.statusKey !== "DONE" && row.status?.toUpperCase() !== "DONE"),
-  ...rows.filter((row) => row.statusKey === "DONE" || row.status?.toUpperCase() === "DONE"),
-]
 const buildDailyReportOneHSlotMap = (report: DailyReportResponse | null) => {
   const map: Record<string, OneHReportSlot | null> = {}
   const items = [...(report?.tasks_today || []), ...(report?.tasks_overdue || [])]
@@ -1060,13 +1064,6 @@ function dailyReportStatusDisplay(status?: string | null) {
   return dailyReportStatusChipLabel(key)
 }
 
-function dailyReportTypeLabel(typeLabel?: string | null) {
-  if (typeLabel === "FT") return "FAST TASK"
-  if (typeLabel === "SYS") return "SYSTEM TASK"
-  if (typeLabel === "PRJK" || typeLabel === "PRJ") return "PROJEKT"
-  return typeLabel || "-"
-}
-
 function getDailyReportRowId(
   row: {
     taskId?: string
@@ -1080,17 +1077,6 @@ function getDailyReportRowId(
   if (row.taskId) return `task:${row.taskId}`
   if (row.systemTemplateId) return `system:${row.systemTemplateId}:${row.systemOccurrenceDate || "na"}`
   return `misc:${row.typeLabel || "na"}:${row.title || "untitled"}:${fallbackIndex}`
-}
-
-function getDailyReportTitlePreview(title?: string | null) {
-  const raw = title || "-"
-  return raw.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || raw
-}
-
-function hasDailyReportTitleDetails(title?: string | null) {
-  const raw = (title || "").trim()
-  if (!raw) return false
-  return getDailyReportTitlePreview(raw) !== raw
 }
 
 function getCompleteTaskTitle(task: Task) {
@@ -1349,6 +1335,9 @@ function serializeVsVlMeta(meta: VsVlTaskMeta): string {
   return `${VS_VL_META_PREFIX}${JSON.stringify(meta)}`
 }
 
+const EMPTY_DAILY_REPORT_SLOTS: Record<string, OneHReportSlot | null> = {}
+const EMPTY_DAILY_REPORT_ORDER: string[] = []
+
 export default function DepartmentKanban() {
   const departmentLookupName = "Project Content Manager"
   const departmentDisplayName = "Product Content"
@@ -1421,14 +1410,10 @@ export default function DepartmentKanban() {
   const [selectedUserId, setSelectedUserId] = React.useState<string>("__all__")
   const [fastTaskDateInput, setFastTaskDateInput] = React.useState(() => todayInputValue())
   const [showAllFastTasks, setShowAllFastTasks] = React.useState(false)
-  const [dailyReport, setDailyReport] = React.useState<DailyReportResponse | null>(null)
   const [loadingDailyReport, setLoadingDailyReport] = React.useState(false)
   const [dailyReportCommentEdits, setDailyReportCommentEdits] = React.useState<Record<string, string>>({})
-  const [dailyReportOneHSlots, setDailyReportOneHSlots] = React.useState<Record<string, OneHReportSlot | null>>({})
   const [savingOneHReportSlotTaskId, setSavingOneHReportSlotTaskId] = React.useState<string | null>(null)
   const [savingDailyReportComments, setSavingDailyReportComments] = React.useState<Record<string, boolean>>({})
-  const [gaTableEntry, setGaTableEntry] = React.useState<DailyReportGaEntry | null>(null)
-  const [gaTableInput, setGaTableInput] = React.useState("")
   const [savingGaTable, setSavingGaTable] = React.useState(false)
   const [allUsersDailyReports, setAllUsersDailyReports] = React.useState<Map<string, DailyReportResponse>>(new Map())
   const [loadingAllUsersDailyReports, setLoadingAllUsersDailyReports] = React.useState(false)
@@ -1457,8 +1442,6 @@ export default function DepartmentKanban() {
     internalNoteProjects: Project[]
   }
   const [showDailyUserReport, setShowDailyUserReport] = React.useState(false)
-  const [dailyReportManualOrder, setDailyReportManualOrder] = React.useState<string[]>([])
-  const [expandedDailyReportTitleIds, setExpandedDailyReportTitleIds] = React.useState<Record<string, boolean>>({})
   const [showFullDailyReportTable, setShowFullDailyReportTable] = React.useState(false)
   React.useEffect(() => {
     if (searchParams.get("daily") !== "full") return
@@ -1621,26 +1604,20 @@ export default function DepartmentKanban() {
       const { silent } = options
       if (!silent) setLoading(true)
       try {
-        const [depRes, usersRes] = await Promise.all([
-          apiFetch("/departments"),
-          apiFetch("/users/lookup"),
-        ])
+        const usersRequest = apiFetch("/users/lookup")
+          .then(async (res) => res.ok ? await res.json() as UserLookup[] : [])
+          .catch(() => [])
+        const depRes = await apiFetch("/departments")
         if (!depRes.ok) return
         const deps = (await depRes.json()) as Department[]
         const dep = deps.find((d) => d.name === departmentLookupName) || null
         if (!dep) return
 
-        let allUsers: UserLookup[] = []
-        if (usersRes.ok) {
-          allUsers = (await usersRes.json()) as UserLookup[]
-        }
-
-        // Publish the department as soon as it is known so the daily report
-        // and other per-department requests start alongside the heavy
-        // bootstrap below instead of waiting for it to finish.
+        // Start the personal report as soon as its department is known.
         bootstrapSystemTasksKeyRef.current = `${dep.id}|${systemDateKey}`
         setDepartments(deps)
         setDepartment(dep)
+        const allUsers = await usersRequest
         setUsers(allUsers)
 
         if (!silent) setLoadingExtras(true)
@@ -2196,12 +2173,31 @@ export default function DepartmentKanban() {
     () => formatDateInput(selectedAllReportDate),
     [selectedAllReportDate]
   )
+  const filteredDepartmentReport = viewMode === "department" && selectedUserId !== "__all__"
+  const canEditDepartmentReport = filteredDepartmentReport && Boolean(user && (
+    user.role === "ADMIN" || user.role === "MANAGER" || (user.department_id && user.department_id === department?.id)
+  ))
+  const dailyReportUserId = filteredDepartmentReport ? selectedUserId : user?.id
+  const showingPersonDailyReport = filteredDepartmentReport || (viewMode === "mine" && showDailyUserReport)
+  const dailyReportScope = [user?.id, department?.id, dailyReportUserId, selectedAllReportIso].join("|")
+  const [dailyReport, setDailyReport] = useDailyReportScope<DailyReportResponse | null>(dailyReportScope, null)
+  const [dailyReportOneHSlots, setDailyReportOneHSlots] = useDailyReportScope(dailyReportScope, EMPTY_DAILY_REPORT_SLOTS)
+  const [gaTableEntry, setGaTableEntry] = useDailyReportScope<DailyReportGaEntry | null>(dailyReportScope, null)
+  const [gaTableInput, setGaTableInput] = useDailyReportScope(dailyReportScope, "")
+  const [dailyReportManualOrder, setDailyReportManualOrder] = useDailyReportScope(dailyReportScope, EMPTY_DAILY_REPORT_ORDER)
+  const pmContinuation = useDailyPmContinuation(selectedAllReportIso, activeTab === "all" && showingPersonDailyReport && (!filteredDepartmentReport || canEditDepartmentReport), dailyReportUserId)
+  const dailyReportMeetings = myMeetings.filter(
+    (meeting) => dailyReportUserId && meeting.participant_ids?.includes(dailyReportUserId),
+  )
   const selectedAllReportLabel = React.useMemo(() => {
     if (allRange === "tomorrow") return "Tomorrow"
     if (allRange === "date") return formatDateDMY(selectedAllDate)
     return null
   }, [allRange, selectedAllDate])
   const dailyReportHeading = selectedAllReportLabel ? `Daily Report - ${selectedAllReportLabel}` : "Daily Report"
+  const dailyReportSubjectName = filteredDepartmentReport
+    ? userMap.get(selectedUserId)?.full_name || userMap.get(selectedUserId)?.username
+    : undefined
   const isTaskStartingOnSelectedAllDate = React.useCallback(
     (task: Task) => {
       if (!task.start_date) return false
@@ -2666,12 +2662,12 @@ export default function DepartmentKanban() {
     })
   }, [getInternalNoteStatusNotes, internalNotes, internalNotesFilter, isMineView, selectedUserId, user?.id])
   React.useEffect(() => {
-    if (!isMineView || !user?.id) {
+    if ((!isMineView && !filteredDepartmentReport) || !dailyReportUserId) {
       setMyMeetings([])
       return
     }
     let cancelled = false
-    void apiFetch(`/meetings?participant_user_id=${encodeURIComponent(user.id)}`).then(async (response) => {
+    void apiFetch(`/meetings?participant_user_id=${encodeURIComponent(dailyReportUserId)}`).then(async (response) => {
       if (!response.ok || cancelled) {
         if (!cancelled) setMyMeetings([])
         return
@@ -2684,7 +2680,7 @@ export default function DepartmentKanban() {
     return () => {
       cancelled = true
     }
-  }, [apiFetch, isMineView, user?.id])
+  }, [apiFetch, dailyReportUserId, filteredDepartmentReport, isMineView])
 
   const visibleMeetings = React.useMemo(() => {
     if (isMineView && user?.id) {
@@ -3500,7 +3496,7 @@ export default function DepartmentKanban() {
     const periodRank = (row: (typeof rows)[number]) => (row.period === "PM" ? 1 : 0)
     const typeRank = (row: (typeof rows)[number]) => (row.typeLabel === "SYS" ? 0 : 1)
 
-    return orderDoneReportRowsLast(orderOneHReportRowsBySlot(
+    return orderDailyReportTasks(orderOneHReportRowsBySlot(
       rows
         .map((row, index) => ({ row, index }))
         .sort((a, b) => {
@@ -3527,7 +3523,7 @@ export default function DepartmentKanban() {
         return a.index - b.index
       })
         .map((entry) => entry.row)
-    ))
+    ), selectedAllReportIso)
   }, [
     dailyReport,
     dailyReportFastTasks,
@@ -3536,6 +3532,7 @@ export default function DepartmentKanban() {
     projectTitleLookup,
     systemTemplateById,
     selectedAllReportDate,
+    selectedAllReportIso,
     todaySystemTasks,
     userMap,
     deadlineImportantTaskIds,
@@ -3563,11 +3560,11 @@ export default function DepartmentKanban() {
       if (used.has(entry.id)) continue
       ordered.push(entry.row)
     }
-    return orderDoneReportRowsLast(orderOneHReportRowsBySlot([
+    return orderDailyReportTasks(orderOneHReportRowsBySlot([
       ...ordered.filter((row) => row.statusKey !== "DONE" && row.status?.toUpperCase() !== "DONE"),
       ...ordered.filter((row) => row.statusKey === "DONE" || row.status?.toUpperCase() === "DONE"),
-    ]))
-  }, [dailyReportManualOrder, dailyUserReportRows])
+    ]), selectedAllReportIso)
+  }, [dailyReportManualOrder, dailyUserReportRows, selectedAllReportIso])
 
   const dailyReportAvailableStatuses = React.useMemo(() => {
     const seen = new Set<string>()
@@ -3644,7 +3641,7 @@ export default function DepartmentKanban() {
       setOverDailyReportRowId(null)
       setDragDailyReportRowId(null)
     },
-    [dailyUserReportDisplayIds, dragDailyReportRowId]
+    [dailyUserReportDisplayIds, dragDailyReportRowId, setDailyReportManualOrder]
   )
 
   // Helper function to convert DailyReportResponse to rows for print view
@@ -4106,13 +4103,13 @@ export default function DepartmentKanban() {
     }
   }, [])
   const exportDailyReport = async () => {
-    if (!department?.id || !user?.id) return
+    if (!department?.id || !dailyReportUserId) return
     setExportingDailyReport(true)
     try {
       const qs = new URLSearchParams({
         day: selectedAllReportIso,
         department_id: department.id,
-        user_id: user.id,
+        user_id: dailyReportUserId,
       })
       const res = await apiFetch(`/exports/daily-report.xlsx?${qs.toString()}`)
       if (!res.ok) {
@@ -4209,7 +4206,7 @@ export default function DepartmentKanban() {
         system_overdue: applyItemSlot(prev.system_overdue),
       }
     })
-  }, [])
+  }, [setDailyReport, setDailyReportOneHSlots])
 
   const saveOneHReportSlot = React.useCallback(
     async (taskId: string, slotValue: string) => {
@@ -4221,10 +4218,11 @@ export default function DepartmentKanban() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             report_date: selectedAllReportIso,
+            user_id: filteredDepartmentReport ? dailyReportUserId : undefined,
             one_h_report_slot: nextSlot,
           }),
         })
-        if (res.status === 400 || res.status === 404 || res.status === 500) {
+        if (!filteredDepartmentReport && (res.status === 400 || res.status === 404 || res.status === 500)) {
           res = await apiFetch(`/tasks/${taskId}`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
@@ -4247,7 +4245,7 @@ export default function DepartmentKanban() {
         setSavingOneHReportSlotTaskId((current) => (current === taskId ? null : current))
       }
     },
-    [apiFetch, selectedAllReportIso, updateTaskOneHReportSlotState]
+    [apiFetch, dailyReportUserId, filteredDepartmentReport, selectedAllReportIso, updateTaskOneHReportSlotState]
   )
 
   const saveDailyReportTaskComment = async (
@@ -4552,10 +4550,8 @@ export default function DepartmentKanban() {
       return (a.period === "PM" ? 1 : 0) - (b.period === "PM" ? 1 : 0)
     }
     return rows.sort((a, b) => {
-      const doneDiff =
-        Number(a.statusKey === "DONE" || a.status?.toUpperCase() === "DONE") -
-        Number(b.statusKey === "DONE" || b.status?.toUpperCase() === "DONE")
-      if (doneDiff !== 0) return doneDiff
+      const reportOrderDiff = dailyReportTaskOrderRank(a, selectedAllReportIso) - dailyReportTaskOrderRank(b, selectedAllReportIso)
+      if (reportOrderDiff !== 0) return reportOrderDiff
       const periodDiff = (a.period === "PM" ? 1 : 0) - (b.period === "PM" ? 1 : 0)
       if (periodDiff !== 0) return periodDiff
       const typeDiff = (a.typeLabel === "SYS" ? 0 : 1) - (b.typeLabel === "SYS" ? 0 : 1)
@@ -4589,6 +4585,7 @@ export default function DepartmentKanban() {
     convertDailyReportToRows,
     deadlineImportantTaskIds,
     selectedAllReportDate,
+    selectedAllReportIso,
   ])
 
   const projectTaskGroups = React.useMemo(() => {
@@ -4700,6 +4697,16 @@ export default function DepartmentKanban() {
     for (const task of crossDepartmentVisibleTasks) map.set(task.id, task)
     return map
   }, [crossDepartmentVisibleTasks, departmentTasks, noProjectTasks, systemCreatedTasks])
+  const dailyStatusTaskLookup = React.useMemo(() => {
+    const map = new Map(allTodayTaskLookup)
+    for (const item of [
+      ...(dailyReport?.tasks_today ?? []), ...(dailyReport?.tasks_overdue ?? []),
+      ...(dailyReport?.system_today ?? []), ...(dailyReport?.system_overdue ?? []),
+    ]) {
+      if (item.task) map.set(item.task.id, item.task)
+    }
+    return map
+  }, [allTodayTaskLookup, dailyReport])
   const allTodayEditingTask = React.useMemo(
     () => (allTodayEditingTaskId ? allTodayTaskLookup.get(allTodayEditingTaskId) ?? null : null),
     [allTodayEditingTaskId, allTodayTaskLookup]
@@ -4708,76 +4715,60 @@ export default function DepartmentKanban() {
     () => sortDoneLast(todaySystemTasks, (task) => taskStatusValue(task) === "DONE"),
     [sortDoneLast, todaySystemTasks]
   )
-  const showAllTodayPrint = activeTab === "all" && viewMode === "department"
+  const showAllTodayPrint = activeTab === "all" && viewMode === "department" && !filteredDepartmentReport
   const gaTableDirty = gaTableInput !== (gaTableEntry?.content ?? "")
+  const dailyRlzById = dailyRlzStateByTask(dailyReport)
+  const dailyRlzState = (id?: string) => {
+    const state = id ? dailyRlzById.get(id) : undefined
+    return state && filteredDepartmentReport && !canEditDepartmentReport ? { ...state, is_editable: false } : state
+  }
 
-  // Daily Report is only available in My View.
+  // Load the personal report for My View or the person selected in Department.
   React.useEffect(() => {
     let cancelled = false
     const run = async () => {
       const shouldFetchDailyReport =
-        viewMode === "mine" && (activeTab === "all" || activeTab === "system")
+        (viewMode === "mine" || filteredDepartmentReport) && (activeTab === "all" || activeTab === "system")
       if (!shouldFetchDailyReport) {
         setDailyReport(null)
         setDailyReportOneHSlots({})
         setLoadingDailyReport(false)
         return
       }
-      const targetUserId = user?.id
+      const targetUserId = dailyReportUserId
       if (!department?.id || !targetUserId) {
         setDailyReport(null)
         setDailyReportOneHSlots({})
         setLoadingDailyReport(false)
         return
       }
-      // Show the last copy of this report at once; the request below refreshes it.
-      const dailyReportCacheKey = `daily-report|${department.id}|${targetUserId}|${selectedAllReportIso}`
-      const cachedDailyReport = await readPersistentPageCache<DailyReportResponse>(dailyReportCacheKey)
-      if (cancelled) return
-      if (cachedDailyReport) {
-        setDailyReport(cachedDailyReport)
-        setDailyReportOneHSlots(buildDailyReportOneHSlotMap(cachedDailyReport))
-      } else {
-        setLoadingDailyReport(true)
-      }
-      try {
-        const qs = new URLSearchParams({
-          day: selectedAllReportIso,
-          department_id: department.id,
-          user_id: targetUserId,
-        })
+      const dailyReportCacheKey = `daily-report|${user?.id}|${department.id}|${targetUserId}|${selectedAllReportIso}`
+      const qs = new URLSearchParams({
+        day: selectedAllReportIso,
+        department_id: department.id,
+        user_id: targetUserId,
+      })
+      setLoadingDailyReport(true)
+      await loadDailyReportWithCache(dailyReportCacheKey, async () => {
         const res = await apiFetch(`/reports/daily?${qs.toString()}`)
-        if (!res.ok) {
-          setDailyReport(null)
-          setDailyReportOneHSlots({})
-          return
-        }
-        const payload = (await res.json()) as DailyReportResponse
-        if (!cancelled) {
-          setDailyReport(payload)
-          setDailyReportOneHSlots(buildDailyReportOneHSlotMap(payload))
-          void writePersistentPageCache(dailyReportCacheKey, payload)
-        }
-      } catch {
-        if (!cancelled) {
-          setDailyReport(null)
-          setDailyReportOneHSlots({})
-        }
-      } finally {
-        if (!cancelled) setLoadingDailyReport(false)
-      }
+        return res.ok ? await res.json() as DailyReportResponse : null
+      }, (report) => {
+        setDailyReport(report)
+        setDailyReportOneHSlots(buildDailyReportOneHSlotMap(report))
+        setLoadingDailyReport(false)
+      }, () => !cancelled)
     }
     void run()
     return () => {
       cancelled = true
     }
-  }, [activeTab, apiFetch, department?.id, selectedAllReportIso, user?.id, viewMode])
+  }, [activeTab, apiFetch, dailyReportUserId, department?.id, filteredDepartmentReport, selectedAllReportIso, setDailyReport, setDailyReportOneHSlots, user?.id, viewMode])
 
   const refreshDailyReport = React.useCallback(async () => {
     const shouldFetchDailyReport =
-      viewMode === "mine" && (activeTab === "all" || activeTab === "system")
+      (viewMode === "mine" || filteredDepartmentReport) && (activeTab === "all" || activeTab === "system")
     if (!shouldFetchDailyReport) return
-    const targetUserId = user?.id
+    const targetUserId = dailyReportUserId
     if (!department?.id || !targetUserId) return
     try {
       const qs = new URLSearchParams({
@@ -4793,7 +4784,7 @@ export default function DepartmentKanban() {
     } catch {
       // ignore refresh failures
     }
-  }, [activeTab, apiFetch, department?.id, selectedAllReportIso, user?.id, viewMode])
+  }, [activeTab, apiFetch, dailyReportUserId, department?.id, filteredDepartmentReport, selectedAllReportIso, setDailyReport, setDailyReportOneHSlots, viewMode])
 
   useVisibleRefresh(async () => {
     if (activeTab === "all" || activeTab === "system") await refreshDailyReport()
@@ -4803,12 +4794,12 @@ export default function DepartmentKanban() {
   React.useEffect(() => {
     let cancelled = false
     const run = async () => {
-      if (activeTab !== "all" || viewMode !== "mine") {
+      if (activeTab !== "all" || !showingPersonDailyReport) {
         setGaTableEntry(null)
         setGaTableInput("")
         return
       }
-      if (!department?.id || !user?.id) {
+      if (!department?.id || !dailyReportUserId) {
         setGaTableEntry(null)
         setGaTableInput("")
         return
@@ -4817,7 +4808,7 @@ export default function DepartmentKanban() {
         const qs = new URLSearchParams({
           day: selectedAllReportIso,
           department_id: department.id,
-          user_id: user.id,
+          user_id: dailyReportUserId,
         })
         const res = await apiFetch(`/reports/daily-ga-table?${qs.toString()}`)
         if (!res.ok) {
@@ -4842,11 +4833,11 @@ export default function DepartmentKanban() {
     return () => {
       cancelled = true
     }
-  }, [activeTab, apiFetch, department?.id, selectedAllReportIso, user?.id, viewMode])
+  }, [activeTab, apiFetch, dailyReportUserId, department?.id, selectedAllReportIso, setGaTableEntry, setGaTableInput, showingPersonDailyReport])
 
   const saveGaTableEntry = React.useCallback(
     async (nextValue: string) => {
-      if (!department?.id || !user?.id) return
+      if (!department?.id || !dailyReportUserId) return
       setSavingGaTable(true)
       try {
         const res = await apiFetch("/reports/daily-ga-entry", {
@@ -4855,6 +4846,7 @@ export default function DepartmentKanban() {
           body: JSON.stringify({
             day: selectedAllReportIso,
             department_id: department.id,
+            user_id: dailyReportUserId,
             content: nextValue,
           }),
         })
@@ -4866,7 +4858,7 @@ export default function DepartmentKanban() {
         setSavingGaTable(false)
       }
     },
-    [apiFetch, department?.id, selectedAllReportIso, user?.id]
+    [apiFetch, dailyReportUserId, department?.id, selectedAllReportIso, setGaTableEntry, setGaTableInput]
   )
 
   // Fetch daily reports for all users when showing All Today print view
@@ -4920,6 +4912,11 @@ export default function DepartmentKanban() {
 
   const handlePrint = React.useCallback(() => {
     // In "My View" mode, automatically show daily report for printing
+    if (filteredDepartmentReport && printRange !== "today") {
+      setPrintRange("today")
+      setTimeout(() => window.print(), 0)
+      return
+    }
     if (viewMode === "mine" && !showDailyUserReport) {
       setShowDailyUserReport(true)
       setPrintRange("today")
@@ -4935,7 +4932,7 @@ export default function DepartmentKanban() {
       return
     }
     window.print()
-  }, [loadingAllUsersDailyReports, showAllTodayPrint, viewMode, showDailyUserReport])
+  }, [filteredDepartmentReport, loadingAllUsersDailyReports, printRange, showAllTodayPrint, viewMode, showDailyUserReport])
 
   React.useEffect(() => {
     if (!pendingPrint) return
@@ -6567,7 +6564,7 @@ export default function DepartmentKanban() {
   if (!department) return <div className="text-sm text-muted-foreground">Department not found.</div>
 
   return (
-    <MyViewMarkerScope.Provider value={viewMode === "mine"}>
+    <MyViewMarkerScope.Provider value={viewMode === "mine" || filteredDepartmentReport}>
     <div className="min-h-screen">
       <SourceNoteTaskEditDialog
         taskId={sourceNoteTaskId}
@@ -7110,7 +7107,7 @@ export default function DepartmentKanban() {
                     <Button
                       variant="outline"
                       className="h-9 rounded-xl border-slate-300 bg-white px-3 text-sm text-slate-900 shadow-sm hover:bg-slate-50"
-                      onClick={exportAllTodayReport}
+                      onClick={filteredDepartmentReport ? exportDailyReport : exportAllTodayReport}
                       disabled={exportingDailyReport}
                     >
                       {exportingDailyReport ? "Exporting..." : "Export Excel"}
@@ -7145,11 +7142,14 @@ export default function DepartmentKanban() {
               </div>
             </div>
 
-            {viewMode === "mine" && showDailyUserReport ? (
+            {showingPersonDailyReport ? (
               <Card className="bg-white border border-slate-200 shadow-sm rounded-2xl p-4">
                 <div className="flex items-center justify-between gap-3">
                   <div>
-                    <div className="text-sm font-semibold text-slate-800">{dailyReportHeading}</div>
+                    <div className="text-sm font-semibold text-slate-800">
+                      {dailyReportHeading}{dailyReportSubjectName ? " - " + dailyReportSubjectName : ""}
+                      {filteredDepartmentReport && ` — ${userMap.get(selectedUserId)?.full_name || userMap.get(selectedUserId)?.username || ""}`}
+                    </div>
                     <div className="text-xs text-slate-500 mt-1">
                       {selectedAllReportLabel
                         ? `System, fast, and project tasks for ${selectedAllReportLabel}.`
@@ -7238,10 +7238,10 @@ export default function DepartmentKanban() {
                       </button>
                     )
                   })}
-                  <DailyRlzSaveButton day={selectedAllReportIso} report={dailyReport} onSaved={refreshDailyReport} />
+                  {dailyReportUserId === user?.id && <DailyRlzSaveButton day={selectedAllReportIso} report={dailyReport} onSaved={refreshDailyReport} />}
                 </div>
                 <DailyReportMeetingsTable
-                  meetings={visibleMeetings}
+                  meetings={dailyReportMeetings}
                   users={users}
                   reportDateIso={selectedAllReportIso}
                 />
@@ -7258,16 +7258,17 @@ export default function DepartmentKanban() {
                     <colgroup>
                       <col className="w-[24px]" />
                       <col className="w-[32px]" />
-                      <col className="w-[76px]" />
                       <col className="w-[44px]" />
-                      <col className="w-[52px]" />
+                      <col className="w-[58px]" />
+                      <col className="w-[76px]" />
                       <col />
                       <col className="w-[100px]" />
                       <col className="w-[92px]" />
                       <col className="w-[86px]" />
+                      <col className="w-[98px]" />
                       <col className="w-[64px]" />
                       <col className="w-[88px]" />
-                      <col className="w-[72px]" />
+                      <col className="w-[100px]" />
                       <col className="w-[170px]" />
                       <col className="w-[140px]" />
                     </colgroup>
@@ -7277,13 +7278,14 @@ export default function DepartmentKanban() {
                         <th className="sticky left-[24px] z-30 border border-slate-200 bg-slate-50 px-2 py-2 text-left text-xs uppercase whitespace-normal">
                           Nr
                         </th>
-                        <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase">LLOJI</th>
+                        <th className="border border-slate-200 px-0.5! py-2 text-left text-xs uppercase whitespace-nowrap">LLOJI</th>
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase whitespace-normal">NLL</th>
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase whitespace-nowrap">AM/PM</th>
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase">Titulli</th>
                         <th className="border border-slate-200 px-2 py-2 text-center text-xs uppercase">SIMBOLI</th>
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase">STATUSI</th>
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase whitespace-normal">1H SLOT</th>
+                        <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase">Vazhdon në PM?</th>
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase">BZ</th>
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase whitespace-normal">KOHA BARAZIMIT</th>
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase whitespace-nowrap">T/Y/O</th>
@@ -7294,13 +7296,13 @@ export default function DepartmentKanban() {
                     <tbody>
                       {dailyUserReportFilteredEntries.length ? (
                         dailyUserReportFilteredEntries.map(({ id: rowId, row }, index) => {
-                          const commentKey = row.taskId ? `task:${row.taskId}` : ""
+                          const { taskId } = row
+                          const commentKey = taskId ? `task:${taskId}` : ""
+                          const planningTask = taskId ? dailyStatusTaskLookup.get(taskId) : undefined
+                          const canEditTaskPlanning = Boolean(planningTask && planningTask.is_active !== false && (canEditDepartmentReport || isTaskAssignedToUser(planningTask, user?.id)))
                           const previousValue = row.comment ?? ""
-                          const isDeadlineImportant = row.taskId ? deadlineImportantTaskIds.has(row.taskId) : false
+                          const isDeadlineImportant = planningTask?.is_deadline_important ?? Boolean(row.taskId && deadlineImportantTaskIds.has(row.taskId))
                           const hasEightAmIndicator = taskRowHasEightAmIndicator(row)
-                          const isTitleExpanded = Boolean(expandedDailyReportTitleIds[rowId])
-                          const canExpandTitle = hasDailyReportTitleDetails(row.title)
-                          const visibleTitle = isTitleExpanded ? row.title : getDailyReportTitlePreview(row.title)
                           const selectedDayClass = row.taskId
                             ? selectedDayDateRowClass(
                               dailyReportStartDateByTaskId.get(row.taskId),
@@ -7310,7 +7312,7 @@ export default function DepartmentKanban() {
                             : ""
                           return (
                             <tr
-                              key={rowId}
+                              key={dailyReportScope + ":" + rowId}
                               className={[
                                 dragDailyReportRowId === rowId ? "ring-2 ring-blue-300" : "",
                                 overDailyReportRowId === rowId ? "bg-blue-50/60" : "",
@@ -7361,70 +7363,100 @@ export default function DepartmentKanban() {
                               <td className="sticky left-[24px] z-20 border border-slate-200 bg-white px-2 py-2 align-top font-semibold">
                                 {index + 1}
                               </td>
-                              <td className="border border-slate-200 px-2 py-2 align-top font-semibold">{dailyReportTypeLabel(row.typeLabel)}</td>
-                              <td className="border border-slate-200 px-2 py-2 align-top">{row.subtype}</td>
-                              <td className="border border-slate-200 px-2 py-2 align-top">{row.period}</td>
-                              <td
-                                className={[
-                                  "border border-slate-200 px-2 py-2 align-top uppercase font-semibold",
-                                  isDeadlineImportant ? "text-red-800" : "",
-                                ].join(" ")}
-                              >
-                                <div className="flex flex-wrap items-start gap-2">
-                                  {hasEightAmIndicator ? (
-                                    <span className="inline-flex rounded-full border border-red-300 bg-red-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-700">
-                                      08:00
-                                    </span>
-                                  ) : null}
-                                  <span className="min-w-0 flex-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-                                    {isTaskPausedOnDay(row, selectedAllReportIso) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(row, selectedAllReportIso)} />}
+                              <td className="border border-slate-200 px-0.5! py-2 align-top font-semibold whitespace-nowrap">{row.typeLabel || "-"}</td>
+                              <DailyTaskPlanningCells
+                                className="border border-slate-200 px-1 py-2 align-top"
+                                task={planningTask}
+                                editable={canEditTaskPlanning}
+                                kind={row.typeLabel === "PRJK" ? "PRJK" : row.typeLabel === "FT" ? "FT" : "SYS"}
+                                subtype={row.subtype}
+                                period={row.period}
+                                onSaved={async () => {
+                                  await Promise.all([refreshDailyReport(), loadBootstrapData({ silent: true })])
+                                }}
+                              />
+                              <DailyTaskTitleCell
+                                allowTaskEdit={canEditDepartmentReport && row.typeLabel !== "SYS"}
+                                editAction={taskId && (!filteredDepartmentReport || canEditDepartmentReport) && (
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="icon-sm"
+                                    className="size-6 focus-visible:ring-2 focus-visible:ring-ring"
+                                    aria-label="Edit task"
+                                    title="Edit task"
+                                    onClick={(event) => {
+                                      event.stopPropagation()
+                                      setSourceNoteTaskId(taskId)
+                                    }}
+                                  >
+                                    <Pencil className="size-3.5" aria-hidden="true" />
+                                  </Button>
+                                )}
+                                actions={planningTask && canEditTaskPlanning && (
+                                  <DailyTaskDeadlineButton
+                                    task={planningTask}
+                                    editable={canEditTaskPlanning}
+                                    onSaved={async () => {
+                                      await Promise.all([refreshDailyReport(), loadBootstrapData({ silent: true })])
+                                    }}
+                                  />
+                                )}
+                                className={`border border-slate-200 px-2 py-2 align-top uppercase font-semibold ${isDeadlineImportant ? "text-red-800" : ""}`}
+                                title={row.title}
+                                task={row.taskId ? dailyStatusTaskLookup.get(row.taskId) : undefined}
+                                projectTitle={row.typeLabel === "PRJK" ? row.projectTitle : null}
+                                prefix={
+                                  <>
+                                    {hasEightAmIndicator && (
+                                      <span className="mr-2 inline-flex rounded-full border border-red-300 bg-red-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-700">08:00</span>
+                                    )}
+                                    {isTaskPausedOnDay(row, selectedAllReportIso) && <TaskPauseBadge label="PAUZË" reportLabel={taskPauseLabelOnDay(row, selectedAllReportIso)} />}
                                     <TaskMarkerComment taskId={row.taskId} />
-                                    {(() => {
-                                      const hasMarks = typeof visibleTitle === "string" && visibleTitle.includes("[[")
-                                      const renderedTitle = hasMarks ? renderMarkedNoteContent(visibleTitle, visibleTitle) : visibleTitle
-                                      if (row.typeLabel === "PRJK" && row.projectTitle) {
-                                        return (
-                                          <>
-                                            <span>{row.projectTitle}</span>
-                                            <span> : {renderedTitle}</span>
-                                          </>
-                                        )
-                                      }
-                                      return renderedTitle
-                                    })()}
-                                  </span>
-                                  {canExpandTitle ? (
-                                    <button
-                                      type="button"
-                                      className="ml-auto inline-flex rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-600 hover:bg-slate-50"
-                                      onClick={(event) => {
-                                        event.stopPropagation()
-                                        setExpandedDailyReportTitleIds((prev) => ({ ...prev, [rowId]: !prev[rowId] }))
-                                      }}
-                                    >
-                                      {isTitleExpanded ? "-" : "+"}
-                                    </button>
-                                  ) : null}
-                                </div>
-                              </td>
+                                  </>
+                                }
+                                onSaved={() => {
+                                  void refreshDailyReport()
+                                  void loadBootstrapData({ silent: true })
+                                }}
+                              />
                               <td className="border border-slate-200 w-[100px] min-w-[100px] px-2 py-2 text-center align-middle">
                                 {row.typeLabel === "SYS" ? (
                                   <span className="text-xs font-semibold text-slate-600">SYS</span>
                                 ) : (
-                                  <TaskOneHMarkerEditor taskId={row.taskId} marker={row.oneHMarker} className="mx-auto shrink-0" />
+                                  <TaskOneHMarkerEditor taskId={filteredDepartmentReport && !canEditDepartmentReport ? undefined : row.taskId} subjectUserId={filteredDepartmentReport ? dailyReportUserId : undefined} onSaved={() => void refreshDailyReport()} marker={row.oneHMarker} className="mx-auto shrink-0" />
                                 )}
                               </td>
                               <td
                                 className={`border border-slate-200 px-2 py-2 align-top uppercase ${weeklyPlanStatusBgClass(normalizeDailyReportStatusKey(row.status))}`}
                               >
-                                {dailyReportStatusDisplay(row.status)}
+                                {(() => {
+                                  const task = row.taskId ? dailyStatusTaskLookup.get(row.taskId) : undefined
+                                  const label = isTaskPausedOnDay(row, selectedAllReportIso) ? "PAUZË" : dailyReportStatusDisplay(row.status)
+                                  if (!task || task.is_active === false || (!canEditDepartmentReport && !isTaskAssignedToUser(task, user?.id))) return label
+                                  return (
+                                    <DailyTaskStatusEditor
+                                      coloredMenu
+                                      subjectUserId={canEditDepartmentReport ? dailyReportUserId : undefined}
+                                      task={task}
+                                      pausedOnReportDay={isTaskPausedOnDay(row, selectedAllReportIso)}
+                                      pauseLabel="PAUZË"
+                                      status={normalizeDailyReportStatusKey(row.status) || ""}
+                                      label={label}
+                                      users={users}
+                                      onSaved={async () => {
+                                        await Promise.all([refreshDailyReport(), loadBootstrapData({ silent: true })])
+                                      }}
+                                    />
+                                  )
+                                })()}
                               </td>
                               <td className="border border-slate-200 px-2 py-2 align-top">
-                                {(row.subtype === "1H" || row.subtype === "R1") && row.taskId && !isWfeDailyReportRow(row) ? (
+                                {(row.subtype === "1H" || row.subtype === "R1") && row.taskId && !isWfeDailyReportRow(row) && !isTaskPausedOnDay(row, selectedAllReportIso) ? (
                                   <select
                                     className="h-7 w-full rounded-md border border-amber-300 bg-amber-50 px-2 text-[11px] font-semibold text-amber-900 shadow-sm outline-none focus:border-amber-500"
                                     value={normalizeOneHReportSlot(row.oneHReportSlot) || ONE_H_REPORT_SLOT_NONE_VALUE}
-                                    disabled={savingOneHReportSlotTaskId === row.taskId}
+                                    disabled={savingOneHReportSlotTaskId === row.taskId || (filteredDepartmentReport && !canEditDepartmentReport)}
                                     aria-label="1H report time"
                                     onClick={(event) => event.stopPropagation()}
                                     onChange={(event) => {
@@ -7434,11 +7466,11 @@ export default function DepartmentKanban() {
                                   >
                                     <option value={ONE_H_REPORT_SLOT_NONE_VALUE}>No slot</option>
                                     {ONE_H_REPORT_SLOT_OPTIONS.filter((slot) =>
-                                      row.period === "AM"
+                                      slot === normalizeOneHReportSlot(row.oneHReportSlot) || (row.period === "AM"
                                         ? ["10:00", "11:00", "11:50"].includes(slot)
                                         : row.period === "PM"
                                           ? ["14:20", "16:00"].includes(slot)
-                                          : true,
+                                          : true),
                                     ).map((slot) => (
                                       <option key={slot} value={slot}>
                                         {slot}
@@ -7446,23 +7478,39 @@ export default function DepartmentKanban() {
                                     ))}
                                   </select>
                                 ) : (
-                                  getDailyReportOneHSlotDisplay(row)
+                                  getDailyReportOneHSlotDisplay(row, isTaskPausedOnDay(row, selectedAllReportIso))
                                 )}
                               </td>
+                              <DailyPmContinuationCell
+                                className="border border-slate-200 px-1 py-2 align-top"
+                                continuation={pmContinuation}
+                                taskId={row.typeLabel === "SYS" ? undefined : row.taskId}
+                                title={row.title}
+                              />
                               <td className="border border-slate-200 px-2 py-2 align-top">{row.bz}</td>
                               <td className="border border-slate-200 px-2 py-2 align-top">{row.kohaBz}</td>
-                              <td className="border border-slate-200 px-2 py-2 align-top">
+                              <td className="border border-slate-200 px-1 py-2 align-top">
+                                {planningTask && (
+                                  <DailyTaskDates
+                                    task={planningTask}
+                                    editable={canEditTaskPlanning}
+                                    onSaved={async () => {
+                                      await Promise.all([refreshDailyReport(), loadBootstrapData({ silent: true })])
+                                    }}
+                                  />
+                                )}
                                 {formatTyoDisplay(
                                   row.tyo,
                                   row.taskId ? dailyReportTyoDateByTaskId.get(row.taskId) : null,
-                                  row.taskId ? deadlineImportantTaskIds.has(row.taskId) : false,
+                                  isDeadlineImportant,
                                 )}
                               </td>
                               <td className="border border-slate-200 px-2 py-2 align-top">
                                 <DailyRlzReasonCell
                                   taskId={row.taskId}
                                   day={selectedAllReportIso}
-                                  state={row.taskId ? dailyRlzStateByTask(dailyReport).get(row.taskId) : null}
+                                  subjectUserId={dailyReportUserId}
+                                  state={dailyRlzState(row.taskId)}
                                   onSaved={refreshDailyReport}
                                 />
                               </td>
@@ -7470,7 +7518,8 @@ export default function DepartmentKanban() {
                                 <DailyRlzCommentField
                                   taskId={row.taskId}
                                   day={selectedAllReportIso}
-                                  state={row.taskId ? dailyRlzStateByTask(dailyReport).get(row.taskId) : null}
+                                  subjectUserId={dailyReportUserId}
+                                  state={dailyRlzState(row.taskId)}
                                   onSaved={refreshDailyReport}
                                 />
                               </td>
@@ -7479,7 +7528,7 @@ export default function DepartmentKanban() {
                         })
                       ) : (
                         <tr>
-                          <td className="border border-slate-200 px-2 py-4 text-center italic text-slate-500" colSpan={14}>
+                          <td className="border border-slate-200 px-2 py-4 text-center italic text-slate-500" colSpan={15}>
                             No data available.
                           </td>
                         </tr>
@@ -7502,6 +7551,7 @@ export default function DepartmentKanban() {
                           <div className="flex items-start gap-2">
                             <Textarea
                               value={gaTableInput}
+                              readOnly={filteredDepartmentReport && !canEditDepartmentReport}
                               onChange={(e) => setGaTableInput(e.target.value)}
                               onBlur={(e) => {
                                 const nextValue = e.target.value
@@ -7515,7 +7565,7 @@ export default function DepartmentKanban() {
                               type="button"
                               variant="outline"
                               className="h-8 rounded-lg border-slate-300 bg-white px-3 text-[11px] text-slate-900 shadow-sm hover:bg-slate-50"
-                              disabled={savingGaTable || !gaTableDirty}
+                              disabled={savingGaTable || !gaTableDirty || (filteredDepartmentReport && !canEditDepartmentReport)}
                               onClick={() => void saveGaTableEntry(gaTableInput)}
                             >
                               {savingGaTable ? "Saving..." : "Save"}
@@ -9878,7 +9928,7 @@ export default function DepartmentKanban() {
             <div className="print-title">
               {showAllTodayPrint
                 ? "ALL TODAY REPORT"
-                : printRange === "today" && showDailyUserReport
+                : printRange === "today" && showingPersonDailyReport
                   ? "DAILY TASK REPORT"
                   : "PLANIFIKIMI JAVOR - PRMBL PLANIFIKIMI JAVOR"}
             </div>
@@ -9908,7 +9958,7 @@ export default function DepartmentKanban() {
                   <table className="w-full border border-slate-900 text-[11px] print:table-fixed">
                     <colgroup>
                       <col className="w-[32px]" />
-                      <col className="w-[40px]" />
+                      <col className="w-[36px]" />
                       <col className="w-[28px]" />
                       <col className="w-[32px]" />
                       <col className="w-[170px]" />
@@ -9926,7 +9976,7 @@ export default function DepartmentKanban() {
                         <th className="border border-slate-900 px-2 py-2 text-left text-xs uppercase whitespace-normal print-nr-cell">
                           Nr
                         </th>
-                        <th className="border border-slate-900 px-2 py-2 text-left text-xs uppercase">LLOJI</th>
+                        <th className="border border-slate-900 px-0.5! py-2 text-left text-xs uppercase whitespace-nowrap">LLOJI</th>
                         <th className="border border-slate-900 px-2 py-2 pr-3 text-left text-xs uppercase whitespace-normal">
                           NLL
                         </th>
@@ -9961,7 +10011,7 @@ export default function DepartmentKanban() {
                             ].join(" ")}
                           >
                             <td className="border border-slate-900 px-2 py-2 align-top print-nr-cell">{index + 1}</td>
-                            <td className="border border-slate-900 px-2 py-2 align-top font-semibold">{dailyReportTypeLabel(row.typeLabel)}</td>
+                            <td className="border border-slate-900 px-0.5! py-2 align-top font-semibold whitespace-nowrap">{row.typeLabel || "-"}</td>
                             <td className="border border-slate-900 px-2 py-2 align-top whitespace-normal break-words">
                               {row.subtype}
                             </td>
@@ -10007,7 +10057,7 @@ export default function DepartmentKanban() {
                               {dailyReportStatusDisplay(row.status)}
                             </td>
                             <td className="border border-slate-900 px-2 py-2 align-top">
-                              {getDailyReportOneHSlotDisplay(row)}
+                              {getDailyReportOneHSlotDisplay(row, isTaskPausedOnDay(row, selectedAllReportIso))}
                             </td>
                             <td className="border border-slate-900 px-2 py-2 align-top">{row.bz}</td>
                             <td className="border border-slate-900 px-2 py-2 align-top">{row.kohaBz}</td>
@@ -10037,10 +10087,10 @@ export default function DepartmentKanban() {
                   </table>
                 )}
               </>
-            ) : printRange === "today" && showDailyUserReport ? (
+            ) : printRange === "today" && showingPersonDailyReport ? (
               <>
                 <DailyReportMeetingsTable
-                  meetings={visibleMeetings}
+                  meetings={dailyReportMeetings}
                   users={users}
                   reportDateIso={selectedAllReportIso}
                 />
@@ -10048,7 +10098,7 @@ export default function DepartmentKanban() {
                 <table className="w-full border border-slate-900 text-[11px] daily-report-table print:table-fixed">
                   <colgroup>
                     <col className="w-[36px]" />
-                    <col className="w-[44px]" />
+                    <col className="w-[36px]" />
                     <col className="w-[30px]" />
                     <col className="w-[36px]" />
                     <col className="w-[200px]" />
@@ -10063,7 +10113,7 @@ export default function DepartmentKanban() {
                   <thead>
                     <tr className="bg-slate-100">
                       <th className="border border-slate-900 px-2 py-2 text-left text-xs uppercase whitespace-normal print-nr-cell">NUMRI</th>
-                      <th className="border border-slate-900 px-2 py-2 text-left text-xs uppercase">LLOJI</th>
+                      <th className="border border-slate-900 px-0.5! py-2 text-left text-xs uppercase whitespace-nowrap">LLOJI</th>
                       <th className="border border-slate-900 px-2 py-2 pr-3 text-left text-xs uppercase whitespace-normal">NLL</th>
                       <th className="border border-slate-900 px-2 py-2 text-left text-xs uppercase whitespace-normal">
                         <span className="block">AM/</span>
@@ -10095,7 +10145,7 @@ export default function DepartmentKanban() {
                           ].join(" ")}
                         >
                           <td className="border border-slate-900 px-2 py-2 align-top print-nr-cell">{index + 1}</td>
-                          <td className="border border-slate-900 px-2 py-2 align-top font-semibold">{dailyReportTypeLabel(row.typeLabel)}</td>
+                          <td className="border border-slate-900 px-0.5! py-2 align-top font-semibold whitespace-nowrap">{row.typeLabel || "-"}</td>
                           <td className="border border-slate-900 px-2 py-2 align-top whitespace-normal break-words">{row.subtype}</td>
                           <td className="border border-slate-900 px-2 py-2 align-top whitespace-normal break-words">{row.period}</td>
                           <td className="border border-slate-900 px-2 py-2 align-top uppercase">
@@ -10137,7 +10187,7 @@ export default function DepartmentKanban() {
                             {dailyReportStatusDisplay(row.status)}
                           </td>
                           <td className="border border-slate-900 px-2 py-2 align-top">
-                            {getDailyReportOneHSlotDisplay(row)}
+                            {getDailyReportOneHSlotDisplay(row, isTaskPausedOnDay(row, selectedAllReportIso))}
                           </td>
                           <td className="border border-slate-900 px-2 py-2 align-top">{row.bz}</td>
                           <td className="border border-slate-900 px-2 py-2 align-top">{row.kohaBz}</td>

@@ -287,7 +287,7 @@ export function renderMarkedNoteContent(content?: string | null, emptyFallback: 
   return parts.length > 0 ? parts : parsed.text
 }
 
-function renderParsedMarkedRange(
+export function renderParsedMarkedRange(
   parsed: ReturnType<typeof parseMarkedNoteContent>,
   startOffset: number,
   endOffset: number,
@@ -309,6 +309,23 @@ function renderParsedMarkedRange(
     const className = getNoteMarkClass(isDone, isAdded)
     return className ? <span key={`${start}-${end}`} className={className}>{segment}</span> : segment
   })
+}
+
+export function toggleMarkedTextSelection(content: string, displayedText: string, selection: TextMarkRange) {
+  const { text, doneRanges, addedRanges } = parseMarkedNoteContent(content)
+  const offset = text.indexOf(displayedText)
+  if (
+    offset < 0 ||
+    text.indexOf(displayedText, offset + 1) !== -1 ||
+    selection.start < 0 ||
+    selection.end > displayedText.length ||
+    selection.start >= selection.end ||
+    !displayedText.slice(selection.start, selection.end).trim()
+  ) return null
+  return serializeMarkedNoteContent(text, toggleDoneRange(doneRanges, {
+    start: offset + selection.start,
+    end: offset + selection.end,
+  }), addedRanges)
 }
 
 /** PX Notes task presentation: first meaningful line is primary, details keep their line breaks. */

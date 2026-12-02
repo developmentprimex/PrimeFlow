@@ -47,6 +47,7 @@ def capture_target(now: datetime) -> date | None:
 def report_tasks(payload: dict, day: date, *, include_completed: bool = False) -> dict[str, dict]:
     rows = _task_rows(
         payload.get("items") or {}, day, include_completed_today=include_completed, users=payload.get("users"),
+        group_paused=False,
     )
     tasks = {}
     for section, items, _ in rows:

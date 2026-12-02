@@ -2,7 +2,9 @@ import asyncio
 import json
 from datetime import date, datetime, timezone
 from io import BytesIO
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 from docx import Document
@@ -14,8 +16,55 @@ from app.services.m3_reporting_points_attachments import export_blocks as m3_exp
 
 
 REASONS = [
-    {"day": "30.11.2026", "person": "Era Fana", "title": "1H [[added]]RAP[[/added]]", "reason": "Problem teknik", "comment": "<sqarim>"},
+    {"day": "30.11.2026", "person": "Era Fana", "title": "\n1H [[added]]RAP[[/added]]\r\nPërshkrim i gjatë", "reason": "Problem teknik", "comment": "<sqarim>"},
 ]
+
+
+def test_reorganization_summary_numbers_unique_reasons_in_order():
+    from app.services.report_reorganization_reasons import reorganization_comment_lines
+
+    second = {**REASONS[0], "title": "Detyra tjetër", "reason": "Kërkesë e re"}
+    assert reorganization_comment_lines([REASONS[0], REASONS[0], second]) == [
+        "1) EF: PROBLEM TEKNIK- 1H RAP",
+        "2) EF: KËRKESË E RE- Detyra tjetër",
+    ]
+
+
+@pytest.mark.parametrize("field", ["generated_snapshot", "data"])
+def test_remove_reorganization_reason_is_local_to_report_and_survives_regeneration(field):
+    from app.services.report_reorganization_reasons import (
+        REORGANIZATION_REASONS, ReorganizationReasonRemoval, preserve_removed_reorganization_reasons,
+        remove_report_reorganization_reason, reorganization_comment_lines,
+    )
+
+    first = REASONS[0]
+    duplicate = {**first, "day": "01.12.2026", "comment": "Sqarim tjetër"}
+    other = {**first, "title": "Detyra tjetër"}
+    original = {REORGANIZATION_REASONS: [first, duplicate, other], "other_data": True}
+    report_id = uuid4()
+    row = SimpleNamespace(id=report_id, report_date=date(2026, 12, 2), **{field: original})
+    db = SimpleNamespace(get=AsyncMock(return_value=row), commit=AsyncMock(), refresh=AsyncMock())
+    lock_by_date = AsyncMock(return_value=row) if field == "data" else None
+    payload = ReorganizationReasonRemoval.model_validate(first)
+
+    async def remove_twice():
+        for expected in ([first, duplicate], []):
+            assert await remove_report_reorganization_reason(
+                db, object, report_id, field, payload, lock_by_date=lock_by_date,
+            ) == {"removed": expected}
+
+    asyncio.run(remove_twice())
+    db.get.assert_awaited_with(object, report_id, with_for_update=field == "generated_snapshot")
+    if lock_by_date is not None:
+        lock_by_date.assert_awaited_with(db, row.report_date)
+        assert db.refresh.await_count == 2
+    assert original[REORGANIZATION_REASONS] == [first, duplicate, other]
+    saved = getattr(row, field)
+    assert saved[REORGANIZATION_REASONS] == [other]
+    assert saved["other_data"] is True
+    rebuilt = preserve_removed_reorganization_reasons(original, saved)
+    assert reorganization_comment_lines(rebuilt[REORGANIZATION_REASONS]) == ["1) EF: PROBLEM TEKNIK- Detyra tjetër"]
+    assert preserve_removed_reorganization_reasons(original, None) == original
 
 
 def test_morning_collects_saved_task_reasons_since_previous_workday():
@@ -90,7 +139,8 @@ def test_m1_reasons_render_under_reorganization_with_saved_manual_answer():
 
     assert "ARSYET E DETYRAVE" in render_plain_text("M1", day, rendered)
     assert "Plani i ekipit" in render_plain_text("M1", day, rendered)
-    assert "KOMENT: Plani i ekipit\n EF: PROBLEM TEKNIK- 1H RAP" in render_plain_text("M1", day, rendered)
+    assert "KOMENT: Plani i ekipit\n 1) EF: PROBLEM TEKNIK- 1H RAP" in render_plain_text("M1", day, rendered)
+    assert "Përshkrim i gjatë" not in rendered[0]["body"]
     assert "&lt;sqarim&gt;" in render_html("M1", day, rendered)
     word = meetings_report.render_section_report_docx(
         "M1", "M1", day, _morning_delivery_sections(rendered),
@@ -107,13 +157,15 @@ def test_m2_and_m3_render_reasons_under_the_existing_question():
     m2_sections = [{"section_key": "A KA RIORGANIZIM?", "title": "A KA RIORGANIZIM?", "body": "KOMENT: Përgjigjja"}]
     m2_html = after_break_report.render_html("M2", day, with_reorganization_reasons(m2_sections, REASONS, kind="M2"))
     assert "Përgjigjja" in m2_html and "Problem teknik" in m2_html
-    assert "<strong>EF:</strong> PROBLEM TEKNIK- 1H RAP" in m2_html
+    assert "1) EF: PROBLEM TEKNIK- 1H RAP" in m2_html
+    assert "Përshkrim i gjatë" not in m2_html
 
     closing_sections = [{"section_key": "manual:riorganizimnesr", "title": "RIORGANIZIM NESËR?", "body": "Plani"}]
     m3_sections = with_reorganization_reasons(closing_sections, REASONS, kind="M3")
     assert len(m3_sections) == 1
     assert "Problem teknik" in meetings_report.render_html("M3", day, date(2026, 12, 1), m3_sections)
-    assert "BZ M3: JO\nKOMENT: Plani\n EF: PROBLEM TEKNIK- 1H RAP" in m3_sections[0]["body"]
+    assert "BZ M3: JO\nKOMENT: Plani\n 1) EF: PROBLEM TEKNIK- 1H RAP" in m3_sections[0]["body"]
+    assert "Përshkrim i gjatë" not in m3_sections[0]["body"]
     assert "SI BËHET RIORGANIZIMI?:" in m3_sections[0]["body"]
     assert with_reorganization_reasons([], REASONS, kind="M3")[0]["title"] == "A KA RIORGANIZIM?"
     assert "[[added]]" not in m3_sections[0]["body"]
@@ -142,7 +194,7 @@ def test_closing_report_recovers_one_editable_reorganization_and_keeps_saved_ans
     regenerated = asyncio.run(sync.merge_common_view_manual_sections(None, [other], "meetings", [expected]))
     assert regenerated[-1] == expected
 
-    row = SimpleNamespace(sections=[other], status="DRAFT")
+    row = SimpleNamespace(sections=[other], status="DRAFT", generated_snapshot={})
     db = AsyncMock()
     db.get.return_value = row
     monkeypatch.setattr(api, "_draft", AsyncMock(return_value={}))
@@ -169,10 +221,11 @@ def test_reporting_points_include_reorganization_reasons_in_preview_and_exports(
     assert html.index("Plani i ekipit") < html.index("ARSYET E DETYRAVE")
     assert "&lt;sqarim&gt;" in html
     assert "Problem teknik" in service.render_plain_text(report)
-    assert "EF: PROBLEM TEKNIK- 1H RAP" in service.render_plain_text(report)
-    assert "EF: PROBLEM TEKNIK- 1H RAP" in html
+    assert "1) EF: PROBLEM TEKNIK- 1H RAP" in service.render_plain_text(report)
+    assert "1) EF: PROBLEM TEKNIK- 1H RAP" in html
+    assert "Përshkrim i gjatë" not in html
     blocks = export_blocks(report)
-    assert any("EF: PROBLEM TEKNIK- 1H RAP" in block.get("text", "") for block in blocks)
+    assert any("1) EF: PROBLEM TEKNIK- 1H RAP" in block.get("text", "") for block in blocks)
     heading_index = next(index for index, block in enumerate(blocks) if block.get("text") == "ARSYET E DETYRAVE")
     assert [cell["text"] for cell in blocks[heading_index + 1]["rows"][0]] == [
         "30.11.2026", "Era Fana", "1H RAP", "Problem teknik", "<sqarim>",

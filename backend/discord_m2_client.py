@@ -6,7 +6,7 @@ import asyncio
 import discord
 import discord_ui as task_ui
 from discord_interactions import prepare_modal, open_modal
-from app.services.discord_m2 import KINDS, MOVEMENTS
+from app.services.discord_m2 import DUE_DATE_ONLY_MESSAGE, KINDS, MOVEMENTS
 from app.services.daily_realization_explanation import reason_requires_comment
 
 
@@ -38,6 +38,8 @@ def prompt(job):
             text += '\n' + STATUS_LABELS[job['postponement']['status']]
         return text[:1900]
     text = f"<@{job['discord_user_id']}> **M2 · {KINDS[job['kind']]}**\n{row['title']}{pause_line}"
+    if job.get('platform_status') == DUE_DATE_ONLY_MESSAGE:
+        return f"{text}\n\n{DUE_DATE_ONLY_MESSAGE}"[:1900]
     if job['kind'] == 'unfinished':
         status = job.get('task_status', row.get('status'))
         if row.get('priority_follow_up') and status == 'TODO':
@@ -46,13 +48,16 @@ def prompt(job):
             text += '\n\n**A ke vazhduar sot me këtë detyrë?** Nëse jo, shëno pse te Koment.'
             if job.get('choice') == 'PO':
                 text += '\n✅ **Ka vazhduar**'
-        else:
+        elif not job.get('my_view_pm_choice'):
             text += '\n\nA vazhdon me këtë detyrë në PM?'
         if row.get('due_label') == 'SOT':
             text += '\n**Pse nuk është kryer?** Sot është afati.'
+            if row.get('priority_follow_up'):
+                text += ' Zgjidh arsyen dhe plotëso komentin.'
         related = job.get('continuation', {})
-        if related.get('answered'):
-            text += '\n✅ **Vazhdon në PM**' if related.get('choice') == 'PO' else '\n⏸ **Nuk vazhdon në PM**'
+        pm_choice = job.get('my_view_pm_choice') or (related.get('choice') if related.get('answered') else None)
+        if pm_choice:
+            text += '\n✅ **Vazhdon në PM**' if pm_choice == 'PO' else '\n⏸ **Nuk vazhdon në PM**'
         if job.get('postponement'):
             from app.services.discord_m2_postponements import STATUS_LABELS
             text += '\n' + STATUS_LABELS[job['postponement']['status']]
@@ -77,7 +82,7 @@ def controls(job):
     view = discord.ui.View(timeout=None)
     def finish():
         blocked = job.get('platform_status') in {'Detyra nuk është më aktive në PrimeFlow.',
-            'Përgjegjësit e detyrës ndryshuan në PrimeFlow.'}
+            'Përgjegjësit e detyrës ndryshuan në PrimeFlow.', DUE_DATE_ONLY_MESSAGE}
         if not blocked:
             view.add_item(discord.ui.Button(label='Koment', custom_id=f"pf:m2:note:{job['id']}"))
         return view
@@ -100,12 +105,16 @@ def controls(job):
         view.add_item(discord.ui.Button(label='Në pritje të konfirmimit' if pending else 'Shtyje',
             custom_id=f"pf:m2a:request:{job['id']}", disabled=pending))
         row = job['snapshot']
-        if not row.get('priority_follow_up') or (row.get('due_label') == 'SOT' and row.get('am_pm') in {'AM', 'AM/PM'}):
+        if not job.get('my_view_pm_choice') and (
+            not row.get('priority_follow_up') or (row.get('due_label') == 'SOT' and row.get('am_pm') in {'AM', 'AM/PM'})
+        ):
             view.add_item(discord.ui.Button(label='Vazhdon në PM', style=discord.ButtonStyle.primary,
                 custom_id=f"pf:m2:continue:{job['id']}", disabled=job.get('continuation', {}).get('choice') == 'PO'))
         if row.get('priority_follow_up') and job.get('task_status', row.get('status')) == 'IN_PROGRESS':
             view.add_item(discord.ui.Button(label='Po, ka vazhduar', style=discord.ButtonStyle.success,
                 custom_id=f"pf:m2:worked:{job['id']}", disabled=job.get('choice') == 'PO'))
+        if row.get('priority_follow_up') and row.get('due_label') == 'SOT' and job.get('reasons'):
+            view.add_item(reason_select(job))
         return finish()
     if job['kind'] == 'continuation' and job.get('postponement', {}).get('status') == 'APPROVED':
         view.add_item(open_task)
@@ -120,11 +129,15 @@ def controls(job):
             view.add_item(discord.ui.Button(label='Në pritje të konfirmimit' if pending else 'Kërko shtyrje',
                 style=discord.ButtonStyle.secondary, custom_id=f"pf:m2a:request:{job['id']}", disabled=pending))
     else:
-        view.add_item(discord.ui.Select(placeholder='Zgjidh arsyen dhe shto komentin',
-            custom_id=f"pf:m2:reason:{job['id']}",
-            options=[discord.SelectOption(label=reason['label'][:100], value=reason['value']) for reason in job['reasons']]))
+        view.add_item(reason_select(job))
     view.add_item(open_task)
     return finish()
+
+
+def reason_select(job):
+    return discord.ui.Select(placeholder='Zgjidh arsyen dhe shto komentin',
+        custom_id=f"pf:m2:reason:{job['id']}",
+        options=[discord.SelectOption(label=reason['label'][:100], value=reason['value']) for reason in job['reasons']])
 
 
 def report_content(job, message):
@@ -314,7 +327,8 @@ async def send_one(bot, job):
         channel = await bot.private_channel(job['guild_id'], job['channel_id'], job['discord_user_id'])
         # Recheck the link and assignment immediately before delivery.
         job = await bot.bridge(f"/bot/m2/{job['id']}/open", {key: job[key] for key in ('discord_user_id', 'guild_id', 'channel_id')})
-        if job['answered']:
+        if (job['answered'] or job.get('platform_status') == DUE_DATE_ONLY_MESSAGE
+                or (job['kind'] == 'continuation' and job.get('my_view_pm_choice'))):
             return
         nonce = hashlib.sha256(f"m2:{job['id']}".encode()).hexdigest()[:24]
         message = await bot.http.request(discord.http.Route('POST', '/channels/{channel_id}/messages', channel_id=channel.id),

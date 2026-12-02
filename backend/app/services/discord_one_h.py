@@ -22,11 +22,14 @@ from app.models.task_user_comment import TaskUserComment
 from app.models.task_one_h_report_slot import TaskOneHReportSlot
 from app.services.discord_task_tools import plain_text
 from app.services.discord_task_status import settled_for_questions
-from app.services.morning_task_follow_up import FOLLOW_UP_BY_SLOT, discord_follow_up_groups, is_open_follow_up, local_task_day
+from app.services.morning_task_follow_up import (
+    FOLLOW_UP_BY_SLOT, discord_follow_up_groups, is_open_follow_up, local_task_day, morning_priority_groups,
+)
 from app.services.task_pause import pause_label_on_day
 
 SLOTS = ('10:00', '11:00', '11:50', '14:20', '16:00')
 FOLLOW_UP_ONLY_SLOTS = frozenset({'11:50', '16:00'})
+INVITATION_SLOTS = frozenset(SLOTS) - FOLLOW_UP_ONLY_SLOTS
 NEXT_QUESTION = 'Me çka ke me vazhdu në slotin tjetër?'
 
 
@@ -72,6 +75,8 @@ def planned_tasks(tasks, day, slot):
 def item_question(item, day):
     if not item.get('available'):
         return None
+    if (item.get('is_morning_priority') or item.get('follow_up')) and not due_today(item.get('due_date'), day):
+        return None
     if item.get('follow_up'):
         if item.get('carried_only') and not is_open_follow_up(item):
             return None
@@ -116,6 +121,14 @@ def next_options_key(report):
     return sha256(','.join(f'{t["id"]}:{t["slot"]}:{t["status"]}' for t in report.get('next_options', [])).encode()).hexdigest()[:16]
 
 
+def is_morning_priority_row(task):
+    return bool(morning_priority_groups(
+        title=task.get('task_title') or task.get('title'),
+        is_system_task=bool(task.get('is_system_task') or task.get('system_template_origin_id') or task.get('system_task_slot_id')),
+        deadline_important=task.get('is_deadline_important'), finish_period=task.get('finish_period'),
+    ))
+
+
 def snapshot(tasks, at, *, slot='10:00'):
     report = {'created_at': at.isoformat(), 'slot': slot,
               'next_options': [] if slot in FOLLOW_UP_ONLY_SLOTS else next_options(tasks, slot), 'tasks': [
@@ -125,6 +138,7 @@ def snapshot(tasks, at, *, slot='10:00'):
          'start_date': t.get('start_date'),
          'completed_at': t.get('completed_at'),
          'task_type': task_type(t),
+         'is_morning_priority': is_morning_priority_row(t),
          'pause_label': pause_label_on_day(t.get('pause_periods'), at.date()),
          **({'follow_up': ' / '.join(groups), 'carried_only': FOLLOW_UP_BY_SLOT.get(slot) not in groups}
             if (groups := discord_follow_up_groups(t, at.date(), slot)) else {}),
@@ -153,6 +167,7 @@ def refresh(report, tasks, *, slot=None):
             entry['start_date'] = task.get('start_date')
             entry['completed_at'] = task.get('completed_at')
             entry['task_type'] = task_type(task)
+            entry['is_morning_priority'] = is_morning_priority_row(task)
             if report_day is not None:
                 entry['pause_label'] = pause_label_on_day(task.get('pause_periods'), report_day)
             entry['progress_percentage'] = task.get('progress_percentage')

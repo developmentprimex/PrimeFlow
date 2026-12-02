@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea"
 import { useAuth } from "@/lib/auth"
 import { getPlainMarkedText, renderMarkedNoteContent } from "@/lib/note-markup"
+import { orderDailyReportTasks } from "@/lib/task-pause"
 
 type Response = { continuation: "" | "PO" | "JO"; comment: string }
 type Task = Response & {
@@ -33,32 +34,11 @@ function FeedbackRow({ task, save, taskCells, readOnly }: {
 }) {
   const [comment, setComment] = React.useState(task.comment)
   const [savedComment, setSavedComment] = React.useState(task.comment)
-  const [continuation, setContinuation] = React.useState(task.continuation)
-  const [savingAnswer, setSavingAnswer] = React.useState(false)
   const [savingComment, setSavingComment] = React.useState(false)
   const title = getPlainMarkedText(task.title)
   return (
     <TableRow>
       {taskCells ?? <TableCell>{renderMarkedNoteContent(task.title)} {task.is_paused && <TaskPauseBadge reportLabel={task.pause_label} />}</TableCell>}
-      <TableCell className={continuation === "PO" ? "bg-green-100 text-green-800" : continuation === "JO" ? "bg-red-100 text-red-800" : ""}>
-        <select
-          aria-label={`Vazhdon? ${title}`}
-          value={continuation}
-          disabled={readOnly || savingAnswer}
-          className="rounded border border-slate-400 bg-transparent px-2 py-1"
-          onChange={async (event) => {
-            const value = event.target.value as Response["continuation"]
-            setSavingAnswer(true)
-            const saved = await save({ continuation: value })
-            if (saved) setContinuation(value)
-            setSavingAnswer(false)
-          }}
-        >
-          <option value="">–</option>
-          <option value="PO" aria-label="Po">✓</option>
-          <option value="JO" aria-label="Jo">X</option>
-        </select>
-      </TableCell>
       <TableCell className={taskCells ? "w-64 min-w-44" : "w-2/5 min-w-44"}>
         <Textarea
           aria-label={`Koment për ${title}`}
@@ -135,12 +115,11 @@ export function NextWorkdayTaskFeedback({ view, personId, headerAction, taskHead
             <TableHeader className={taskHeaders ? "bg-slate-50" : undefined}>
               <TableRow>
                 {taskHeaders ?? <TableHead>Detyra</TableHead>}
-                <TableHead className={view === "ga" ? "h-8 px-1.5 text-[10px] font-bold uppercase text-slate-600" : undefined}>Vazhdon?</TableHead>
                 <TableHead className={view === "ga" ? "h-8 px-1.5 text-[10px] font-bold uppercase text-slate-600" : undefined}>Koment</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {plan.tasks.map((task, index) => (
+              {(view === "finance" ? orderDailyReportTasks(plan.tasks, plan.target_date) : plan.tasks).map((task, index) => (
                 <FeedbackRow key={`${reload}:${plan.target_date}:${task.id}`} task={task} readOnly={readOnly} taskCells={renderTaskCells?.(task, index)} save={async (change) => {
                   try {
                     const response = await apiFetch(`${endpoint}/${task.id}?${query}`, {

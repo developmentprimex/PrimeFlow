@@ -15,6 +15,9 @@ from app.models.user import User
 from app.services.primeflow_report import report_timezone
 from app.services.daily_realization_events import semantic_local_day
 from app.services.daily_realization_explanation import reason_requires_comment
+from app.services.morning_task_follow_up import is_morning_priority_task
+from app.services.discord_m2 import DUE_DATE_ONLY_MESSAGE
+from app.services.daily_m2_continuation import daily_answers, discord_answer
 from app.services.discord_task_status import is_wfe
 
 MODELS = {'m2': DiscordM2Question, 'meeting': DiscordMeetingAlert}
@@ -45,7 +48,10 @@ async def capture_report_changes(db, report, before, submitted, *, changed_at=No
         reason_key = f'{question.kind}_reason:{question.task_id}'
         if not changed.intersection({choice_key, comment_key, reason_key}):
             continue
-        question.platform_answer = {'choice': answers.get(choice_key) if choice_key else None,
+        choice = answers.get(choice_key) if choice_key else None
+        if question.kind == 'continuation' and choice_key not in changed:
+            _, choice = discord_answer(question)
+        question.platform_answer = {'choice': choice,
             'comment': answers.get(comment_key, ''), 'reason_code': answers.get(reason_key)}
         question.platform_answered_at = now
 
@@ -71,6 +77,9 @@ async def m2_payload(db, question, link):
             status = 'Detyra është WFE; nuk kërkohet përgjigje në Discord.'
         elif str(getattr(task.status, 'value', task.status)) == 'DONE':
             status = 'Detyra u përfundua në PrimeFlow.'
+        elif (question.kind in {'unfinished', 'progress'} and is_morning_priority_task(task)
+              and semantic_local_day(task.due_date) != question.day):
+            status = DUE_DATE_ONLY_MESSAGE
         elif question.kind in {'unfinished', 'progress', 'postponed'}:
             actionable = question.kind == 'unfinished'
             state = (await db.execute(select(TaskDailyRlzState).where(TaskDailyRlzState.task_id == task.id,
@@ -86,6 +95,14 @@ async def m2_payload(db, question, link):
                 status = 'Datat ndryshuan në PrimeFlow; kjo pyetje nuk është më aktive.'
     if status:
         result['platform_status'] = status
+    if actionable or (question.kind == 'continuation' and not status):
+        answers = await daily_answers(db, question.day, [question.task_id], link.user_id)
+        saved = answers.get(question.task_id, {}).get(link.user_id)
+        if saved:
+            result['my_view_pm_choice'] = saved[1]
+            if question.kind == 'continuation' and not result['answered']:
+                result.update(choice=saved[1], answered=True, platform_answered=True,
+                              platform_status='PËRGJIGJA u plotësua në PrimeFlow.')
     if question.kind == 'unfinished':
         result['task_actionable'] = actionable
         if actionable:
@@ -122,6 +139,7 @@ async def make_job(db, kind, source, link):
     if payload is None:
         return None
     changed_on_platform = bool(payload.get('platform_status') or payload.get('continuation') or payload.get('postponement')
+        or payload.get('my_view_pm_choice')
         or payload.get('kind') == 'unfinished') if kind == 'm2' else bool(payload.get('status'))
     # Leave unanswered task cards/wizards alone until a platform change matters.
     if not changed_on_platform and not source.sync_hash:

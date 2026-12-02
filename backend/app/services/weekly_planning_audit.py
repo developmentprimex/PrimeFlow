@@ -25,6 +25,7 @@ from app.models.task import Task
 from app.models.user import User
 from app.services.common_leave import parse_common_view_annual_leave
 from app.services.daily_report_logic import ko_rule_applies_for_task, parse_ko_user_id
+from app.services.task_pause import pause_on_day
 
 
 REPORT_VERSION = "1.2"
@@ -107,6 +108,7 @@ class AuditTaskOccurrence:
     system_template_origin_id: uuid.UUID | None = None
     is_1h_report: bool = False
     one_h_report_slot: str | None = None
+    is_paused: bool = False
     is_bllok: bool = False
     is_r1: bool = False
     is_personal: bool = False
@@ -657,7 +659,8 @@ def validate_task_occurrence(
                 rule="TOTAL_AVERAGE_INVALID", severity="MEDIUM",
             ))
 
-    if occurrence.is_1h_report and not occurrence.one_h_report_slot:
+    if (occurrence.is_1h_report and not occurrence.one_h_report_slot and not occurrence.is_paused
+            and occurrence.status != "PAUSED"):
         errors.append(_error(
             occurrence, problem="Detyra 1H nuk ka slot raportimi.",
             correction="Zgjidh një nga slotet zyrtare të raportimit 1H.",
@@ -897,6 +900,7 @@ async def _planner_occurrences(
             system_template_origin_id=task.system_template_origin_id if task else None,
             is_1h_report=bool(task.is_1h_report) if task else False,
             one_h_report_slot=task.one_h_report_slot if task else None,
+            is_paused=bool(task and item["task_date"] and pause_on_day(task.pause_periods, item["task_date"])),
             is_bllok=bool(task.is_bllok) if task else False,
             is_r1=bool(task.is_r1) if task else False,
             is_personal=bool(task.is_personal) if task else False,

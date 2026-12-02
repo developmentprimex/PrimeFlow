@@ -2,10 +2,19 @@ from datetime import date, timedelta
 
 from fastapi import HTTPException
 
-TASK_PAUSE_BACKGROUND = "#F1F3F5"
+TASK_PAUSE_BACKGROUND = "#CBD2DA"
+TASK_PAUSE_FOREGROUND = "#445161"
 TASK_PAUSE_ACCENT = "#64748B"
 TASK_PAUSE_LABEL = "[Pauzë]"
+PAUSED_ROW_LABEL = "PAUZË"
 _REPORT_TEXT_TRANSLATION = str.maketrans({"|": "¦", "[": "［", "]": "］"})
+
+
+def is_paused_report_task(task: dict) -> bool:
+    status = str(task.get("status") or "").upper()
+    return not task.get("isDone") and status not in {"DONE", "COMPLETED"} and (
+        bool(task.get("is_paused")) or status == "PAUSED"
+    )
 
 
 def pause_on_day(periods: list[dict[str, str]] | None, day: date) -> dict[str, str] | None:
@@ -22,12 +31,13 @@ def pause_until_on_day(periods: list[dict[str, str]] | None, day: date) -> date 
     return date.fromisoformat(period["until"]) if period else None
 
 
-def pause_label_on_day(periods: list[dict[str, str]] | None, day: date) -> str:
+def pause_label_on_day(periods: list[dict[str, str]] | None, day: date, *, include_comment: bool = True) -> str:
     period = pause_on_day(periods, day)
     if period is None:
         return ""
     details = [f"{label}: {' '.join(period[key].translate(_REPORT_TEXT_TRANSLATION).split())}"
-               for key, label in (("reason", "Arsyeja"), ("comment", "Komenti")) if period.get(key)]
+               for key, label in (("reason", "Arsyeja"), ("comment", "Komenti"))
+               if period.get(key) and (include_comment or key != "comment")]
     return f"{TASK_PAUSE_LABEL} {' · '.join(details)}" if details else TASK_PAUSE_LABEL
 
 

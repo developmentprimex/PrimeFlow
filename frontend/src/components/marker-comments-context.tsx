@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { CommentTaskEditDialog } from "@/components/comment-task-edit-dialog"
 import { getPlainMarkedText, renderMarkedNoteContent } from "@/lib/note-markup"
+import { MARKER_COMMENT_READ_EVENT } from "@/lib/team-marker-comments-refresh"
 
 export type MarkerComment = {
   id: string
@@ -127,6 +128,7 @@ export function MarkerCommentsProvider({ children }: { children: React.ReactNode
       setItems((current) => current.map((row) => row.id === item.id && row.revision === item.revision
         ? { ...row, read_at } : row))
       setReadError(null)
+      window.dispatchEvent(new Event(MARKER_COMMENT_READ_EVENT))
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : "Komenti nuk u shënua si i lexuar."
       setReadError(message)

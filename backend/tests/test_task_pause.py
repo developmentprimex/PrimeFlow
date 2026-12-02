@@ -1,4 +1,5 @@
 from datetime import date
+import asyncio
 
 import pytest
 from pydantic import ValidationError
@@ -6,10 +7,62 @@ from fastapi import HTTPException
 
 from app.schemas.task import TaskUpdate
 from app.services.primeflow_report import build_report_document, render_html, render_plain_text
-from app.services.task_pause import TASK_PAUSE_BACKGROUND, pause_until_on_day, task_title_with_pause, update_pause_periods
-from app.services.tomorrow_print_report import render_marked_tomorrow_tasks
+from app.services.task_pause import PAUSED_ROW_LABEL, TASK_PAUSE_BACKGROUND, pause_until_on_day, task_title_with_pause, update_pause_periods
+from app.services.tomorrow_print_report import build_today_print_report, render_marked_tomorrow_tasks
 
 EXPLANATION = {"reason": "Varësi", "comment": "Presim dokumentet."}
+
+
+def test_daily_excel_moves_paused_rows_between_active_and_done():
+    from app.api.routers.exports import _daily_export_task_order
+
+    def row(title, status):
+        return ["", "PRJK", "1H", "AM", "DEV", title, "", status]
+
+    rows = [row("Paused [Pauzë]", "IN_PROGRESS"), row("Done [Pauzë]", "DONE"),
+            row("First active", "TODO"), row("Second active", "IN_PROGRESS"),
+            row("Legacy paused", "PAUSED"), row("Second done", "DONE")]
+    assert [item[5] for item in sorted(rows, key=_daily_export_task_order)] == [
+        "First active", "Second active", "Paused [Pauzë]", "Legacy paused", "Done [Pauzë]", "Second done",
+    ]
+
+
+def test_paused_1h_task_has_no_missing_slot_issue_on_the_paused_day():
+    from app.services.daily_rlz_compliance import task_issue_codes
+
+    day = date(2026, 11, 25)
+    periods = update_pause_periods(None, day, 1, **EXPLANATION)
+    task = dict(status="IN_PROGRESS", due_date=date(2026, 11, 27),
+                requires_one_h_slot=True, one_h_report_slot=None, reason_code=None,
+                pause_periods=periods)
+
+    assert "ONE_H_SLOT_MISSING" not in task_issue_codes(day=day, **task)
+    assert "ONE_H_SLOT_MISSING" in task_issue_codes(day=date(2026, 11, 26), **task)
+
+
+def test_discord_m3_does_not_ask_for_a_slot_for_paused_tasks():
+    from app.services.discord_m3 import slot_questions
+
+    paused = dict(task_id="paused", is_1h=True, is_paused=True, group="shared", slot=None)
+    active = dict(task_id="active", is_1h=True, group="shared", slot="10:00")
+
+    assert slot_questions([paused, active], {}, {}) == []
+
+
+def test_paused_task_is_visible_in_print_but_excluded_from_unslotted_follow_up():
+    from app.services.tomorrow_print_report import _task_rows, unslotted_one_h_rows
+
+    day = date(2026, 11, 25)
+    paused = {"task_id": "paused", "title": "Paused", "date": day.isoformat(), "is_paused": True}
+    scheduled = {**paused, "task_id": "scheduled", "status": "WAITING_CLIENT", "one_h_report_slot": "10:00"}
+    active = {"task_id": "active", "title": "Active", "date": day.isoformat()}
+    payload = {"items": {"oneH": [paused, scheduled, active], "important": [scheduled]}}
+
+    rows = {label: tasks for label, tasks, _ in _task_rows(payload["items"], day)}
+    assert [item["task_id"] for item in rows[PAUSED_ROW_LABEL]] == ["paused", "scheduled"]
+    assert not rows["WFE"]
+    assert not rows["1H 10:00"]
+    assert unslotted_one_h_rows(payload, day) == [active]
 
 
 def test_single_day_pause_expires_tomorrow():
@@ -91,16 +144,35 @@ def test_pause_requires_comment_and_keeps_historical_reasons():
     assert task_title_with_pause("Detyra", [{"from": str(first), "until": str(first)}], first) == "Detyra [Pauzë]"
 
 
-def test_one_h_and_print_reports_show_pause_explanation_from_the_selected_day():
+@pytest.mark.parametrize("slot", ["10:00", "11:00", "11:50", "14:10", "14:20", "16:00"])
+def test_one_h_report_omits_paused_tasks_but_standalone_print_keeps_them(slot):
     day = date(2026, 11, 25)
     label = "[Pauzë] Komenti: Presim <dokumentet>."
     task = {"task_id": "task-1", "title": "Test task", "person": "GA", "status": "IN_PROGRESS",
             "one_h_report_slot": "10:00", "one_h_marker": "FLAG", "date": str(day),
             "is_paused": True, "pause_label": label}
     payload = {"items": {"oneH": [task]}}
-    document = build_report_document(payload, day, "10:00")
-    assert label in render_plain_text(document)
-    assert label.replace("<dokumentet>", "&lt;dokumentet&gt;") in render_html(document)
+    document = build_report_document(payload, day, slot, slot_activity_task_ids={task["task_id"]})
+    locations = [section.title for section in document.sections if any(
+        item.task_id == task["task_id"] for employee in section.employees for item in employee.tasks
+    )]
+    assert locations == []
+    assert "Test task" not in render_plain_text(document)
+    assert "Test task" not in render_html(document)
     text, html = render_marked_tomorrow_tasks(payload, day)
     assert label in text
     assert label.replace("<dokumentet>", "&lt;dokumentet&gt;") in html
+
+
+def test_embedded_today_print_omits_paused_tasks_without_hiding_active_work():
+    day = date(2026, 11, 25)
+    task = {"task_id": "task-1", "title": "Awaiting documents", "person": "GA", "status": "IN_PROGRESS",
+            "one_h_report_slot": "10:00", "date": str(day), "is_paused": True}
+    active = {**task, "task_id": "task-2", "title": "Continue working", "is_paused": False}
+    payload = {"items": {"oneH": [task, active]}}
+
+    standalone = asyncio.run(build_today_print_report(day, payload=payload))
+    embedded = asyncio.run(build_today_print_report(day, payload=payload, include_paused=False))
+    assert task["title"] in standalone["content_html"]
+    assert task["title"] not in embedded["content_html"]
+    assert active["title"] in embedded["content_html"]

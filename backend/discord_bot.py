@@ -1023,7 +1023,7 @@ class PrimeFlowBot(discord.Client):
 
     @tasks.loop(seconds=30)
     async def m2_questions(self):
-        results = await asyncio.gather(m2_client.deliver(self), m3_client.deliver(self), m2_approvals.deliver(self), answer_sync.deliver(self), one_h_client.sync(self), return_exceptions=True)
+        results = await asyncio.gather(m2_client.deliver(self), m3_client.deliver(self), m2_approvals.deliver(self), answer_sync.deliver(self), return_exceptions=True)
         for result in results:
             if isinstance(result, Exception):
                 log.warning('M2 polling failed: %s', type(result).__name__)
@@ -1053,30 +1053,17 @@ class PrimeFlowBot(discord.Client):
                     try:
                         channel = await self.private_channel(job["guild_id"], job["channel_id"], job["discord_user_id"])
                         identity = {key: job[key] for key in ("discord_user_id", "guild_id", "channel_id")}
-                        data = await self.bridge(f"/bot/reminders/{job['id']}/tasks", identity)
+                        data = await self.bridge(f"/bot/reminders/{job['id']}/tasks?invite_only=true", identity)
                         message_ids = []
-                        if job.get("previous"):
-                            await self.retire_reminder(channel, job["previous"])
-                        if data.get('one_h') or data['tasks']:
-                            if data.get('one_h'):
-                                text, view = one_h_client.card(data['one_h'], user_id=job['discord_user_id'],
-                                    join_url=self.one_h_url(job['bucket'], job['guild_id']))
-                                cards = [(text, view)]
-                                if job['bucket'] not in {'11:50', '16:00'}:
-                                    cards.append(one_h_client.continuation_card(data['one_h']))
-                            else:
-                                text, view = ui.report_intro(job["bucket"], data["tasks"], job["id"], job["discord_user_id"],
-                                    join_url=self.one_h_url(job["bucket"], job["guild_id"]))
-                                cards = [(text, view)]
-                            # Discord deduplicates the same nonce on a retried
-                            # send. The key survives worker/API restarts.
-                            for index, (text, view) in enumerate(cards):
-                                nonce = hashlib.sha256(f"{job['id']}:{index}".encode()).hexdigest()[:24]
-                                message = await self.http.request(discord.http.Route("POST", "/channels/{channel_id}/messages", channel_id=channel.id),
-                                    json={"content": text, "components": view.to_components(),
-                                        "flags": 4096 if index else 0,
-                                        "allowed_mentions": {"parse": [], "users": [job["discord_user_id"]]}, "nonce": nonce, "enforce_nonce": True})
-                                message_ids.append(str(message["id"]))
+                        join_url = self.one_h_url(job["bucket"], job["guild_id"]) if data.get("one_h_invite") else None
+                        if join_url:
+                            view = discord.ui.View().add_item(discord.ui.Button(label="Hyr në 1H", url=join_url))
+                            nonce = hashlib.sha256(f"{job['id']}:0".encode()).hexdigest()[:24]
+                            content = f"<@{job['discord_user_id']}> Takimi 1H · {job['bucket']}"
+                            message = await self.http.request(discord.http.Route("POST", "/channels/{channel_id}/messages", channel_id=channel.id),
+                                json={"content": content, "components": view.to_components(),
+                                    "allowed_mentions": {"parse": [], "users": [job["discord_user_id"]]}, "nonce": nonce, "enforce_nonce": True})
+                            message_ids.append(str(message["id"]))
                         await self.bridge(f"/bot/reminders/{job['id']}/ack", {**identity, "message_ids": message_ids})
                     except Exception as exc:
                         log.warning("Reminder %s failed: %s", job["id"], type(exc).__name__)

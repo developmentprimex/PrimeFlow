@@ -5,6 +5,7 @@ import * as React from "react"
 import { TaskTitleStrikeEditor } from "@/components/task-title-strike-editor"
 import { getPlainMarkedText } from "@/lib/note-markup"
 import { TaskPauseField } from "@/components/task-pause-field"
+import { currentTaskPauseDay } from "@/lib/task-pause"
 import { PromptLinkButton } from "@/components/knowledge/prompt-link"
 import { toast } from "sonner"
 
@@ -319,6 +320,10 @@ export function TaskEditDialog({
 
   if (!task) return null
 
+  const paused = statusValue !== "DONE" && (pauseDays === undefined
+    ? Boolean(task.pause_until && task.pause_until >= currentTaskPauseDay())
+    : Boolean(pauseDays))
+
   const content = (
     <>
         <DialogHeader className="shrink-0">
@@ -498,7 +503,7 @@ export function TaskEditDialog({
               </Select>
             </div>
 
-            {((isFastTask(task) && (fastTaskType === "1H" || fastTaskType === "R1"))
+            {!paused && ((isFastTask(task) && (fastTaskType === "1H" || fastTaskType === "R1"))
               || (isProjectTask(task) && (projectTaskType === "1H" || projectTaskType === "R1"))) ? (
               <div className="space-y-2">
                 <Label>{fastTaskType === "R1" || projectTaskType === "R1" ? "R1 report time" : "1H report time"}</Label>

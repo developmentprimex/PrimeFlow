@@ -105,6 +105,7 @@ type CommonType =
   | "oneH1550"
   | "oneHNoSlot"
   | "waitingClient"
+  | "paused"
   | "waitingConfirmation"
   | "personal"
   | PersonalRowId
@@ -124,8 +125,8 @@ const PERSONAL_ROW_SCHEDULES: Readonly<Record<PersonalRowId, string>> = {
   personalGENT: "",
   personalPX: "08:45 / 14:00",
 }
-const DEFAULT_OPEN_SWIMLANE_TITLE_ROWS: CommonType[] = ["oneH10", "oneH11", "oneH1150", "oneH1420", "oneH1550", "oneHNoSlot", "r1", ...PERSONAL_ROW_IDS]
-const TITLE_EXPANDABLE_SWIMLANE_ROWS: CommonType[] = ["oneH10", "oneH11", "oneH1150", "oneH1420", "oneH1550", "oneHNoSlot", "r1", ...PERSONAL_ROW_IDS, "feedback"]
+const DEFAULT_OPEN_SWIMLANE_TITLE_ROWS: CommonType[] = ["oneH10", "oneH11", "oneH1150", "oneH1420", "oneH1550", "oneHNoSlot", "r1", ...PERSONAL_ROW_IDS, "paused"]
+const TITLE_EXPANDABLE_SWIMLANE_ROWS: CommonType[] = ["oneH10", "oneH11", "oneH1150", "oneH1420", "oneH1550", "oneHNoSlot", "r1", ...PERSONAL_ROW_IDS, "feedback", "paused"]
 const COMMON_PRINT_ROW_ORDER: readonly CommonType[] = [
   "late",
   "absent",
@@ -135,6 +136,7 @@ const COMMON_PRINT_ROW_ORDER: readonly CommonType[] = [
   "internal",
   "bz",
   "waitingClient",
+  "paused",
   "waitingConfirmation",
   "oneH10",
   "oneH11",
@@ -153,6 +155,7 @@ const COMMON_PRINT_ROW_ORDER: readonly CommonType[] = [
 ]
 const COMMON_FAST_PRINT_ROW_IDS: readonly CommonType[] = [
   "waitingClient",
+  "paused",
   "waitingConfirmation",
   "oneH10",
   "oneH11",
@@ -678,7 +681,7 @@ type CommonBucket =
   | "feedback"
   | "priority"
   | "bz"
-type FastTaskRowId = "blocked" | "oneH" | "personal" | PersonalRowId | "r1" | "waitingClient" | "waitingConfirmation"
+type FastTaskRowId = "blocked" | "oneH" | "personal" | PersonalRowId | "r1" | "waitingClient" | "waitingConfirmation" | "paused"
 type OneHSlotRowId = "oneH" | "oneH10" | "oneH11" | "oneH1150" | "oneH1420" | "oneH1550" | "oneHNoSlot"
 type FastTaskEntry = BlockedItem | OneHItem | PersonalItem | R1Item
 type CommonWeekTableEntry =
@@ -756,6 +759,9 @@ const normalizeCommonTaskStatus = (status?: string | null, isDone?: boolean) => 
 
 const isWaitingClientTask = (entry: { status?: string | null; isDone?: boolean }) =>
   normalizeCommonTaskStatus(entry.status, entry.isDone) === "WAITING_CLIENT"
+
+const isPausedCommonTask = (entry: FastTaskEntry) =>
+  !entry.isDone && (entry.isPaused || normalizeCommonTaskStatus(entry.status) === "PAUSED")
 
 const isCommonTaskDone = (status?: string | null, isDone?: boolean) =>
   normalizeCommonTaskStatus(status, isDone) === "DONE"
@@ -1264,7 +1270,7 @@ const getCommonTitleMarkClass = (isDone: boolean, isAdded: boolean) => {
   return ""
 }
 
-const renderCommonMarkedTitleLine = (value: string) => {
+const renderCommonMarkedTitleLine = (value: string, showMarkedDetails = true) => {
   const parsed = parseMarkedNoteContent(stripInitialsPrefix(value))
   const lineMatch = parsed.text.match(/[^\r\n]+/g)?.find((line) => line.trim())
   if (!lineMatch) return ""
@@ -1274,7 +1280,7 @@ const renderCommonMarkedTitleLine = (value: string) => {
   const trailingTrim = lineMatch.length - lineMatch.trimEnd().length
   const start = rawStart + leadingTrim
   const end = rawStart + lineMatch.length - trailingTrim
-  if (parsed.doneRanges.some((range) => range.end > rawStart + lineMatch.length)) {
+  if (showMarkedDetails && parsed.doneRanges.some((range) => range.end > rawStart + lineMatch.length)) {
     return (
       <span className="whitespace-pre-line">
         {highlightWfcReactNode(renderMarkedNoteContent(commonMarkedTaskTitle(value)))}
@@ -1372,9 +1378,9 @@ const entryAssignees = (entry: { assignees?: string[]; person?: string; owner?: 
     ? entry.assignees
     : normalizeAssigneeList(entry.person || entry.owner || "")
 const isFastTaskRowId = (rowId: CommonType): rowId is FastTaskRowId | OneHSlotRowId =>
-  rowId === "blocked" || isOneHSlotRowId(rowId) || rowId === "personal" || isPersonalRowId(rowId) || rowId === "r1" || rowId === "waitingClient" || rowId === "waitingConfirmation"
+  rowId === "blocked" || isOneHSlotRowId(rowId) || rowId === "personal" || isPersonalRowId(rowId) || rowId === "r1" || rowId === "waitingClient" || rowId === "waitingConfirmation" || rowId === "paused"
 const isPrintDedupeTaskRowId = (rowId: CommonType) =>
-  rowId === "blocked" || isOneHSlotRowId(rowId) || rowId === "personal" || isPersonalRowId(rowId) || rowId === "r1" || rowId === "waitingClient"
+  rowId === "blocked" || isOneHSlotRowId(rowId) || rowId === "personal" || isPersonalRowId(rowId) || rowId === "r1" || rowId === "waitingClient" || rowId === "paused"
 const isShtypiTaskRowId = (rowId: CommonType) =>
   rowId === "blocked" || isOneHSlotRowId(rowId) || rowId === "personal" || isPersonalRowId(rowId) || rowId === "r1" || rowId === "waitingClient"
 
@@ -1392,7 +1398,7 @@ const getPrintTaskDedupeKey = (rowId: CommonType, entry: FastTaskEntry | Swimlan
     rowId,
     normalizeTitle(entry.title || ""),
     getFastTaskEntryDate(entry),
-    normalizeOneHReportSlot(entry.oneHReportSlot) || "",
+    rowId === "paused" ? "" : normalizeOneHReportSlot(entry.oneHReportSlot) || "",
     (entry.finishPeriod || "").trim().toUpperCase(),
     entry.oneHMarker || "",
     normalizeTitle(entry.note || ""),
@@ -5913,6 +5919,7 @@ export default function CommonViewPage() {
         leave: LeaveItem[]
         externalHoliday: ExternalHolidayItem[]
         waitingClient: FastTaskEntry[]
+        paused: FastTaskEntry[]
         waitingConfirmation: PersonalItem[]
         blocked: BlockedItem[]
         oneH: OneHItem[]
@@ -5944,6 +5951,7 @@ export default function CommonViewPage() {
           ],
           externalHoliday: filtered.externalHoliday.filter((x) => x.date === iso),
           waitingClient: [],
+          paused: [],
           waitingConfirmation: [],
           blocked: [],
           oneH: [],
@@ -5965,31 +5973,34 @@ export default function CommonViewPage() {
         externalHoliday: filtered.externalHoliday.filter((x) => x.date === iso),
         waitingClient: sortTasksByOrder(
           [...filtered.blocked, ...filtered.oneH, ...filtered.personal, ...filtered.r1].filter(
-            (x) => x.date === iso && isWaitingClientTask(x)
+            (x) => x.date === iso && isWaitingClientTask(x) && !isPausedCommonTask(x)
           ),
           false
         ),
+        paused: sortTasksByOrder(mergePrintTaskEntries("paused", [
+          ...filtered.blocked, ...filtered.oneH, ...filtered.personal, ...filtered.r1, ...filtered.waitingConfirmation,
+        ].filter((entry) => entry.date === iso && isPausedCommonTask(entry)), true), false),
         blocked: sortTasksByOrder(
           filtered.blocked.filter(
-            (x) => x.date === iso && !isWaitingClientTask(x) && !isRoutedWaitingConfirmation(x)
+            (x) => x.date === iso && !isPausedCommonTask(x) && !isWaitingClientTask(x) && !isRoutedWaitingConfirmation(x)
           ),
           false,
           true
         ),
         oneH: sortTasksByOrder(
           filtered.oneH.filter(
-            (x) => x.date === iso && !isWaitingClientTask(x) && !isRoutedWaitingConfirmation(x)
+            (x) => x.date === iso && !isPausedCommonTask(x) && !isWaitingClientTask(x) && !isRoutedWaitingConfirmation(x)
           ),
           false
         ),
-        personal: sortTasksByOrder(filtered.personal.filter((x) => x.date === iso && !isWaitingClientTask(x)), false),
-        waitingConfirmation: sortTasksByOrder(filtered.waitingConfirmation.filter((entry) => entry.date === iso), false),
+        personal: sortTasksByOrder(filtered.personal.filter((x) => x.date === iso && !isPausedCommonTask(x) && !isWaitingClientTask(x)), false),
+        waitingConfirmation: sortTasksByOrder(filtered.waitingConfirmation.filter((entry) => entry.date === iso && !isPausedCommonTask(entry)), false),
         external: sortByTime(filtered.external.filter((x) => x.date === iso), (x) => x.time, (x) => x.title),
         internal: sortByTime(filtered.internal.filter((x) => x.date === iso), (x) => x.time, (x) => x.title),
         bz: sortByTime(filtered.bz.filter((x) => x.date === iso), (x) => x.time, (x) => x.title),
         r1: sortTasksByOrder(
           filtered.r1.filter(
-            (x) => x.date === iso && !isWaitingClientTask(x) && !isRoutedWaitingConfirmation(x)
+            (x) => x.date === iso && !isPausedCommonTask(x) && !isWaitingClientTask(x) && !isRoutedWaitingConfirmation(x)
           ),
           false
         ),
@@ -6038,8 +6049,10 @@ export default function CommonViewPage() {
                 ? dayData.externalHoliday
                 : rowId === "waitingClient"
                   ? dayData.waitingClient
-                  : rowId === "blocked"
-                    ? dayData.blocked
+                  : rowId === "paused"
+                    ? dayData.paused
+                    : rowId === "blocked"
+                      ? dayData.blocked
                     : isOneHSlotRowId(rowId)
                       ? getOneHEntriesForRow(dayData.oneH, rowId)
                       : rowId === "r1"
@@ -6083,9 +6096,9 @@ export default function CommonViewPage() {
       if (rowId === "externalHoliday") {
         return (entries as ExternalHolidayItem[]).map((e, idx: number) => `${idx + 1}. ${e.title}${e.note ? ` - ${e.note}` : ""}`)
       }
-      if (rowId === "waitingClient") {
+      if (rowId === "waitingClient" || rowId === "paused") {
         return (entries as FastTaskEntry[]).map(
-          (e, idx: number) => `${markerCommentPrefix(e)}${idx + 1}. ${commonMarkedTaskTitle(e.title)}${assigneesSuffix(e)}`
+          (e, idx: number) => `${markerCommentPrefix(e)}${idx + 1}. ${commonMarkedTaskTitle(e.title)}${e.pauseLabel ? ` ${e.pauseLabel}` : ""}${assigneesSuffix(e)}`
         )
       }
       if (rowId === "blocked") {
@@ -6535,6 +6548,7 @@ export default function CommonViewPage() {
   }
 
   const showCard = (type: CommonType, itemCount?: number) => {
+    if (type === "paused") return Boolean(itemCount)
     if (type === "waitingConfirmation") return typeFilters.size === 0 || typeFilters.has(type)
     if (taskFocusFilter !== "all" && !isFastTaskRowId(type)) return false
     if (taskFocusFilter === "startToday" && itemCount === 0) return false
@@ -8019,6 +8033,7 @@ export default function CommonViewPage() {
     leave: "Pushim vjetor ose feste",
     externalHoliday: "Festa zyrtare / External holiday",
     waitingClient: "Detyra qe jane ne pritje te veprimit, informacionit ose konfirmimit nga klienti.",
+    paused: "Detyrat në pauzë për datën e zgjedhur.",
     waitingConfirmation: "Detyrat në pritje të konfirmimit dhe personi i zgjedhur te Confirm by.",
     blocked: "JANE DETYRA ME PRIORITET TE LARTE MERRET VETËM ME ATË DETYRË ",
     oneH: "CDO DETYRE NGA GA KA STATUS 1H - THIRRET ÇDO 1 ORË NË TEAMS. THIRRET GA DHE PËRGJEGJËSAT. RAPORTOHET PROGRESI.",
@@ -8229,20 +8244,22 @@ export default function CommonViewPage() {
     const includeR1 = typeFilters.size === 0 || typeFilters.has("r1")
     const includeBlocked = typeFilters.size === 0 || typeFilters.has("blocked")
     const includePersonal = typeFilters.size === 0 || typeFilters.has("personal")
+    const taskRowSources = [
+      ...(includeBlocked ? filtered.blocked : []),
+      ...(includeOneH ? filtered.oneH : []),
+      ...(includePersonal ? filtered.personal : []),
+      ...(includeR1 ? filtered.r1 : []),
+      ...(typeFilters.size === 0 || typeFilters.has("waitingConfirmation") ? filtered.waitingConfirmation : []),
+    ]
     const waitingClientSource = sortTasksByOrder(
-      [
-        ...(includeBlocked ? filtered.blocked : []),
-        ...(includeOneH ? filtered.oneH : []),
-        ...(includePersonal ? filtered.personal : []),
-        ...(includeR1 ? filtered.r1 : []),
-      ].filter(isWaitingClientTask),
+      taskRowSources.filter((entry) => isWaitingClientTask(entry) && !isPausedCommonTask(entry)),
       isMultiDate
     )
     const activeOneH = filtered.oneH.filter(
-      (entry) => !isWaitingClientTask(entry) && !isRoutedWaitingConfirmation(entry)
+      (entry) => !isPausedCommonTask(entry) && !isWaitingClientTask(entry) && !isRoutedWaitingConfirmation(entry)
     )
     const activeR1 = filtered.r1.filter(
-      (entry) => !isWaitingClientTask(entry) && !isRoutedWaitingConfirmation(entry)
+      (entry) => !isPausedCommonTask(entry) && !isWaitingClientTask(entry) && !isRoutedWaitingConfirmation(entry)
     )
     const oneHTotal = activeOneH.length
     const r1Total = activeR1.length
@@ -8353,7 +8370,7 @@ export default function CommonViewPage() {
 
     const blockedSource = sortTasksByOrder(
       filtered.blocked.filter(
-        (entry) => !isWaitingClientTask(entry) && !isRoutedWaitingConfirmation(entry)
+        (entry) => !isPausedCommonTask(entry) && !isWaitingClientTask(entry) && !isRoutedWaitingConfirmation(entry)
       ),
       isMultiDate,
       true
@@ -8417,7 +8434,7 @@ export default function CommonViewPage() {
       isSystemTask: x.isSystemTask,
     }))
 
-    const personalSource = sortTasksByOrder(filtered.personal.filter((entry) => !isWaitingClientTask(entry)), isMultiDate)
+    const personalSource = sortTasksByOrder(filtered.personal.filter((entry) => !isWaitingClientTask(entry) && !isPausedCommonTask(entry)), isMultiDate)
     const buildPersonalItems = (group: PersonalTaskGroup): SwimlaneCell[] => {
       const rowId = PERSONAL_ROW_IDS.find((candidate) => getPersonalRowGroup(candidate) === group)
       const groupSource = rowId ? personalTasksForRow(personalSource, rowId) : []
@@ -8642,7 +8659,10 @@ export default function CommonViewPage() {
       isSystemTask: entry.isSystemTask,
     }))
     const waitingClientItems = taskWaitingCells(waitingClientSource)
-    const waitingConfirmationItems = taskWaitingCells(sortTasksByOrder(filtered.waitingConfirmation, isMultiDate))
+    const waitingConfirmationItems = taskWaitingCells(sortTasksByOrder(filtered.waitingConfirmation.filter((entry) => !isPausedCommonTask(entry)), isMultiDate))
+    const pausedItems = taskWaitingCells(sortTasksByOrder(
+      mergePrintTaskEntries("paused", taskRowSources.filter(isPausedCommonTask), true), isMultiDate,
+    )).map((entry) => ({ ...entry, isPaused: true, accentClass: "", oneHReportSlot: undefined }))
 
     const buildFastHeaderBreakdown = (items: SwimlaneCell[]) => {
       const eightAmCount = items.filter((item) => hasEightAmIndicator(item.title, item.isSystemTask)).length
@@ -8724,7 +8744,7 @@ export default function CommonViewPage() {
     const usersWithOneHSlot = (slot: OneHReportSlot) => {
       const usersWithSlot = new Set<string>()
       for (const item of commonData.oneH) {
-        if (item.date !== selectedOneHDate || isWaitingClientTask(item)) continue
+        if (item.date !== selectedOneHDate || isWaitingClientTask(item) || isPausedCommonTask(item)) continue
         if (normalizeOneHReportSlot(item.oneHReportSlot) !== slot) continue
         if (item.userId) usersWithSlot.add(item.userId)
         for (const assignee of entryAssignees(item)) {
@@ -8737,7 +8757,7 @@ export default function CommonViewPage() {
     const usersWithBlockedTask = new Set<string>()
     const usersWithAmBlockedTask = new Set<string>()
     for (const item of commonData.blocked) {
-      if (item.date !== selectedOneHDate || isWaitingClientTask(item)) continue
+      if (item.date !== selectedOneHDate || isWaitingClientTask(item) || isPausedCommonTask(item)) continue
       const coversAm = !item.finishPeriod || item.finishPeriod === "AM"
       if (item.userId) {
         usersWithBlockedTask.add(item.userId)
@@ -8894,6 +8914,14 @@ export default function CommonViewPage() {
         items: waitingConfirmationItems,
       },
       {
+        id: "paused",
+        label: "PAUZË",
+        count: pausedItems.length,
+        headerClass: "swimlane-header common-paused-group",
+        badgeClass: "swimlane-badge common-paused-group",
+        items: pausedItems,
+      },
+      {
         id: "blocked",
         label: "BLL",
         count: blockedItems.length,
@@ -8981,6 +9009,7 @@ export default function CommonViewPage() {
       leave: LeaveItem[]
       externalHoliday: ExternalHolidayItem[]
       waitingClient: FastTaskEntry[]
+      paused: FastTaskEntry[]
       waitingConfirmation: PersonalItem[]
       blocked: BlockedItem[]
       oneH: OneHItem[]
@@ -9005,12 +9034,14 @@ export default function CommonViewPage() {
     const waitingConfirmation = tasksForWeekTable(filtered.waitingConfirmation, "waitingConfirmation")
     const includeWaitingClientSource = (source: WeekTaskSource) =>
       !shortWeek || typeFilters.size === 0 || typeFilters.has(source)
-    const waitingClient = [
+    const taskRowSources = [
       ...(includeWaitingClientSource("blocked") ? blocked : []),
       ...(includeWaitingClientSource("oneH") ? oneH : []),
       ...(includeWaitingClientSource("personal") ? personal : []),
       ...(includeWaitingClientSource("r1") ? r1 : []),
-    ].filter(isWaitingClientTask)
+    ]
+    const waitingClient = taskRowSources.filter((entry) => isWaitingClientTask(entry) && !isPausedCommonTask(entry))
+    const paused = [...taskRowSources, ...waitingConfirmation].filter(isPausedCommonTask)
     
     weekISOs.forEach((iso) => {
       if (filtered.fullyCoveredDates.has(iso)) {
@@ -9029,6 +9060,7 @@ export default function CommonViewPage() {
           ],
           externalHoliday: filtered.externalHoliday.filter((x) => x.date === iso),
           waitingClient: [],
+          paused: [],
           waitingConfirmation: [],
           blocked: [],
           oneH: [],
@@ -9044,21 +9076,22 @@ export default function CommonViewPage() {
         }
         return
       }
-      const dailyOneH = oneH.filter((x) => x.date === iso && !isWaitingClientTask(x))
+      const dailyOneH = oneH.filter((x) => x.date === iso && !isPausedCommonTask(x) && !isWaitingClientTask(x))
       dataByDay[iso] = {
         late: filtered.late.filter((x) => x.date === iso),
         absent: filtered.absent.filter((x) => x.date === iso),
         leave: filtered.leave.filter((x) => iso >= x.startDate && iso <= x.endDate),
         externalHoliday: filtered.externalHoliday.filter((x) => x.date === iso),
         waitingClient: sortTasksByOrder(waitingClient.filter((x) => x.date === iso), false),
-        waitingConfirmation: sortTasksByOrder(waitingConfirmation.filter((entry) => entry.date === iso), false),
-        blocked: sortTasksByOrder(blocked.filter((x) => x.date === iso && !isWaitingClientTask(x)), false, true),
+        paused: sortTasksByOrder(paused.filter((entry) => entry.date === iso), false),
+        waitingConfirmation: sortTasksByOrder(waitingConfirmation.filter((entry) => entry.date === iso && !isPausedCommonTask(entry)), false),
+        blocked: sortTasksByOrder(blocked.filter((x) => x.date === iso && !isPausedCommonTask(x) && !isWaitingClientTask(x)), false, true),
         oneH: shortWeek ? dailyOneH.sort(compareShortWeekOneH) : sortTasksByOrder(dailyOneH, false),
-        personal: sortTasksByOrder(personal.filter((x) => x.date === iso && !isWaitingClientTask(x)), false),
+        personal: sortTasksByOrder(personal.filter((x) => x.date === iso && !isPausedCommonTask(x) && !isWaitingClientTask(x)), false),
         external: sortByTime(filtered.external.filter((x) => x.date === iso), (x) => x.time, (x) => x.title),
         internal: sortByTime(filtered.internal.filter((x) => x.date === iso), (x) => x.time, (x) => x.title),
         bz: sortByTime(filtered.bz.filter((x) => x.date === iso), (x) => x.time, (x) => x.title),
-        r1: sortTasksByOrder(r1.filter((x) => x.date === iso && !isWaitingClientTask(x)), false),
+        r1: sortTasksByOrder(r1.filter((x) => x.date === iso && !isPausedCommonTask(x) && !isWaitingClientTask(x)), false),
         problems: [
           ...filtered.problems.filter((x) => !x.everyday && x.date === iso),
           ...dailyProblems,
@@ -9371,6 +9404,7 @@ export default function CommonViewPage() {
                       <div className="single-day-print-task-content">
                         <div>
                           {chunkIndex * 6 + cellIndex + 1}.{" "}
+                          {item.isPaused && <TaskPauseBadge reportLabel={item.pauseLabel} />}
                           {row.id === "waitingConfirmation" ? renderWfcIndicator(item, true) : null}
                           {renderWfcText(
                             isPersonalRowId(row.id)
@@ -9413,6 +9447,7 @@ export default function CommonViewPage() {
         else if (row.id === "leave") dayEntries[iso] = dayData?.leave || []
         else if (row.id === "externalHoliday") dayEntries[iso] = dayData?.externalHoliday || []
         else if (row.id === "waitingClient") dayEntries[iso] = mergePrintTaskEntries(row.id, dayData?.waitingClient || [], true)
+        else if (row.id === "paused") dayEntries[iso] = mergePrintTaskEntries(row.id, dayData?.paused || [], true)
         else if (row.id === "waitingConfirmation") dayEntries[iso] = dayData?.waitingConfirmation || []
         else if (row.id === "blocked") dayEntries[iso] = mergePrintTaskEntries(row.id, dayData?.blocked || [], true)
         else if (isOneHSlotRowId(row.id)) {
@@ -11499,6 +11534,20 @@ export default function CommonViewPage() {
         .swimlane-title-text.expanded {
           display: inline;
           white-space: pre-wrap;
+        }
+        @media screen {
+          .swimlane-row-paused .swimlane-badges {
+            position: static;
+          }
+          .swimlane-row-paused .swimlane-title-row-toggle {
+            position: absolute;
+            top: 6px;
+            right: 6px;
+          }
+          .swimlane-pause-badge-collapsed > .task-pause-badge + span,
+          .swimlane-title .swimlane-marker-comment-collapsed {
+            display: none;
+          }
         }
         .swimlane-title-toggle {
           position: absolute;
@@ -16603,6 +16652,7 @@ export default function CommonViewPage() {
                       if (rowId === "leave") return "leave"
                       if (rowId === "externalHoliday") return "externalHoliday"
                       if (rowId === "waitingClient") return "waiting-client"
+                      if (rowId === "paused") return "common-paused-group"
                       if (rowId === "waitingConfirmation") return "waiting-confirmation"
                       if (rowId === "blocked") return "blocked"
                       if (isOneHSlotRowId(rowId as CommonType)) return "oneh"
@@ -16826,7 +16876,7 @@ export default function CommonViewPage() {
                             ) : null}
                           </div>
                         ))
-                      } else if (isOneHSlotRowId(row.id) || row.id === "r1" || row.id === "waitingClient" || row.id === "waitingConfirmation") {
+                      } else if (isOneHSlotRowId(row.id) || row.id === "r1" || row.id === "waitingClient" || row.id === "waitingConfirmation" || row.id === "paused") {
                         const tasks = entries as FastTaskEntry[]
                         const renderTask = (e: FastTaskEntry, idx: number) => (
                           <div
@@ -16842,7 +16892,7 @@ export default function CommonViewPage() {
                             <div className="week-table-entry-main">
                                   <span>
                                   <span className="week-table-line-number">{idx + 1}.</span>
-                                  {(isOneHSlotRowId(row.id) || row.id === "r1" || e.oneHReportSlot) ? (
+                                  {row.id !== "paused" && (isOneHSlotRowId(row.id) || row.id === "r1" || e.oneHReportSlot) ? (
                                     <span className="oneh-slot-indicator">{getOneHReportSlotLabel(e.oneHReportSlot)}</span>
                                   ) : null}
                                   {getCommonTaskPeriodLabel(e.finishPeriod) !== period && (
@@ -16853,7 +16903,7 @@ export default function CommonViewPage() {
                                   {hasEightAmIndicator(e.title, e.isSystemTask) ? (
                                     <span className="time-indicator">08:00</span>
                                   ) : null}
-                                  {e.isPaused && <TaskPauseBadge reportLabel={e.pauseLabel} />}
+                                  {(e.isPaused || row.id === "paused") && <TaskPauseBadge reportLabel={e.pauseLabel} />}
                                   {renderCommonTaskStatusIndicator(e)}
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
@@ -17366,7 +17416,7 @@ export default function CommonViewPage() {
                                 aria-label={isTitleRowOpen ? `Hide ${row.label} full titles` : `Show ${row.label} full titles`}
                                 title={isTitleRowOpen ? `Hide ${row.label} full titles` : `Show ${row.label} full titles`}
                               >
-                                +
+                                {row.id === "paused" && isTitleRowOpen ? "−" : "+"}
                               </button>
                             ) : null}
                           </span>
@@ -17468,6 +17518,7 @@ export default function CommonViewPage() {
                             const isNoteOpen = openSwimlaneNoteId === noteKey
                             const isTitleRowOpen = openSwimlaneTitleRows.has(row.id)
                             const isTitleExpandable = TITLE_EXPANDABLE_SWIMLANE_ROWS.includes(row.id)
+                            const hidePauseDetails = row.id === "paused" && !isTitleRowOpen
                             const taskStatusIndicator = !cell.placeholder && isFastTaskRowId(row.id)
                               ? renderCommonTaskStatusIndicator(cell, isPersonalRowId(row.id))
                               : null
@@ -17598,7 +17649,7 @@ export default function CommonViewPage() {
                                             {cell.isCalendarMeeting ? <span className="calendar-meeting-badge">CAL</span> : null}
                                           </span>
                                         ) : null}
-                                        {isFastTaskRowId(row.id) && row.id !== "waitingClient" && row.id !== "waitingConfirmation"
+                                        {isFastTaskRowId(row.id) && row.id !== "waitingClient" && row.id !== "waitingConfirmation" && row.id !== "paused"
                                           ? renderFastTaskReorderControls(row.items, cell)
                                           : null}
                                         {reviewButton}
@@ -17638,7 +17689,7 @@ export default function CommonViewPage() {
                                             {cell.isCalendarMeeting ? <span className="calendar-meeting-badge">CAL</span> : null}
                                           </span>
                                         ) : null}
-                                        {isFastTaskRowId(row.id) && row.id !== "waitingClient" && row.id !== "waitingConfirmation"
+                                        {isFastTaskRowId(row.id) && row.id !== "waitingClient" && row.id !== "waitingConfirmation" && row.id !== "paused"
                                           ? renderFastTaskReorderControls(row.items, cell)
                                           : null}
                                         {reviewButton}
@@ -17668,9 +17719,19 @@ export default function CommonViewPage() {
                                     ) : null}
                                     <div className="swimlane-title">
                                       {cell.mira_dictation_source && <span className="block text-xs text-muted-foreground">{miraDictationLabel(cell.mira_dictation_source)}</span>}
-                                      {cell.isPaused && <TaskPauseBadge reportLabel={cell.pauseLabel} />}
+                                      {cell.isPaused && (
+                                        <div className={hidePauseDetails ? "contents swimlane-pause-badge-collapsed" : "contents"}>
+                                          <TaskPauseBadge reportLabel={cell.pauseLabel} />
+                                        </div>
+                                      )}
                                       {!cell.assignees?.length && !cell.assigneeLabels?.length ? taskStatusIndicator : null}
-                                      {isFastTaskRowId(row.id) ? <TaskMarkerComment comment={cell.oneHMarkerComment} taskId={cell.taskId} /> : null}
+                                      {isFastTaskRowId(row.id) ? (
+                                        <TaskMarkerComment
+                                          comment={cell.oneHMarkerComment}
+                                          taskId={cell.taskId}
+                                          className={hidePauseDetails ? "swimlane-marker-comment-collapsed" : undefined}
+                                        />
+                                      ) : null}
                                       <span className="swimlane-print-title">
                                         {cell.meetingRelation ? <span className="meeting-relation-badge" title={`${cell.meetingRelation === "PARA" ? "Para" : "Pas"} takimit extern`}>{cell.meetingRelation}</span> : null}
                                         {commonPrintTitleLine(
@@ -17687,7 +17748,7 @@ export default function CommonViewPage() {
                                         {cell.meetingRelation ? <span className="meeting-relation-badge" title={`${cell.meetingRelation === "PARA" ? "Para" : "Pas"} takimit extern`}>{cell.meetingRelation}</span> : null}
                                         {isTitleRowOpen
                                           ? highlightWfcReactNode(renderMarkedNoteContent(stripInitialsPrefix(cell.title), cell.title))
-                                          : renderCommonMarkedTitleLine(cell.title)}
+                                          : renderCommonMarkedTitleLine(cell.title, !hidePauseDetails)}
                                       </span>
                                     </div>
                                   </div>

@@ -64,29 +64,14 @@ class M3DatabaseTests(unittest.IsolatedAsyncioTestCase):
                 jobs += (await api.collect_questions(db, now=now, phase=phase))['jobs']
             return jobs
 
-    async def test_all_tasks_get_cards_and_bulk_preserves_individual_no_and_comment(self):
-        target = await self.setup_tomorrow()
-        extra_id = uuid.uuid4()
+    async def test_tomorrow_only_sends_questions_for_missing_1h_slots(self):
+        await self.setup_tomorrow()
         async with self.sessions() as db:
-            db.add(Task(id=extra_id, title='Continues beyond tomorrow', assigned_to=self.uid,
-                status='TODO', start_date=datetime.combine(target, time(8), report_timezone()),
-                due_date=datetime.combine(target + timedelta(days=3), time(16), report_timezone())))
+            task = await db.get(Task, self.task_id)
+            task.one_h_report_slot = None
             await db.commit()
         jobs = [job for job in await self.claim('tomorrow') if job['discord_user_id'] == '11']
-        cards = [job for job in jobs if job['kind'] == 'tomorrow_task']
-        self.assertEqual(len(cards), 2)
-        self.assertEqual(jobs[-1]['kind'], 'tomorrow')
-        first = next(job for job in cards if job['task_id'] == str(self.task_id))
-        second = next(job for job in cards if job['task_id'] == str(extra_id))
-        await self.reply(first, 'JO', comment='Not ready')
-        await self.reply(second, 'comment', comment='Will work in the afternoon')
-        self.assertFalse((await self.opened(second))['answered'])
-        footer = jobs[-1]
-        live = await self.opened(footer)
-        await self.reply(footer, 'PO', plan_key=live['plan_key'])
-        one, two = await self.opened(first), await self.opened(second)
-        self.assertEqual((one['answer']['action'], one['comment']), ('JO', 'Not ready'))
-        self.assertEqual((two['answer']['action'], two['comment']), ('PO', 'Will work in the afternoon'))
+        self.assertEqual([job['kind'] for job in jobs], ['slot'])
 
     async def opened(self, job, actor=None):
         async with self.sessions() as db:
@@ -188,7 +173,7 @@ class M3DatabaseTests(unittest.IsolatedAsyncioTestCase):
             await self.reply(job, 'comment', comment='Not mine now')
         self.assertEqual(raised.exception.status_code, 403)
 
-    async def test_tomorrow_summary_due_question_and_missing_slot(self):
+    async def test_tomorrow_slot_still_saves_for_the_target_day(self):
         target = await self.setup_tomorrow()
         async with self.sessions() as db:
             task = await db.get(Task, self.task_id)
@@ -196,26 +181,13 @@ class M3DatabaseTests(unittest.IsolatedAsyncioTestCase):
             await db.commit()
         jobs = await self.claim('tomorrow')
         own = [job for job in jobs if job['discord_user_id'] == '11']
-        self.assertEqual({job['kind'] for job in own}, {'tomorrow', 'tomorrow_task', 'slot'})
-        summary = next(job for job in own if job['kind'] == 'tomorrow')
-        live = await self.opened(summary)
-        self.assertEqual(live['target_date'], target.isoformat())
-        self.assertEqual(len(live['snapshot']['tasks']), 1)
-        due = next(job for job in own if job['kind'] == 'tomorrow_task')
-        async with self.sessions() as db:
-            await api.acknowledge(uuid.UUID(due['id']), api.Receipt(**self.actor.model_dump(), message_id='12345'), db)
-        result = await self.reply(summary, 'PO', plan_key=live['plan_key'])
-        self.assertEqual([update['message_id'] for update in result['updates']], ['12345'])
-        self.assertEqual((await self.opened(due))['answer']['action'], 'PO')
-        slot = next(job for job in own if job['kind'] == 'slot')
+        self.assertEqual([job['kind'] for job in own], ['slot'])
+        slot = own[0]
         live = await self.opened(slot)
         await self.reply(slot, 'slot', slot='14:20', expected_slot_key=api.rules.context_key('slot', live['snapshot']))
         async with self.sessions() as db:
             saved = (await db.execute(select(TaskOneHReportSlot))).scalar_one()
             self.assertEqual((saved.report_date, saved.one_h_report_slot), (target, '14:20'))
-            q = await db.get(Question, uuid.UUID(slot['id']))
-            self.assertTrue(q.answered_at)
-        self.assertFalse((await self.opened(summary))['plan_changed'])
 
     async def test_slot_conflict_keeps_own_then_can_align_with_peer(self):
         await self.setup_tomorrow(shared=True)
@@ -228,24 +200,21 @@ class M3DatabaseTests(unittest.IsolatedAsyncioTestCase):
         await self.reply(slot, 'slot', slot='10:00', expected_slot_key=api.rules.context_key('slot', live['snapshot']), expected_answered_at=live['answered_at'])
         self.assertTrue((await self.opened(slot)).get('resolved'))
 
-    async def test_stale_plan_and_dates_cannot_overwrite_platform_changes(self):
-        await self.setup_tomorrow()
-        jobs = await self.claim('tomorrow')
-        summary = next(job for job in jobs if job['kind'] == 'tomorrow' and job['discord_user_id'] == '11')
-        due = next(job for job in jobs if job['kind'] == 'tomorrow_task' and job['discord_user_id'] == '11')
-        old_plan, old_task = await self.opened(summary), await self.opened(due)
-        async with self.sessions() as db:
-            task = await db.get(Task, self.task_id)
-            task.due_date += timedelta(days=1)
-            changed_due = task.due_date
-            await db.commit()
-        with self.assertRaises(HTTPException) as raised:
-            await self.reply(summary, 'PO', plan_key=old_plan['plan_key'])
-        self.assertEqual(raised.exception.status_code, 409)
-        with self.assertRaises(HTTPException) as raised:
-            await self.reply(due, 'postpone', comment='Move', start_date=datetime.fromisoformat(old_task['live_dates']['start_date']),
-                due_date=changed_due + timedelta(days=1), expected_dates=old_task['live_dates'])
-        self.assertEqual(raised.exception.status_code, 409)
+    async def test_existing_tomorrow_questions_can_no_longer_be_answered(self):
+        target = await self.setup_tomorrow()
+        for kind in ('tomorrow', 'tomorrow_task'):
+            async with self.sessions() as db:
+                q = Question(link_id=self.link_id, day=self.day, target_date=target,
+                    task_id=self.task_id if kind == 'tomorrow_task' else None,
+                    kind=kind, context_key=kind, snapshot={'title': 'Old question'},
+                    lease_until=datetime.now(timezone.utc))
+                db.add(q)
+                await db.commit()
+                job = {'id': str(q.id)}
+            self.assertTrue((await self.opened(job))['retired'])
+            with self.assertRaises(HTTPException) as raised:
+                await self.reply(job, 'PO')
+            self.assertEqual(raised.exception.status_code, 410)
 
     async def test_progress_and_done_use_normal_updates_and_preserve_report_comment(self):
         jobs = await self.claim()
@@ -272,8 +241,7 @@ class M3DatabaseTests(unittest.IsolatedAsyncioTestCase):
             reviewer = await db.get(User, self.uid2)
             reviewer.username, reviewer.full_name = 'diellza.veliu', 'Diellza Veliu'
             await db.commit()
-        await self.setup_tomorrow()
-        job = next(job for job in await self.claim('tomorrow') if job['kind'] == 'tomorrow_task' and job['discord_user_id'] == '11')
+        job = next(job for job in await self.claim() if job['kind'] == 'untouched' and job['discord_user_id'] == '11')
         live = await self.opened(job)
         start, due = (datetime.fromisoformat(live['live_dates'][field]) for field in ('start_date', 'due_date'))
         result = await self.reply(job, 'postpone', comment='Pres të dhëna', start_date=start,
@@ -325,8 +293,7 @@ class M3DatabaseTests(unittest.IsolatedAsyncioTestCase):
             reviewer = await db.get(User, self.uid2)
             reviewer.username = 'diellza.veliu'
             await db.commit()
-        await self.setup_tomorrow()
-        job = next(job for job in await self.claim('tomorrow') if job['kind'] == 'tomorrow_task' and job['discord_user_id'] == '11')
+        job = next(job for job in await self.claim() if job['kind'] == 'untouched' and job['discord_user_id'] == '11')
         live = await self.opened(job)
         start, due = (datetime.fromisoformat(live['live_dates'][f]) for f in ('start_date', 'due_date'))
         result = await self.reply(job, 'postpone', comment='Pres të dhëna', start_date=start,
@@ -341,8 +308,7 @@ class M3DatabaseTests(unittest.IsolatedAsyncioTestCase):
     async def test_postpone_missing_reviewer_or_failed_persist_rolls_back_everything(self):
         from app.api.routers import discord_m2_postponements as approvals
         from app.models.discord_m2_postponement import DiscordM2Postponement as Request
-        await self.setup_tomorrow()
-        job = next(job for job in await self.claim('tomorrow') if job['kind'] == 'tomorrow_task' and job['discord_user_id'] == '11')
+        job = next(job for job in await self.claim() if job['kind'] == 'untouched' and job['discord_user_id'] == '11')
         live = await self.opened(job)
         start, due = (datetime.fromisoformat(live['live_dates'][f]) for f in ('start_date', 'due_date'))
         with self.assertRaises(HTTPException):

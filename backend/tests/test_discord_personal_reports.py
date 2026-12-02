@@ -16,6 +16,39 @@ from tests import test_discord_m3_database as m3_fixtures
 
 
 class ReportUITests(unittest.IsolatedAsyncioTestCase):
+    async def test_m2_skips_a_pm_question_answered_in_my_view_after_loading_report(self):
+        job = {'id': 'pm', 'kind': 'continuation', 'discord_user_id': '11',
+               'snapshot': {'title': 'Task'}}
+        channel = SimpleNamespace(send=AsyncMock())
+        bot = SimpleNamespace(private_channel=AsyncMock(return_value=channel), bridge=AsyncMock(side_effect=[
+            {'jobs': [job], 'day': '2026-10-29'}, {**job, 'my_view_pm_choice': 'JO'},
+        ]))
+        interaction = SimpleNamespace(guild_id=22, channel_id=33, user=SimpleNamespace(id=11),
+            followup=SimpleNamespace(send=AsyncMock()), edit_original_response=AsyncMock())
+        await discord_reports.show(bot, interaction, 'm2')
+        channel.send.assert_not_awaited()
+        self.assertIn('Nuk ke pika', interaction.edit_original_response.await_args.kwargs['content'])
+
+    async def test_m2_scheduled_delivery_rechecks_a_pm_answer_before_sending(self):
+        job = {'id': 'pm', 'kind': 'continuation', 'discord_user_id': '11',
+               'guild_id': '22', 'channel_id': '33', 'answered': False}
+        for choice in ('PO', 'JO'):
+            bot = SimpleNamespace(private_channel=AsyncMock(return_value=SimpleNamespace(id=33)),
+                bridge=AsyncMock(return_value={**job, 'my_view_pm_choice': choice}),
+                http=SimpleNamespace(request=AsyncMock()))
+            await discord_m2_client.send_one(bot, job)
+            bot.bridge.assert_awaited_once()
+            bot.http.request.assert_not_awaited()
+
+    async def test_m2_am_card_keeps_the_deadline_question_without_repeating_pm(self):
+        job = {'id': 'am', 'kind': 'unfinished', 'discord_user_id': '11',
+               'snapshot': {'title': 'Task', 'due_label': 'SOT'}, 'my_view_pm_choice': 'JO'}
+        message = discord_m2_client.prompt(job)
+        self.assertNotIn('A vazhdon me këtë detyrë në PM?', message)
+        self.assertIn('Pse nuk është kryer?', message)
+        self.assertIn('Nuk vazhdon në PM', message)
+        self.assertFalse(any('pf:m2:continue:' in item.custom_id for item in discord_m2_client.controls(job).children))
+
     async def test_slash_reports_send_each_live_question_with_scheduled_text_and_controls(self):
         for kind, client in [('m2', discord_m2_client), ('m3', discord_m3_client)]:
             jobs = [{'id': str(uuid.uuid4()), 'kind': 'delivery', 'snapshot': {'title': f'Task {i}'},
@@ -172,7 +205,7 @@ class M3PersonalReportTests(unittest.IsolatedAsyncioTestCase):
         saved = next(item for item in reopened['jobs'] if item['id'] == job['id'])
         self.assertEqual(saved['answer']['action'], 'PO')
 
-    async def test_m3_command_includes_both_windows_and_bulk_confirmation_preserves_individual_reply(self):
+    async def test_m3_command_includes_today_and_tomorrow_slots_without_plan_confirmation(self):
         from datetime import time
         from app.models.task import Task
         from app.services.primeflow_report import report_timezone
@@ -187,22 +220,11 @@ class M3PersonalReportTests(unittest.IsolatedAsyncioTestCase):
             repeated = await discord_m3.personal_report(self.actor, db)
         jobs = first['jobs']
         self.assertEqual([job['id'] for job in jobs], [job['id'] for job in repeated['jobs']])
-        self.assertTrue({'untouched', 'delivery', 'tomorrow_task', 'slot', 'tomorrow'} <= {job['kind'] for job in jobs})
+        self.assertTrue({'untouched', 'delivery', 'slot'} <= {job['kind'] for job in jobs})
         self.assertTrue(all(job['discord_user_id'] == '11' for job in jobs))
-        tomorrow_start = next(i for i, job in enumerate(jobs) if job['kind'] in {'tomorrow_task', 'slot', 'tomorrow'})
-        self.assertTrue(all(job['kind'] in {'untouched', 'delivery', 'meeting'} for job in jobs[:tomorrow_start]))
-        self.assertEqual(jobs[-1]['kind'], 'tomorrow')
-        child = next(job for job in jobs if job['kind'] == 'tomorrow_task')
-        self.assertEqual(child['target_date'], target.isoformat())
-        await self.reply(child, 'JO', comment='Needs more time')
-        async with self.sessions() as db:
-            report = await discord_m3.personal_report(self.actor, db)
-            footer = report['jobs'][-1]
-            live = await discord_m3.open_question(uuid.UUID(footer['id']), self.actor, db)
-        await self.reply(footer, 'PO', plan_key=live['plan_key'])
-        async with self.sessions() as db:
-            saved = await discord_m3.open_question(uuid.UUID(child['id']), self.actor, db)
-        self.assertEqual((saved['answer']['action'], saved['comment']), ('JO', 'Needs more time'))
+        self.assertFalse({'tomorrow_task', 'tomorrow'} & {job['kind'] for job in jobs})
+        self.assertEqual(jobs[-1]['kind'], 'slot')
+        self.assertEqual(jobs[-1]['target_date'], target.isoformat())
 
     async def test_answer_remains_visible_when_progress_removes_task_from_section(self):
         async with self.sessions() as db:

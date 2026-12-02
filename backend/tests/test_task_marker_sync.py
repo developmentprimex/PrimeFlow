@@ -28,6 +28,47 @@ def _task(assignee_id, marker):
     return SimpleNamespace(assigned_to=assignee_id, one_h_marker=marker, is_active=True)
 
 
+def test_pausing_a_note_task_clears_only_the_selected_assignees_symbol():
+    first, second = uuid4(), uuid4()
+    paused, peer = _task(first, "KA"), _task(second, "GENT")
+    paused.one_h_marker_comment = "Keep the comment"
+    state = GaNoteTaskAssigneeStateUpdate(
+        assignee_id=first, status=TaskStatus.IN_PROGRESS, pause_days=1,
+        pause_comment="Waiting on documents", one_h_marker="KA",
+    )
+    sync = AsyncMock()
+    with patch("app.services.task_marker.sync_task_marker", sync):
+        asyncio.run(sync_note_assignee_markers(None, [paused, peer], [state]))
+
+    sync.assert_awaited_once_with(None, paused, None, marker_comment="Keep the comment", actor_email=None)
+    assert peer.one_h_marker == "GENT"
+
+
+@pytest.mark.parametrize("delegated", [False, True])
+def test_pausing_a_shared_task_clears_the_personal_override_and_keeps_the_base_symbol(delegated):
+    from app.services import task_reporting_choices as choices
+
+    owner, peer = uuid4(), uuid4()
+    task = SimpleNamespace(id=uuid4(), one_h_marker="KA", one_h_marker_comment=None)
+    user = SimpleNamespace(id=peer if delegated else owner, email="staff@example.org")
+    day = date(2026, 11, 25)
+    state = {"value": "GENT", "marker_comment": "Keep the comment"}
+    with (
+        patch.object(choices, "choice_members", AsyncMock(return_value=({task.id: {owner, peer}}, {}))),
+        patch.object(choices, "personal_choices", AsyncMock(return_value={(task.id, str(owner), "marker"): state})),
+        patch.object(choices, "add_audit_log") as record,
+    ):
+        ownership = {"owner_id": owner} if delegated else {}
+        asyncio.run(choices.clear_marker_for_pause(None, task, user, day, **ownership))
+
+    record.assert_called_once()
+    assert record.call_args.kwargs["actor_user_id"] == user.id
+    assert record.call_args.kwargs["after"]["owner_id"] == str(owner)
+    assert record.call_args.kwargs["after"]["value"] is None
+    assert record.call_args.kwargs["after"]["marker_comment"] == "Keep the comment"
+    assert task.one_h_marker == "KA"
+
+
 def test_top_level_note_symbol_edits_the_note():
     assignee_id = uuid4()
     payload = GaNoteTaskBundleUpdate(one_h_marker="QUESTION")

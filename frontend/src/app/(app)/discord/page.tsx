@@ -209,10 +209,10 @@ export default function DiscordAssistantPage() {
           </section>
 
           <section className="rounded-xl border bg-card p-6">
-            <h2 className="mb-4 font-semibold">Kur të pyet asistenti</h2>
+            <h2 className="mb-4 font-semibold">Ftesat për takimet 1H</h2>
             <p className="mb-4 text-sm text-muted-foreground">Nga e hëna në të premte, sipas zonës {connection.timezone}.</p>
             <table className="w-full text-left text-sm">
-              <thead><tr className="border-b"><th className="py-2">Ora e pyetjes</th><th>Për detyrat</th></tr></thead>
+              <thead><tr className="border-b"><th className="py-2">Orari</th><th>Takimi</th></tr></thead>
               <tbody>{connection.schedule.map(row => <tr className="border-b last:border-0" key={row.bucket}><td className="py-2 tabular-nums">{row.at}</td><td>{["AM", "PM"].includes(row.bucket) ? row.bucket : `Sloti ${row.bucket}`}</td></tr>)}</tbody>
             </table>
           </section>

@@ -18,7 +18,7 @@ from sqlalchemy import delete, exists, func, insert, literal, null, or_, select,
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, load_only
 
-from app.api.access import ensure_department_access, ensure_manager_or_admin, ensure_task_editor
+from app.api.access import daily_report_subject_id, ensure_department_access, ensure_manager_or_admin, ensure_task_editor
 from app.api.deps import get_current_user
 from app.config import settings
 from app.db import get_db
@@ -1337,6 +1337,7 @@ async def _require_rlz_completion_comment(
     actor_is_assignee: bool,
     override_reason: str | None,
     from_admin_tasks: bool = False,
+    subject_id: uuid.UUID | None = None,
 ) -> bool:
     """Return True when a manager/admin used an audited exceptional override."""
     if not task.is_active or task.department_id is None:
@@ -1349,7 +1350,7 @@ async def _require_rlz_completion_comment(
         await db.execute(
             select(TaskUserComment.comment).where(
                 TaskUserComment.task_id == task.id,
-                TaskUserComment.user_id == user.id,
+                TaskUserComment.user_id == (subject_id or user.id),
             )
         )
     ).scalar_one_or_none()
@@ -2293,6 +2294,8 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
     pause_periods = update_pause_periods(
         None, _realization_today(), pause_days, reason=payload.pause_reason, comment=payload.pause_comment,
     ) if pause_days is not None else None
+    if pause_days and payload.one_h_marker:
+        payload = payload.model_copy(update={"one_h_marker": None})
     if status_value == TaskStatus.DONE:
         completed_at = completed_at or datetime.now(timezone.utc)
     else:
@@ -3023,7 +3026,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
         reason_code=payload.postponement_reason_code, comment=payload.postponement_comment,
     )
     slot_set = _payload_has_field(payload, "one_h_report_slot")
-    marker_set = _payload_has_field(payload, "one_h_marker")
+    marker_set = _payload_has_field(payload, "one_h_marker") and not (pause_changed and payload.pause_days)
     task_type_edits = {
         field: getattr(payload, field) for field in reporting_choices.TASK_TYPE_FIELDS
         if _payload_has_field(payload, field)
@@ -3104,12 +3107,27 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
                 marker_by_ga=bool(payload.one_h_marker and marker_is_by_ga(user.email)),
             )
 
+    if payload.expected_title is not None and payload.expected_title != task.title:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Task title changed. Reload it before saving.")
+
     if before_update is not None:
         await before_update(task)
 
+    report_subject_id = await daily_report_subject_id(db, user, payload.daily_report_user_id)
+    report_subject = user
+    if report_subject_id != user.id:
+        if not await _is_user_assigned_to_task(db, task, report_subject_id):
+            raise HTTPException(403, "The selected employee is not assigned to this task")
+        report_subject = await db.get(User, report_subject_id)
+        if payload.status is not None:
+            add_audit_log(db=db, actor_user_id=user.id, entity_type="task", entity_id=task_id,
+                          action="DAILY_REPORT_STATUS_UPDATE",
+                          before={"status": _enum_value(task.status)},
+                          after={"status": payload.status.value, "user_id": str(report_subject_id)})
+
     question_status_requested = payload.status if task.question_origin_id is not None else None
     question_status_override: TaskStatus | None = None
-    if question_status_requested is not None and not is_assigned_to_task:
+    if question_status_requested is not None and not (is_assigned_to_task or report_subject_id != user.id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Each assignee must update their own question task status",
@@ -3224,11 +3242,12 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
                 actor_is_assignee=True,
                 override_reason=payload.completion_override_reason,
                 from_admin_tasks=from_admin_tasks,
+                subject_id=report_subject_id,
             )
         question_status_override = await _set_question_task_user_completion(
             db,
             task=task,
-            user=user,
+            user=report_subject,
             is_done=question_status_requested == TaskStatus.DONE,
         )
         payload = payload.model_copy(update={"status": None, "completed_at": None})
@@ -3238,7 +3257,6 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
     start_date_set = _payload_has_field(payload, "start_date")
     due_date_set = _payload_has_field(payload, "due_date")
     finish_period_set = _payload_has_field(payload, "finish_period")
-    one_h_marker_set = _payload_has_field(payload, "one_h_marker")
     effective_start_date = _as_utc_datetime(payload.start_date) if start_date_set else _as_utc_datetime(task.start_date)
     effective_due_date = _as_utc_datetime(payload.due_date) if due_date_set else _as_utc_datetime(task.due_date)
     if (
@@ -3443,7 +3461,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
 
     current_status_raw = _enum_value(task.status)
     target_status_raw = payload.status.value if payload.status is not None else current_status_raw
-    actor_is_assignee_for_completion = await _is_user_assigned_to_task(db, task, user.id)
+    actor_is_assignee_for_completion = report_subject_id != user.id or await _is_user_assigned_to_task(db, task, user.id)
     completion_override_used = False
     if (
         payload.status == TaskStatus.DONE
@@ -3457,6 +3475,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
             actor_is_assignee=actor_is_assignee_for_completion,
             override_reason=payload.completion_override_reason,
             from_admin_tasks=from_admin_tasks,
+            subject_id=report_subject_id,
         )
         if completion_override_used:
             add_audit_log(
@@ -3664,7 +3683,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
             task.one_h_report_slot = payload.one_h_report_slot
             if coordinate:
                 await _store_task_slot(db, task.id, slot_day, payload.one_h_report_slot)
-    if one_h_marker_set and not personal_marker:
+    if marker_set and not personal_marker:
         await sync_task_marker(
             db, task, payload.one_h_marker, actor_email=user.email,
             marker_comment=payload.one_h_marker_comment,
@@ -4002,10 +4021,13 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
 
     if pause_changed or (task.pause_periods and task.status == TaskStatus.DONE and before["status"] != TaskStatus.DONE):
         _check_task_pause(payload.pause_days, task.status)
+        pause_day = _realization_today()
         task.pause_periods = update_pause_periods(
-            task.pause_periods, _realization_today(), payload.pause_days,
+            task.pause_periods, pause_day, payload.pause_days,
             reason=payload.pause_reason, comment=payload.pause_comment,
         )
+        if payload.pause_days:
+            await reporting_choices.clear_marker_for_pause(db, task, user, pause_day, owner_id=report_subject_id)
 
     after = {
         "title": task.title,
@@ -4191,15 +4213,18 @@ async def deactivate_task(
 
 class TaskCommentUpdate(BaseModel):
     comment: str | None = None
+    user_id: uuid.UUID | None = None
 
 
 class TaskOneHReportSlotUpdate(BaseModel):
     report_date: date
+    user_id: uuid.UUID | None = None
     one_h_report_slot: str | None = None
     reporting_choice_confirmations: dict[str, dict[str, str]] = Field(default_factory=dict)
 
 
 class TaskOneHMarkerUpdate(BaseModel):
+    user_id: uuid.UUID | None = None
     one_h_marker: TaskMarkerValue | None = None
     one_h_marker_comment: str | None = Field(default=None, max_length=1000)
     reporting_choice_confirmations: dict[str, dict[str, str]] = Field(default_factory=dict)
@@ -4244,6 +4269,10 @@ async def update_task_one_h_report_slot_in_session(task_id, payload, db, user, *
     if not is_assigned:
         ensure_task_editor(user, task)
 
+    subject_id = await daily_report_subject_id(db, user, getattr(payload, "user_id", None))
+    if subject_id != user.id and not await _is_user_assigned_to_task(db, task, subject_id):
+        raise HTTPException(403, "The selected employee is not assigned to this task")
+
     if before_update is not None:
         await before_update(task)
 
@@ -4266,11 +4295,12 @@ async def update_task_one_h_report_slot_in_session(task_id, payload, db, user, *
     personal = coordinate_reporting and await reporting_choices.record_choice(
         db, task, group, user, field="slot", value=next_slot, day=slot_date,
         confirmation=payload.reporting_choice_confirmations.get("slot"),
+        subject_id=subject_id,
     )
 
     if slot_reminder == "ask" and next_slot == "16:00" and not task.is_r1 and not task.is_bllok:
         assignees = (await _assignees_for_tasks(db, [task.id])).get(task.id, [])
-        owners = {user.id} if personal else {person.id for person in assignees}
+        owners = {subject_id} if personal else {person.id for person in assignees}
         if not owners and task.assigned_to is not None:
             owners.add(task.assigned_to)
         await confirm_pm_block_slot(slot_reminder, db, slot_date, owners, period=task.finish_period)
@@ -4329,12 +4359,16 @@ async def update_task_one_h_marker(
 ) -> TaskOut:
     """Allow any authenticated user to classify a task shown in 1H SHTYPI."""
     task, group = await reporting_choices.lock_task_group(db, task_id)
+    subject_id = await daily_report_subject_id(db, user, payload.user_id)
+    if subject_id != user.id and not await _is_user_assigned_to_task(db, task, subject_id):
+        raise HTTPException(403, "The selected employee is not assigned to this task")
     marker_comment = marker_edit_comment(task, normalize_marker_comment(payload.one_h_marker, payload.one_h_marker_comment))
     marker_by_ga = bool(payload.one_h_marker and marker_is_by_ga(getattr(user, "email", None)))
     personal = await reporting_choices.record_choice(
         db, task, group, user, field="marker", value=payload.one_h_marker, day=current_effective_marker_date(),
         confirmation=payload.reporting_choice_confirmations.get("marker"),
         marker_comment=marker_comment, marker_by_ga=marker_by_ga,
+        subject_id=subject_id,
     )
     if not personal:
         await sync_task_marker(db, task, payload.one_h_marker, actor_email=getattr(user, "email", None),
@@ -4436,18 +4470,19 @@ async def update_task_user_comment_in_session(task_id, payload, db, user, *, app
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
     
-    # Check if user is assigned to the task
+    subject_id = await daily_report_subject_id(db, user, getattr(payload, "user_id", None))
+    # Check if the selected user is assigned to the task
     is_assigned = (
-        task.assigned_to == user.id
+        task.assigned_to == subject_id
         or (await db.execute(
             select(TaskAssignee).where(
                 TaskAssignee.task_id == task_id,
-                TaskAssignee.user_id == user.id
+                TaskAssignee.user_id == subject_id
             )
         )).scalar_one_or_none() is not None
     )
     if not is_assigned:
-        if user.role not in (UserRole.ADMIN, UserRole.MANAGER):
+        if subject_id != user.id or user.role not in (UserRole.ADMIN, UserRole.MANAGER):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You can only comment on tasks assigned to you",
@@ -4459,7 +4494,7 @@ async def update_task_user_comment_in_session(task_id, payload, db, user, *, app
         await db.execute(
             select(TaskUserComment).where(
                 TaskUserComment.task_id == task_id,
-                TaskUserComment.user_id == user.id
+                TaskUserComment.user_id == subject_id
             )
         )
     ).scalar_one_or_none()
@@ -4467,13 +4502,16 @@ async def update_task_user_comment_in_session(task_id, payload, db, user, *, app
     if user_comment is None:
         user_comment = TaskUserComment(
             task_id=task_id,
-            user_id=user.id,
+            user_id=subject_id,
             comment=payload.comment,
         )
         db.add(user_comment)
     else:
         previous = (user_comment.comment or '').rstrip()
         user_comment.comment = previous + '\n\n' + payload.comment if append and previous else payload.comment
+    if subject_id != user.id:
+        add_audit_log(db=db, actor_user_id=user.id, entity_type="task", entity_id=task_id,
+                      action="DAILY_REPORT_RESULT_COMMENT", after={"user_id": str(subject_id)})
     return task
 
 

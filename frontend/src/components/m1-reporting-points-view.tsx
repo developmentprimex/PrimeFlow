@@ -165,6 +165,7 @@ export function M1ReportingPointsView({ report, answers, disabled, onAnswerChang
       <div className="px-5 pb-5">
         <MorningReorganization body={answers.reorganization_form ?? answers.reorganization ?? ""}
           reasons={report.data.reorganization_reasons ?? null} showAllFollowUps legacyComment
+          reportPath={`/m1-reporting-points/${report.id}`}
           readOnly={disabled} maxLength={10000} onChange={(body) => onAnswerChange("reorganization_form", body)} />
       </div>
     </Point>

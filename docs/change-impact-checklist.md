@@ -105,6 +105,29 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 
 ## Varësi që nuk duhen harruar
 
+- Në Daily Report të Development, Graphic Design dhe Product Content,
+  kolona T/Y/O shfaq Start dhe Due njëra poshtë tjetrës. Klikimi mbi secilën
+  hap të dyja datat në të njëjtin dialog. Editori dërgon fushat e ndryshuara
+  në një kërkesë të vetme `PATCH /tasks/{id}` dhe përdor dialogun e arsyetimit
+  për shtyrje. Kontrollo anulimin, rendin e datave, ruajtjen e njërës ose
+  të dyjave dhe rifreskimin e Daily Report. Finance ka kolona të veçanta
+  dhe printimi e eksporti i Daily Report kanë formatimin e tyre. Common
+  View, planifikuesit, Realization, PX Notes/PX JAV dhe raportet 1H e M1/M2/M3
+  lexojnë datat e ruajtura përmes rrjedhave ekzistuese.
+
+- Etiketa e kuqe DL pranë butonit të hapjes së titullit në Daily Report
+  të Development, Graphic Design dhe Product Content
+  vendos ose heq `is_deadline_important` te `PATCH /tasks/{id}`.
+  Kontrollo shenjën, titullin dhe T/Y/O pas rifreskimit. Common View,
+  planifikuesit, Realization, 1H SHTYPI Today/Tomorrow, 1H Reports, M1/M2/M3
+  dhe eksportet lexojnë vlerën e ruajtur sipas rregullave të veta.
+
+- Filtri i përbashkët i raporteve M1/M2/M3 përjashton nga tabelat e detyrave
+  personat me mungesë gjithëditore. Tabelat MUNGESA dhe VONESA të M1, si edhe
+  tabela PV, ruajnë listën e plotë. Kontrollo mungesat gjithëditore dhe të
+  pjesshme në pamje, preview dhe email. Kur një raport i ruajtur nuk e ka
+  rreshtin e mungesës, rigjenerimi e merr përsëri nga Common Entries.
+
 - Në tabelat automatike të detyrave të M1 Start of Day, M2 Post-Break dhe
   M3 End of Day, kolona TITULLI merr vetëm rreshtin e zgjedhur si titull
   dhe ruan vijëzimin brenda tij. Kontrollo edhe tabelat e ripërdorura në
@@ -147,8 +170,8 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   fundin e intervalit. Kontrollo preview, email dhe eksportet, përfshirë
   tabelën SHTYPI të integruar në raportin 1H të GA-së. SHTYPI Sot/Nesër
   më vete, Common View dhe Mira Host kanë përzgjedhjen e tyre.
-  Discord pyet çdo ditë pune nga data
-  e fillimit deri te afati, për 08:00 në 11:00 dhe për DL AM në 11:50.
+  Kur hapet kartela 1H, Discord kërkon sqarim për 08:00 dhe DL AM vetëm
+  në datën e afatit.
   Pyet pse nuk është punuar kur statusi është TODO dhe pse nuk është kryer
   kur detyra mbetet e hapur në datën e afatit. Raportet e rifreskuara i
   lexojnë përgjigjet e ruajtura sipas datës, slotit, punonjësit dhe detyrës.
@@ -554,10 +577,15 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   e hap dhe − e mbyll. Kur hapet pa rreshta, mesazhi dallon draftet e
   ruajtura pa të dhënat e arsyeve.
   Të gjashtë raportet shtojnë te komenti ose përgjigjja e riorganizimit
-  nga një rresht për çdo kombinim unik të inicialeve, arsyes dhe detyrës,
-  p.sh. `EF: PROBLEM TEKNIK- 1H RAP`. Përmbledhja del edhe në parapamje,
+  nga një rresht të numëruar për çdo kombinim unik të inicialeve, arsyes
+  dhe detyrës, p.sh. `1) EF: PROBLEM TEKNIK- 1H RAP`. Përmbledhja del edhe në parapamje,
   email dhe eksportet përkatëse, duke ruajtur veçmas përgjigjen manuale.
-  Titujt e detyrave shfaqen si tekst i pastër. Në M3 End of Day,
+  Heqja e një pike nga lista e numëruar përjashton regjistrimet që përbëjnë
+  atë pikë nga përmbledhja, tabela dhe daljet e të njëjtit raport. Përjashtimi
+  ruhet në të dhënat e raportit dhe zbatohet pas rigjenerimit manual, automatik
+  ose nga Discord në M2/M3 PIKAT. Arsyet e detyrave në burim ruhen.
+  Titujt në përmbledhjen dhe tabelën e riorganizimit shfaqin vetëm
+  rreshtin e parë jo bosh si tekst të pastër. Në M3 End of Day,
   riorganizimi është pika e fundit e redaktueshme edhe kur mungon nga
   drafti i vjetër. Aliaset e pyetjes bashkohen duke ruajtur përgjigjen.
   M3 End of Day përdor formularin e përbashkët me BZ M3, KOMENT,
@@ -649,6 +677,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Pauzat e reja ruhen te `tasks.pause_periods`, me datën e fillimit dhe të
   fundit të përfshirë dhe komentin. Formulari dhe API-ja kërkojnë vetëm
   komentin, edhe për kopjet e PX Notes/PX JAV.
+
   Heqja e pauzës ruan sqarimin e ditëve të mëparshme. Raportet dhe eksportet
   shfaqin komentin e intervalit që mbulon datën e raportit dhe arsyen kur
   ajo është ruajtur.
@@ -661,14 +690,68 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Sfondi gri dhe etiketa `Pauzë` përdoren në My View dhe Department View
   (Development, Graphic Design, Product Content), Finance, Common View,
   Weekly/Monthly Planner, Realization, Open Tasks, Admin Tasks dhe faqet e
-  projekteve. Daily Report merr intervalet nga `reports.py`. Kontrollo ekranin,
-  printimin dhe Excel-in për datën e raportit, si edhe pamjen e ditës
+  projekteve. Etiketa e përbashkët «PAUZË» ka tekst 13 px dhe sfond më të
+  theksuar. Paleta gri e rreshtit përdoret edhe në raportet dhe eksportet
+  që marrin ngjyrat nga `task_pause.py`. Daily Report merr intervalet nga
+  `reports.py`. Kontrollo ekranin, printimin dhe Excel-in për datën e
+  raportit, si edhe pamjen e ditës
   së ardhshme në Finance dhe Admin Tasks. Në PX Notes dhe PX JAV, një shënim
   me disa detyra shfaq numrin e detyrave në pauzë kur pauza vlen vetëm për
   një pjesë të tyre. Raportet 1H, M1/M2/M3 dhe M1/M2/M3 PIKAT, si edhe eksportet,
   përdorin paletën e printimit dhe e mbajnë etiketën në formatin tekst.
   Kontrollo një ditë, disa ditë, heqjen para
   kohe dhe një pauzë të dytë, që ditët e pauzës së parë të mbeten të dukshme.
+  Vendosja në pauzë heq simbolin e përgjegjësit duke ruajtur komentin dhe
+  simbolet e kolegëve. Për detyrat me disa përgjegjës në të njëjtin rresht,
+  `task_reporting_choices.py` ruan heqjen si zgjedhje individuale. Paketa
+  e PX Notes/PX JAV përdor kopjen e veçantë të përgjegjësit.
+  Zgjedhësi 1H/R1 i raportit ditor fshihet gjatë pauzës. Sloti i ruajtur
+  mbetet në plan. Kontrollo përjashtimin sipas datës në Realization,
+  Weekly Planning Audit, Discord Task Deliveries, pyetjet M3 dhe tabelat
+  e detyrave pa slot në M1/M3. Kontrollo zbehjen e tekstit në ekran,
+  SHTYPI Sot/Nesër, 1H Reports, M1/M2/M3 dhe eksportet përkatëse.
+  Daily Report në My View dhe Department View, Finance, printimi
+  Daily/All Today dhe eksportet ditore renditen aktive → në pauzë → DONE
+  sipas datës së raportit. Renditja brenda secilit grup ruhet.
+  Common View (ditore/javore, printim dhe Excel) dhe 1H SHTYPI Sot/Nesër
+  mbledhin detyrat në pauzë te «PAUZË» për datën e raportit. Pauza ka
+  përparësi ndaj WFE dhe ndarjes në slote. 1H Reports i përjashton këto
+  detyra nga të gjitha slotet, përfshirë preview, email, eksportet dhe
+  kopjen e SHTYPI që përfshihet në emailin ose preview-n e GA.
+  Tabela e integruar e M3 merr rreshtin nga gjeneruesi i SHTYPI.
+  M1 Start of Day dhe M2 After Break kanë pikën automatike «DET NE PAUZE»
+  për datën e raportit. M3 End of Day përdor «N- DET NE PAUZE» për datën
+  e ardhshme të punës. Kreu «DITË NË PAUZË» ndahet në dy rreshta në ekran,
+  email, Word dhe PNG. Tabela e përbashkët shfaqet në ekran, email dhe
+  eksporte. Numri përfshin të dy kufijtë e intervalit kalendarik.
+  Në këto tri pika, komenti i pauzës ka kolonën «KOMENT». Shenja e pauzës
+  dhe arsyeja shfaqen te «TITULLI». Kontrollo edhe draftet e ruajtura
+  që kanë «Komenti:» në fund të titullit nga formati i mëparshëm.
+  Krahasimi i planit ditor lexon grupin dhe slotin e planifikuar të detyrës.
+
+- Kolona LLOJI në Daily Report të My View dhe në printimet përkatëse të
+  Development, Graphic Design dhe Product Content shfaq `PRJK`, `FT` dhe
+  `SYS`. Kontrollo gjerësinë dhe leximin në ekran, në Daily Task Report,
+  në All Today Report dhe në tabelën javore të Development. Finance ka
+  etiketat e veta. Eksporti Excel i Daily Report përdor formatimin e
+  `backend/app/api/routers/exports.py`.
+
+- Në My View, kolona STATUSI në Daily Report të Development, Graphic Design
+  dhe Product Content, si dhe kolona përkatëse në tabelën Finance, përdorin
+  zgjedhësin e përbashkët `DailyTaskStatusEditor` për detyrat e caktuara
+  përdoruesit. Ruajtja përdor `PATCH /tasks/{id}`. Për WFC INT dërgohet ID-ja
+  e konfirmuesit. Kur API-ja kërkon koment rezultati për DONE, komenti ruhet
+  përmes `PATCH /tasks/{id}/comment` përpara riprovimit të mbylljes.
+  Në Daily Report të Development, Graphic Design dhe Product Content,
+  opsioni, statusi dhe shenja e pauzës shfaqen si «PAUZË».
+  Menuja në këto tri pamje përdor paletën e statuseve të Weekly Planner.
+  Finance përdor menunë e vet pa ngjyra për opsionet.
+  Opsioni hap dialogun për ditët dhe komentin me të njëjtin kontroll
+  të pauzës si te redaktimi i detyrës. Për një pauzë aktive, menuja lejon
+  ndryshimin e ditëve ose heqjen e pauzës. Në Daily Report deleguar, pastrimi
+  i simbolit individual përdor përgjegjësin e zgjedhur.
+  Kontrollo edhe rihapjen, filtrat e statusit, printimin si tekst dhe
+  rifreskimin e Common View, 1H SHTYPI Sot/Nesër, 1H Reports dhe M1/M2/M3.
 
 - Përmbledhja e shpejtë përdoret si në Notetaker, ashtu edhe në Discord. Për
   takimet normale numërohen të pesë seksionet së bashku, me kufi 250 fjalë dhe
@@ -900,6 +983,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   humb fokusin. Preview, emaili dhe eksportet lexojnë përgjigjet e ruajtura.
   MCP `get_morning_report` lexon të njëjtat tabela përmes
   `GET /api/morning-report/task-feedback?report_date=YYYY-MM-DD`.
+  M1/M2/M3, PIKAT dhe End Week BZ ruajnë rreshtat kur inicialet nuk e
+  identifikojnë njëzëri personin në mungesë. Kontrollo `HS` për Haxhere
+  Spahiun kur mungon Haris Shaqiri (`HSH`). Kur drafti i arkivuar i M1 i ka
+  ende rreshtat HV në snapshot, tabela i rikthen nga aty.
   M3 End of Day shfaq N- DET HV si pikë më vete, pas detyrave personale
   për GA. Draftet me titullin e vjetër HV TASKS PËR NESËR e shfaqin me emrin e ri.
   Përfshin detyrat e hapura të Haxhere Spahiut, si përgjegjëse ose te BZ ME,
@@ -910,11 +997,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Kolona GA përdor të njëjtat etiketa si DET DONE TE HV. ASSIGNED GA vlen
   edhe për kopjet e lidhura. Kur vlejnë të dyja rolet, shfaqen të dyja.
   Komenti lidhet sipas ID-së së detyrës me M1 dhe planin për nesër.
-  Komenti ditor lexohet nga Daily Report për Haxherën. M3 përdor të njëjtin
-  kontroll VAZHDON? si M1, me ✓ për Po dhe X për Jo. VAZHDON? dhe KOMENT
-  redaktohen në qelizë dhe ruhen te drafti sipas ID-së së detyrës. Vlerat
-  manuale kanë përparësi dhe ruhen gjatë rigjenerimit e dërgimit automatik.
-  Draftet me kolonën e mëparshme ARSYEJA marrin VAZHDON? gjatë rigjenerimit.
+  Komenti ditor lexohet nga Daily Report për Haxherën. KOMENT redaktohet në
+  qelizë dhe ruhet te drafti sipas ID-së së detyrës. Vlera manuale ka
+  përparësi gjatë rigjenerimit dhe dërgimit automatik.
   Kontrollo ekranin e M3, preview, emailin dhe eksportet Word/PNG/Text.
   Për M1 historik të dërguar përdoren rreshtat e ruajtur në draft. Për draftet
   e vjetra, numri dhe kolonat shtesë lexohen nga trupi i tabelës së ruajtur.
@@ -957,8 +1042,8 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   GA dhe Admin mund të ruajnë përgjigjet e GA. Auditimi regjistron Admin-in
   si autor kur redakton në emër të GA.
   Butoni **Nesër** është pas **Sot** te **ALL TASKS**, edhe në ekran të ngushtë.
-  Tabela e GA përdor kolonat e planifikimit të **ALL TASKS** dhe fushat
-  **Vazhdon?** dhe **Koment** për datën e ardhshme të punës.
+  Tabela e GA përdor kolonat e planifikimit të **ALL TASKS** dhe fushën
+  **Koment** për datën e ardhshme të punës.
   Printimi dhe eksporti i **ALL TASKS** janë aktivë në pamjet e tjera të tabelës.
   Lista përdor përzgjedhjen e Discord-it për ditën e ardhshme të punës. API-ja pranon vetëm
   detyrat e caktuara te llogaria e kyçur dhe ruan përgjigjen sipas detyrës,
@@ -1376,9 +1461,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   dhe në daljet e së njëjtës tabelë. DISCORD 1H
   shfaq përgjigjet e 11:00 dhe 11:50 të datës së raportit për të njëjtën ID
   detyre dhe ruan ndarjen nga KOMENT. Pyetjet M2 në Discord përfshijnë
-  detyrat 08:00 dhe Deadline Important AM nga data e fillimit deri në afat.
-  TODO kërkon arsyen pse nuk është punuar dhe IN PROGRESS pyet nëse puna
-  ka vazhduar. Në ditën e afatit mbetet pyetja pse detyra është ende e hapur.
+  detyrat e hapura 08:00 dhe Deadline Important AM vetëm në datën e afatit.
+  My View në katër departamentet, Kontrolli ditor RLZ dhe Realization
+  kërkojnë arsyen dhe komentin për këto detyra vetëm në datën e afatit.
+  Arsyet PV dhe Planifikim javor e kanë komentin opsional. Kontrollo edhe
+  pyetjet e ruajtura në Discord, datat para dhe pas afatit dhe të dhënat
+  historike të lexuara nga M1/M2/M3 dhe eksportet e tyre.
   M2 PIKAT ruan përzgjedhjen AM/AM-PM për afatin e ditës.
   M2 Post-Break palos detyrat IN PROGRESS me konfirmim vazhdimi nga Discord,
   kur mungon një arsye ose sqarim tjetër M2. Butoni +/− vepron në ekran.
@@ -1395,6 +1483,44 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   pyetjet sipas datës së raportimit pa ndryshuar gjendjen në Discord.
   Kontrollo po ashtu «A vazhdojnë detyrat në PM?»
   te M2 PIKAT, komentet manuale bosh, datat historike dhe filtrin e departamentit.
+- My View dhe Department me person të zgjedhur shfaqin ARSYEJA/KOMENT
+  edhe për detyrat e hapura të progresit me GA në M2 PIKAT. Përzgjedhja
+  ndjek të njëjtat kushte AM/AM-PM, datat dhe shenjën F ose detyrën personale
+  të GA, duke përjashtuar WFE dhe DONE. Kontrollo PV, ruajtjen pa Discord
+  dhe rifreskimin e progresit, shtyrjeve dhe detyrave të krijuara për sot
+  në M2/M3 PIKAT. Shpjegimi i regjistruar te vetë ndryshimi i datës ka
+  përparësi te rreshti i shtyrjes. Përgjigjet e slotit 1H, vazhdimit PM
+  dhe planit të nesërm kanë identitete të veçanta nga shpjegimi ditor RLZ.
+- Discord 1H dërgon vetëm ftesë për takimin në slotet 10:00, 11:00 dhe
+  14:20 kur personi ka detyrë të hapur në slot. Kartat e pyetjeve dhe
+  rikujtimet vetëm për ndjekje në 11:50/16:00 nuk dërgohen. Kontrollo
+  orarin në faqen Discord dhe që nuk krijohen përgjigje artificiale.
+  Historiku i përgjigjeve lexohet nga Mira, M1, M2 Post-Break dhe eksportet
+  e lidhura. Mira Host, 1H Reports dhe dërgimi i pyetjeve M2/M3 kanë
+  rrjedha të veçanta nga ftesat.
+- Daily Report në My View (Development, Graphic Design, Product Content,
+  Finance) ruan PO/JO te «Vazhdon në PM?» për përgjegjësin dhe datën e sotme.
+  API-ja ripërdor përzgjedhjen PM të M2 dhe përjashton detyrat sistemore.
+  M2 PIKAT, preview, email dhe eksportet lexojnë të njëjtën zgjedhje me
+  Discord; te detyra me disa përgjegjës JO ka përparësi në raport.
+  Përgjigjja nga Daily Report nuk mbishkruan komentet dhe shfaqet edhe në
+  kartën ekzistuese Discord të atij përgjegjësi. Dërgimi automatik dhe raporti
+  personal në Discord e anashkalojnë pyetjen PM për të njëjtën detyrë,
+  përgjegjës dhe datë. Karta AM ruan pyetjet e saj dhe paraqet zgjedhjen PM
+  të ruajtur. Kontrollo përgjigjen para dërgimit dhe pas përgatitjes së
+  pyetjes, llogaritë pa Discord dhe ndryshimin e zgjedhjes.
+  JO në My View hap dritaren për komentin e detyrueshëm. Komenti ruhet për
+  personin dhe datën në të njëjtën përgjigje dhe shfaqet në kolonën
+  përkatëse të M2 PIKAT, në preview, email dhe eksporte. Kontrollo që
+  anulimi të mos ruajë JO dhe komentet Discord të ruhen kur përgjigjet
+  nga My View dhe Discord bashkëjetojnë në detyrat e përbashkëta.
+- Pyetja M3 në Discord «A vazhdon nesër?» dhe konfirmimi përmbledhës i
+  detyrave të nesërme janë hequr. Kontrollo dërgimin automatik, raportin
+  personal dhe hapjen e kartës së vjetër. Pyetjet për slotin 1H të nesërm
+  vazhdojnë. Kolona VAZHDON? hiqet nga tabelat HV/DV/GA të M1 Start of Day,
+  N-DET HV te M3 End of Day dhe pamjet Nesër te Finance dhe Admin Tasks.
+  Komentet e ruajtura paraqiten edhe në tabelat, preview, email dhe
+  eksportet përkatëse, përfshirë draftet e vjetra.
 - M2 në Discord lidh kartën AM të pambyllur me përgjigjen PM për të njëjtën
   detyrë/person/ditë. Vazhdimi AM→PM nuk ndryshon periudhën apo datat e taskut;
   ruhet në pyetjen PM dhe shfaqet edhe në M2 PIKAT/email/eksport. Mbyllja kalon
@@ -1427,6 +1553,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   ruhet në URL si `author`.
   PX Notes lidh te “Të gjitha”; shiritat e njoftimeve dhe dialogu i përbashkët
   i komenteve përdorin gjendjen dhe datën e përditësimit të listës bazë.
+  Lista e ekipit dhe numëruesi në PX Notes rifreskohen drejtpërdrejt nga
+  ndryshimet e simboleve, leximi dhe njoftimet. Kur skeda është e dukshme,
+  “Të gjitha” kontrollon çdo 5 sekonda, ndërsa numëruesit kontrollojnë
+  çdo 10 sekonda. Rifreskimet e një pamjeje nuk mbivendosen.
   Vetëm tabela kërkon rendin e përgjegjësve nga Weekly Planner, si raportet
   M1/M2/M3. Rreshtat me koment shfaqen të parët në gjithë tabelën dhe secili
   grup ndjek rendin e përgjegjësve. Një detyrë e përbashkët renditet te
@@ -1854,6 +1984,29 @@ e kontrollit nuk zëvendëson verifikimin e deployment-it real në server.
 
 ## Pikat kryesore në kod
 
+- NLL dhe AM/PM redaktohen nga rreshti i detyrës te Daily Report në My View
+  për Development, Graphic Design, Product Content dhe Finance. Rreshtat
+  sistemorë shfaqin frekuencën dhe periudhën si tekst. Statusi i detyrës
+  sistemore redaktohet nga kontrolli i statusit. Ruajtja kalon nga
+  `PATCH /tasks/{id}`, përfshirë arsyetimin ekzistues për lloje të ndryshme
+  në detyrat e përbashkëta. Kontrollo filtrin AM/PM, renditjen, slotin 1H,
+  printimin dhe NLL/AM/PM në Excel-in ditor dhe në raportin Excel të Finance.
+  Për të dhënat e ruajtura kontrollo Common View, Weekly Planner, 1H SHTYPI
+  Sot/Nesër, 1H Reports, M1, M2, M3 dhe krahasimin e planit ditor.
+- Department → filtri i personit hap Daily Report të personit në Development,
+  Graphic Design, Product Content dhe Finance. Stafi redakton të dhënat ditore
+  të kolegut në departamentin e vet. Kontrollo ndërrimin e personit, raportin
+  e zgjedhur në print/Excel, komentet RLZ, simbolin, slotin dhe PO/JO për PM.
+  Autori i ndryshimit dhe personi të cilit i përket përgjigjja ruhen veç.
+  M2 PIKAT dhe Discord marrin përgjigjen e personit të zgjedhur.
+
+- My View dhe Daily Report i personit të zgjedhur në Department ngarkojnë
+  raportin me slotet 1H paralelisht me kopjen lokale, me çelës sipas llogarisë,
+  departamentit, personit dhe datës. Kontrollo hyrjen e parë, rikthimin dhe
+  ndërrimin e datës ose personit ndërsa përgjigjja është ende në pritje.
+  `/reports/daily` i filtron detyrat e zakonshme sipas datës para se të lexojë
+  slotet dhe të dhënat shoqëruese. Kjo vlen edhe për Daily Report në Admin Tasks.
+
 - Kartat e detyrave te 1H SHTYPI Sot/Nesër shfaqin rreshtin e parë të
   titullit dhe ruajnë kryqëzimin brenda tij. Kontrollo pamjen nga snapshot-et,
   printimin e 1H SHTYPI nga Common View, gjeneruesin në Admin Tasks, emailin
@@ -1877,6 +2030,22 @@ e kontrollit nuk zëvendëson verifikimin e deployment-it real në server.
   Excel. Raportet e gjeneruara marrin ndryshimin gjatë rifreskimit ose
   rigjenerimit. Skedarët dhe snapshot-et e ruajtura përdorin gjendjen e
   datës së tyre.
+
+- Në My View, qeliza TITULLI në Daily Report (Development, Graphic Design
+  dhe Product Content) dhe në tabelën e Finance hap tekstin e plotë me klikim
+  ose me butonin plus. `DailyTaskTitleCell` përdor përzgjedhjen e tekstit për
+  Strike / Undo ose Ctrl+X dhe ruan te burimi i përbashkët. Për Task API dërgon
+  `expected_title`. Për PX Notes/PX JAV dërgon `expected_updated_at` në
+  `task-bundle`. Kontrollo të njëjtën pjesë te dy përgjegjës, heqjen e
+  vijëzimit dhe përplasjen e dy ndryshimeve.
+
+- Lapsi lart në qelizën TITULLI të Daily Report në My View në Development,
+  Graphic Design dhe Product Content hap `SourceNoteTaskEditDialog` për
+  rreshtat me ID detyre. Për detyrat
+  nga PX Notes ose PX JAV, dialogu hap shënimin burimor dhe ruan fushat e
+  përgjegjësve përmes `task-bundle`. Për detyrat e tjera hap `TaskEditDialog`.
+  Pas ruajtjes rifreskohen detyrat dhe Daily Report. Kontrollo një detyrë me
+  dy përgjegjës, një detyrë pa shënim dhe printimin pa butonin e ekranit.
 
 - Para ruajtjes së slotit 1H 16:00, API-ja kontrollon nëse përgjegjësi ka një detyrë
   aktive dhe të hapur Bllok PM në të njëjtën datë. Për slotin individual të një

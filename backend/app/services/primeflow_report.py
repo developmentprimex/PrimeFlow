@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from pydantic import BaseModel, Field, field_validator
 
-from app.services.task_pause import TASK_PAUSE_ACCENT, TASK_PAUSE_BACKGROUND, TASK_PAUSE_LABEL
+from app.services.task_pause import TASK_PAUSE_ACCENT, TASK_PAUSE_BACKGROUND, TASK_PAUSE_FOREGROUND, TASK_PAUSE_LABEL, is_paused_report_task
 from app.services.compact_report_questions import (
     friday_question_slot, layout_question_parts, question_parts, questions_html, thursday_question_slot,
 )
@@ -66,7 +66,7 @@ NUMBERED_ITEM = re.compile(r"(?<!\S)(\d+)\.\s*")
 TRANSIENT_CODES = {429, 500, 502, 503, 504}
 STATUS_COLORS = {
     "TODO": ("#fbcfe8", "#111827", "#ec4899"),
-    "PAUSED": (TASK_PAUSE_BACKGROUND, "#334155", TASK_PAUSE_ACCENT),
+    "PAUSED": (TASK_PAUSE_BACKGROUND, TASK_PAUSE_FOREGROUND, TASK_PAUSE_ACCENT),
     "IN_PROGRESS": ("#fef3c7", "#111827", "#d97706"),
     "WAITING_CLIENT": ("#e2c15b", "#4f3a00", "#b8860b"),
     "WAITING_CONFIRMATION": ("#ede9fe", "#4c1d95", "#8b5cf6"),
@@ -779,7 +779,19 @@ def build_report_document(
     if truncated:
         raise ValueError("Common View contains truncated buckets")
     data = _without_full_day_unavailable(data, report_day)
-    source_items = data.get("items") or {}
+    source_items = {
+        bucket: [task for task in values if not is_paused_report_task(task)]
+        if bucket in {"oneH", "blocked", "important", "r1", "personal", "waitingConfirmation"} else values
+        for bucket, values in (data.get("items") or {}).items()
+    }
+    data = {
+        **data,
+        "items": source_items,
+        "tasks": [task for task in (data.get("tasks") or []) if not is_paused_report_task(task)],
+        "morning_follow_up_tasks": [
+            task for task in (data.get("morning_follow_up_tasks") or []) if not is_paused_report_task(task)
+        ],
+    }
     items = {
         bucket: (
             [
@@ -1151,6 +1163,7 @@ def render_html(
         )
 
     def task_card(background: str, accent: str, title_html: str, body_html: str, task: ReportTask) -> str:
+        title_color = TASK_PAUSE_FOREGROUND if task.is_paused else "#050505"
         # Left accent as its own cell — Outlook ignores CSS border-left reliably.
         return (
             "<table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" "
@@ -1163,7 +1176,7 @@ def render_html(
             f"border-left:0;padding:10px 12px;font-family:Arial,sans-serif;\">"
             f"{planned_slot_badge(task)}"
             f"<div style=\"font-family:Arial,sans-serif;font-size:14px;line-height:1.35;"
-            f"font-weight:700;color:#050505;\">{title_html}</div>"
+            f"font-weight:700;color:{title_color};\">{title_html}</div>"
             f"{body_html}"
             "</td></tr></table>"
         )
@@ -1213,30 +1226,36 @@ def render_html(
                 follow_up_cells = ""
                 if follow_up:
                     comment = html.escape(task.follow_up_comment or "—").replace("\n", "<br>")
-                    due_today = task.due_date == document.report_date
-                    date_fill = f' bgcolor="{MORNING_TASK_DUE_TODAY_BACKGROUND}"' if due_today else ""
-                    date_style = "color:#ffffff;font-weight:700;" if due_today else ""
+                    due_today = task.due_date == document.report_date and not task.is_paused
+                    date_fill = f' bgcolor="{background}"' if task.is_paused else (
+                        f' bgcolor="{MORNING_TASK_DUE_TODAY_BACKGROUND}"' if due_today else ""
+                    )
+                    date_style = f"color:{TASK_PAUSE_FOREGROUND};" if task.is_paused else (
+                        "color:#ffffff;font-weight:700;" if due_today else ""
+                    )
                     due_date_cell = (
                         f'<td{date_fill} style="padding:9px;border:1px solid #cbd5e1;font-size:12px;white-space:nowrap;{date_style}">'
                         f'{task.due_date_label(document.report_date)}</td>'
                     )
                     follow_up_cells = (
-                        f'<td bgcolor="{background}" style="padding:9px;border:1px solid {accent};font-weight:700;">'
+                        f'<td bgcolor="{background}" style="padding:9px;border:1px solid {accent};font-weight:700;{date_style if task.is_paused else ""}">'
                         f'{html.escape(STATUS_MARKERS[task.status])}</td>'
-                        f'<td data-follow-up-comment="true" style="padding:9px;border:1px solid #cbd5e1;overflow-wrap:anywhere;vertical-align:top;">{comment}</td>'
+                        f'<td data-follow-up-comment="true"{date_fill if task.is_paused else ""} style="padding:9px;border:1px solid #cbd5e1;overflow-wrap:anywhere;vertical-align:top;{date_style if task.is_paused else ""}">{comment}</td>'
                     )
                 title_cell = ' data-report-marker-host="true"' if follow_up else ""
                 wrap_title = "overflow-wrap:anywhere;vertical-align:top;" if follow_up else ""
-                status_fill = f' bgcolor="{background}"' if follow_up else ""
+                status_fill = f' bgcolor="{background}"' if follow_up or task.is_paused else ""
+                title_color = TASK_PAUSE_FOREGROUND if task.is_paused else "#050505"
+                pause_color = f"color:{TASK_PAUSE_FOREGROUND};" if task.is_paused else ""
                 rows.append(
                     f'<tr {task_attributes(task)}>'
-                    f'<td{status_fill} style="padding:9px;border:1px solid #cbd5e1;text-align:center;font-family:Arial,sans-serif;">{number}</td>'
-                    f'<td{status_fill} style="padding:9px;border:1px solid #cbd5e1;font-family:Arial,sans-serif;font-weight:700;">{html.escape(employee.name)}</td>'
-                    f'<td{status_fill} style="padding:9px;border:1px solid #cbd5e1;font-family:Arial,sans-serif;">{html.escape(task.department)}</td>'
+                    f'<td{status_fill} style="padding:9px;border:1px solid #cbd5e1;text-align:center;font-family:Arial,sans-serif;{pause_color}">{number}</td>'
+                    f'<td{status_fill} style="padding:9px;border:1px solid #cbd5e1;font-family:Arial,sans-serif;font-weight:700;{pause_color}">{html.escape(employee.name)}</td>'
+                    f'<td{status_fill} style="padding:9px;border:1px solid #cbd5e1;font-family:Arial,sans-serif;{pause_color}">{html.escape(task.department)}</td>'
                     f'{due_date_cell}'
                     f'<td{title_cell} bgcolor="{background}" style="padding:9px;border:1px solid {accent};font-family:Arial,sans-serif;{wrap_title}">'
                     f'{planned_slot_badge(task)}'
-                    f'<div style="font-size:14px;font-weight:700;color:#050505;">{marker_badge(task.one_h_marker)}{marked_html(heading or task.title, task.marked_title)}</div>{details}'
+                    f'<div style="font-size:14px;font-weight:700;color:{title_color};">{marker_badge(task.one_h_marker)}{marked_html(heading or task.title, task.marked_title)}</div>{details}'
                     f"</td>{follow_up_cells}</tr>"
                 )
         if not rows:
@@ -1790,7 +1809,7 @@ def render_docx(document: ReportDocument) -> bytes:
                 number_cell, who, department, due_date, title, status, comment = table.add_row().cells
                 number_cell.text, who.text, department.text = str(number), employee, task.department
                 due_date.text = task.due_date_label(document.report_date)
-                if task.due_date == document.report_date:
+                if task.due_date == document.report_date and not task.is_paused:
                     shade(due_date, MORNING_TASK_DUE_TODAY_BACKGROUND.upper())
                     due_run = due_date.paragraphs[0].runs[0]
                     due_run.bold = True
@@ -1811,6 +1830,13 @@ def render_docx(document: ReportDocument) -> bytes:
                     add_marked_runs(title.add_paragraph(), task.description, task.marked_description, bold=False, color="#64748b")
                 if task.strike_count is not None:
                     title.add_paragraph(strike_count_label(task.strike_count, document))
+                if task.is_paused:
+                    for cell in (due_date, comment):
+                        shade(cell, background)
+                    for cell in (number_cell, who, department, due_date, title, status, comment):
+                        for paragraph in cell.paragraphs:
+                            for run in paragraph.runs:
+                                run.font.color.rgb = RGBColor.from_string(TASK_PAUSE_FOREGROUND[1:])
             continue
         for employee in section.employees:
             employee_paragraph = doc.add_paragraph()
@@ -1845,6 +1871,10 @@ def render_docx(document: ReportDocument) -> bytes:
                     count_run.bold = True
                     count_run.font.size = Pt(8)
                     count_run.font.color.rgb = RGBColor.from_string("1E40AF" if task.strike_count else "475569")
+                if task.is_paused:
+                    for paragraph in card_cell.paragraphs:
+                        for run in paragraph.runs:
+                            run.font.color.rgb = RGBColor.from_string(TASK_PAUSE_FOREGROUND[1:])
                 doc.add_paragraph().paragraph_format.space_after = Pt(0)
     doc.save(output)
     return output.getvalue()
@@ -2134,14 +2164,15 @@ def render_png(document: ReportDocument) -> bytes:
                     left, right = bounds[column:column + 2]
                     colored = column in {0, 1, 2, 4, 5}
                     due_today = column == 3 and task.due_date == document.report_date
-                    cell_background = background if colored else "white"
-                    if due_today:
+                    cell_background = background if colored or task.is_paused else "white"
+                    if due_today and not task.is_paused:
                         cell_background = MORNING_TASK_DUE_TODAY_BACKGROUND
                     draw.rectangle((left, y, right, y + row_height), fill=cell_background,
                                    outline=accent if colored else "#cbd5e1")
                     for index, line in enumerate(lines):
                         draw.text((left + 8, y + 8 + 26 * index), line,
-                                  fill="#ffffff" if due_today else "#0f172a", font=bold if due_today else font)
+                                  fill=TASK_PAUSE_FOREGROUND if task.is_paused else "#ffffff" if due_today else "#0f172a",
+                                  font=bold if due_today else font)
                 line_y = y + 8
                 for lines, marked, line_font, color in (
                     (slot_lines, "", bold, "#1e40af"),
@@ -2151,7 +2182,8 @@ def render_png(document: ReportDocument) -> bytes:
                     (strike_lines, "", font, "#1e40af"),
                 ):
                     for line in lines:
-                        draw_line_with_marks(bounds[4] + 8, line_y, line, marked, line_font, color)
+                        draw_line_with_marks(bounds[4] + 8, line_y, line, marked,
+                                             line_font, TASK_PAUSE_FOREGROUND if task.is_paused else color)
                         line_y += 26
                 y += row_height
             y += 14
@@ -2187,7 +2219,8 @@ def render_png(document: ReportDocument) -> bytes:
                         draw.text((title_x, line_y), task.one_h_marker, fill="#dc2626", font=bold)
                         marker_bounds = draw.textbbox((title_x, line_y), task.one_h_marker, font=bold)
                         title_x = marker_bounds[2] + 10
-                    draw_line_with_marks(title_x, line_y, line, task.marked_title, bold, "#050505")
+                    draw_line_with_marks(title_x, line_y, line, task.marked_title, bold,
+                                         TASK_PAUSE_FOREGROUND if task.is_paused else "#050505")
                     line_y += 28
                 for line in detail_lines:
                     draw_line_with_marks(margin + 25, line_y, line, task.marked_title, font, "#64748b")

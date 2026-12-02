@@ -171,6 +171,8 @@ async def sync_note_assignee_markers(db, tasks, states, *, actor_email=None):
             continue
         fields = state.model_fields_set
         marker = state.one_h_marker if "one_h_marker" in fields else task.one_h_marker
+        if state.pause_days or state.status == "PAUSED":
+            marker = None
         comment = state.one_h_marker_comment if "one_h_marker_comment" in fields else task.one_h_marker_comment
         if (marker, normalize_marker_comment(marker, comment)) != (task.one_h_marker, task.one_h_marker_comment):
             await sync_task_marker(db, task, marker, marker_comment=comment, actor_email=actor_email)

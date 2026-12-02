@@ -30,6 +30,8 @@ from app.services.daily_realization_live import day_bounds, local_day
 from app.services.daily_realization_events import semantic_local_day
 from app.services.daily_realization_explanation import WEEKLY_PLANNING_REASON, requires_daily_explanation
 from app.services.daily_realization_close_state import resolve_daily_close_state
+from app.services.task_pause import pause_on_day
+from app.services.morning_task_follow_up import is_morning_priority_task
 
 RLZ_CLOSE_OPEN = time(15, 30)
 UNFINISHED = {"TODO", "IN_PROGRESS"}
@@ -86,15 +88,18 @@ def is_closable_day(day: date, now: datetime | None = None) -> bool:
 def task_issue_codes(*, status: str, due_date: date | None, requires_one_h_slot: bool,
                      one_h_report_slot: str | None, reason_code: str | None,
                      comment: str | None = None, day: date,
+                     pause_periods: list[dict[str, str]] | None = None,
                      is_system_task: bool = False,
                      deadline_was_today: bool = False,
-                     postponed_today: bool = False) -> list[str]:
+                     postponed_today: bool = False,
+                     is_morning_priority: bool = False) -> list[str]:
     if status not in UNFINISHED:
         return []
     issues: list[str] = []
     requirement = requires_daily_explanation(
         status=status, selected_day=day, deadline=due_date,
         deadline_was_today=deadline_was_today, postponed_today=postponed_today, reason_code=reason_code,
+        is_morning_priority=is_morning_priority,
     )
     if requirement.reason_required and not reason_code:
         issues.append("REASON_MISSING")
@@ -102,7 +107,7 @@ def task_issue_codes(*, status: str, due_date: date | None, requires_one_h_slot:
         issues.append("COMMENT_MISSING")
     if not is_system_task and (due_date is None or due_date <= day):
         issues.append("DUE_DATE_NOT_MOVED")
-    if not is_system_task and requires_one_h_slot and not one_h_report_slot:
+    if not is_system_task and requires_one_h_slot and not one_h_report_slot and not pause_on_day(pause_periods, day):
         issues.append("ONE_H_SLOT_MISSING")
     return issues
 
@@ -265,15 +270,18 @@ async def build_daily_rlz_compliance(db: AsyncSession, *, user_id: uuid.UUID, da
             for event in due_events
         )
         postponed_today = bool(had_postponement_event and due and due > day)
+        is_morning_priority = is_morning_priority_task(task)
         issue_codes = task_issue_codes(status=status, due_date=due,
                                        requires_one_h_slot=bool(task.is_1h_report or task.is_r1),
                                        one_h_report_slot=slot, reason_code=reason, comment=comment, day=day,
+                                       pause_periods=task.pause_periods,
                                        is_system_task=task.system_template_origin_id is not None,
                                        deadline_was_today=deadline_was_today,
-                                       postponed_today=postponed_today)
+                                       postponed_today=postponed_today, is_morning_priority=is_morning_priority)
         requirement = requires_daily_explanation(
             status=status, selected_day=day, deadline=due,
             deadline_was_today=deadline_was_today, postponed_today=postponed_today, reason_code=reason,
+            is_morning_priority=is_morning_priority,
         )
         item = {
             "task_id": str(task.id), "title": task.title, "status": status,

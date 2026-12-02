@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Literal
 from unicodedata import normalize
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from fastapi import HTTPException
+from pydantic import BaseModel
 from sqlalchemy import String, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,8 +22,11 @@ from app.models.user import User
 from app.services.daily_realization_events import postponement_explanation_from_events, semantic_local_day
 from app.services.daily_rlz_compliance import REASON_LABELS
 from app.services.morning_task_follow_up import local_task_day, morning_task_groups
+from app.services.note_markup import NOTE_MARK_TOKEN_RE
+from app.services.task_title_rules import task_title_heading
 
 REORGANIZATION_REASONS = "reorganization_reasons"
+REMOVED_REORGANIZATION_REASONS = "removed_reorganization_reasons"
 REASONS_TITLE = "ARSYET E DETYRAVE"
 REASONS_SEPARATOR = f"\n\n{REASONS_TITLE}:\n"
 REORGANIZATION_TITLE = "A KA RIORGANIZIM?"
@@ -143,20 +150,82 @@ def is_reorganization_question(section: dict[str, str], *, closing: bool = False
     )
 
 
-def reorganization_comment_lines(reasons: list[dict[str, str]] | None) -> list[str]:
-    from app.services.meetings_report import TECHNICAL_TAG, _initials
+def _reason_task_title(title: str) -> str:
+    return " ".join(task_title_heading(NOTE_MARK_TOKEN_RE.sub("", title)).split())
 
-    return list(dict.fromkeys(
-        f"{_initials(item['person'])}: {item['reason'].upper()}- {' '.join(TECHNICAL_TAG.sub('', item['title']).split())}"
-        for item in reasons or []
+
+def _reason_cell(reason: dict[str, str], key: str) -> str:
+    from app.services.meetings_report import TECHNICAL_TAG
+
+    return (_reason_task_title(reason[key]) if key == "title" else TECHNICAL_TAG.sub("", reason[key])) or "-"
+
+
+def _reason_summary(item: dict[str, str]) -> str:
+    from app.services.meetings_report import _initials
+
+    return f"{_initials(item['person'])}: {item['reason'].upper()}- {_reason_task_title(item['title']) or '-'}"
+
+
+def reorganization_comment_lines(reasons: list[dict[str, str]] | None) -> list[str]:
+    unique_lines = dict.fromkeys(_reason_summary(item) for item in reasons or [])
+    return [f"{index}) {line}" for index, line in enumerate(unique_lines, 1)]
+
+
+def preserve_removed_reorganization_reasons(fresh: dict, previous: dict | None) -> dict:
+    excluded = (previous or {}).get(REMOVED_REORGANIZATION_REASONS) or []
+    if not excluded:
+        return fresh
+    excluded_keys = set(excluded)
+    return {
+        **fresh,
+        REMOVED_REORGANIZATION_REASONS: excluded,
+        REORGANIZATION_REASONS: [
+            item for item in fresh.get(REORGANIZATION_REASONS) or []
+            if _reason_summary(item) not in excluded_keys
+        ],
+    }
+
+
+class ReorganizationReasonRemoval(BaseModel):
+    person: str
+    title: str
+    reason: str
+
+
+async def remove_report_reorganization_reason(
+    db: AsyncSession, model, report_id: UUID, field: Literal["generated_snapshot", "data"],
+    payload: ReorganizationReasonRemoval,
+    *, lock_by_date: Callable[[AsyncSession, date], Awaitable] | None = None,
+) -> dict:
+    row = await db.get(model, report_id, with_for_update=lock_by_date is None)
+    if row is not None and lock_by_date is not None:
+        row = await lock_by_date(db, row.report_date)
+        if row is not None and row.id == report_id:
+            await db.refresh(row)
+        else:
+            row = None
+    if row is None:
+        raise HTTPException(status_code=404, detail="Report not found")
+    snapshot = getattr(row, field) or {}
+    key = _reason_summary(payload.model_dump())
+    excluded = snapshot.get(REMOVED_REORGANIZATION_REASONS) or []
+    removed = [item for item in snapshot.get(REORGANIZATION_REASONS) or [] if _reason_summary(item) == key]
+    if key not in excluded:
+        if not removed:
+            raise HTTPException(status_code=404, detail="Reason not found in this report")
+        excluded = [*excluded, key]
+    setattr(row, field, preserve_removed_reorganization_reasons(
+        snapshot, {REMOVED_REORGANIZATION_REASONS: excluded},
     ))
+    await db.commit()
+    return {"removed": removed}
 
 
 def with_reorganization_reasons(
     sections: list[dict[str, str]], reasons: list[dict[str, str]] | None, *, kind: str,
 ) -> list[dict[str, str]]:
     from app.services.after_break_report import _ascii_table
-    from app.services.meetings_report import TECHNICAL_TAG, with_meetings_reorganization
+    from app.services.meetings_report import with_meetings_reorganization
 
     if not reasons and kind != "M3":
         return sections
@@ -164,7 +233,7 @@ def with_reorganization_reasons(
         sections = with_meetings_reorganization(sections)
     columns = [("NR", 3), *((label, width) for _, label, width in REASON_COLUMNS)]
     rows = [
-        [str(index), *((TECHNICAL_TAG.sub("", reason[key]) or "-").replace("|", "｜") for key, _, _ in REASON_COLUMNS)]
+        [str(index), *(_reason_cell(reason, key).replace("|", "｜") for key, _, _ in REASON_COLUMNS)]
         for index, reason in enumerate(reasons or [], 1)
     ]
     table = "\n".join(_ascii_table(REASONS_TITLE, columns, rows)) if rows else ""
@@ -189,8 +258,6 @@ def with_reorganization_reasons(
 
 
 def reorganization_reason_blocks(reasons: list[dict[str, str]] | None) -> list[dict]:
-    from app.services.meetings_report import TECHNICAL_TAG
-
     if not reasons:
         return []
     return [
@@ -200,7 +267,7 @@ def reorganization_reason_blocks(reasons: list[dict[str, str]] | None) -> list[d
             "columns": [(key, label, 4 * width) for key, label, width in REASON_COLUMNS],
             "rows": [
                 [
-                    {"text": TECHNICAL_TAG.sub("", reason[key]) or "-", "fill": "#ffffff", "color": "#0f172a",
+                    {"text": _reason_cell(reason, key), "fill": "#ffffff", "color": "#0f172a",
                      "bold": key == "title", "divider": False}
                     for key, _, _ in REASON_COLUMNS
                 ]

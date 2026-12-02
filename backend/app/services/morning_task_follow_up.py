@@ -55,6 +55,15 @@ def local_task_day(value):
     return value if isinstance(value, date) else None
 
 
+def morning_priority_groups(*, title, is_system_task, deadline_important, finish_period):
+    groups = set()
+    if title_has_eight_am_indicator(title, is_system_task=is_system_task):
+        groups.add("08:00")
+    if deadline_important and finish_period == "AM":
+        groups.add("DL AM")
+    return groups
+
+
 def morning_task_groups(
     day, *, due_date, title, is_system_task, deadline_important, finish_period, start_date=None,
     include_overdue=False,
@@ -63,12 +72,17 @@ def morning_task_groups(
     start_day = local_task_day(start_date) or due_day
     if day is None or due_day is None or day < min(start_day, due_day) or (day > due_day and not include_overdue):
         return set()
-    groups = set()
-    if title_has_eight_am_indicator(title, is_system_task=is_system_task):
-        groups.add("08:00")
-    if deadline_important and finish_period == "AM":
-        groups.add("DL AM")
-    return groups
+    return morning_priority_groups(title=title, is_system_task=is_system_task,
+                                   deadline_important=deadline_important, finish_period=finish_period)
+
+
+def is_morning_priority_task(task):
+    return bool(task and morning_priority_groups(
+        title=getattr(task, "title", None),
+        is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)),
+        deadline_important=getattr(task, "is_deadline_important", False),
+        finish_period=getattr(task, "finish_period", None),
+    ))
 
 
 def task_row_groups(row, day, *, include_planned_days=False, include_overdue=False):

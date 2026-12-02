@@ -29,16 +29,18 @@ function load(relativePath, mockContextHook = false) {
   const localRequire = name => {
     if (name === "react") return { ...React, useContext: () => context, useState: initial => React.useState(Array.isArray(initial) ? teamItems : initial) }
     if (name === "next/navigation") return { usePathname: () => pathname, useSearchParams: () => new URLSearchParams(searchParams), useRouter: () => ({ replace: noop }) }
-    if (name === "next/link") return { __esModule: true, default: ({ children, ...props }) => React.createElement("a", props, children) }
+    if (name === "next/link") return { __esModule: true, default: ({ children, scroll: _scroll, ...props }) => React.createElement("a", props, children) }
     if (name === "@/components/marker-comments-context") {
       if (mockContextHook) return { useMarkerComments: () => context, useMyViewMarkerScope: () => myView }
       return load("../src/components/marker-comments-context.tsx")
     }
     if (name === "@/lib/auth") return { useAuth: () => ({ user: { id: "user" }, apiFetch: noop }) }
     if (name === "@/components/comment-task-edit-dialog") return { CommentTaskEditDialog: component() }
+    if (name === "@/components/mira/comment-inbox") return { MiraCommentInbox: component() }
     if (name === "@/lib/note-markup") return load("../src/lib/note-markup.tsx")
     if (name === "@/lib/task-markers") return load("../src/lib/task-markers.ts")
     if (name === "@/lib/task-marker-updates") return load("../src/lib/task-marker-updates.ts")
+    if (name === "@/lib/team-marker-comments-refresh") return load("../src/lib/team-marker-comments-refresh.ts")
     if (name === "@/lib/person-initials") return load("../src/lib/person-initials.ts")
     if (name === "@/components/task-marker-display") return load("../src/components/task-marker-display.tsx")
     if (name === "@/components/task-marker-select") return load("../src/components/task-marker-select.tsx")
@@ -58,9 +60,13 @@ function load(relativePath, mockContextHook = false) {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020,
     jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true,
   } })
-  vm.runInNewContext(outputText, { module: loaded, exports: loaded.exports, require: localRequire, Map, Intl, URLSearchParams })
+  vm.runInNewContext(outputText, { module: loaded, exports: loaded.exports, require: localRequire, Map, Intl, URLSearchParams,
+    window: refreshWindow, document: refreshDocument, AbortController })
   return loaded.exports
 }
+
+const refreshWindow = new EventTarget()
+const refreshDocument = new EventTarget()
 
 const { TaskMarkerComment } = load("../src/components/task-marker-comment.tsx", true)
 const { TaskOneHMarkerEditor } = load("../src/components/task-one-h-marker-editor.tsx", true)
@@ -74,6 +80,45 @@ function setContext(values = [item]) {
     loading: false, error: null, open: noop, openTask: noop, refresh: noop, markRead: noop,
   }
 }
+
+test("team refresh picks up changes independently, skips hidden polls, and coalesces writes during a read", async () => {
+  const { startTeamMarkerCommentsRefresh } = load("../src/lib/team-marker-comments-refresh.ts")
+  let poll
+  refreshWindow.setInterval = (callback, interval) => { assert.equal(interval, 5000); poll = callback; return 1 }
+  refreshWindow.clearInterval = () => { poll = undefined }
+  refreshDocument.visibilityState = "visible"
+  const requests = []
+  const subscription = startTeamMarkerCommentsRefresh((signal) => new Promise(resolve => {
+    requests.push({ signal, resolve })
+  }), 5000)
+  try {
+    assert.equal(requests.length, 1)
+    poll()
+    assert.equal(requests.length, 1)
+    refreshWindow.dispatchEvent(new Event("primeflow:task-marker-updated"))
+    refreshWindow.dispatchEvent(new Event("primeflow:task-marker-updated"))
+    requests[0].resolve()
+    await new Promise(setImmediate)
+    assert.equal(requests.length, 2)
+    requests[1].resolve()
+    await new Promise(setImmediate)
+    refreshDocument.visibilityState = "hidden"
+    poll()
+    assert.equal(requests.length, 2)
+    refreshDocument.visibilityState = "visible"
+    refreshDocument.dispatchEvent(new Event("visibilitychange"))
+    assert.equal(requests.length, 3)
+    requests[2].resolve()
+    await new Promise(setImmediate)
+    poll()
+    assert.equal(requests.length, 4)
+    subscription.stop()
+    assert.equal(requests[3].signal.aborted, true)
+    assert.equal(poll, undefined)
+  } finally {
+    subscription.stop()
+  }
+})
 
 test("tasks without symbols still expose a comment editor", () => {
   setContext([])

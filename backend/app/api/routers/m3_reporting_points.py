@@ -13,6 +13,9 @@ from app.api.routers.primeflow_1h_reports import require_report_manager
 from app.db import get_db
 from app.models.m3_reporting_points import M3ReportingPointsReport
 from app.models.user import User
+from app.services.report_reorganization_reasons import (
+    ReorganizationReasonRemoval, remove_report_reorganization_reason,
+)
 from app.services.audit import add_audit_log
 from app.services.meetings_report_scheduler import normalize_recipients
 from app.services.primeflow_report import report_timezone
@@ -129,6 +132,18 @@ async def generate(report_date: date, db: AsyncSession = Depends(get_db),
                   action="GENERATE", after={"report_date": report_date.isoformat()})
     await db.commit()
     return await current_report_payload(db, row)
+
+
+@router.post("/{report_id}/reorganization-reasons/remove")
+async def remove_reorganization_reason(
+    report_id: uuid.UUID,
+    payload: ReorganizationReasonRemoval,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_report_manager),
+) -> dict:
+    return await remove_report_reorganization_reason(
+        db, M3ReportingPointsReport, report_id, "data", payload, lock_by_date=locked_report,
+    )
 
 
 @router.put("/{report_id}/answers")

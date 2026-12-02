@@ -3605,12 +3605,15 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                     {editTaskAssigneeIds.map((assigneeId) => {
                       const person = taskAssigneeOptions.find((item) => item.id === assigneeId)
                       const state = editTaskAssigneeStates[assigneeId] ?? createEmptyGaAssigneeTaskState()
+                      const paused = state.pauseDays === undefined
+                        ? Boolean(state.pauseUntil && state.pauseUntil >= currentTaskPauseDay())
+                        : Boolean(state.pauseDays)
                       return (
                         <div key={assigneeId} role="group" aria-label={`Task for ${person?.full_name || person?.username || assigneeId}`} className="space-y-3 rounded-md border border-slate-200 bg-slate-50/60 p-3">
                           <div className="text-sm font-semibold text-slate-800">
                             {person?.full_name || person?.username || assigneeId}
                           </div>
-                          <div className={`grid gap-2 sm:grid-cols-2 ${state.type === "1H" ? "lg:grid-cols-6" : "lg:grid-cols-5"}`}>
+                          <div className={`grid gap-2 sm:grid-cols-2 ${state.type === "1H" && !paused ? "lg:grid-cols-6" : "lg:grid-cols-5"}`}>
                             <div className="space-y-1">
                               <Label className="text-xs text-muted-foreground">Type</Label>
                               <Select
@@ -3635,7 +3638,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                 </SelectContent>
                               </Select>
                             </div>
-                            {state.type === "1H" ? (
+                            {state.type === "1H" && !paused ? (
                               <div className="space-y-1">
                                 <Label className="text-xs text-muted-foreground">1H slot</Label>
                                 <Select

@@ -1,7 +1,9 @@
 """Person-specific M3 collection and direct, audited next-day planning actions."""
 from __future__ import annotations
 
-from app.services.report_reorganization_reasons import REORGANIZATION_REASONS, load_reorganization_reasons
+from app.services.report_reorganization_reasons import (
+    REORGANIZATION_REASONS, load_reorganization_reasons, preserve_removed_reorganization_reasons,
+)
 
 from app.services.report_attendance import load_report_attendance
 
@@ -165,7 +167,7 @@ async def collect_questions(db, *, now, phase, only_user_id=None, manual=False):
     if phase in {'m3', 'all'}:
         data = await reports.build_task_data(db, day)
         data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, day, now, report="M3")
-        report.data = {**(report.data or {}), **data}
+        report.data = preserve_removed_reorganization_reasons({**(report.data or {}), **data}, report.data)
         report.generated_at = now
         ids = {uuid.UUID(row['task_id']) for section in ('untouched', 'delivery') for row in data.get(section, [])}
         tasks = (await db.execute(select(Task).where(Task.id.in_(ids), Task.is_active.is_(True)))).scalars().all() if ids else []
@@ -183,11 +185,6 @@ async def collect_questions(db, *, now, phase, only_user_id=None, manual=False):
     if phase in {'tomorrow', 'all'}:
         target = rules.target_day(day)
         rows, owners, names = await tomorrow_data(db, target)
-        for link in links:
-            personal = [row for row in rows if link.user_id in owners.get(row['task_id'], set())]
-            for row in personal:
-                candidates.append((link.user_id, 'tomorrow_task', row, target))
-            candidates.append((link.user_id, 'tomorrow', {'title': 'Konfirmimi përfundimtar', 'tasks': personal}, target))
         for row in rules.slot_questions(rows, owners, names):
             for uid in owners.get(row['task_id'], set()):
                 candidates.append((uid, 'slot', row, target))
@@ -206,10 +203,6 @@ async def collect_questions(db, *, now, phase, only_user_id=None, manual=False):
         if not link:
             continue
         key = rules.context_key(kind, {} if kind == 'tomorrow' else row)
-        if kind == 'tomorrow' and not manual:
-            children = [existing.get((link.id, 'tomorrow_task', rules.context_key('tomorrow_task', task))) for task in row['tasks']]
-            if any(child is None or (not child.answered_at and not rules.sent_in_regular_window(child, phase)) for child in children):
-                continue
         if kind in {'untouched', 'delivery'} and (kind, row['task_id']) not in asked:
             answers = report.manual_answers or {}
             answer_key = f"{'delivery_choice' if kind == 'delivery' else 'untouched_comment'}:{row['task_id']}"
@@ -258,10 +251,7 @@ async def collect_questions(db, *, now, phase, only_user_id=None, manual=False):
                     continue
                 raise
             jobs.append(await live_payload(db, q, link, await db.get(User, link.user_id)))
-        # Show the 15:50 report first, then 16:10 task/slot cards, with the
-        # final plan confirmation after all of its individual questions.
-        jobs.sort(key=lambda job: 2 if job['kind'] == 'tomorrow' else
-            1 if job['kind'] in {'tomorrow_task', 'slot'} else 0)
+        jobs.sort(key=lambda job: job['kind'] == 'slot')
     await db.commit()
     return {'jobs': jobs, 'day': day.isoformat()}
 
@@ -273,6 +263,8 @@ async def own_question(db, question_id, actor, *, write=False):
     q = (await db.execute(query.with_for_update() if write else query)).scalar_one_or_none()
     if not q or q.link_id != link.id:
         raise HTTPException(403, 'Kjo pyetje nuk është për ty.')
+    if write and q.kind in {'tomorrow', 'tomorrow_task'}:
+        raise HTTPException(410, 'Pyetja për vazhdimin nesër është hequr nga M3.')
     if q.day != datetime.now(report_timezone()).date():
         raise HTTPException(409, 'Kjo pyetje i përket një dite të kaluar.')
     if q.task_id:
@@ -287,6 +279,8 @@ async def own_question(db, question_id, actor, *, write=False):
 
 async def live_payload(db, q, link, user):
     result = question_payload(q, link)
+    if q.kind in {'tomorrow', 'tomorrow_task'}:
+        return {**result, 'retired': True, 'resolved': 'Pyetja për vazhdimin nesër është hequr nga M3.'}
     if (q.answer or {}).get('postponement_id'):
         from app.models.discord_m2_postponement import DiscordM2Postponement
         from app.services.discord_m2_postponements import STATUS_LABELS
@@ -498,7 +492,7 @@ async def answer(question_id: uuid.UUID, value: Answer, db: AsyncSession = Depen
                 data.update(await reports.build_task_data(db, q.day))
                 report.generated_at = q.answered_at
             data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, q.day, q.answered_at, report="M3")
-            report.data = data
+            report.data = preserve_removed_reorganization_reasons(data, report.data)
         if q.kind == 'meeting':
             from app.services.m3_unheld_meetings import build_unheld_meetings
             report.data = {**(report.data or {}), 'unheld_meetings': await build_unheld_meetings(db, q.day)}

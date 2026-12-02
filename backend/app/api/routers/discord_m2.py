@@ -23,11 +23,14 @@ from app.models.task_user_comment import TaskUserComment
 from app.models.user import User
 from app.models.discord_m2_postponement import DiscordM2Postponement
 from app.services import discord_m2 as service, m2_reporting_points as reports
+from app.services import daily_m2_continuation as pm
 from app.services.audit import add_audit_log
 from app.services.daily_rlz_compliance import REASON_DEFINITIONS, REASON_LABELS
 from app.services.primeflow_report import report_timezone
 from app.services.morning_task_follow_up import task_model_groups
-from app.services.report_reorganization_reasons import REORGANIZATION_REASONS, load_reorganization_reasons
+from app.services.report_reorganization_reasons import (
+    REORGANIZATION_REASONS, load_reorganization_reasons, preserve_removed_reorganization_reasons,
+)
 
 router = APIRouter(dependencies=[Depends(require_bot)])
 
@@ -99,7 +102,8 @@ async def collect_questions(db: AsyncSession, *, now: datetime, only_user_id: uu
         return {'jobs': []}
     data = await data_with_moves(db, day)
     data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, day, now, report="M2")
-    report.data, report.generated_at = data, now
+    report.data = preserve_removed_reorganization_reasons(data, report.data)
+    report.generated_at = now
     links_query = select(DiscordLink).join(User, User.id == DiscordLink.user_id).where(
         DiscordLink.enabled.is_(True), DiscordLink.channel_id.is_not(None),
         DiscordLink.guild_id == settings.DISCORD_GUILD_ID, User.is_active.is_(True))
@@ -109,6 +113,8 @@ async def collect_questions(db: AsyncSession, *, now: datetime, only_user_id: uu
     policy = await load_report_attendance(db, day)
     links = [link for link in links if not policy.excludes(link.user_id)]
     candidates = service.question_rows(data)
+    pm_ids = {uuid.UUID(row["task_id"]) for kind, row in candidates if kind == "continuation"}
+    web_choices = await pm.daily_answers(db, day, pm_ids) if pm_ids else {}
     ids = {uuid.UUID(row['task_id']) for _, row in candidates}
     task_rows = (await db.execute(select(Task.id, Task.assigned_to, Task.status).where(
         Task.id.in_(ids), Task.is_active.is_(True)))).all() if ids else []
@@ -138,6 +144,9 @@ async def collect_questions(db: AsyncSession, *, now: datetime, only_user_id: uu
                     continue
             key = service.context_key(kind, snapshot)
             question = existing.get((link.id, kind, key))
+            web_answer = web_choices.get(task_id, {}).get(link.user_id) if kind == "continuation" else None
+            if web_answer:
+                continue
             if not manual and question and (question.answered_at or question.sent_at or question.lease_until > now):
                 continue
             if question is None:
@@ -169,6 +178,7 @@ async def collect_questions(db: AsyncSession, *, now: datetime, only_user_id: uu
         by_id = {str(q.id): q for q in existing.values()}
         jobs = [await m2_payload(db, by_id[job['id']],
             next(link for link in links if link.discord_user_id == job['discord_user_id'])) for job in jobs]
+        jobs = [job for job in jobs if job['kind'] != 'continuation' or not job.get('my_view_pm_choice')]
     await db.commit()
     return {'jobs': jobs, 'day': day.isoformat()}
 
@@ -222,6 +232,9 @@ async def continue_unfinished(question_id: uuid.UUID, payload: ContinuePM, db: A
         raise HTTPException(422, 'Shpjego pse detyra nuk u krye në AM para se të vazhdosh në PM.')
     # Lock order matches ordinary M2 answers; no task fields are changed here.
     report = await reports.locked_report(db, source.day)
+    saved = await pm.daily_answers(db, source.day, [source.task_id], user.id)
+    if user.id in saved.get(source.task_id, {}):
+        raise HTTPException(409, 'PËRGJIGJA për PM është ruajtur në My View. Rifresko mesazhin.')
     data = await data_with_moves(db, source.day)
     current = next((row for row in data.get('unfinished_priority', [])
                     if row['task_id'] == str(source.task_id)), None)
@@ -344,7 +357,9 @@ async def update_report_answers(db, report, question):
         prefix = {'unfinished': 'unfinished_comment', 'progress': 'progress_comment', 'delivery': 'delivery', 'continuation': 'pm_comment'}[question.kind]
         answers[f'{prefix}:{question.task_id}'] = comment
     if question.kind == 'continuation':
-        answers[f'pm_choice:{question.task_id}'] = 'JO' if any(q.choice == 'JO' for q, _ in pairs) else 'PO'
+        daily = (await pm.daily_answers(db, question.day, [question.task_id])).get(question.task_id, {})
+        choices = pm.combine_answers(daily, [(reply, owner.id) for reply, owner in pairs])
+        answers[f'pm_choice:{question.task_id}'] = pm.report_choice(choices)
     if question.kind == 'delivery':
         # For shared tasks, keep each person's answer visible; any JO wins.
         pending = (await db.execute(select(Question.id).join(DiscordLink, DiscordLink.id == Question.link_id).where(
@@ -373,6 +388,11 @@ async def answer(question_id: uuid.UUID, payload: Answer, db: AsyncSession = Dep
         reason, comment, choice = service.validate_answer(question.kind, payload.reason_code, payload.comment, payload.choice)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    report = None
+    if question.kind == 'continuation':
+        report = await reports.locked_report(db, question.day)
+        await db.flush()
+        await db.refresh(question)
     platform_newer = question.platform_answered_at and (not question.answered_at or question.platform_answered_at > question.answered_at)
     if platform_newer and any((question.platform_answer or {}).get(key) for key in ('choice', 'comment')):
         raise HTTPException(409, 'Pyetja është plotësuar në PrimeFlow. Rifresko mesazhin.')
@@ -387,7 +407,8 @@ async def answer(question_id: uuid.UUID, payload: Answer, db: AsyncSession = Dep
         latest_question_stamp = max(value for value in (question.sent_at, question.answered_at) if value) if (question.sent_at or question.answered_at) else None
         if state and state.reason_code and (state.comment or '').strip() and (not latest_question_stamp or state.updated_at > latest_question_stamp):
             raise HTTPException(409, 'Arsyeja dhe komenti janë plotësuar në PrimeFlow. Rifresko mesazhin.')
-    report = await reports.locked_report(db, question.day)
+    if report is None:
+        report = await reports.locked_report(db, question.day)
     if question.kind in {'delivery', 'continuation'}:
         # These choices change only the person's answer, not the task's dates or
         # progress. Validate the actual task with the report's selector without
@@ -436,7 +457,8 @@ async def answer(question_id: uuid.UUID, payload: Answer, db: AsyncSession = Dep
             data = await reports.with_am_continuations(db, data, question.day)
         generated_at = datetime.now(timezone.utc)
         data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, question.day, generated_at, report="M2")
-        report.data, report.generated_at = data, generated_at
+        report.data = preserve_removed_reorganization_reasons(data, report.data)
+        report.generated_at = generated_at
     report.updated_by = user.id
     report.status, report.last_error = 'DRAFT', None
     await update_report_answers(db, report, question)

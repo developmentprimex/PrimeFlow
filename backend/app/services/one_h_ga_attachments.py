@@ -21,6 +21,7 @@ from app.models.meeting_occurrence_status import MeetingOccurrenceStatus
 from app.models.task import Task
 from app.models.user import User
 from app.services.ga_time_table import get_ga_time_table_rows, get_ga_time_table_tasks
+from app.services.task_pause import pause_on_day
 from app.services.meeting_palette import meeting_report_color
 from app.services.microsoft_calendar_sync import is_common_view_visible_meeting
 from app.services.meetings_report import (
@@ -86,7 +87,19 @@ async def _add_timetable_tasks(
 ) -> None:
     if owner is None:
         return
-    for task in await get_ga_time_table_tasks(db, owner, week_dates[0], week_dates[-1], rows):
+    tasks = await get_ga_time_table_tasks(db, owner, week_dates[0], week_dates[-1], rows)
+    if not tasks:
+        return
+    task_states = {
+        task_id: (status, periods)
+        for task_id, status, periods in (await db.execute(
+            select(Task.id, Task.status, Task.pause_periods).where(Task.id.in_({task.task_id for task in tasks}))
+        )).all()
+    }
+    for task in tasks:
+        status, periods = task_states.get(task.task_id, (None, None))
+        if status == "PAUSED" or pause_on_day(periods, task.day):
+            continue
         cell_items.setdefault((task.day.weekday(), task.row_start), []).append({
             "text": task.text,
             "fill": "#F1F5F9",
@@ -351,6 +364,7 @@ async def _ga_hv_bodies(db: AsyncSession, report_day: date) -> tuple[str, str]:
             .where(or_(Task.start_date.is_not(None), Task.due_date.is_not(None), Task.created_at.is_not(None)))
         )
     ).scalars().all()
+    tasks = [task for task in tasks if task.status != "PAUSED" and not pause_on_day(task.pause_periods, report_day)]
     names = await _assignee_names(db, tasks)
     assignee_ids = await _effective_task_assignee_ids(db, tasks)
     tasks, names, assignee_ids = await filter_task_context(db, report_day, tasks, names, assignee_ids)

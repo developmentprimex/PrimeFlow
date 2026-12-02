@@ -631,6 +631,7 @@ async def render_ga_recipient_email_html(
                 include_attachment=False,
                 payload=source_data,
                 db=db,
+                include_paused=False,
             )
             today_print_html = today_print_report["content_html"]
         except Exception:
@@ -723,6 +724,7 @@ async def deliver_report(
                     include_attachment=True,
                     payload=source_data,
                     db=db,
+                    include_paused=False,
                 )
             except Exception as exc:
                 attachment_warnings.append(
@@ -735,6 +737,7 @@ async def deliver_report(
                     include_attachment=False,
                     payload=source_data,
                     db=db,
+                    include_paused=False,
                 )
             ga_body = render_plain_text(document)
             ga_base_html = render_html(document)

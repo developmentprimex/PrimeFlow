@@ -224,8 +224,11 @@ LATE:
         self.assertNotIn("<img", rendered)
 
     async def test_timetable_email_includes_synced_reminders(self) -> None:
+        day = date(2026, 8, 24)
+        paused_id = uuid.uuid4()
         self.time_table_tasks.return_value = [
-            GaTimeTableTask(uuid.uuid4(), date(2026, 8, 24), time(7, 30), time(7, 45), "07:45 Review & send")
+            GaTimeTableTask(uuid.uuid4(), day, time(7, 30), time(7, 45), "07:45 Review & send"),
+            GaTimeTableTask(paused_id, day, time(7, 30), time(7, 50), "07:50 Awaiting documents"),
         ]
         reminder = SimpleNamespace(
             day_date=date(2026, 8, 24),
@@ -240,6 +243,7 @@ LATE:
             _result([]),
             _result([reminder]),
             _result([]),
+            MagicMock(**{"all.return_value": [(paused_id, "IN_PROGRESS", [{"from": str(day), "until": str(day)}])]}),
         ]))
 
         rendered = await render_ga_time_table_html(db, date(2026, 8, 24))
@@ -248,6 +252,7 @@ LATE:
         self.assertNotIn("REMINDER 00:00: Follow up tomorrow", rendered)
         self.assertIn("background-color:#FEF3C7", rendered)
         self.assertIn("07:45 Review &amp; send", rendered)
+        self.assertNotIn("Awaiting documents", rendered)
 
     async def test_timetable_email_uses_common_view_meeting_visibility(self) -> None:
         def meeting(

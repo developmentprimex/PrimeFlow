@@ -16,7 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.common_entry import CommonEntry
 from app.models.department import Department
-from app.services.task_plan_feedback import CONTINUATION_ICONS, load_task_plan_feedback
+from app.services.task_plan_feedback import load_task_plan_feedback
+from app.services.report_columns import without_task_continuation_column
 from app.models.enums import CommonCategory
 from app.models.meeting import Meeting
 from app.models.task import Task
@@ -50,6 +51,8 @@ from app.services.discord_ga_reactions import (
 )
 from app.services.task_marker import active_one_h_marker, one_h_marker_label
 from app.services.meetings_report import (
+    PAUSED_TASKS_NOT_GENERATED,
+    PAUSED_TODAY_TITLE,
     PERSONAL_GA,
     TECHNICAL_TAG,
     _all_participant_user_ids,
@@ -85,6 +88,8 @@ from app.services.meetings_report import (
     _tomorrow_task_table,
     weekly_planner_user_sort_keys,
     common_view_task_sort_key,
+    paused_tasks_report_section,
+    with_pause_comment_column,
     send_section_report,
 )
 from app.services.report_section_merge import preserve_keyed_line
@@ -137,6 +142,7 @@ SECTION_TITLES = [
     MORNING_FOLLOW_UP_TITLE,
     MORNING_UNSLOTTED_TITLE,
     REORGANIZATION_TITLE,
+    PAUSED_TODAY_TITLE,
 ]
 DISPLAY_SECTION_TITLES = [
     SECTION_TITLES[2],
@@ -150,6 +156,7 @@ DISPLAY_SECTION_TITLES = [
     *SECTION_TITLES[3:6],
     KA_GENT_QUESTIONS_TITLE,
     *SECTION_TITLES[7:9],
+    PAUSED_TODAY_TITLE,
     MORNING_UNSLOTTED_TITLE,
     REORGANIZATION_TITLE,
 ]
@@ -167,7 +174,7 @@ SYMBOL_COMMENT_COLUMNS = [
 ]
 GA_HV_DV_TASK_COLUMNS = [
     ("NR", 2), ("KUSH", 12), ("DEP", 5), ("AM/PM", 5), ("LLOJI", 7),
-    ("STATUS", 18), ("T/Y/O", 5), ("TITULLI", 52), ("VAZHDON?", 8), ("KOMENT", 45),
+    ("STATUS", 18), ("T/Y/O", 5), ("TITULLI", 52), ("KOMENT", 45),
 ]
 GA_TASK_COLUMNS = [*GA_HV_DV_TASK_COLUMNS[:8], ("BZ ME", 14), *GA_HV_DV_TASK_COLUMNS[8:]]
 TASK_FEEDBACK_OVERRIDES = "task_feedback_overrides"
@@ -225,6 +232,8 @@ def is_generated_subject(subject: str | None, day: date) -> bool:
 
 
 def _default_body(title: str) -> str:
+    if title == PAUSED_TODAY_TITLE:
+        return PAUSED_TASKS_NOT_GENERATED
     if title == MORNING_UNSLOTTED_TITLE:
         return _morning_unslotted_table({}, None, {})[0]
     if title == MORNING_FOLLOW_UP_TITLE:
@@ -393,6 +402,10 @@ def normalize_morning_report_sections(sections: list[dict[str, Any]] | None) -> 
         if visible_key in {REORGANIZATION_TITLE, MORNING_FOLLOW_UP_TITLE}:
             title = visible_key
         body = str(section.get("body") or "")
+        if title == GA_HV_DV_TASKS_TITLE:
+            body = without_task_continuation_column(body)
+        if title == PAUSED_TODAY_TITLE:
+            body = with_pause_comment_column(body)
         if raw_title == LEGACY_NOTES_TITLE or (
             title == SECTION_TITLES[3] and any(_is_manual_email_line(line) for line in body.splitlines())
         ):
@@ -897,7 +910,7 @@ async def _ga_hv_dv_task_section(
             nr, owner, dept, am_pm, kind, task_status, type_yo, task_title = row[:8]
             if title == GA_TASKS_TITLE:
                 row.append(bz_labels.get(task.id, "-"))
-            row.extend((CONTINUATION_ICONS.get(continuation, ""), comment.replace("|", "│")))
+            row.append(comment.replace("|", "│"))
             feedback_rows[title].append({
                 "key": key, "title": task_title, "owners": owner,
                 "continuation": continuation, "comment": comment,
@@ -1126,7 +1139,7 @@ def historical_morning_task_feedback(draft, report_day: date) -> tuple[str, dict
                 if section["section_key"] == GA_HV_DV_TASKS_TITLE)
     titles = (HV_TASKS_TITLE, DV_TASKS_TITLE, GA_TASKS_TITLE)
     if all("task_id" in row for title in titles for row in feedback.get(title, [])):
-        return body, feedback
+        return _restore_saved_hv_table(body, feedback.get(HV_TASKS_TITLE, [])), feedback
 
     # Older drafts stored task IDs and comments separately from the report columns.
     lines = body.splitlines()
@@ -1154,6 +1167,28 @@ def historical_morning_task_feedback(draft, report_day: date) -> tuple[str, dict
                 **saved,
             })
     return body, restored
+
+
+def _restore_saved_hv_table(body: str, saved_rows: list[dict]) -> str:
+    """Restore rows lost when a saved M1 table was filtered by initials."""
+    fields = ("nr", "owners", "dept", "am_pm", "kind", "status", "type_yo", "title", "comment")
+    if not saved_rows or any(not all(field in row for field in fields) for row in saved_rows):
+        return body
+    lines = body.splitlines()
+    caption = next((index for index, line in enumerate(lines) if line.strip() == f"{HV_TASKS_TITLE}:"), None)
+    block = _ascii_table_block(lines, caption + 1) if caption is not None else None
+    if block is None:
+        return body
+    table, end = block
+    _, rows = _section_report_table_rows(table)
+    numbers = {row[0] for row in rows if row and row[0].isdecimal()}
+    if len(numbers) >= len(saved_rows):
+        return body
+    restored = [[str(row[field] or "") for field in fields] for row in saved_rows]
+    for row in restored:
+        row[-1] = row[-1].replace("|", "│")
+    lines[caption:end] = _ascii_table(HV_TASKS_TITLE, GA_HV_DV_TASK_COLUMNS, restored)
+    return "\n".join(lines)
 
 
 async def refresh_morning_task_tables(
@@ -1457,6 +1492,10 @@ async def build_morning_report_sections(
     symbol_comments = await _load_symbol_comments(
         db, report_day, generated_at, tasks, names, assignee_ids_by_task, department_codes,
     )
+    paused_section, paused_count = paused_tasks_report_section(
+        tasks, names, report_day, department_codes=department_codes, assignee_ids_by_task=assignee_ids_by_task,
+        all_participant_ids=all_participant_ids,
+    )
     from app.services.discord_ga_replies import summary_for_day
     sections = [
         {"title": SECTION_TITLES[0], "body": await summary_for_day(db, report_day, report="M1", generated_at=generated_at)},
@@ -1470,6 +1509,7 @@ async def build_morning_report_sections(
         {"title": SECTION_TITLES[5], "body": _normalize_section(personal)},
         {"title": SECTION_TITLES[7], "body": _normalize_section(personal_ka_genti_tables)},
         {"title": SECTION_TITLES[8], "body": _normalize_section(wfc)},
+        paused_section,
     ]
     pv, _ = _split_pv_table(day_context)
     _, pv_rows = _section_report_table_rows(pv.splitlines())
@@ -1499,6 +1539,7 @@ async def build_morning_report_sections(
             SECTION_TITLES[5]: sum(1 for line in personal if re.match(r"^\|\s+\d+\s+\|", line)),
             SECTION_TITLES[7]: len(personal_ka_genti),
             SECTION_TITLES[8]: len(wfc_report_tasks),
+            PAUSED_TODAY_TITLE: paused_count,
         },
     }
     for title, (markers, caption) in MARKER_TASK_SECTIONS.items():
@@ -1532,12 +1573,13 @@ def render_plain_text(subject: str, report_day: date, sections: list[dict[str, s
     blocks = [subject, f"Sot: {report_day:%d.%m.%Y}", ""]
     current_group = ""
     for index, section in enumerate(_morning_delivery_sections(sections), 1):
+        body = without_task_continuation_column(section.get("body") or "")
         group = section_group_label("morning", section["title"], section.get("section_key"))
         if group != current_group:
             blocks.append(group)
             current_group = group
         blocks.append(
-            f"{index}. {section['title']}\n{_strip_status_markers(section.get('body') or '')}".strip()
+            f"{index}. {section['title']}\n{_strip_status_markers(body)}".strip()
         )
     return TECHNICAL_TAG.sub("", "\n\n".join(blocks))
 
@@ -1557,7 +1599,8 @@ def render_html(subject: str, report_day: date, sections: list[dict[str, str]]) 
         if group != current_group:
             section_chunks.append(_render_group_label_html(group))
             current_group = group
-        section_chunks.append(_render_section_block_html(index, section["title"], section.get("body") or ""))
+        body = without_task_continuation_column(section.get("body") or "")
+        section_chunks.append(_render_section_block_html(index, section["title"], body))
     return _wrap_report_email_html(
         subject,
         f"Sot: {report_day:%d.%m.%Y}",

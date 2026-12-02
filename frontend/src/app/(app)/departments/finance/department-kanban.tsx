@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { TaskPauseBadge } from "@/components/task-pause-field"
-import { isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
+import { dailyReportTaskOrderRank, isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
 import { CollapsibleTaskTitle } from "@/components/collapsible-task-title"
 import { TaskOneHMarkerEditor } from "@/components/task-one-h-marker-editor"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
@@ -28,12 +28,19 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useAuth } from "@/lib/auth"
+import { DailyTaskStatusEditor } from "@/components/daily-task-status-editor"
+import { DailyTaskPlanningCells } from "@/components/daily-task-planning-cells"
+import { DailyPmContinuationCell, useDailyPmContinuation } from "@/components/daily-pm-continuation"
+import { useDailyReportScope } from "@/lib/use-daily-report-scope"
+import { loadDailyReportWithCache } from "@/lib/daily-report-cache"
+import { DailyTaskTitleCell } from "@/components/daily-task-title-cell"
 import { formatDateDMY, toDateInputValue } from "@/lib/dates"
 import { renderMarkedNoteContent } from "@/lib/note-markup"
 import { financeRowsWithoutOtherDepartmentCopies, financeTaskAlignment, financeTaskMatchesDates, financeTaskMatchesPerson, financeUserInitials as initials } from "@/lib/finance-task-rows"
 import type { DailyReportResponse, Department, SystemTaskOut, SystemTaskTemplate, Task, User } from "@/lib/types"
 import { weeklyPlanStatusBgClass } from "@/lib/weekly-plan-status"
 import { updateTaskWithCompletion } from "@/lib/task-completion"
+import type { DailyTaskKind } from "@/lib/daily-task-planning"
 
 const ALL_USERS_VALUE = "__all__"
 const VIEW_ALL = "all"
@@ -50,6 +57,8 @@ type RowView = {
   id: string
   title: string
   typeLabel: string
+  kind: DailyTaskKind
+  subtype: string
   period: "AM" | "PM" | "AM/PM"
   oneHReportSlot: string
   assigneeIds: string[]
@@ -156,6 +165,15 @@ function financeTaskTypeLabel(task: Task) {
   if (task.system_template_origin_id || task.task_type === "system") return "SYS"
   if (task.project_id) return "PRJK"
   return fastReportSubtypeShort(task)
+}
+
+function financeTaskSubtype(task: Task, kind: DailyTaskKind, systemFrequency: string) {
+  if (kind === "SYS") return systemFrequencyShortLabel(systemFrequency) || "SYS"
+  const subtype = fastReportSubtypeShort(task)
+  if (kind === "FT") return subtype === "GA" ? "N" : subtype
+  if (subtype === "P:") return "P"
+  if (subtype === "N" || subtype === "GA") return "-"
+  return subtype
 }
 
 function systemFrequencyShortLabel(frequency?: string | null) {
@@ -294,13 +312,12 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
   const [editingTask, setEditingTask] = React.useState<Task | null>(null)
   const [sourceNoteTaskId, setSourceNoteTaskId] = React.useState<string | null>(null)
   const [viewingDescriptionTask, setViewingDescriptionTask] = React.useState<Task | null>(null)
-  const [dailyReport, setDailyReport] = React.useState<DailyReportResponse | null>(null)
   const [systemTasksByTemplateId, setSystemTasksByTemplateId] = React.useState<Map<string, SystemTaskOut | SystemTaskTemplate>>(new Map())
   const todayIso = React.useMemo(() => toDateInputValue(new Date()), [])
   const currentWeekEndIso = React.useMemo(() => endOfCurrentWeekIso(new Date()), [])
 
-  const loadData = React.useCallback(async () => {
-    setLoading(true)
+  const loadData = React.useCallback(async (silent = false) => {
+    if (!silent) setLoading(true)
     setError(null)
 
     try {
@@ -320,6 +337,14 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
       }
 
       const financeUsers = nextUsers.filter((entry) => entry.is_active && entry.department_id === financeDepartment.id)
+      setDepartment(financeDepartment)
+      setUsers(nextUsers)
+      setSelectedUserId((prev) => {
+        if (prev !== ALL_USERS_VALUE && nextUsers.some((entry) => entry.id === prev)) return prev
+        if (financeUsers.length === 1) return financeUsers[0]!.id
+        return ALL_USERS_VALUE
+      })
+
       const [tasksRes, systemTasksRes, templatesRes, ...relatedResponses] = await Promise.all([
         apiFetch(`/tasks?department_id=${encodeURIComponent(financeDepartment.id)}&include_done=true&include_all_done=true&include_shared_assignees=true`),
         apiFetch(`/system-tasks?department_id=${encodeURIComponent(financeDepartment.id)}`),
@@ -350,20 +375,13 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
         }
       })
 
-      setDepartment(financeDepartment)
-      setUsers(nextUsers)
       setTasks([...nextTasksById.values()])
       setSystemTasksByTemplateId(nextSystemTasks)
-      setSelectedUserId((prev) => {
-        if (prev !== ALL_USERS_VALUE && nextUsers.some((entry) => entry.id === prev)) return prev
-        if (financeUsers.length === 1) return financeUsers[0]!.id
-        return ALL_USERS_VALUE
-      })
     } catch (loadError) {
       const message = loadError instanceof Error ? loadError.message : "Unable to load Finance tasks."
       setError(message)
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }, [apiFetch])
 
@@ -371,7 +389,15 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
     void loadData()
   }, [loadData])
 
+  const filteredDepartmentReport = !mine && selectedUserId !== ALL_USERS_VALUE
+  const canEditDepartmentReport = filteredDepartmentReport && Boolean(user && (
+    user.role === "ADMIN" || user.role === "MANAGER" || (user.department_id && user.department_id === department?.id)
+  ))
+  const showingPersonDailyReport = mine || filteredDepartmentReport
   const dailyReportUserId = selectedUserId === ALL_USERS_VALUE ? user?.id : selectedUserId
+  const dailyReportScope = [user?.id, department?.id, dailyReportUserId, todayIso].join("|")
+  const [dailyReport, setDailyReport] = useDailyReportScope<DailyReportResponse | null>(dailyReportScope, null)
+  const pmContinuation = useDailyPmContinuation(todayIso, showingPersonDailyReport && !showTomorrow && (!filteredDepartmentReport || canEditDepartmentReport), dailyReportUserId)
 
   const refreshDailyReport = React.useCallback(async () => {
     if (!department?.id || !dailyReportUserId) {
@@ -387,54 +413,46 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
     const response = await apiFetch(`/reports/daily?${query.toString()}`)
     if (!response.ok) throw new Error("Unable to load today's Daily Report details.")
     setDailyReport((await response.json()) as DailyReportResponse)
-  }, [apiFetch, dailyReportUserId, department?.id, todayIso])
+  }, [apiFetch, dailyReportUserId, department?.id, setDailyReport, todayIso])
 
-  useVisibleRefresh(async () => { await loadData(); await refreshDailyReport() })
+  useVisibleRefresh(async () => { await Promise.all([loadData(), refreshDailyReport()]) })
 
   React.useEffect(() => {
     let cancelled = false
 
     const loadDailyReport = async () => {
-      setDailyReport(null)
-      try {
-        if (!department?.id || !dailyReportUserId) {
-          setDailyReport(null)
-          return
-        }
-        const query = new URLSearchParams({
-          day: todayIso,
-          department_id: department.id,
-          user_id: dailyReportUserId,
-        })
-        const response = await apiFetch(`/reports/daily?${query.toString()}`)
-        if (!response.ok) throw new Error("Unable to load today's Daily Report details.")
-        const payload = (await response.json()) as DailyReportResponse
-        if (!cancelled) setDailyReport(payload)
-      } catch {
-        if (!cancelled) setDailyReport(null)
+      if (!department?.id || !dailyReportUserId) {
+        setDailyReport(null)
+        return
       }
+      const query = new URLSearchParams({
+        day: todayIso,
+        department_id: department.id,
+        user_id: dailyReportUserId,
+      })
+      await loadDailyReportWithCache(`daily-report|${dailyReportScope}`, async () => {
+        const response = await apiFetch(`/reports/daily?${query.toString()}`)
+        return response.ok ? await response.json() as DailyReportResponse : null
+      }, setDailyReport, () => !cancelled)
     }
 
     void loadDailyReport()
     return () => {
       cancelled = true
     }
-  }, [apiFetch, dailyReportUserId, department?.id, todayIso])
+  }, [apiFetch, dailyReportScope, dailyReportUserId, department?.id, setDailyReport, todayIso])
 
+  const dailyTaskById = React.useMemo(() => new Map([
+    ...(dailyReport?.tasks_today ?? []), ...(dailyReport?.tasks_overdue ?? []),
+    ...(dailyReport?.system_today ?? []), ...(dailyReport?.system_overdue ?? []),
+  ].map(({ task }) => [task.id, task])), [dailyReport])
   const dailyRlzStates = React.useMemo(() => dailyRlzStateByTask(dailyReport), [dailyReport])
 
-  const canManageDailyRlz = user?.role === "ADMIN" || user?.role === "MANAGER"
-  const dailyRlzSubjectUserId =
-    canManageDailyRlz && dailyReportUserId && dailyReportUserId !== user?.id ? dailyReportUserId : undefined
-
-  const dailyRlzStateForRow = React.useCallback(
-    (taskId: string) => {
-      const state = dailyRlzStates.get(taskId)
-      if (!state || dailyReportUserId === user?.id || canManageDailyRlz) return state
-      return { ...state, is_editable: false }
-    },
-    [canManageDailyRlz, dailyReportUserId, dailyRlzStates, user?.id]
-  )
+  const dailyRlzSubjectUserId = dailyReportUserId
+  const dailyRlzStateForRow = (taskId: string) => {
+    const state = dailyRlzStates.get(taskId)
+    return state && filteredDepartmentReport && !canEditDepartmentReport ? { ...state, is_editable: false } : state
+  }
 
   const usersById = React.useMemo(() => {
     const map = new Map<string, User>()
@@ -447,7 +465,8 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
   const rows = React.useMemo<RowView[]>(() => {
     const userLabels = new Map(users.map((entry) => [entry.id, userLabel(entry)]))
     return [...tasks]
-      .map((task) => {
+      .map((baseTask) => {
+        const task = (showingPersonDailyReport ? dailyTaskById.get(baseTask.id) : undefined) ?? baseTask
         const assigneeInfo = taskAssigneeInfo(task, usersById)
         const statusValue = task.status || "TODO"
         const isManagerView = user?.role === "ADMIN" || user?.role === "MANAGER"
@@ -455,12 +474,16 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
         const canEdit = Boolean((isManagerView || isAssignedToCurrentUser) && statusValue !== "DONE")
         const systemTask = systemTasksByTemplateId.get(task.system_template_origin_id ?? "")
         const systemFrequency = systemTask?.frequency || ""
+        const typeLabel = financeTaskTypeLabel(task)
+        const kind: DailyTaskKind = typeLabel === "SYS" || typeLabel === "PRJK" ? typeLabel : "FT"
 
         return {
           task,
           id: task.id,
           title: task.title || "-",
-          typeLabel: financeTaskTypeLabel(task),
+          typeLabel,
+          kind,
+          subtype: financeTaskSubtype(task, kind, systemFrequency),
           period: resolvePeriod(task.finish_period),
           oneHReportSlot: normalizeOneHReportSlot(task.one_h_report_slot),
           assigneeIds: assigneeInfo.ids,
@@ -496,7 +519,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
 
         return a.title.localeCompare(b.title)
       })
-  }, [systemTasksByTemplateId, tasks, user?.id, user?.role, users, usersById])
+  }, [dailyTaskById, showingPersonDailyReport, systemTasksByTemplateId, tasks, user?.id, user?.role, users, usersById])
 
   const financeDepartmentId = department?.id
   const visibleFinanceRows = React.useMemo(
@@ -540,6 +563,9 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
 
       return financeTaskMatchesDates(row, dateFrom, dateTo)
     })
+    const rank = (row: (typeof visibleRows)[number]) =>
+      dailyReportTaskOrderRank({ status: row.status, pause_periods: row.task.pause_periods }, todayIso)
+    visibleRows.sort((a, b) => rank(a) - rank(b))
 
     if (viewFilter === VIEW_TODAY) {
       return visibleRows.filter((row) => row.status !== "DONE" && financeTaskMatchesDates(row, todayIso, todayIso))
@@ -554,10 +580,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
       )
     }
 
-    const openRows = visibleRows.filter((row) => row.status !== "DONE")
-    if (!showDone) return openRows
-    const doneRows = visibleRows.filter((row) => row.status === "DONE")
-    return [...openRows, ...doneRows]
+    return showDone ? visibleRows : visibleRows.filter((row) => row.status !== "DONE")
   }, [currentWeekEndIso, dateFrom, dateTo, selectedUserId, showDone, todayIso, viewFilter, visibleFinanceRows])
 
   const selectedUserLabel = React.useMemo(() => {
@@ -571,14 +594,14 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
     return filteredRows.map((row) => {
       const task = row.task
       return {
-        typeLabel: task.system_template_origin_id ? "SYS" : task.project_id ? "PRJK" : "FT",
-        subtype: task.system_template_origin_id ? "SYS" : task.project_id ? "-" : fastReportSubtypeShort(task),
+        typeLabel: row.kind,
+        subtype: row.kind === "PRJK" ? row.subtype : row.typeLabel,
         frequency: row.systemFrequencyLabel,
         dateLabel: row.dueDateIso ? formatDateDMY(row.dueDateIso) : row.startDateIso ? formatDateDMY(row.startDateIso) : "-",
         bzMe: row.alignment.withLabel,
         kohaBz: row.alignment.time || "-",
         department: departmentLabel,
-        period: resolvePeriod(task.finish_period),
+        period: row.period,
         title: [task.title || "-", miraDictationLabel(task.mira_dictation_source)].filter(Boolean).join("\n"),
         description: task.description || "",
         details: formatInternalDetails(task.internal_notes),
@@ -599,10 +622,11 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
       const nextSlot = slotValue === ONE_H_REPORT_SLOT_NONE_VALUE ? null : normalizeOneHReportSlot(slotValue)
       setUpdatingTaskIds((prev) => ({ ...prev, [taskId]: true }))
       try {
-        const res = await apiFetch(`/tasks/${taskId}`, {
+        const endpoint = filteredDepartmentReport ? "/one-h-report-slot" : ""
+        const res = await apiFetch(`/tasks/${taskId}${endpoint}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ one_h_report_slot: nextSlot }),
+          body: JSON.stringify({ one_h_report_slot: nextSlot, ...(filteredDepartmentReport ? { report_date: todayIso, user_id: dailyReportUserId } : {}) }),
         })
 
         if (!res.ok) {
@@ -617,7 +641,8 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
         }
 
         const updatedTask = (await res.json()) as Task
-        handleTaskUpdated(updatedTask)
+        if (filteredDepartmentReport) await refreshDailyReport()
+        else handleTaskUpdated(updatedTask)
         toast.success("Slot updated")
       } catch (slotError) {
         const message = slotError instanceof Error ? slotError.message : "Failed to save 1H slot."
@@ -630,7 +655,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
         })
       }
     },
-    [apiFetch, handleTaskUpdated]
+    [apiFetch, dailyReportUserId, filteredDepartmentReport, handleTaskUpdated, refreshDailyReport, todayIso]
   )
 
   const completionActorId = user?.id
@@ -721,7 +746,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
   )
 
   return (
-    <MyViewMarkerScope.Provider value={mine}>
+    <MyViewMarkerScope.Provider value={showingPersonDailyReport}>
     <div className="space-y-6">
       <Card>
         <CardHeader className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
@@ -734,7 +759,10 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
           <div className="grid gap-4 md:grid-cols-4">
             <div className="space-y-2">
               <Label>People</Label>
-              <Select value={selectedUserId} onValueChange={setSelectedUserId}>
+              <Select value={selectedUserId} onValueChange={(id) => {
+                setSelectedUserId(id)
+                if (!mine && id !== ALL_USERS_VALUE) setTomorrowOpen(false)
+              }}>
                 <SelectTrigger>
                   <SelectValue placeholder="All people" />
                 </SelectTrigger>
@@ -794,7 +822,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
               </TableCell>
               <TableCell>{row?.systemFrequencyDisplayLabel || "–"}</TableCell>
               <TableCell><Badge variant="outline">{row?.typeLabel ?? (task.is_system_task ? "SYS" : task.is_1h ? "1H" : "P")}</Badge></TableCell>
-              <TableCell>{task.slot || (row ? getFinanceSlotDisplay(row.task) : "–")}</TableCell>
+              <TableCell>{task.is_paused && task.is_1h ? "—" : task.slot || (row ? getFinanceSlotDisplay(row.task) : "–")}</TableCell>
               <TableCell>{row?.assigneeInitials || initials(selectedFinanceOwner?.full_name || user?.full_name || "") || "–"}</TableCell>
               <TableCell className="text-xs text-slate-400">{row ? formatDateDMY(row.createdDateIso) : "–"}</TableCell>
               <TableCell>{formatDateDMY(row?.startDateIso || task.start_date || "")}</TableCell>
@@ -834,7 +862,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
           ) : (
             <div className="@container space-y-4">
               <Table
-                className="min-w-[1544px] table-fixed [--finance-row-number-width:36px]"
+                className={`${showingPersonDailyReport ? "min-w-[1762px]" : "min-w-[1544px]"} daily-report-table table-fixed [--finance-row-number-width:36px]`}
                 containerClassName="max-h-[75dvh] overflow-auto rounded-lg border border-slate-200 bg-white @[1546px]:max-h-none @[1546px]:overflow-visible print:max-h-none print:overflow-visible"
               >
                 <colgroup>
@@ -842,7 +870,9 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                   <col />{/* Title fills the remaining space */}
                   <col className="w-16" />{/* Freq. */}
                   <col className="w-[54px]" />{/* Type */}
+                  {showingPersonDailyReport && <><col className="w-14" /><col className="w-16" /></>}
                   <col className="w-20" />{/* Slot */}
+                  {showingPersonDailyReport && <col className="w-[98px]" />}
                   <col className="w-14" />{/* Asg */}
                   <col className="w-[72px]" />{/* BZ ME */}
                   <col className="w-[76px]" />{/* KOHA BZ */}
@@ -862,9 +892,11 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                     <TableHead className="sticky left-[var(--finance-row-number-width)] z-10 border-r border-slate-200 bg-slate-50 print:static">Title</TableHead>
                     <TableHead className="px-0 text-center" title="Frequency">Freq.</TableHead>
                     <TableHead>Type</TableHead>
+                    {showingPersonDailyReport && <><TableHead>NLL</TableHead><TableHead>AM/PM</TableHead></>}
                     <TableHead className="px-1 text-center" title="1H report time">
                       Slot
                     </TableHead>
+                    {showingPersonDailyReport && <TableHead className="whitespace-normal px-2">Vazhdon në PM?</TableHead>}
                     <TableHead className="px-1 text-center" title="Assignee">Asg</TableHead>
                     <TableHead>BZ ME</TableHead>
                     <TableHead>KOHA BZ</TableHead>
@@ -882,21 +914,38 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                 <TableBody>
                   {filteredRows.length ? (
                     filteredRows.map((row, index) => (
-                      <TableRow key={row.id} className="group/finance-row">
+                      <TableRow key={dailyReportScope + ":" + row.id} className="group/finance-row">
                         <TableCell className="sticky left-0 z-10 bg-background font-semibold text-slate-700 group-hover/finance-row:bg-muted print:static">{index + 1}</TableCell>
-                        <TableCell className="sticky left-[var(--finance-row-number-width)] z-10 whitespace-normal border-r border-slate-200 bg-background font-medium text-slate-800 group-hover/finance-row:bg-muted print:static">
-                          <div className="relative flex w-full items-start gap-2 pr-8">
-                            <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">
-                              <TaskMarkerComment comment={row.task.one_h_marker_comment} taskId={row.task.id} />
-                              <CollapsibleTaskTitle
-                                title={row.title}
-                                alignToggle
-                                renderTitle={(title) => title.includes("[[") ? renderMarkedNoteContent(title, title) : title}
-                              />
-                              {row.task.mira_dictation_source && <span className="block text-xs text-muted-foreground">{miraDictationLabel(row.task.mira_dictation_source)}</span>}
-                            </span>
-                          </div>
-                        </TableCell>
+                        {showingPersonDailyReport ? (
+                          <DailyTaskTitleCell
+                            financeCell
+                            allowTaskEdit={canEditDepartmentReport && row.kind !== "SYS"}
+                            className="sticky left-[var(--finance-row-number-width)] z-10 whitespace-normal border-r border-slate-200 bg-background font-medium text-slate-800 group-hover/finance-row:bg-muted print:static"
+                            title={row.title}
+                            task={row.task}
+                            prefix={<TaskMarkerComment comment={row.task.one_h_marker_comment} taskId={row.task.id} />}
+                            onSaved={({ task }) => {
+                              if (task) setTasks((items) => items.map((entry) => entry.id === task.id ? { ...entry, ...task } : entry))
+                              void loadData(true)
+                            }}
+                          >
+                            {row.task.mira_dictation_source && <span className="block text-xs text-muted-foreground">{miraDictationLabel(row.task.mira_dictation_source)}</span>}
+                          </DailyTaskTitleCell>
+                        ) : (
+                          <TableCell className="sticky left-[var(--finance-row-number-width)] z-10 whitespace-normal border-r border-slate-200 bg-background font-medium text-slate-800 group-hover/finance-row:bg-muted print:static">
+                            <div className="relative flex w-full items-start gap-2 pr-8">
+                              <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">
+                                <TaskMarkerComment comment={row.task.one_h_marker_comment} taskId={row.task.id} />
+                                <CollapsibleTaskTitle
+                                  title={row.title}
+                                  alignToggle
+                                  renderTitle={(title) => title.includes("[[") ? renderMarkedNoteContent(title, title) : title}
+                                />
+                                {row.task.mira_dictation_source && <span className="block text-xs text-muted-foreground">{miraDictationLabel(row.task.mira_dictation_source)}</span>}
+                              </span>
+                            </div>
+                          </TableCell>
+                        )}
                         <TableCell className="px-0 text-center">
                           {row.systemFrequencyDisplayLabel ? (
                             <span
@@ -910,9 +959,24 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                         <TableCell>
                           <Badge variant="outline">{row.typeLabel}</Badge>
                         </TableCell>
+                        {showingPersonDailyReport && (
+                          <DailyTaskPlanningCells
+                            className="px-1 py-2 text-xs"
+                            task={row.task}
+                            editable={Boolean(user?.id && (canEditDepartmentReport || row.assigneeIds.includes(user.id)) && row.task.is_active !== false)}
+                            kind={row.kind}
+                            subtype={row.subtype}
+                            period={row.period}
+                            onSaved={async (updated) => {
+                              setTasks((current) => current.map((task) => task.id === updated.id ? { ...task, ...updated } : task))
+                              await Promise.all([refreshDailyReport(), loadData(true)])
+                            }}
+                          />
+                        )}
                         <TableCell className="px-1 text-center">
                           {row.task.is_1h_report || row.task.is_r1 || row.oneHReportSlot ? (
-                            row.canEdit ? (
+                            isTaskPausedOnDay(row.task, todayIso) ? "—" :
+                              row.status === "WAITING_CLIENT" ? "WFE" : (row.canEdit || canEditDepartmentReport) ? (
                               <select
                                 className="h-7 w-full rounded-md border border-amber-300 bg-amber-50 px-2 text-[11px] font-semibold text-amber-900 shadow-sm outline-none focus:border-amber-500 disabled:cursor-not-allowed disabled:opacity-60"
                                 value={row.oneHReportSlot || ONE_H_REPORT_SLOT_NONE_VALUE}
@@ -926,11 +990,11 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                               >
                                 <option value={ONE_H_REPORT_SLOT_NONE_VALUE}>No slot</option>
                                 {ONE_H_REPORT_SLOT_OPTIONS.filter((slot) =>
-                                  row.period === "AM"
+                                  slot === row.oneHReportSlot || (row.period === "AM"
                                     ? ["10:00", "11:00", "11:50"].includes(slot)
                                     : row.period === "PM"
                                       ? ["14:20", "16:00"].includes(slot)
-                                      : true,
+                                      : true),
                                 ).map((slot) => (
                                   <option key={slot} value={slot}>
                                     {slot}
@@ -949,6 +1013,14 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                             getFinanceSlotDisplay(row.task)
                           )}
                         </TableCell>
+                        {showingPersonDailyReport && (
+                          <DailyPmContinuationCell
+                            className="px-1 py-2 text-xs"
+                            continuation={pmContinuation}
+                            taskId={row.kind === "SYS" ? undefined : row.id}
+                            title={row.title}
+                          />
+                        )}
                         <TableCell className="px-1 text-center whitespace-normal" title={row.assigneeLabel}>
                           <span className="text-xs font-semibold text-slate-700">{row.assigneeInitials}</span>
                         </TableCell>
@@ -970,13 +1042,30 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                           {row.typeLabel === "SYS" ? (
                             <span className="text-xs font-semibold text-slate-600">SYS</span>
                           ) : (
-                            <TaskOneHMarkerEditor taskId={row.task.id} marker={row.task.one_h_marker} className="mx-auto shrink-0" />
+                            <TaskOneHMarkerEditor taskId={filteredDepartmentReport && !canEditDepartmentReport ? undefined : row.task.id} subjectUserId={filteredDepartmentReport ? dailyReportUserId : undefined} onSaved={() => void refreshDailyReport()} marker={row.task.one_h_marker} className="mx-auto shrink-0" />
                           )}
                         </TableCell>
                         <TableCell>
-                          <span className={`inline-block max-w-full rounded px-2 py-1 text-xs font-medium uppercase whitespace-normal [overflow-wrap:anywhere] ${row.statusClassName}`}>
-                            {row.status === "PAUSED" ? "Stopped" : row.status === "WAITING_CONFIRMATION" ? "WFC INT" : row.status}
-                          </span>
+                          {showingPersonDailyReport && user?.id && (canEditDepartmentReport || row.assigneeIds.includes(user.id)) && row.task.is_active !== false ? (
+                            <div className={`rounded px-1 py-0.5 text-xs font-medium ${row.statusClassName}`}>
+                              <DailyTaskStatusEditor
+                                subjectUserId={canEditDepartmentReport ? dailyReportUserId : undefined}
+                                task={row.task}
+                                pausedOnReportDay={isTaskPausedOnDay(row.task, todayIso)}
+                                status={row.status}
+                                label={row.status === "PAUSED" ? "Stopped" : row.status === "WAITING_CONFIRMATION" ? "WFC INT" : row.status}
+                                users={users}
+                                onSaved={async (updated) => {
+                                  setTasks((current) => current.map((task) => task.id === updated.id ? { ...task, ...updated } : task))
+                                  await refreshDailyReport()
+                                }}
+                              />
+                            </div>
+                          ) : (
+                            <span className={`inline-block max-w-full rounded px-2 py-1 text-xs font-medium uppercase whitespace-normal [overflow-wrap:anywhere] ${row.statusClassName}`}>
+                              {row.status === "PAUSED" ? "Stopped" : row.status === "WAITING_CONFIRMATION" ? "WFC INT" : row.status}
+                            </span>
+                          )}
                           {isTaskPausedOnDay(row.task, todayIso) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(row.task, todayIso)} />}
                         </TableCell>
                         <TableCell className="whitespace-normal [overflow-wrap:anywhere] [&_[data-slot=select-trigger]]:w-full [&_[data-slot=select-trigger]]:px-2">
@@ -1007,7 +1096,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                             >
                               Description
                             </Button>
-                            {row.canEdit ? (
+                            {(row.canEdit || canEditDepartmentReport) ? (
                               <Button size="sm" variant="outline" className="h-7 px-2" onClick={() => setEditingTask(row.task)}>
                                 Edit
                               </Button>
@@ -1030,7 +1119,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                     ))
                   ) : (
                     <TableRow>
-                      <TableCell colSpan={17} className="py-8 text-center text-sm text-slate-500">
+                      <TableCell colSpan={showingPersonDailyReport ? 20 : 17} className="py-8 text-center text-sm text-slate-500">
                         No Finance tasks match the selected filters.
                       </TableCell>
                     </TableRow>

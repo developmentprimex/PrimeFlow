@@ -1,6 +1,12 @@
 from __future__ import annotations
 
-from app.services.report_reorganization_reasons import REORGANIZATION_REASONS, with_reorganization_reasons
+from app.services.report_reorganization_reasons import (
+    REORGANIZATION_REASONS,
+    ReorganizationReasonRemoval,
+    preserve_removed_reorganization_reasons,
+    remove_report_reorganization_reason,
+    with_reorganization_reasons,
+)
 
 from app.services.report_attendance import filter_report_sections, load_report_attendance
 from app.services.discord_ga_reactions import refresh_ga_reaction_section
@@ -393,7 +399,7 @@ async def get_morning_task_feedback(
     _, feedback = historical_morning_task_feedback(draft, report_date) or await morning_task_feedback_table(
         db, report_date, (draft.generated_snapshot or {}).get(TASK_FEEDBACK_OVERRIDES),
     )
-    attendance = await load_report_attendance(db, report_date)
+    attendance = await load_report_attendance(db, report_date, distinguish_initials=True)
     apply_attendance = attendance.all_users or attendance.user_ids
     dept_filter = (department or "").strip().casefold()
     groups = []
@@ -530,7 +536,9 @@ async def generate_draft(
         if not normalize_recipients(row.recipients)["to"]:
             row.recipients = normalize_recipients(recipients)
         row.sections = sections
-        row.generated_snapshot = preserve_removed_task_feedback(snapshot, row.generated_snapshot)
+        row.generated_snapshot = preserve_removed_reorganization_reasons(
+            preserve_removed_task_feedback(snapshot, row.generated_snapshot), row.generated_snapshot,
+        )
         # Generating a report is draft-only. Keep SENT so the scheduler cannot
         # mistake this refresh for an unsent automatic delivery.
         row.last_error = None
@@ -538,6 +546,16 @@ async def generate_draft(
     await db.commit()
     await db.refresh(row)
     return await _draft(db, row, sections)
+
+
+@router.post("/{draft_id}/reorganization-reasons/remove")
+async def remove_reorganization_reason(
+    draft_id: uuid.UUID,
+    payload: ReorganizationReasonRemoval,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_morning_report_user),
+) -> dict:
+    return await remove_report_reorganization_reason(db, MorningReportDraft, draft_id, "generated_snapshot", payload)
 
 
 @router.patch("/{draft_id}")

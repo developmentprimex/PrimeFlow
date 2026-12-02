@@ -35,6 +35,20 @@ def ensure_task_editor(user: User, task: "Task") -> None:
     """Allow every authenticated PrimeFlow user to edit every task."""
     return
 
+
+async def daily_report_subject_id(db, actor: User, subject_id: uuid.UUID | None) -> uuid.UUID:
+    if subject_id is None or subject_id == actor.id:
+        return actor.id
+    ensure_reports_access(actor)
+    subject = await db.get(User, subject_id)
+    if subject is None or not subject.is_active:
+        raise HTTPException(status_code=404, detail="User not found")
+    if actor.role not in (UserRole.ADMIN, UserRole.MANAGER) and (
+        actor.department_id is None or actor.department_id != subject.department_id
+    ):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return subject.id
+
 def ensure_admin(user: User) -> None:
     if user.role != UserRole.ADMIN:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin only")

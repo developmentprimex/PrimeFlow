@@ -31,6 +31,8 @@ from app.services.meetings_report import (
     HV_TASK_IDS,
     HV_TOMORROW_TITLE,
     LEGACY_HV_TOMORROW_TITLE,
+    PAUSED_TOMORROW_TITLE,
+    PAUSED_TODAY_TITLE,
     SECTION_TITLES,
     apply_hv_task_explanations,
     _completed_tasks_for_report_day,
@@ -51,6 +53,7 @@ from app.services.meetings_report import (
     _m3_department_label,
     _m3_added_week_label,
     _m3_status_table,
+    paused_tasks_report_section,
     _m3_task_type_label,
     _postponed_tasks_for_m3_day,
     _leave_lines,
@@ -72,6 +75,98 @@ from app.services.meetings_report import (
     section_report_attachments,
     send_meetings_report,
 )
+
+
+def test_m3_pause_point_selects_the_interval_covering_the_next_reporting_day():
+    tomorrow = date(2026, 8, 10)
+    active = Task(id=uuid.uuid4(), title="Review | documents", status="IN_PROGRESS",
+                  pause_periods=[{"from": "2026-08-07", "until": "2026-08-10", "reason": "Waiting", "comment": "Waiting for documents | invoice"}])
+    recently_paused = Task(id=uuid.uuid4(), title="One-day pause", status="TODO",
+                           pause_periods=[{"from": str(tomorrow), "until": str(tomorrow)}])
+    expired = Task(id=uuid.uuid4(), title="Resumed work", status="IN_PROGRESS",
+                   pause_periods=[{"from": "2026-08-07", "until": "2026-08-09"}])
+    done = Task(id=uuid.uuid4(), title="Completed work", status="DONE", pause_periods=active.pause_periods)
+    section, count = paused_tasks_report_section(
+        [active, recently_paused, expired, done], {}, tomorrow, title=PAUSED_TOMORROW_TITLE,
+    )
+    lines = section["body"].splitlines()
+    table = [line.strip().strip("|").split("|") for line in lines if line.startswith("|")]
+    columns = [cell.strip() for cell in table[0]]
+    duration = columns.index("DITË NË PAUZË")
+    title = columns.index("TITULLI")
+    comment = columns.index("KOMENT")
+    review = next(row for row in table[1:] if "Review" in row[title])
+    assert review[title].strip() == "Review ¦ documents [Pauzë] Arsyeja: Waiting"
+    assert review[comment].strip() == "Waiting for documents ¦ invoice"
+    task_days = {row[title].strip(): row[duration].strip() for row in table[1:] if row[duration].strip()}
+    assert section["title"] == PAUSED_TOMORROW_TITLE and count == 2
+    assert any(text.startswith("Review ¦ documents") and days == "4" for text, days in task_days.items())
+    assert any(text.startswith("One-day pause") and days == "1" for text, days in task_days.items())
+    assert not any("Resumed work" in line or "Completed work" in line for line in lines)
+    sections = normalize_meetings_report_sections([section])
+    friday = date(2026, 8, 7)
+    html = render_html("M3", friday, tomorrow, sections)
+    assert '<th width="56">DITË NË<br>PAUZË</th>' in html and "Review ¦ documents" in html
+    assert "KOMENT" in html and "Waiting for documents ¦ invoice" in html
+    word = render_section_report_docx("M3", "M3", friday, sections, tomorrow=tomorrow)
+    with ZipFile(BytesIO(word)) as document:
+        xml = document.read("word/document.xml").decode()
+        assert "DITË NË</w:t><w:br/><w:t>PAUZË" in xml and "KOMENT" in xml
+    from PIL import Image
+
+    single_line = [{**section, "body": section["body"].replace("DITË NË PAUZË", "DITË")}]
+    png = render_section_report_png("M3", "M3", friday, [section], tomorrow=tomorrow)
+    baseline = render_section_report_png("M3", "M3", friday, single_line, tomorrow=tomorrow)
+    with Image.open(BytesIO(png)) as wrapped, Image.open(BytesIO(baseline)) as plain:
+        assert wrapped.height == plain.height + 20
+
+
+def test_saved_pause_sections_move_comments_without_regenerating():
+    from app.services import after_break_report, morning_report
+
+    table = (
+        "+----+-------+-----+----------------+-------------------------------------------+\n"
+        "| NR | KUSH  | DEP | DITË NË PAUZË  | TITULLI                                   |\n"
+        "+----+-------+-----+----------------+-------------------------------------------+\n"
+        "| 1  | EF    | DEV | 2              | Title with Komenti: before the pause      |\n"
+        "|    |       |     |                | continued [Pauzë] Arsyeja: Test · Komenti: Existing note |\n"
+        "+----+-------+-----+----------------+-------------------------------------------+\n"
+        "Shënim manual"
+    )
+    for key, normalize in (
+        (PAUSED_TOMORROW_TITLE, normalize_meetings_report_sections),
+        (PAUSED_TODAY_TITLE, morning_report.normalize_morning_report_sections),
+        (PAUSED_TODAY_TITLE, after_break_report.normalize_after_break_report_sections),
+    ):
+        sections = normalize([{"section_key": key, "title": key, "body": table}])
+        body = next(section["body"] for section in sections if section["section_key"] == key)
+        rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in body.splitlines() if line.startswith("|")]
+        assert rows[0][-1] == "KOMENT"
+        assert rows[1][-2] == "Title with Komenti: before the pause"
+        assert rows[2][-2:] == ["continued [Pauzë] Arsyeja: Test", "Existing note"]
+        assert body.endswith("Shënim manual")
+        assert normalize(sections) == sections
+
+
+def test_m1_and_m2_show_a_separate_pause_point_for_the_report_day():
+    from app.services import after_break_report, morning_report
+
+    day = date(2026, 8, 7)
+    task = Task(id=uuid.uuid4(), title="Paused today", status="TODO",
+                pause_periods=[{"from": "2026-08-06", "until": str(day)}])
+    future = Task(id=uuid.uuid4(), title="Paused next week", status="TODO",
+                  pause_periods=[{"from": "2026-08-10", "until": "2026-08-10"}])
+    section, count = paused_tasks_report_section([task, future], {}, day)
+    assert count == 1
+    for report, normalize in (
+        (morning_report, morning_report.normalize_morning_report_sections),
+        (after_break_report, after_break_report.normalize_after_break_report_sections),
+    ):
+        sections = normalize([section])
+        assert [item for item in sections if item["section_key"] == PAUSED_TODAY_TITLE] == [section]
+        html = report.render_html("Daily report", day, [section])
+        assert PAUSED_TODAY_TITLE in html and '<th width="56">DITË NË<br>PAUZË</th>' in html
+        assert "Paused today" in html and "Paused next week" not in html
 
 
 def test_m3_haxhere_tomorrow_table_carries_m1_and_next_day_feedback(monkeypatch):
@@ -155,28 +250,28 @@ def test_m3_haxhere_tomorrow_table_carries_m1_and_next_day_feedback(monkeypatch)
     with ZipFile(BytesIO(document)) as archive:
         word = archive.read("word/document.xml").decode()
     for content in (
-        "VAZHDON?", "KOMENT", "GA HS", "PM", "Fast task", "System task", "Shared project", "ASSIGNED GA + BZ ME GA",
+        "KOMENT", "GA HS", "PM", "Fast task", "System task", "Shared project", "ASSIGNED GA + BZ ME GA",
         "Late system", "Late fast", "HV on task BZ", "HV on template BZ",
         "Sqarim nga M1", "Shenim ditor", "Koment nga plani per neser",
     ):
         assert content in html
         assert content in plain_text
         assert content in word
-    for content in ("Future task", "Other Finance", "Done task"):
+    for content in ("Future task", "Other Finance", "Done task", "VAZHDON?"):
         assert content not in html
         assert content not in plain_text
         assert content not in word
     assert render_section_report_png("M3", "M3", today, sections, tomorrow=tomorrow).startswith(b"\x89PNG")
     assert "ARSYEJA" not in plain_text
     assert "│" not in plain_text
-    assert "| X" in plain_text and "| ✓" in plain_text
 
     edited = apply_hv_task_explanations(sections, {
         HV_TASK_IDS: task_ids,
         HV_TASK_EXPLANATIONS: {"Fast task": {"continuation": "PO", "reason": "Arsye e vjetër", "comment": "Koment manual | HV"}},
     })
     plain = render_plain_text("M3", today, tomorrow, edited)
-    assert "Arsye e vjetër" not in plain and "| ✓ | Koment manual ¦ HV |" in plain
+    assert "Arsye e vjetër" not in plain and "| Koment manual ¦ HV |" in plain
+    assert "VAZHDON?" not in plain
     assert "Sqarim nga M1" not in plain and "Shenim ditor" not in plain
     assert "Koment nga plani per neser" in plain
 

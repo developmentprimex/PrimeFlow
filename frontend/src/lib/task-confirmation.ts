@@ -1,6 +1,26 @@
-import type { UserLookup } from "@/lib/types"
+import type { Task, UserLookup } from "@/lib/types"
 
 export const WAITING_CONFIRMATION_STATUS = "WAITING_CONFIRMATION"
+
+const INLINE_TASK_STATUS_OPTIONS = [
+  { value: "TODO", label: "TO DO" },
+  { value: "IN_PROGRESS", label: "IN PROGRESS" },
+  { value: "WAITING_CLIENT", label: "WFE" },
+  { value: WAITING_CONFIRMATION_STATUS, label: "WFC INT" },
+  { value: "PAUSE", label: "Pauzë" },
+  { value: "DONE", label: "DONE" },
+] as const
+
+export function getInlineTaskStatusOptions(task: Task, currentStatus: string) {
+  const supportsWfc = !task.system_template_origin_id && !task.system_task_slot_id && (
+    task.ga_note_origin_id || task.plan_note_origin_id ||
+    task.is_bllok || task.is_1h_report || task.is_r1 || task.is_personal
+  )
+  return INLINE_TASK_STATUS_OPTIONS.filter(({ value }) => {
+    if (value === "PAUSE") return currentStatus !== "DONE" && task.status !== "DONE" && !task.question_origin_id
+    return value !== WAITING_CONFIRMATION_STATUS || supportsWfc || currentStatus === value
+  })
+}
 
 type ConfirmerUser = Pick<UserLookup, "id" | "role" | "full_name" | "username">
 

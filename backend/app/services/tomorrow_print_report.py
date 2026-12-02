@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.services.task_pause import TASK_PAUSE_BACKGROUND, TASK_PAUSE_LABEL
+from app.services.task_pause import PAUSED_ROW_LABEL, TASK_PAUSE_BACKGROUND, TASK_PAUSE_FOREGROUND, TASK_PAUSE_LABEL
 from app.services.report_attendance import attendance_from_items
 
 import html
@@ -55,6 +55,7 @@ TASK_ROWS = (
     ("oneH", "1H 11:50", "11:50"),
     ("oneH", "1H 14:20", "14:20"),
     ("waitingClient", "WFE", None),
+    ("paused", PAUSED_ROW_LABEL, None),
     ("waitingConfirmation", "WFC INT", None),
     ("blocked", "BLL\n14:30 - 16:00\nRAP 16:10", None),
     ("oneH", "1H 16:00", "16:00"),
@@ -171,6 +172,7 @@ MEETING_HEADER_FRAME_STYLE = "border:3px solid #111827"
 SLOT_LABEL_STYLE = f"{CELL_STYLE};font-weight:700"
 WAITING_ROW_COLORS = {
     "WFE": ("#E2C15B", "#4F3A00"),
+    PAUSED_ROW_LABEL: (TASK_PAUSE_BACKGROUND, TASK_PAUSE_FOREGROUND),
     "WFC INT": ("#99F6E4", "#134E4A"),
 }
 PERSONAL_GA_COLOR = "#D8B4FE"
@@ -379,6 +381,8 @@ def _task_cell_style(
         color = STATUS_COLORS[status]
     border = f";border:2px solid {EIGHT_AM_BORDER_COLOR}" if _is_eight_am_task(item) else ""
     text_color = ";color:#fff;font-weight:700" if color == DEADLINE_COLOR else ""
+    if color == TASK_PAUSE_BACKGROUND:
+        text_color = f";color:{TASK_PAUSE_FOREGROUND}"
     return f"{CELL_STYLE};background-color:{color}{border}{text_color}", color
 
 
@@ -528,7 +532,7 @@ def _missing_task_initials(
     for item in items.get(bucket) or []:
         if not isinstance(item, dict) or _item_date(item) != target_date:
             continue
-        if _task_status(item) == "WAITING_CLIENT":
+        if item.get("is_paused") or _task_status(item) in {"WAITING_CLIENT", "PAUSED"}:
             continue
         slot = _slot(item) if bucket == "oneH" else "BLL"
         if slot not in users_by_slot:
@@ -975,6 +979,7 @@ def _full_day_unavailable(
 def _task_rows(
     items: dict[str, Any], target_date: date, *, include_completed_today: bool = False,
     users: list[dict[str, Any]] | None = None,
+    group_paused: bool = True,
 ) -> list[tuple[str, list[dict[str, Any]], bool]]:
     policy = attendance_from_items(items, target_date, users or [])
     by_bucket = {
@@ -984,8 +989,23 @@ def _task_rows(
         if isinstance(values, list)
     }
     rows: list[tuple[str, list[dict[str, Any]], bool]] = []
+    paused = []
+    pause_buckets = ("oneH", "blocked", "important", "r1", "personal", "waitingConfirmation") if group_paused else ()
+    for bucket in pause_buckets:
+        scheduled = []
+        for item in by_bucket.get(bucket, []):
+            status = _task_status(item)
+            if status != "DONE" and (item.get("is_paused") or status == "PAUSED"):
+                paused.append({**item, "is_paused": True, "one_h_report_slot": None, "oneHReportSlot": None})
+            else:
+                scheduled.append(item)
+        by_bucket[bucket] = scheduled
     for bucket, label, requested_value in TASK_ROWS:
-        if bucket == "waitingClient":
+        if bucket == "paused":
+            values = paused
+            if not values:
+                continue
+        elif bucket == "waitingClient":
             values = [
                 item
                 for source_bucket, bucket_items in by_bucket.items()
@@ -1043,7 +1063,8 @@ def unslotted_one_h_rows(
         payload.get("items") or {}, target_date,
         include_completed_today=include_completed_today, users=payload.get("users"),
     )
-    return next((items for label, items, _ in rows if label == ONE_H_NO_SLOT_LABEL), [])
+    unslotted = next((items for label, items, _ in rows if label == ONE_H_NO_SLOT_LABEL), [])
+    return [item for item in unslotted if not item.get("is_paused") and _task_status(item) != "PAUSED"]
 
 
 def tomorrow_unslotted_one_h_task_ids(payload: dict[str, Any], target_date: date) -> set[str]:
@@ -2354,6 +2375,7 @@ def _excel_table_attachment(
                     if not meeting:
                         if background == TASK_PAUSE_BACKGROUND:
                             cell.fill = PatternFill("solid", fgColor=background[1:])
+                            cell.font = Font(color=TASK_PAUSE_FOREGROUND[1:])
                         elif background == PERSONAL_GA_COLOR:
                             cell.fill = ga_fill
                         elif background == DEADLINE_COLOR:
@@ -2758,6 +2780,8 @@ def _docx_table_attachment(
                 row = table.add_row()
                 background = _closing_row_color(data, closing_table)
                 foreground = "FFFFFF" if background == DEADLINE_COLOR else "111827"
+                if background == TASK_PAUSE_BACKGROUND:
+                    foreground = TASK_PAUSE_FOREGROUND[1:]
                 for index, (column, value) in enumerate(zip(closing_table.columns, data.values)):
                     cell = row.cells[index]
                     cell_background, cell_foreground = background, foreground
@@ -3125,6 +3149,8 @@ def _core_png_table_attachment(
                 )[1]
                 if fill == DEADLINE_COLOR:
                     text_color = "#FFFFFF"
+                elif fill == TASK_PAUSE_BACKGROUND:
+                    text_color = TASK_PAUSE_FOREGROUND
                 if _is_eight_am_task(item):
                     outline, outline_width = EIGHT_AM_BORDER_COLOR, 4
             draw.rectangle((x, y, right, y + row_height), fill=fill, outline=outline, width=outline_width)
@@ -3563,6 +3589,7 @@ async def _build_print_report(
     checklist_date: date | None = None,
     next_day_payload: dict[str, Any] | None = None,
     include_completed_today: bool = False,
+    include_paused: bool = True,
 ) -> dict[str, Any]:
     if db is not None and payload is None:
         from app.api.routers.common_view import load_report_common_view_with_previous_week
@@ -3592,6 +3619,8 @@ async def _build_print_report(
         value for value in missing_one_h_by_slot.get("16:00", []) if value not in missing_blocked_set
     ]
     task_rows = _task_rows(items, target_date, include_completed_today=include_completed_today, users=payload.get("users"))
+    if not include_paused:
+        task_rows = [row for row in task_rows if row[0] != PAUSED_ROW_LABEL]
     ga_summary = build_ga_summary(payload, [(item, personal) for _, values, personal in task_rows for item in values])
     meeting_dates = [target_date, next_working_day(target_date)] if include_meetings else []
     next_meeting_payload = next_day_payload or payload
@@ -3829,6 +3858,7 @@ async def build_today_print_report(
     report_date: date, *, include_attachment: bool = False, payload: dict[str, Any] | None = None,
     next_day_payload: dict[str, Any] | None = None,
     db: AsyncSession | None = None,
+    include_paused: bool = True,
 ) -> dict[str, Any]:
     """Build today's task grid plus today/next-working-day meeting sections."""
     return await _build_print_report(
@@ -3837,6 +3867,7 @@ async def build_today_print_report(
         checklist_date=report_date, payload=payload, next_day_payload=next_day_payload,
         db=db,
         include_completed_today=True,
+        include_paused=include_paused,
     )
 
 

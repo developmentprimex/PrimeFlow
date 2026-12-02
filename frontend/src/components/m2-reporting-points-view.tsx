@@ -74,6 +74,8 @@ export function M2ReportingPointsView({ report, answers, disabled, onAnswerChang
               <option value="">—</option><option value="PO">PO</option><option value="JO">JO</option>
             </select>
           </td><td className="min-w-[240px] border p-2 align-top">
+            {pm && Object.entries(report.manual_answers).filter(([name]) => name.startsWith(`pm_my_view_comment:${row.task_id}:`))
+              .map(([name, comment]) => <div key={name} className="mb-2 whitespace-pre-wrap">{comment}</div>)}
             <Textarea aria-label={`PËRGJIGJA manuale për ${row.title}`} value={answers[key] || ""} disabled={disabled} maxLength={10000}
               className="min-h-20 bg-white text-black" placeholder={pm ? "A vazhdon në PM? Shëno komentin." : "A është dorëzuar? Shëno përgjigjjen."} onChange={(event) => onAnswerChange(key, event.target.value)} />
           </td></> : <><td className="min-w-[150px] whitespace-pre-wrap border p-2 align-top">{dailyRlzReasonLabel(answers[`postponed_reason:${row.task_id}`]) || row.reason || "—"}</td><td className="min-w-[220px] whitespace-pre-wrap border p-2 align-top">{row.comment || "—"}</td><td className="border p-2 align-top font-bold" style={{ background: row.risk === "RREZIK" ? "#fee2e2" : "#dcfce7", color: row.risk === "RREZIK" ? "#7f1d1d" : "#14532d" }}>{row.risk}</td><td className="min-w-[240px] border p-2 align-top">
@@ -183,6 +185,7 @@ export function M2ReportingPointsView({ report, answers, disabled, onAnswerChang
     <section className="space-y-3" aria-labelledby="m2-reorganization">
       <h2 id="m2-reorganization" className="text-lg font-bold">{MANUAL_POINTS.reorganization}</h2>
       <MorningReorganization body={answers.reorganization || ""} reasons={report.data.reorganization_reasons ?? null}
+        reportPath={`/m2-reporting-points/${report.id}`}
         showAllFollowUps legacyComment readOnly={disabled}
         maxLength={10000} onChange={(body) => onAnswerChange("reorganization", body)} />
     </section>

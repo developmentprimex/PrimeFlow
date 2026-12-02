@@ -1,0 +1,139 @@
+"use client"
+
+import * as React from "react"
+import { toast } from "sonner"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Textarea } from "@/components/ui/textarea"
+import { useAuth } from "@/lib/auth"
+import { taskResponseError } from "@/lib/task-completion"
+import { useVisibleRefresh } from "@/lib/use-visible-refresh"
+
+type Choice = "PO" | "JO"
+type Choices = Record<string, Choice | null>
+const endpoint = "/m2-reporting-points/daily-pm-continuations"
+
+export function useDailyPmContinuation(day: string, enabled: boolean, subjectUserId?: string) {
+  const { apiFetch, user } = useAuth()
+  const key = enabled && user?.id ? `${user.id}:${subjectUserId ?? user.id}:${day}` : ""
+  const [state, setState] = React.useState<{ key: string; choices: Choices } | null>(null)
+  const pendingLoad = React.useRef<{ key: string } | null>(null)
+
+  const load = React.useCallback(async (signal?: AbortSignal) => {
+    if (!key) return
+    const request = { key }
+    pendingLoad.current = request
+    try {
+      const query = new URLSearchParams({ report_date: day, ...(subjectUserId ? { user_id: subjectUserId } : {}) })
+      const response = await apiFetch(`${endpoint}?${query}`, { cache: "no-store", signal })
+      if (!response.ok) return
+      const choices: Choices = await response.json()
+      if (!signal?.aborted && pendingLoad.current === request) setState({ key, choices })
+    } catch {
+      // A later visible refresh can retry without interrupting the report.
+    }
+  }, [apiFetch, day, key, subjectUserId])
+
+  React.useEffect(() => {
+    if (!key) return
+    const controller = new AbortController()
+    void load(controller.signal)
+    return () => controller.abort()
+  }, [key, load])
+  useVisibleRefresh(load, Boolean(key))
+
+  async function save(taskId: string, choice: Choice, comment?: string) {
+    const fallback = "Përgjigjja për PM nuk u ruajt."
+    try {
+      const response = await apiFetch(`${endpoint}/${taskId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ report_date: day, choice, user_id: subjectUserId, comment }),
+      })
+      if (!response.ok) {
+        toast.error(await taskResponseError(response, fallback))
+        if (response.status === 403 || response.status === 409) void load()
+        return false
+      }
+      if (pendingLoad.current?.key === key) pendingLoad.current = null
+      setState((current) => current?.key === key
+        ? { key, choices: { ...current.choices, [taskId]: choice } }
+        : current)
+      return true
+    } catch {
+      toast.error(fallback)
+      return false
+    }
+  }
+
+  return { choices: key && state?.key === key ? state.choices : {}, save }
+}
+
+export function DailyPmContinuationCell({ taskId, title, className, continuation }: {
+  taskId?: string
+  title: string
+  className?: string
+  continuation: ReturnType<typeof useDailyPmContinuation>
+}) {
+  const [saving, setSaving] = React.useState(false)
+  const [showComment, setShowComment] = React.useState(false)
+  const [comment, setComment] = React.useState("")
+  const choice = taskId ? continuation.choices[taskId] : undefined
+  if (!taskId || choice === undefined) return <td className={className}>—</td>
+  const heading = title.split("\n")[0]
+  const save = async (next: Choice, reason?: string) => {
+    setSaving(true)
+    try {
+      if (await continuation.save(taskId, next, reason)) setShowComment(false)
+    } finally {
+      setSaving(false)
+    }
+  }
+  const tone = choice === "PO" ? "bg-green-100 text-green-900 dark:bg-green-950 dark:text-green-100"
+    : choice === "JO" ? "bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-100" : ""
+  return (
+    <td className={`${className ?? ""} ${tone}`}>
+      <span className="hidden print:inline">{choice || "—"}</span>
+      <select
+        aria-label={`Vazhdon në PM? ${heading}`}
+        className="w-full cursor-pointer rounded border border-current/30 bg-transparent px-1 py-0.5 font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 disabled:cursor-wait print:hidden"
+        aria-busy={saving}
+        disabled={saving}
+        value={choice ?? ""}
+        onMouseDown={(event) => event.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
+        onChange={async (event) => {
+          const value = event.currentTarget.value
+          if (saving || (value !== "PO" && value !== "JO") || value === choice) return
+          if (value === "JO") {
+            setComment("")
+            setShowComment(true)
+          } else await save("PO")
+        }}
+      >
+        <option value="" disabled>—</option>
+        <option value="PO" className="bg-background text-foreground">PO</option>
+        <option value="JO" className="bg-background text-foreground">JO</option>
+      </select>
+      <Dialog open={showComment} onOpenChange={(open) => { if (!saving) setShowComment(open) }}>
+        <DialogContent onClick={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()}>
+          <DialogHeader>
+            <DialogTitle>Pse nuk vazhdon në PM?</DialogTitle>
+            <DialogDescription>{heading}</DialogDescription>
+          </DialogHeader>
+          <form className="space-y-3" onSubmit={(event) => {
+            event.preventDefault()
+            if (!saving && comment.trim()) void save("JO", comment.trim())
+          }}>
+            <Textarea aria-label="Komenti për PM" value={comment} maxLength={4000}
+              onChange={(event) => setComment(event.target.value)} required disabled={saving} />
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={saving} onClick={() => setShowComment(false)}>Anulo</Button>
+              <Button type="submit" disabled={saving || !comment.trim()}>Ruaj</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </td>
+  )
+}

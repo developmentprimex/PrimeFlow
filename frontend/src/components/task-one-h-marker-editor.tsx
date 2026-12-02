@@ -18,8 +18,9 @@ type TaskMarker = NonNullable<Task["one_h_marker"]>
 const NONE = "__none__"
 const MARKER_UPDATED_EVENT = "primeflow:task-marker-updated"
 
-export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", onSaved, marker, markerByGa, markerComment, className }: {
+export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", onSaved, marker, markerByGa, markerComment, className, subjectUserId }: {
   taskId?: string | null
+  subjectUserId?: string
   noteId?: string | null
   noteSource?: "ga-notes" | "plan-notes"
   onSaved?: (fields: Pick<Task, "one_h_marker" | "one_h_marker_by_ga" | "one_h_marker_comment">) => void
@@ -123,14 +124,17 @@ export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", 
     try {
       const response = await apiFetch(taskId ? `/tasks/${taskId}/one-h-marker` : `/${noteSource}/${noteId}`, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ one_h_marker: next === NONE ? null : next, one_h_marker_comment: nextComment.trim() || null }),
+        body: JSON.stringify({ one_h_marker: next === NONE ? null : next, one_h_marker_comment: nextComment.trim() || null,
+          user_id: taskId ? subjectUserId : undefined }),
       })
       if (!response?.ok) throw new Error("Could not update task symbol")
       const updated = await response.json() as { one_h_marker_by_ga?: boolean; one_h_marker_comment?: string | null }
       const updatedByGa = Boolean(updated.one_h_marker_by_ga)
       const updatedComment = updated.one_h_marker_comment || ""
       setByGa(updatedByGa); setComment(updatedComment)
-      if (taskId) window.dispatchEvent(new CustomEvent(MARKER_UPDATED_EVENT, { detail: { taskId, marker: next === NONE ? null : next, markerByGa: updatedByGa, markerComment: updatedComment } }))
+      if (taskId && (!subjectUserId || subjectUserId === user?.id)) {
+        window.dispatchEvent(new CustomEvent(MARKER_UPDATED_EVENT, { detail: { taskId, marker: next === NONE ? null : next, markerByGa: updatedByGa, markerComment: updatedComment } }))
+      }
       onSaved?.({ one_h_marker: next === NONE ? null : next, one_h_marker_by_ga: updatedByGa, one_h_marker_comment: updatedComment || null })
       toast.success("Task symbol updated")
     } catch (error) {

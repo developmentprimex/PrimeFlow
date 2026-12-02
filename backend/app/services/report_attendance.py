@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.models.common_entry import CommonEntry
 from app.models.enums import CommonCategory
@@ -18,6 +18,7 @@ from app.services.common_leave import (
 )
 
 LEAVE_TABLE_COLUMNS = ("NR", "KUSH", "DEP", "NGA", "DERI")
+ATTENDANCE_TABLE_COLUMNS = ("NR", "KUSH", "KOHA", "NOTE")
 
 
 def _key(value: Any) -> str:
@@ -56,21 +57,26 @@ class ReportAttendance:
     def excludes(self, user_id: Any = None, name: Any = None) -> bool:
         return self.all_users or str(user_id) in self.user_ids or _key(name) in self.names
 
-    def with_users(self, users) -> "ReportAttendance":
+    def with_users(self, users, *, distinguish_initials=False) -> "ReportAttendance":
+        present_labels = set()
         for user in users:
             row = user if isinstance(user, dict) else {
                 key: getattr(user, key, None) for key in ("id", "full_name", "username", "email")
             }
             aliases = {_key(row.get(key)) for key in ("full_name", "username", "email") if row.get(key)}
+            label = _initials(row.get("full_name") or row.get("username") or row.get("email"))
+            standard = "".join(part[0] for part in str(row.get("full_name") or "").split()).upper()
             if str(row.get("id")) in self.user_ids or aliases & self.names:
                 self.user_ids.add(str(row.get("id")))
                 self.names.update(aliases)
-                label = _initials(row.get("full_name") or row.get("username") or row.get("email"))
                 if label:
                     self.labels.add(label)
-                standard = "".join(part[0] for part in str(row.get("full_name") or "").split()).upper()
                 if standard:
                     self.labels.add(standard)
+            elif distinguish_initials:
+                present_labels.update(value for value in (label, standard) if value)
+        # An initial shared with a present user cannot identify an absent owner.
+        self.labels.difference_update(present_labels)
         return self
 
     def owner_text(self, value: str) -> str:
@@ -186,18 +192,20 @@ def attendance_from_entries(entries, day: date) -> ReportAttendance:
     return policy
 
 
-async def _with_report_users(db, policy: ReportAttendance) -> ReportAttendance:
+async def _with_report_users(db, policy: ReportAttendance, *, distinguish_initials=False) -> ReportAttendance:
     if policy.user_ids:
-        users = (await db.execute(select(User).where(User.id.in_([uuid.UUID(uid) for uid in policy.user_ids])))).scalars().all()
-        policy.with_users(users)
+        absent = User.id.in_([uuid.UUID(uid) for uid in policy.user_ids])
+        candidates = or_(User.is_active.is_(True), absent) if distinguish_initials else absent
+        users = (await db.execute(select(User).where(candidates))).scalars().all()
+        policy.with_users(users, distinguish_initials=distinguish_initials)
     return policy
 
 
-async def load_report_attendance(db, day: date) -> ReportAttendance:
+async def load_report_attendance(db, day: date, *, distinguish_initials=False) -> ReportAttendance:
     entries = (await db.execute(select(CommonEntry).where(CommonEntry.category.in_(
         [CommonCategory.absences, CommonCategory.annual_leave]
     )))).scalars().all()
-    return await _with_report_users(db, attendance_from_entries(entries, day))
+    return await _with_report_users(db, attendance_from_entries(entries, day), distinguish_initials=distinguish_initials)
 
 
 async def load_period_attendance(db, start: date, end: date) -> ReportAttendance:
@@ -282,7 +290,7 @@ async def filter_export_rows(db, rows, day: date | None = None):
 async def filter_points_payload(db, payload: dict) -> dict:
     from app.services.report_reorganization_reasons import REORGANIZATION_REASONS
 
-    policy = await load_report_attendance(db, date.fromisoformat(payload["report_date"]))
+    policy = await load_report_attendance(db, date.fromisoformat(payload["report_date"]), distinguish_initials=True)
     if not policy.user_ids and not policy.all_users:
         return payload
     data = {}
@@ -308,8 +316,8 @@ async def filter_report_sections(db, sections: list[dict], day: date, *, tomorro
                                  preserve_row_numbers_for: set[str] | None = None) -> list[dict]:
     """Filter saved ASCII report tables too, without rewriting archived documents."""
     from app.services.meetings_report import _ascii_table_block, _merge_ascii_continuation_rows
-    policy = await load_report_attendance(db, day)
-    next_policy = await load_report_attendance(db, tomorrow) if tomorrow else policy
+    policy = await load_report_attendance(db, day, distinguish_initials=True)
+    next_policy = await load_report_attendance(db, tomorrow, distinguish_initials=True) if tomorrow else policy
     if not (policy.user_ids or policy.all_users or next_policy.user_ids or next_policy.all_users):
         return sections
     result = []
@@ -328,8 +336,13 @@ async def filter_report_sections(db, sections: list[dict], day: date, *, tomorro
             cells = [line.strip().strip("|").split("|") for line in table_lines if line.lstrip().startswith("|")]
             header = [cell.strip() for cell in cells[0]] if cells else []
             owner_column = next((i for i, label in enumerate(header) if label.upper() in {"KUSH", "WHO", "USER", "PER", "PERSONI", "PERSONAT", "ASSIGNEES", "FROM"}), None)
-            # The PV roster lists the people whose absence filters the task tables.
-            if owner_column is None or tuple(header) == LEAVE_TABLE_COLUMNS:
+            # Attendance rosters list the people whose absence filters the task tables.
+            heading = lines[index - 1].strip().rstrip(":").upper() if index else ""
+            is_attendance_table = (
+                tuple(header) == LEAVE_TABLE_COLUMNS
+                or (heading in {"MUNGESA", "VONESA"} and tuple(header) == ATTENDANCE_TABLE_COLUMNS)
+            )
+            if owner_column is None or is_attendance_table:
                 output.extend(table_lines)
             else:
                 rows = _merge_ascii_continuation_rows(header, [[cell.strip() for cell in row] for row in cells[1:]])

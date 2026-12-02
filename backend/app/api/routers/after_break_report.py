@@ -1,6 +1,12 @@
 from __future__ import annotations
 
-from app.services.report_reorganization_reasons import REORGANIZATION_REASONS, with_reorganization_reasons
+from app.services.report_reorganization_reasons import (
+    REORGANIZATION_REASONS,
+    ReorganizationReasonRemoval,
+    preserve_removed_reorganization_reasons,
+    remove_report_reorganization_reason,
+    with_reorganization_reasons,
+)
 
 from app.services.report_attendance import filter_report_sections
 from app.services.report_note_attachments import compact_report_note_html, section_note_controls
@@ -377,13 +383,23 @@ async def generate_draft(
         if not normalize_recipients(row.recipients)["to"]:
             row.recipients = normalize_recipients(recipients)
         row.sections = sections
-        row.generated_snapshot = snapshot
+        row.generated_snapshot = preserve_removed_reorganization_reasons(snapshot, row.generated_snapshot)
         row.status = "DRAFT"
         row.last_error = None
         row.updated_by_user_id = user.id
     await db.commit()
     await db.refresh(row)
     return await _draft_with_questions(db, row)
+
+
+@router.post("/{draft_id}/reorganization-reasons/remove")
+async def remove_reorganization_reason(
+    draft_id: uuid.UUID,
+    payload: ReorganizationReasonRemoval,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_after_break_report_user),
+) -> dict:
+    return await remove_report_reorganization_reason(db, AfterBreakReportDraft, draft_id, "generated_snapshot", payload)
 
 
 @router.patch("/{draft_id}")

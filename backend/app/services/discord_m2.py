@@ -13,6 +13,7 @@ KINDS = {"unfinished": "Detyrë AM / 08:00 / Deadline e pakryer",
          "postponed": "Pse u shty detyra?", "progress": "Progresi me GA / F / personalisht",
          "delivery": "A e ke dorëzuar për M2?", "continuation": "A vazhdon në PM?"}
 MOVEMENTS = {"start_due": "Shtyrë Start dhe Due Date", "start": "Shtyrë vetëm Start Date", "due": "Shtyrë vetëm Due Date"}
+DUE_DATE_ONLY_MESSAGE = "Sqarimi për këtë detyrë kërkohet në datën e afatit."
 
 
 def collection_open(now: datetime) -> bool:
@@ -29,8 +30,9 @@ def context_key(kind: str, row: dict) -> str:
 def question_rows(data: dict) -> list[tuple[str, dict]]:
     seen, result = set(), []
     morning_section = "discord_morning_priority" if "discord_morning_priority" in data else "unfinished_priority"
+    progress_section = "discord_ga_progress" if "discord_ga_progress" in data else "ga_progress"
     for section, kind in ((morning_section, "unfinished"), ("postponed", "postponed"),
-                          ("postponed_am", "postponed"), ("ga_progress", "progress"), ("delivery", "delivery"),
+                          ("postponed_am", "postponed"), (progress_section, "progress"), ("delivery", "delivery"),
                           ("pm_continuation", "continuation")):
         for row in data.get(section, []):
             if not row.get("task_id") or is_wfe(row.get("status")) or (kind != "delivery" and row.get("status") == "DONE"):
