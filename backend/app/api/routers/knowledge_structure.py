@@ -1,12 +1,17 @@
-"""Read-only directory names for the Knowledge PX structure view."""
+"""Manage the server folders exposed by Knowledge PX → Struktura."""
 
 import os
+import re
 import stat
+from contextlib import closing
 from pathlib import Path
+from threading import Lock
 from typing import Annotated
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
 
 from app.api.deps import require_manager_or_admin
 from app.config import settings
@@ -16,6 +21,69 @@ router = APIRouter()
 VISIBLE_ROOTS = {"00_PX_BASICS", "02_PROJECTS", "04_APPROVALS_AND_REGISTRY", "05_TEST_CASES"}
 MAX_DEPTH = 20
 MAX_FOLDERS = 2500
+MAX_FILES = 1000
+MAX_PREVIEW_BYTES = 20 * 1024 * 1024
+MAX_TEXT_BYTES = 1024 * 1024
+PRIVATE_HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+PREVIEW_TYPES = {
+    ".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
+    ".txt": "text/plain", ".md": "text/plain", ".csv": "text/plain",
+    ".json": "text/plain", ".log": "text/plain", ".tsv": "text/plain",
+}
+WINDOWS_DEVICE = re.compile(r"(?i)(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³])")
+Reviewer = Annotated[User, Depends(require_manager_or_admin)]
+RelativePath = Annotated[str, Query(min_length=1, max_length=4096)]
+_mutation_lock = Lock()
+
+
+class FolderChange(BaseModel, extra="forbid"):
+    path: str = Field(min_length=1, max_length=4096)
+    name: str = Field(min_length=1, max_length=255)
+
+
+def visible_name(name: str) -> bool:
+    return (
+        bool(name) and name.isprintable() and not name.startswith((".", "~$")) and not name.endswith((".", " "))
+        and not any(char in name for char in '/\\:*?"<>|')
+        and not WINDOWS_DEVICE.fullmatch(name.split(".", 1)[0].rstrip())
+    )
+
+
+def ordinary(info: os.stat_result, kind) -> bool:
+    return kind(info.st_mode) and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+
+
+def structure_root() -> Path:
+    root = Path(settings.KNOWLEDGE_STRUCTURE_ROOT)
+    if not root.is_absolute():
+        raise HTTPException(503, "Struktura e Knowledge PX nuk është konfiguruar.")
+    try:
+        if ordinary(root.lstat(), stat.S_ISDIR) and root.resolve(strict=True) == root:
+            return root
+    except OSError:
+        pass
+    raise HTTPException(503, "Folderët e Knowledge PX nuk janë të disponueshëm.")
+
+
+def existing_path(root: Path, relative: str, *, file: bool = False) -> Path:
+    parts = relative.split("/")
+    if len(parts) > MAX_DEPTH + file or parts[0] not in VISIBLE_ROOTS or not all(map(visible_name, parts)):
+        raise HTTPException(404, "Shtegu nuk u gjet.")
+    path = root
+    try:
+        for index, part in enumerate(parts):
+            path /= part
+            kind = stat.S_ISREG if file and index == len(parts) - 1 else stat.S_ISDIR
+            if not ordinary(path.lstat(), kind):
+                raise HTTPException(404, "Shtegu nuk u gjet.")
+        if path.resolve(strict=True) != path:
+            raise HTTPException(404, "Shtegu nuk u gjet.")
+    except (FileNotFoundError, NotADirectoryError):
+        raise HTTPException(404, "Shtegu nuk u gjet.") from None
+    except OSError:
+        raise HTTPException(503, "Shtegu nuk është i disponueshëm.") from None
+    return path
 
 
 def directory_names(parent: Path):
@@ -23,9 +91,8 @@ def directory_names(parent: Path):
         directories = [
             entry.name
             for entry in entries
-            if entry.is_dir(follow_symlinks=False)
-            and not getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
-            & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            if visible_name(entry.name) and entry.is_dir(follow_symlinks=False)
+            and ordinary(entry.stat(follow_symlinks=False), stat.S_ISDIR)
         ]
     return sorted(directories, key=str.casefold)
 
@@ -53,12 +120,141 @@ def folder_tree(root: Path):
 
 
 @router.get("/structure")
-def knowledge_structure(_: Annotated[User, Depends(require_manager_or_admin)]) -> JSONResponse:
-    root = Path(settings.KNOWLEDGE_STRUCTURE_ROOT)
-    if not root.is_absolute():
-        raise HTTPException(503, "Struktura e Knowledge PX nuk është konfiguruar.")
+def knowledge_structure(_: Reviewer) -> JSONResponse:
     try:
-        result = folder_tree(root)
+        result = folder_tree(structure_root())
     except OSError as exc:
         raise HTTPException(503, "Folderët e Knowledge PX nuk janë të disponueshëm.") from exc
-    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+    return JSONResponse(result, headers=PRIVATE_HEADERS)
+
+
+def protected_folder(path: str) -> bool:
+    parts = [part.casefold() for part in path.split("/")]
+    return (
+        len(parts) == 1
+        or (parts[0] == "02_projects" and len(parts) == 2)
+        or parts == ["00_px_basics", "knowledge_general"]
+        or parts[-1] in {"01_instructions", "approved"}
+    )
+
+
+def change_folder(change: FolderChange, *, rename: bool) -> JSONResponse:
+    name = change.name.strip()
+    if not visible_name(name) or name != change.name:
+        raise HTTPException(422, "Emri i dosjes nuk është i vlefshëm.")
+    root = structure_root()
+    with _mutation_lock:
+        source = existing_path(root, change.path)
+        if rename and protected_folder(change.path):
+            raise HTTPException(409, "Kjo dosje ka një shteg të rezervuar.")
+        if not rename and len(source.relative_to(root).parts) >= MAX_DEPTH:
+            raise HTTPException(422, "Dosja ka arritur nivelin maksimal.")
+        parent = source.parent if rename else source
+        target = parent / name
+        try:
+            with os.scandir(parent) as siblings:
+                collision = any(entry.name.casefold() == name.casefold() for entry in siblings)
+            if collision:
+                raise HTTPException(409, "Ky emër ekziston në këtë dosje.")
+            if rename:
+                with os.scandir(source) as children:
+                    if next(children, None) is not None:
+                        raise HTTPException(409, "Mund të riemërtosh vetëm dosje bosh.")
+                source.rename(target)
+            else:
+                target.mkdir()
+        except FileExistsError:
+            raise HTTPException(409, "Ky emër ekziston në këtë dosje.") from None
+        except PermissionError:
+            raise HTTPException(403, "PrimeFlow nuk ka leje shkrimi në këtë dosje.") from None
+        except OSError:
+            raise HTTPException(503, "Ndryshimi i dosjes nuk u ruajt.") from None
+    return JSONResponse({"path": target.relative_to(root).as_posix()}, status_code=200 if rename else 201,
+                        headers=PRIVATE_HEADERS)
+
+
+@router.post("/structure/folders")
+def create_folder(change: FolderChange, _: Reviewer) -> JSONResponse:
+    return change_folder(change, rename=False)
+
+
+@router.patch("/structure/folders")
+def rename_folder(change: FolderChange, _: Reviewer) -> JSONResponse:
+    return change_folder(change, rename=True)
+
+
+def preview_type(path: Path, size: int) -> str | None:
+    media = PREVIEW_TYPES.get(path.suffix.casefold())
+    limit = MAX_TEXT_BYTES if media == "text/plain" else MAX_PREVIEW_BYTES
+    return media if size <= limit else None
+
+
+@router.get("/structure/files")
+def structure_files(path: RelativePath, _: Reviewer) -> JSONResponse:
+    directory = existing_path(structure_root(), path)
+    files = []
+    empty = True
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                empty = False
+                if not visible_name(entry.name) or not entry.is_file(follow_symlinks=False):
+                    continue
+                info = entry.stat(follow_symlinks=False)
+                if ordinary(info, stat.S_ISREG):
+                    files.append({"name": entry.name, "size": info.st_size,
+                                  "preview": preview_type(Path(entry.name), info.st_size)})
+                if len(files) > MAX_FILES:
+                    break
+    except OSError:
+        raise HTTPException(503, "Skedarët nuk janë të disponueshëm.") from None
+    files.sort(key=lambda item: item["name"].casefold())
+    return JSONResponse({"files": files[:MAX_FILES], "truncated": len(files) > MAX_FILES,
+                         "can_rename": not protected_folder(path) and empty},
+                        headers=PRIVATE_HEADERS)
+
+
+def valid_preview(media: str, prefix: bytes) -> bool:
+    return (
+        media == "text/plain"
+        or (media == "application/pdf" and prefix.startswith(b"%PDF-"))
+        or (media == "image/png" and prefix.startswith(b"\x89PNG\r\n\x1a\n"))
+        or (media == "image/jpeg" and prefix.startswith(b"\xff\xd8\xff"))
+        or (media == "image/gif" and prefix.startswith((b"GIF87a", b"GIF89a")))
+        or (media == "image/webp" and prefix.startswith(b"RIFF") and prefix[8:12] == b"WEBP")
+    )
+
+
+@router.get("/structure/file")
+def structure_file(path: RelativePath, _: Reviewer, preview: bool = False) -> StreamingResponse:
+    root = structure_root()
+    file = existing_path(root, path, file=True)
+    handle = None
+    try:
+        handle = file.open("rb")
+        info = os.fstat(handle.fileno())
+        if not ordinary(info, stat.S_ISREG) or not os.path.samestat(info, existing_path(root, path, file=True).lstat()):
+            raise HTTPException(404, "Skedari nuk u gjet.")
+        media = preview_type(file, info.st_size) if preview else "application/octet-stream"
+        if preview:
+            if not media or not valid_preview(media, handle.read(12)):
+                raise HTTPException(415, "Parapamja nuk është e disponueshme për këtë skedar.")
+            handle.seek(0)
+    except (OSError, HTTPException) as exc:
+        if handle is not None:
+            handle.close()
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(404, "Skedari nuk u hap.") from None
+
+    def chunks():
+        with closing(handle):
+            remaining = info.st_size
+            while remaining and (data := handle.read(min(128 * 1024, remaining))):
+                remaining -= len(data)
+                yield data
+
+    disposition = "inline" if preview else "attachment"
+    headers = {**PRIVATE_HEADERS, "Content-Length": str(info.st_size),
+               "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(file.name, safe='')}"}
+    return StreamingResponse(chunks(), media_type=media, headers=headers)
