@@ -95,7 +95,11 @@ class ClaudeRegistrationTests(unittest.IsolatedAsyncioTestCase):
         session.commit = AsyncMock()
         app.dependency_overrides[get_db] = lambda: session
         try:
-            with patch.object(settings, "MCP_ASSISTANT_ENABLED", True),                     patch.object(settings, "OAUTH_ALLOWED_REDIRECT_URIS", "https://claude.ai/api/mcp/auth_callback"):
+            with (
+                patch.object(settings, "MCP_ASSISTANT_ENABLED", True),
+                patch.object(settings, "MCP_KNOWLEDGE_ENABLED", False),
+                patch.object(settings, "OAUTH_ALLOWED_REDIRECT_URIS", "https://claude.ai/api/mcp/auth_callback"),
+            ):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                     res = await client.post("/oauth/register", json={
                         "client_name": "Claude", "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"],
@@ -114,7 +118,10 @@ class EnabledFlagTests(unittest.IsolatedAsyncioTestCase):
         import httpx
         from app.main import app
 
-        with patch.object(settings, "MCP_ASSISTANT_ENABLED", False):
+        with (
+            patch.object(settings, "MCP_ASSISTANT_ENABLED", False),
+            patch.object(settings, "MCP_KNOWLEDGE_ENABLED", False),
+        ):
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
                 self.assertEqual((await client.get("/.well-known/oauth-authorization-server")).status_code, 404)

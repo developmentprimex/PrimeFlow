@@ -49,3 +49,69 @@ class KnowledgeStructureTests(IsolatedAsyncioTestCase):
         self.user.role = UserRole.ADMIN
         with patch.object(settings, "KNOWLEDGE_STRUCTURE_ROOT", ""):
             self.assertEqual((await self.client.get(self.url)).status_code, 503)
+
+    async def test_create_and_rename_a_real_folder_without_touching_existing_files(self):
+        project = "02_PROJECTS/MST"
+        (self.root / project).mkdir(parents=True)
+        request = {"path": project, "name": "Burime të reja"}
+        created = await self.client.post(f"{self.url}/folders", json=request)
+        self.assertEqual(created.status_code, 201, created.text)
+        original = created.json()["path"]
+        self.assertTrue((self.root / original).is_dir())
+        duplicate = await self.client.post(f"{self.url}/folders", json={**request, "name": "BURIME TË REJA"})
+        self.assertEqual(duplicate.status_code, 409)
+        renamed = await self.client.patch(f"{self.url}/folders", json={"path": original, "name": "Burime"})
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+        target = renamed.json()["path"]
+        self.assertFalse((self.root / original).exists())
+        (self.root / target / "source.txt").write_bytes(b"original")
+        blocked = await self.client.patch(f"{self.url}/folders", json={"path": target, "name": "Tjetër"})
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual((self.root / target / "source.txt").read_bytes(), b"original")
+        protected = await self.client.patch(f"{self.url}/folders", json={"path": project, "name": "Tjetër"})
+        self.assertEqual(protected.status_code, 409)
+
+    async def test_files_list_preview_and_download_keep_original_bytes(self):
+        project = "02_PROJECTS/MST"
+        directory = self.root / project
+        directory.mkdir(parents=True)
+        original = "Përmbajtje".encode("utf-8")
+        (directory / "shënim.md").write_bytes(original)
+        (directory / "workbook.xlsx").write_bytes(b"office attachment")
+        (directory / "fake.pdf").write_bytes(b"<html>")
+        (directory / ".private.txt").write_bytes(b"private")
+        listed = await self.client.get(f"{self.url}/files", params={"path": project})
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual([item["name"] for item in listed.json()["files"]], ["fake.pdf", "shënim.md", "workbook.xlsx"])
+        self.assertFalse(listed.json()["can_rename"])
+        params = {"path": f"{project}/shënim.md"}
+        view = await self.client.get(f"{self.url}/file", params={**params, "preview": True})
+        self.assertEqual(view.content, original)
+        self.assertTrue(view.headers["Content-Type"].startswith("text/plain"))
+        self.assertEqual(view.headers["X-Content-Type-Options"], "nosniff")
+        download = await self.client.get(f"{self.url}/file", params=params)
+        self.assertEqual(download.content, original)
+        self.assertEqual(download.headers["Content-Type"], "application/octet-stream")
+        self.assertIn("attachment; filename*=UTF-8''sh%C3%ABnim.md", download.headers["Content-Disposition"])
+        for filename in ("workbook.xlsx", "fake.pdf"):
+            rejected = await self.client.get(f"{self.url}/file", params={"path": f"{project}/{filename}", "preview": True})
+            self.assertEqual(rejected.status_code, 415)
+
+    async def test_folder_and_file_endpoints_enforce_boundaries(self):
+        project = "02_PROJECTS/MST"
+        (self.root / project).mkdir(parents=True)
+        (self.root / "01_GA_KNOWLEDGE").mkdir()
+        for invalid in ("../escape", "NUL.txt", "doc:stream", ".", "hidden."):
+            result = await self.client.post(f"{self.url}/folders", json={"path": project, "name": invalid})
+            self.assertEqual(result.status_code, 422, invalid)
+        for invalid in ("01_GA_KNOWLEDGE", "02_PROJECTS/../01_GA_KNOWLEDGE", "02_PROJECTS//MST"):
+            result = await self.client.get(f"{self.url}/files", params={"path": invalid})
+            self.assertEqual(result.status_code, 404, invalid)
+        self.user.role = UserRole.STAFF
+        content = {"path": project, "name": "Blocked"}
+        for method in ("POST", "PATCH"):
+            result = await self.client.request(method, f"{self.url}/folders", json=content)
+            self.assertEqual(result.status_code, 403)
+        for endpoint in ("files", "file"):
+            result = await self.client.get(f"{self.url}/{endpoint}", params={"path": project})
+            self.assertEqual(result.status_code, 403)

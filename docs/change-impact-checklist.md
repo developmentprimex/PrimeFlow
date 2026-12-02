@@ -692,9 +692,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   dokumenteve të Claude. Ky proces përdor një shërbim të brendshëm në të njëjtin
   host. Kategoritë Prompts, Definime, Rregullore dhe Trajnime ndajnë navigimin me
   Propozimet. Raportet dhe eksportet e PrimeFlow nuk lexojnë propozimet.
-- Knowledge PX → Struktura u shfaq menaxherëve dhe administratorëve emrat
-  e folderëve nga rrënja e konfiguruar e Knowledge PX. Kontrollo menunë,
-  zgjerimin e pemës dhe kufizimin e API-së. Pamja lexon vetëm folderët.
+- Knowledge PX → Struktura u lejon menaxherëve dhe administratorëve të
+  krijojnë dhe të riemërtojnë dosje bosh në rrënjën e konfiguruar, të hapin
+  PDF, imazhe dhe tekst dhe të shkarkojnë skedarët origjinalë. Kontrollo kufijtë
+  e shtigjeve, dosjet e rezervuara dhe lejet e leximit dhe shkrimit. Shto
+  dokumente zbulon dosjet e projektuara nga e njëjta pemë.
 - Knowledge PX → Shto dokumente dërgon draftet me burime te Propozimet.
   Kontrollo lejen e autorit në projekt, skedarët PDF/DOCX/XLSX, burimet
   në draft, folderin e propozuar, shkarkimin e origjinaleve nga shqyrtuesi
