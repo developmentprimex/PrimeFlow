@@ -87,7 +87,7 @@ class WfeLiveGuards(unittest.IsolatedAsyncioTestCase):
         from app.api.routers import discord_m2 as m2_api
         uid, tid = uuid.uuid4(), uuid.uuid4()
         waiting = SimpleNamespace(id=tid, status='WAITING_CLIENT', is_active=True, assigned_to=uid)
-        q = SimpleNamespace(task_id=tid, kind='delivery')
+        q = SimpleNamespace(task_id=tid, kind='delivery', day=DAY)
         with patch.object(m2_api, 'question_payload', return_value={'kind': 'delivery'}):
             result = await sync.m2_payload(SimpleNamespace(get=AsyncMock(return_value=waiting)), q, SimpleNamespace(user_id=uid))
         self.assertIn('WFE', result['platform_status'])
@@ -107,7 +107,7 @@ class WfeLiveGuards(unittest.IsolatedAsyncioTestCase):
 
     async def test_old_m3_delivery_card_resolves_after_task_becomes_wfe(self):
         waiting = task(status='WAITING_CLIENT', progress_percentage=50)
-        q = SimpleNamespace(id=uuid.uuid4(), task_id=waiting.id, meeting_id=None, kind='delivery', answer={})
+        q = SimpleNamespace(id=uuid.uuid4(), task_id=waiting.id, meeting_id=None, kind='delivery', day=DAY, answer={})
         with patch.object(m3_api, 'question_payload', return_value={'kind': 'delivery'}), \
              patch.object(m3_api, 'task_owned', AsyncMock(return_value=waiting)):
             result = await m3_api.live_payload(SimpleNamespace(), q, None, SimpleNamespace(id=uuid.uuid4()))
