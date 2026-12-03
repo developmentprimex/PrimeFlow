@@ -1,7 +1,7 @@
 "use client"
 
-import { type FormEvent, useEffect, useState } from "react"
-import { ChevronRight, Download, Eye, FileText, Folder, FolderOpen, FolderPlus, Pencil, RotateCw } from "lucide-react"
+import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from "react"
+import { ChevronRight, Download, Eye, FileText, Folder, FolderOpen, FolderPlus, Pencil, RotateCw, Trash2, Upload } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -11,8 +11,60 @@ import { cn } from "@/lib/utils"
 
 type FolderNode = { name: string; children: FolderNode[] }
 type Structure = { name: string; folders: FolderNode[]; truncated: boolean }
-type StoredFile = { name: string; size: number; preview: string | null }
-type FolderFiles = { files: StoredFile[]; truncated: boolean; can_rename: boolean }
+type StoredFile = { name: string; size: number; preview: string | null; can_delete?: boolean }
+type FolderFiles = {
+  files: StoredFile[]; truncated: boolean; can_rename: boolean; folders?: string[]; can_upload?: boolean
+}
+
+/** What each standard folder is for, shown next to its name so the tree explains itself. */
+const FOLDER_HINTS: Record<string, string> = {
+  "00_PX_BASICS": "Rregullat për gjithë PrimEx",
+  KNOWLEDGE_GENERAL: "Dokumentet e përbashkëta për të gjithë stafin",
+  "02_PROJECTS": "Klientët dhe projektet",
+  "03_CONTROL_STANDARDS": "KO1/KO2 të përbashkëta",
+  "04_APPROVALS_AND_REGISTRY": "Regjistri i sistemit (vetëm lexim)",
+  "05_TEST_CASES": "Materiale DEMO",
+  "07_DEPARTMENTS": "Mjeshtëria e çdo departamenti",
+  "01_Instructions": "Trajnime, definime dhe rregullore",
+  "30_TRAJNIME": "Si bëhet puna hap pas hapi",
+  "40_DEFINIME": "Çfarë është diçka dhe si realizohet",
+  "50_RREGULLORE": "Rregulla të detyrueshme",
+  "02_Checklists": "Checklista model",
+  "03_Templates": "Modelet bazë",
+  "04_Calculations": "Llogaritje dhe formula",
+  "05_Source_Data": "Origjinalet burimore",
+  "06_Examples": "Shembuj të miratuar",
+  "07_Controls": "Kontrollet KO1/KO2",
+  "08_Prompts": "Prompts të miratuar",
+  "09_Source_Text": "Teksti i nxjerrë nga burimet",
+}
+
+const MAX_UPLOAD_BYTES = 30 * 1024 * 1024
+
+function folderHint(name: string) {
+  return FOLDER_HINTS[name] ?? FOLDER_HINTS[name.toUpperCase()]
+}
+
+function Breadcrumbs({ path, onNavigate }: { path: string; onNavigate: (path: string) => void }) {
+  const parts = path.split("/")
+  return (
+    <nav aria-label="Shtegu i dosjes" className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+      {parts.map((part, index) => {
+        const target = parts.slice(0, index + 1).join("/")
+        const last = index === parts.length - 1
+        return (
+          <span key={target} className="flex items-center gap-1">
+            {index > 0 && <ChevronRight className="size-3" aria-hidden />}
+            {last ? <span aria-current="location" className="break-all">{part}</span> : (
+              <button type="button" className="break-all rounded hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                onClick={() => onNavigate(target)}>{part}</button>
+            )}
+          </span>
+        )
+      })}
+    </nav>
+  )
+}
 type LoadState<T> = { kind: "loading" } | { kind: "ready"; data: T } | { kind: "error" }
 type FolderAction = "create" | "rename"
 type FilePreview = { name: string; content: string; media: string; objectUrl: boolean }
@@ -52,7 +104,12 @@ function FolderBranch({ node, parent, selected, expanded, onSelect, onToggle }: 
           className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-2 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
           onClick={() => onSelect(path)}>
           <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="min-w-0 break-words">{node.name}</span>
+          <span className="min-w-0">
+            <span className="block break-words">{node.name}</span>
+            {!parent && folderHint(node.name) && (
+              <span className="block text-xs text-muted-foreground">{folderHint(node.name)}</span>
+            )}
+          </span>
         </button>
       </div>
       {open && node.children.length > 0 && (
@@ -145,16 +202,67 @@ function FolderEditor({ path, action, onClose, onSave }: {
   )
 }
 
-function FolderContents({ path, revision, onSaved, structurePath, shared, startCreate = false }: {
-  path: string; revision: number; onSaved: (path: string) => void; structurePath: string; shared: boolean
-  startCreate?: boolean
+function FolderContents({ path, revision, onSaved, onNavigate, onChanged, structurePath, shared, startCreate = false }: {
+  path: string; revision: number; onSaved: (path: string) => void; onNavigate: (path: string) => void
+  onChanged: () => void; structurePath: string; shared: boolean; startCreate?: boolean
 }) {
   const { apiFetch } = useAuth()
   const [state, setState] = useState<LoadState<FolderFiles>>({ kind: "loading" })
   const [action, setAction] = useState<FolderAction | null>(startCreate && !shared ? "create" : null)
   const [pendingFile, setPendingFile] = useState<string | null>(null)
   const [error, setError] = useState("")
+  const [notice, setNotice] = useState("")
   const [preview, setPreview] = useState<FilePreview | null>(null)
+  const [uploading, setUploading] = useState(false)
+  const [removing, setRemoving] = useState<StoredFile | null>(null)
+  const uploadInput = useRef<HTMLInputElement>(null)
+
+  async function failure(response: Response, fallback: string) {
+    const body = await response.json().catch(() => null)
+    return typeof body?.detail === "string" ? body.detail : fallback
+  }
+
+  async function upload(event: ChangeEvent<HTMLInputElement>) {
+    const chosen = Array.from(event.target.files ?? [])
+    event.target.value = ""
+    if (!chosen.length || uploading) return
+    setUploading(true)
+    setError("")
+    setNotice("")
+    const failed: string[] = []
+    for (const file of chosen) {
+      if (file.size > MAX_UPLOAD_BYTES) {
+        failed.push(`${file.name}: kalon kufirin prej 30 MB`)
+        continue
+      }
+      const form = new FormData()
+      form.set("path", path)
+      form.set("file", file)
+      const response = await apiFetch(`${structurePath}/upload`, { method: "POST", body: form }).catch(() => null)
+      if (!response?.ok) failed.push(`${file.name}: ${response ? await failure(response, "nuk u ruajt") : "nuk u ruajt"}`)
+    }
+    setUploading(false)
+    const added = chosen.length - failed.length
+    if (added) setNotice(added === 1 ? "U shtua 1 skedar." : `U shtuan ${added} skedarë.`)
+    if (failed.length) setError(failed.join(" · "))
+    onChanged()
+  }
+
+  async function remove(file: StoredFile) {
+    setPendingFile(file.name)
+    setError("")
+    setNotice("")
+    const query = new URLSearchParams({ path: `${path}/${file.name}` })
+    const response = await apiFetch(`${structurePath}/file?${query}`, { method: "DELETE" }).catch(() => null)
+    setPendingFile(null)
+    setRemoving(null)
+    if (!response?.ok) {
+      setError(response ? await failure(response, "Skedari nuk u fshi.") : "Skedari nuk u fshi.")
+      return
+    }
+    setNotice(`${file.name} u fshi. Ruhet në server te dosja e fshehtë .deleted.`)
+    onChanged()
+  }
 
   useEffect(() => {
     const controller = new AbortController()
@@ -213,23 +321,55 @@ function FolderContents({ path, revision, onSaved, structurePath, shared, startC
     <section aria-label="Skedarët e dosjes" className="min-w-0">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b px-4 py-4">
         <div className="min-w-0 space-y-1">
+          <Breadcrumbs path={path} onNavigate={onNavigate} />
           <h2 className="break-words font-semibold">{path.split("/").at(-1)}</h2>
-          <p className="break-all text-xs text-muted-foreground">{path.replaceAll("/", " / ")}</p>
+          {folderHint(path.split("/").at(-1) ?? "") && (
+            <p className="text-sm text-muted-foreground">{folderHint(path.split("/").at(-1) ?? "")}</p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
+          {state.kind === "ready" && state.data.can_upload && (
+            <>
+              <input ref={uploadInput} type="file" multiple hidden onChange={(event) => void upload(event)}
+                accept=".pdf,.docx,.xlsx,.xlsm,.pptx,.md,.txt,.csv,.json,.png,.jpg,.jpeg,.webp,.gif" />
+              <Button type="button" size="sm" disabled={uploading} onClick={() => uploadInput.current?.click()}>
+                <Upload /> {uploading ? "Po ngarkohet…" : "Shto skedarë"}
+              </Button>
+            </>
+          )}
           {state.kind === "ready" && state.data.can_rename && (
             <Button type="button" variant="outline" size="sm" onClick={() => setAction("rename")}><Pencil /> Riemërto</Button>
           )}
           {!shared && <Button type="button" variant="outline" size="sm" disabled={state.kind !== "ready"} onClick={() => setAction("create")}>
-            <FolderPlus /> Dosje e re
+            <FolderPlus /> {unitKind(path) ? `${unitKind(path)} i ri` : "Dosje e re"}
           </Button>}
         </div>
       </div>
       {error && <p role="alert" className="px-4 pt-3 text-sm text-destructive">{error}</p>}
+      {notice && <p role="status" className="px-4 pt-3 text-sm text-muted-foreground">{notice}</p>}
       {state.kind === "loading" && <p role="status" className="p-4 text-sm text-muted-foreground">Po ngarkohen skedarët…</p>}
       {state.kind === "error" && <p role="alert" className="p-4 text-sm">Skedarët nuk u ngarkuan. Provo t’i rifreskosh.</p>}
       {state.kind === "ready" && (
         <>
+          {state.data.folders?.length ? (
+            <div className="border-b">
+              <p className="px-4 pt-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">Dosjet</p>
+              <ul className="grid gap-1 p-2 sm:grid-cols-2">
+                {state.data.folders.map((name) => (
+                  <li key={name}>
+                    <button type="button" onClick={() => onNavigate(`${path}/${name}`)}
+                      className="flex w-full min-w-0 items-start gap-2 rounded-md px-2 py-2 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring">
+                      <Folder className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+                      <span className="min-w-0">
+                        <span className="block break-words text-sm font-medium">{name}</span>
+                        {folderHint(name) && <span className="block text-xs text-muted-foreground">{folderHint(name)}</span>}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           {state.data.files.length ? (
             <ul className="divide-y">
               {state.data.files.map((file) => (
@@ -246,15 +386,38 @@ function FolderContents({ path, revision, onSaved, structurePath, shared, startC
                       aria-label={`Shiko ${file.name}`} onClick={() => void openFile(file, true)}><Eye /> Shiko</Button>}
                     <Button type="button" variant="ghost" size="sm" disabled={Boolean(pendingFile)}
                       aria-label={`Shkarko ${file.name}`} onClick={() => void openFile(file, false)}><Download /> Shkarko</Button>
+                    {file.can_delete && <Button type="button" variant="ghost" size="sm" disabled={Boolean(pendingFile)}
+                      className="text-destructive hover:text-destructive"
+                      aria-label={`Fshi ${file.name}`} onClick={() => setRemoving(file)}><Trash2 /> Fshi</Button>}
                   </div>
                 </li>
               ))}
             </ul>
-          ) : <p className="p-4 text-sm text-muted-foreground">Kjo dosje nuk ka skedarë.</p>}
+          ) : <p className="p-4 text-sm text-muted-foreground">
+            {state.data.folders?.length ? "Skedarët ruhen te dosjet më sipër." : "Kjo dosje nuk ka skedarë."}
+          </p>}
           {state.data.truncated && <p role="status" className="border-t p-4 text-sm text-muted-foreground">Lista e skedarëve është e pjesshme.</p>}
         </>
       )}
       {action && <FolderEditor path={path} action={action} onClose={() => setAction(null)} onSave={saved} />}
+      {removing && (
+        <Dialog open onOpenChange={(open) => { if (!open && !pendingFile) setRemoving(null) }}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Fshi skedarin?</DialogTitle>
+              <DialogDescription className="break-all">
+                {removing.name} hiqet nga Knowledge. Kopja ruhet në server te dosja e fshehtë .deleted dhe mund të rikthehet nga administratori.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" disabled={Boolean(pendingFile)} onClick={() => setRemoving(null)}>Anulo</Button>
+              <Button type="button" variant="destructive" disabled={Boolean(pendingFile)} onClick={() => void remove(removing)}>
+                <Trash2 /> {pendingFile ? "Po fshihet…" : "Fshi"}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
       {preview && (
         <Dialog open onOpenChange={(open) => { if (!open) setPreview(null) }}>
           <DialogContent className="max-h-[90dvh] overflow-auto sm:max-w-5xl">
@@ -284,7 +447,9 @@ export function StructureTree({ shared = false }: { shared?: boolean }) {
   const [state, setState] = useState<LoadState<Structure>>({ kind: "loading" })
   const [revision, setRevision] = useState(0)
   const [selected, setSelected] = useState(shared ? "00_PX_BASICS/KNOWLEDGE_GENERAL" : "")
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
+  // Projects and departments are where most work happens, so their lists start open.
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(shared ? [] : ["02_PROJECTS", "07_DEPARTMENTS"]))
+  const [filesRevision, setFilesRevision] = useState(0)
   // Folder whose "Dosje e re" dialog opens as soon as it is shown (shortcuts in the empty panel).
   const [createIn, setCreateIn] = useState<string | null>(null)
 
@@ -343,8 +508,9 @@ export function StructureTree({ shared = false }: { shared?: boolean }) {
             {state.data.truncated && <p role="status" className="border-t p-4 text-sm text-muted-foreground">Pema e dosjeve është e pjesshme.</p>}
           </nav>
           {selected ? (
-            <FolderContents key={selected} path={selected} revision={revision} structurePath={structurePath} shared={shared}
-              startCreate={createIn === selected} onSaved={(path) => {
+            <FolderContents key={selected} path={selected} revision={revision + filesRevision} structurePath={structurePath} shared={shared}
+              startCreate={createIn === selected} onNavigate={(path) => select(path)}
+              onChanged={() => setFilesRevision((current) => current + 1)} onSaved={(path) => {
               select(path)
               refresh()
             }} />

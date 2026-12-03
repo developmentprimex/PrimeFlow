@@ -6,12 +6,13 @@ import shutil
 import stat
 import uuid
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 from threading import Lock
 from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -41,6 +42,20 @@ UNIT_FOLDERS = (
     ("08_Prompts", "Prompts të miratuar"),
     ("09_Source_Text", "Teksti i nxjerrë nga burimet"),
 )
+UNIT_FOLDER_KEYS = {
+    key for folder, _ in UNIT_FOLDERS for key in (folder.casefold(), folder.split("/")[0].casefold())
+}
+# Files managers may add from PrimeFlow; the same formats the Knowledge service reads, plus images.
+UPLOAD_EXTENSIONS = {
+    ".pdf", ".docx", ".xlsx", ".xlsm", ".pptx", ".md", ".txt", ".csv", ".json",
+    ".png", ".jpg", ".jpeg", ".webp", ".gif",
+}
+# The public gateway accepts request bodies of about 32 MiB.
+MAX_UPLOAD_BYTES = 30 * 1024 * 1024
+# Read-only places: the registry belongs to the Knowledge service, the index is maintained with it.
+NO_UPLOAD_ROOTS = {"04_approvals_and_registry"}
+PROTECTED_FILES = {"00_start_here.txt"}
+TRASH = ".deleted"
 MAX_DEPTH = 20
 MAX_FOLDERS = 2500
 MAX_FILES = 1000
@@ -159,6 +174,8 @@ def protected_folder(path: str) -> bool:
         or (parts[0] in UNIT_ROOTS and len(parts) == 2)
         or parts == ["00_px_basics", "knowledge_general"]
         or parts[-1] in {"01_instructions", "approved"}
+        # The standard folders of a project or department keep their names.
+        or (parts[0] in UNIT_ROOTS and len(parts) >= 3 and "/".join(parts[2:]) in UNIT_FOLDER_KEYS)
     )
 
 
@@ -262,28 +279,107 @@ def structure_files(path: RelativePath, _: Reviewer) -> JSONResponse:
     return list_files(path, editable=True)
 
 
+def can_change_files(path: str) -> bool:
+    parts = [part.casefold() for part in path.split("/")]
+    return len(parts) >= 2 and parts[0] not in NO_UPLOAD_ROOTS
+
+
 def list_files(path: str, *, editable: bool) -> JSONResponse:
     directory = existing_path(structure_root(), path)
     files = []
+    folders = []
     empty = True
     try:
         with os.scandir(directory) as entries:
             for entry in entries:
                 empty = False
-                if not visible_name(entry.name) or not entry.is_file(follow_symlinks=False):
+                if not visible_name(entry.name):
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    if ordinary(entry.stat(follow_symlinks=False), stat.S_ISDIR):
+                        folders.append(entry.name)
+                    continue
+                if not entry.is_file(follow_symlinks=False):
                     continue
                 info = entry.stat(follow_symlinks=False)
                 if ordinary(info, stat.S_ISREG):
                     files.append({"name": entry.name, "size": info.st_size,
-                                  "preview": preview_type(Path(entry.name), info.st_size)})
+                                  "preview": preview_type(Path(entry.name), info.st_size),
+                                  "can_delete": editable and can_change_files(path)
+                                  and entry.name.casefold() not in PROTECTED_FILES})
                 if len(files) > MAX_FILES:
                     break
     except OSError:
         raise HTTPException(503, "Skedarët nuk janë të disponueshëm.") from None
     files.sort(key=lambda item: item["name"].casefold())
+    folders.sort(key=str.casefold)
     return JSONResponse({"files": files[:MAX_FILES], "truncated": len(files) > MAX_FILES,
-                         "can_rename": editable and not protected_folder(path) and empty},
+                         "folders": folders[:MAX_FOLDERS],
+                         "can_rename": editable and not protected_folder(path) and empty,
+                         "can_upload": editable and can_change_files(path)},
                         headers=PRIVATE_HEADERS)
+
+
+@router.post("/structure/upload", status_code=201)
+def upload_file(_: Reviewer, path: str = Form(..., min_length=1, max_length=4096),
+                file: UploadFile = File(...)) -> JSONResponse:
+    """Add a file to a Knowledge folder. Existing files are never overwritten."""
+    name = (file.filename or "").strip()
+    if not visible_name(name) or name != file.filename or len(name) > 255:
+        raise HTTPException(422, "Emri i skedarit nuk është i vlefshëm.")
+    if Path(name).suffix.casefold() not in UPLOAD_EXTENSIONS:
+        raise HTTPException(415, "Lejohen PDF, Word, Excel, PowerPoint, tekst, CSV, JSON dhe imazhe.")
+    if not can_change_files(path):
+        raise HTTPException(403, "Në këtë dosje nuk shtohen skedarë.")
+    root = structure_root()
+    directory = existing_path(root, path)
+    target = directory / name
+    staging = directory / f".{name}.{uuid.uuid4().hex}.tmp"
+    try:
+        with staging.open("xb") as handle:
+            size = 0
+            while chunk := file.file.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_UPLOAD_BYTES:
+                    raise HTTPException(413, "Skedari kalon kufirin prej 30 MB.")
+                handle.write(chunk)
+        if size == 0:
+            raise HTTPException(422, "Skedari është bosh.")
+        with _mutation_lock:
+            with os.scandir(directory) as siblings:
+                if any(entry.name.casefold() == name.casefold() for entry in siblings):
+                    raise HTTPException(409, "Një skedar me këtë emër ekziston. Riemërtoje dhe provo përsëri.")
+            staging.rename(target)
+    except PermissionError:
+        raise HTTPException(403, "PrimeFlow nuk ka leje shkrimi në këtë dosje.") from None
+    except OSError:
+        raise HTTPException(503, "Skedari nuk u ruajt.") from None
+    finally:
+        staging.unlink(missing_ok=True)
+        file.file.close()
+    return JSONResponse({"path": target.relative_to(root).as_posix(), "size": size},
+                        status_code=201, headers=PRIVATE_HEADERS)
+
+
+@router.delete("/structure/file")
+def delete_file(path: RelativePath, _: Reviewer) -> JSONResponse:
+    """Move a file to the hidden .deleted folder, so it can be restored from the server."""
+    folder, _sep, name = path.rpartition("/")
+    if not folder or not can_change_files(folder) or name.casefold() in PROTECTED_FILES:
+        raise HTTPException(403, "Ky skedar nuk mund të fshihet nga PrimeFlow.")
+    root = structure_root()
+    with _mutation_lock:
+        source = existing_path(root, path, file=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        target = root / TRASH / stamp / Path(path)
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            source.rename(target)
+        except PermissionError:
+            raise HTTPException(403, "PrimeFlow nuk ka leje shkrimi në këtë dosje.") from None
+        except OSError:
+            raise HTTPException(503, "Skedari nuk u fshi.") from None
+    return JSONResponse({"deleted": path, "kept_in": f"{TRASH}/{stamp}/{path}"}, headers=PRIVATE_HEADERS)
 
 
 def valid_preview(media: str, prefix: bytes) -> bool:
