@@ -1,6 +1,6 @@
 import { MIRA_DEVELOPMENT_NAME } from "./mira-note-groups"
 
-export type MiraTab = "takimet" | "raportet-ga" | "knowledge" | "kujtesa" | "cilesimet"
+export type MiraTab = "takimet" | "propozimet" | "raportet-ga" | "knowledge" | "kujtesa" | "cilesimet"
 
 export function miraDictationLabel(source?: string | null): string | null {
   if (source === "1h") return "Nga Mira 1H"

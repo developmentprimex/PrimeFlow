@@ -1655,13 +1655,19 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Kontrollo folësin, datën, lidhjen te fragmenti, filtrat e gjendjes,
   faqosjen dhe përditësimin në Task Details, Daily Report, Realization e Excel
   pasi një propozim lidhet. Kontrollo edhe hapjen e lidhjeve të vjetra te Simbolet.
-- **Raportet → Për aprovim nga Mira** mbledh propozimet e regjistruesit 1H
-  nga Discord. Mira lidh detyrën nga citimi i përgjigjes ose pyetjes së afërt,
+- **Mira → Propozimet** mbledh në tabelë propozimet 1H dhe ZHVILLIM
+  për të gjitha datat, me filtra për datën, gjendjen dhe llojin e takimit.
+  ZHVILLIM ruan lejet dhe zgjedhjen e detyrës si te Komente → Nga Mira.
+  Lidhjet nga M2/M3 PIKAT hapin propozimet 1H në datën e raportit. Mira lidh
+  detyrën nga citimi i përgjigjes ose pyetjes së afërt,
   lista e folësit dhe sloti i datës. Rastet pa lidhje të mbështetur nuk
   shfaqen. Detyra dhe përditësimi aprovohen bashkë te lista ose te rreshti në
   M2/M3 PIKAT. Përdoruesit e kyçur mund të shohin, aprovojnë ose heqin
   propozimet 1H në të gjitha departamentet. Arsyeja, komenti dhe vazhdimi PM përdoren si plotësim i
   fushave boshe, me përparësi për përgjigjet e ruajtura në raport.
+  1H dhe ZHVILLIM verifikojnë citimin, referencën dhe vlerën për raportim në
+  një kalim të dytë. Demonstrimet e ndërfaqes dhe referencat e përgjithshme
+  përjashtohen. Komentet e miratuara më parë mbeten të arritshme.
   Kontrollo M2 Post-Break, M3 Meetings Report, Task Details, Daily Report,
   Realization ditor/javor dhe Excel-in ditor, si edhe preview, emailin,
   eksportet e PIKAT dhe kufirin e aprovimit për raportet e dërguara.

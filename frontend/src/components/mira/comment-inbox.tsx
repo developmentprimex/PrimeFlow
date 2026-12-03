@@ -26,7 +26,7 @@ type CommentRow = {
 type CommentPage = { items: CommentRow[]; has_more: boolean }
 const pageSize = 30
 
-function AssignComment({ row, onSaved }: { row: CommentRow; onSaved: () => void }) {
+export function AssignMiraComment({ row, onSaved }: { row: Pick<CommentRow, "meeting_id" | "id">; onSaved: () => void }) {
   const { apiFetch } = useAuth()
   const path = `/mira/meeting-catalog/discord/${row.meeting_id}/task-comments`
   const [proposal, setProposal] = useState<MiraCommentProposal | null>(null)
@@ -130,7 +130,7 @@ export function MiraCommentInbox() {
             </TableCell>
           </TableRow>
           {expanded === key && <TableRow><TableCell colSpan={6} className="whitespace-normal">
-            <AssignComment row={row} onSaved={() => { reload(); setOffset(0) }} />
+            <AssignMiraComment row={row} onSaved={() => { reload(); setOffset(0) }} />
           </TableCell></TableRow>}
         </Fragment>
       })}</TableBody>

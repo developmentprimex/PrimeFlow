@@ -233,9 +233,13 @@ test("a staff member can approve a 1H reason once from the report inbox", async 
     reference: "XXXLutz", reason: "TECHNICAL_PROBLEM", comment: "Webi nuk po punon.", continuation: "",
     suggested_task_id: taskId, suggested_task_title: "XXXLutz", reports: ["M2", "M3"] }
   await page.route("**/api/mira/report-proposals?*", route => {
-    const status = new URL(route.request().url()).searchParams.get("status")
-    return route.fulfill({ json: { items: status === "saved" ? saved ? [{ ...item, task_id: taskId }] : []
-      : saved ? [] : [item], has_more: false, recordings: [] } })
+    const filters = new URL(route.request().url()).searchParams
+    const previous = { ...item, id: "previous", meeting_date: "2026-11-28",
+      reference: "Projekt i mëparshëm", suggested_task_title: "Projekt i mëparshëm", task_id: null }
+    const rows = [saved ? { ...item, task_id: taskId } : item, previous].filter(row =>
+      (!filters.has("day") || filters.get("day") === row.meeting_date)
+      && (filters.get("status") === "all" || (filters.get("status") === "saved" ? row.task_id : !row.task_id)))
+    return route.fulfill({ json: { items: rows, has_more: false, recordings: [] } })
   })
   await page.route(`**/api/mira/meeting-catalog/discord/${meetingId}/task-comments/proposal`, route => {
     expect(route.request().postDataJSON()).toEqual({ task_id: taskId, reason: "TECHNICAL_PROBLEM",
@@ -243,19 +247,60 @@ test("a staff member can approve a 1H reason once from the report inbox", async 
     saved = true
     return route.fulfill({ json: { saved_task_id: taskId } })
   })
-  await page.goto("/reports/mira-approvals?date=2026-12-01")
+  await page.goto("/mira?tab=propozimet")
+  const table = page.getByRole("table", { name: "Propozimet e Mira-s" })
+  await expect(table.getByRole("row")).toHaveCount(3)
+  await expect(page.getByLabel("Data", { exact: true })).toHaveValue("")
+  await page.getByLabel("Data", { exact: true }).fill("2026-12-01")
+  await page.getByRole("combobox", { name: "Gjendja" }).selectOption("pending")
+  await expect(table.getByRole("row")).toHaveCount(2)
   await expect(page.getByText("Mira propozon", { exact: true })).toBeVisible()
-  await expect(page.getByText("Arsyeja e propozuar", { exact: true })).toBeVisible()
+  await expect(table.getByRole("columnheader", { name: "Arsyeja", exact: true })).toBeVisible()
   await expect(page.getByText("Problem teknik", { exact: true })).toBeVisible()
-  await expect(page.getByText("Komenti i propozuar", { exact: true })).toBeVisible()
+  await expect(table.getByRole("columnheader", { name: "Komenti", exact: true })).toBeVisible()
   await expect(page.getByText("XXXLutz", { exact: true })).toBeVisible()
   await expect(page.getByRole("combobox", { name: "Detyra", exact: true })).toHaveCount(0)
   await expect(page.getByRole("link", { name: "Hap te M2 PIKAT" })).toHaveAttribute("href", "/m2-reporting-points?date=2026-12-01")
   await page.getByRole("button", { name: "Aprovo" }).click()
-  await expect(page.getByText("Nuk ka propozime për këtë datë dhe gjendje.")).toBeVisible()
+  await expect(page.getByText("Nuk ka propozime për filtrat e zgjedhur.")).toBeVisible()
   await page.getByRole("combobox", { name: "Gjendja" }).selectOption("saved")
   await expect(page.getByText("Përditësim i aprovuar", { exact: true })).toBeVisible()
   await expect(page.getByRole("button", { name: "Aprovo" })).toHaveCount(0)
+})
+
+test("Mira proposals includes Development and lets staff link a pending comment", async ({ page }) => {
+  await shell(page)
+  const day = "2026-12-01"
+  const path = `**/api/mira/meeting-catalog/discord/${meetingId}/task-comments`
+  const proposal = { id: "dev-comment", comment: "Presim fotot.", reference: "Katalogu", speaker: "Arta",
+    evidence: "Katalogu pret fotot.", candidates: [{ id: "catalog", title: "Katalogu" }] }
+  const dev = { ...proposal, meeting_id: meetingId, meeting_kind: "development", meeting_title: "Takimi i zhvillimit",
+    meeting_date: day, source_url: "/mira?view=transcript#segment-dev", reports: [], task_id: null, task_title: null }
+  const oneHour = { ...dev, id: "1h-comment", comment: "Kontrolli u bë.", meeting_kind: "1h", meeting_title: "Takimi i orës",
+    suggested_task_id: "other-task" }
+  let saved = false
+  await page.route("**/api/mira/report-proposals?*", route => {
+    const kind = new URL(route.request().url()).searchParams.get("kind")
+    const rows = [oneHour, saved ? { ...dev, task_id: "catalog", task_title: "Katalogu" } : dev]
+    return route.fulfill({ json: { items: rows.filter(row => kind === "all" || row.meeting_kind === kind),
+      has_more: false, recordings: [] } })
+  })
+  await page.route(path, route => route.fulfill({ json: { proposals: [proposal] } }))
+  await page.route(`${path}/dev-comment`, route => {
+    expect(route.request().postDataJSON()).toEqual({ task_id: "catalog" })
+    saved = true
+    return route.fulfill({ json: { saved_task_id: "catalog" } })
+  })
+
+  await page.goto("/mira?tab=propozimet")
+  const table = page.getByRole("table", { name: "Propozimet e Mira-s" })
+  await expect(table.getByRole("row")).toHaveCount(3)
+  await page.getByLabel("Lloji i takimit").selectOption("development")
+  await expect(table.getByRole("row")).toHaveCount(2)
+  await expect(table.getByText("Takimi i orës")).toHaveCount(0)
+  await table.getByRole("button", { name: "Lidh me detyrën" }).click()
+  await table.getByRole("button", { name: "Ruaj komentin" }).click()
+  await expect(table.getByRole("link", { name: "Katalogu" })).toHaveAttribute("href", "/tasks/catalog")
 })
 
 test("staff see and approve 1H proposals in M2 and M3", async ({ page }) => {
@@ -306,7 +351,7 @@ test("staff see and approve 1H proposals in M2 and M3", async ({ page }) => {
   await page.goto(`/reports/mira-approvals?date=${day}`)
   await expect(page.getByRole("button", { name: "Aprovo", exact: true })).toHaveCount(3)
   await expect(page.getByText("Në pritje të klientit", { exact: true })).toBeVisible()
-  await expect(page.getByText("Vazhdon në PM", { exact: true })).toBeVisible()
+  await expect(page.getByText("Vazhdon në PM: Po", { exact: true })).toBeVisible()
   await capture("01-propozimet")
 
   await page.goto(`/m3-reporting-points?date=${day}`)

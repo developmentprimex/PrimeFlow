@@ -1,7 +1,6 @@
 "use client"
 
 import * as React from "react"
-import Link from "next/link"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -306,7 +305,6 @@ export default function ReportsPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-lg font-semibold">Reports & Exports</div>
-        {user && <Button asChild variant="outline"><Link href="/reports/mira-approvals">Për aprovim nga Mira</Link></Button>}
       </div>
       <Card>
         <CardHeader>

@@ -247,7 +247,7 @@ export default function M2ReportingPointsPage() {
       <ReportProposalScope key={day} day={day} enabled={!!user && !report.sent_at}
         onApproved={() => { void apiFetch(`${API}?report_date=${day}`).then(responseJson<ReportingPointsReport>).then(acceptReport).catch(() => {}) }}>
         {user && <Link className="text-sm underline"
-          href={`/reports/mira-approvals?date=${day}`}>Të gjitha propozimet e Mira-s</Link>}
+          href={`/mira?tab=propozimet&date=${day}&kind=1h`}>Të gjitha propozimet e Mira-s</Link>}
         <M2ReportingPointsView report={report} answers={answers} disabled={!canManage || !!busy} onAnswerChange={changeAnswer} />
       </ReportProposalScope>
     </> : <div className="rounded-xl border border-dashed p-12 text-center"><h2 className="font-semibold">Nuk ka raport të ruajtur për {reportDate(day)}.</h2><p className="mt-2 text-sm text-muted-foreground">{day === today() ? "Gjenero raportin për të plotësuar përgjigjet dhe për të parë pikat automatike." : "Zgjidh një datë nga historiku për të parë të dhënat e ruajtura."}</p></div>}
