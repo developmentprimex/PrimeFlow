@@ -807,6 +807,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   krijojnë dhe të riemërtojnë dosje bosh në rrënjën e konfiguruar, të hapin
   PDF, imazhe dhe tekst dhe të shkarkojnë skedarët origjinalë. Kontrollo kufijtë
   e shtigjeve, dosjet e rezervuara dhe lejet e leximit dhe shkrimit.
+  Një dosje e re direkt nën `02_PROJECTS` ose `07_DEPARTMENTS` është njësi
+  knowledge: emri është ID me shkronja të mëdha dhe krijohet bashkë me
+  `00_START_HERE.txt` dhe dosjet standarde (`UNIT_FOLDERS` në
+  `knowledge_structure.py`). Kur ndryshon ky model, kontrollo edhe destinacionet
+  e Propozo knowledge, që shërbimi i Knowledge PX i lexon nga e njëjta pemë,
+  dhe projektet/departamentet që duhen regjistruar në shërbim.
 - Faqja Knowledge PX bashkon Bibliotekën, Propozo knowledge, propozimet e
   autorit dhe pamjet e menaxhimit. Biblioteka lexon Knowledge General dhe
   publikimet sipas lejeve të projektit. Propozo knowledge zbulon destinacionet

@@ -71,6 +71,46 @@ class KnowledgeStructureTests(IsolatedAsyncioTestCase):
         protected = await self.client.patch(f"{self.url}/folders", json={"path": project, "name": "Tjetër"})
         self.assertEqual(protected.status_code, 409)
 
+    async def test_new_project_and_department_get_the_standard_folders(self):
+        from app.api.routers.knowledge_structure import UNIT_FOLDERS
+
+        for root, name in (("02_PROJECTS", "NEW_CLIENT"), ("07_DEPARTMENTS", "GD")):
+            (self.root / root).mkdir()
+            created = await self.client.post(f"{self.url}/folders", json={"path": root, "name": name})
+            self.assertEqual(created.status_code, 201, created.text)
+            unit = self.root / root / name
+            self.assertEqual(created.json()["path"], f"{root}/{name}")
+            for folder, _ in UNIT_FOLDERS:
+                self.assertTrue((unit / folder).is_dir(), folder)
+            start = (unit / "00_START_HERE.txt").read_text(encoding="utf-8")
+            self.assertIn(f"# {name} — Knowledge", start)
+            self.assertIn("01_Instructions/40_DEFINIME", start)
+            self.assertEqual([p.name for p in (self.root / root).iterdir()], [name])  # no staging left
+            renamed = await self.client.patch(f"{self.url}/folders", json={"path": f"{root}/{name}", "name": "OTHER"})
+            self.assertEqual(renamed.status_code, 409)
+            duplicate = await self.client.post(f"{self.url}/folders", json={"path": root, "name": name})
+            self.assertEqual(duplicate.status_code, 409)
+
+        tree = (await self.client.get(self.url)).json()["folders"]
+        self.assertIn("07_DEPARTMENTS", [node["name"] for node in tree])
+
+    async def test_unit_ids_are_upper_case_and_subfolders_stay_free_form(self):
+        (self.root / "02_PROJECTS" / "MST").mkdir(parents=True)
+        for invalid in ("new client", "Gd", "_GD", "GD.2", "A" * 81):
+            result = await self.client.post(f"{self.url}/folders", json={"path": "02_PROJECTS", "name": invalid})
+            self.assertEqual(result.status_code, 422, invalid)
+        self.assertEqual([p.name for p in (self.root / "02_PROJECTS").iterdir()], ["MST"])
+        nested = await self.client.post(f"{self.url}/folders", json={"path": "02_PROJECTS/MST", "name": "Për punë"})
+        self.assertEqual(nested.status_code, 201, nested.text)
+        self.assertEqual(list((self.root / "02_PROJECTS" / "MST" / "Për punë").iterdir()), [])
+
+    async def test_failed_unit_creation_leaves_no_partial_folder(self):
+        (self.root / "07_DEPARTMENTS").mkdir()
+        with patch("app.api.routers.knowledge_structure.start_here_text", side_effect=OSError("disk")):
+            result = await self.client.post(f"{self.url}/folders", json={"path": "07_DEPARTMENTS", "name": "PCM"})
+        self.assertEqual(result.status_code, 503)
+        self.assertEqual(list((self.root / "07_DEPARTMENTS").iterdir()), [])
+
     async def test_files_list_preview_and_download_keep_original_bytes(self):
         project = "02_PROJECTS/MST"
         directory = self.root / project

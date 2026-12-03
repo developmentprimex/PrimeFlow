@@ -372,7 +372,7 @@ jobs:
           if exist "D:\PrimeFlowKnowledge\secrets\review-secret.txt" (
             echo KNOWLEDGE_PROPOSALS_INTERNAL_URL=http://127.0.0.1:8772/internal/knowledge-proposals>>backend\.env
             echo KNOWLEDGE_PROPOSALS_INTERNAL_SECRET_FILE=D:/PrimeFlowKnowledge/secrets/review-secret.txt>>backend\.env
-            echo KNOWLEDGE_STRUCTURE_ROOT=F:/FILES/PRIMEX_AI_KNOWLEDGE>>backend\.env
+            echo KNOWLEDGE_STRUCTURE_ROOT=F:/FILES/80_PX AI KNOWLEDGE>>backend\.env
           )
           echo OAUTH_ISSUER_URL=https://api-flow.primexeu.com >> backend\.env
           if exist "D:\PrimeFlowKnowledge\secrets\introspection-secret.txt" if defined MCP_KNOWLEDGE_ALLOWED_EMAILS (
