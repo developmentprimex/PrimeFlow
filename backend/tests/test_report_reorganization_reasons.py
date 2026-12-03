@@ -67,9 +67,11 @@ def test_remove_reorganization_reason_is_local_to_report_and_survives_regenerati
     assert preserve_removed_reorganization_reasons(original, None) == original
 
 
-def test_morning_collects_saved_task_reasons_since_previous_workday():
+def test_report_reason_windows_filter_daily_writes_and_audited_moves(monkeypatch):
     from app.services.report_reorganization_reasons import load_reorganization_reasons
 
+    monkeypatch.setenv("PRIMEFLOW_REPORT_TIMEZONE", "Europe/Tirane")
+    development_id, finance_id = uuid4(), uuid4()
     engine = create_engine("sqlite://")
     with engine.begin() as connection:
         for statement in (
@@ -79,7 +81,7 @@ def test_morning_collects_saved_task_reasons_since_previous_workday():
             "finish_period TEXT, is_deadline_important BOOLEAN, system_template_origin_id TEXT, system_task_slot_id TEXT)",
             "CREATE TABLE task_assignees (task_id TEXT, user_id TEXT)",
             'CREATE TABLE audit_logs (id TEXT, entity_id TEXT, actor_user_id TEXT, entity_type TEXT, action TEXT, "before" JSON, "after" JSON, created_at DATETIME)',
-            "CREATE TABLE task_daily_rlz_states (task_id TEXT, user_id TEXT, day_date DATE, reason_code TEXT, comment TEXT, created_at DATETIME)",
+            "CREATE TABLE task_daily_rlz_states (task_id TEXT, user_id TEXT, day_date DATE, reason_code TEXT, comment TEXT, created_at DATETIME, updated_at DATETIME)",
             "INSERT INTO users VALUES ('u1', 'Ana', 'ana', 'a@example.com', NULL)",
             "INSERT INTO tasks VALUES "
             "('t1', 'Porosia', 'u1', '2026-11-30', '2026-12-02', 'AM', 0, NULL, NULL), "
@@ -90,8 +92,8 @@ def test_morning_collects_saved_task_reasons_since_previous_workday():
             "('t6', 'Sot PM', 'u1', '2026-11-30', '2026-11-30', 'PM', 0, NULL, NULL), "
             "('t7', '08:00 PM', 'u1', '2026-11-30', '2026-12-02', 'PM', 0, NULL, NULL), "
             "('t8', 'Afati AM', 'u1', '2026-11-30', '2026-12-02', 'AM', 1, NULL, NULL)",
-            "INSERT INTO task_daily_rlz_states VALUES "
-            "('t1', 'u1', '2026-11-27', 'TECHNICAL_PROBLEM', 'Serveri u ndal', '2026-11-27 15:00:00'), "
+            "INSERT INTO task_daily_rlz_states (task_id, user_id, day_date, reason_code, comment, created_at) VALUES "
+            "('t1', 'u1', '2026-11-29', 'TECHNICAL_PROBLEM', 'Serveri u ndal', '2026-11-29 15:30:00'), "
             "('t2', 'u1', '2026-11-30', 'WAITING_CLIENT', NULL, '2026-11-30 07:00:00'), "
             "('t1', 'u1', '2026-11-26', 'ABSENCE', NULL, '2026-11-26 15:00:00'), "
             "('t1', 'u1', '2026-11-30', 'OTHER', 'Pas raportit', '2026-11-30 12:00:00'), "
@@ -101,16 +103,29 @@ def test_morning_collects_saved_task_reasons_since_previous_workday():
             "('t5', 'u1', '2026-11-30', 'OTHER', 'AM', '2026-11-30 07:00:00'), "
             "('t6', 'u1', '2026-11-30', 'OTHER', 'PM', '2026-11-30 07:00:00'), "
             "('t7', 'u1', '2026-11-30', 'OTHER', 'PM', '2026-11-30 07:00:00'), "
-            "('t8', 'u1', '2026-11-30', 'OTHER', 'AM', '2026-11-30 07:00:00')",
+            "('t8', 'u1', '2026-11-30', 'OTHER', 'AM', '2026-11-30 07:00:00'), "
+            "('t2', 'u1', '2026-11-30', 'TECHNICAL_PROBLEM', 'Para M2', '2026-11-30 06:59:59'), "
+            "('t3', 'u1', '2026-11-30', 'TECHNICAL_PROBLEM', 'Para M3', '2026-11-30 10:44:59'), "
+            "('t3', 'u1', '2026-11-30', 'WAITING_CLIENT', 'Brenda M3', '2026-11-30 10:45:00'), "
+            "('t6', 'u1', '2026-11-30', 'OTHER', 'Në çastin e gjenerimit', '2026-11-30 12:00:00.000000'), "
+            "('t6', 'u1', '2026-11-30', 'ABSENCE', 'Pas M3', '2026-11-30 12:00:00.000001')",
+            "UPDATE task_daily_rlz_states SET created_at = created_at || '.000000' WHERE length(created_at) = 19",
+            "UPDATE task_daily_rlz_states SET updated_at = created_at",
+            "UPDATE task_daily_rlz_states SET updated_at = '2026-11-30 10:46:00.000000' WHERE comment = 'Para M2'",
         ):
             connection.exec_driver_sql(statement)
 
-        before = json.dumps({"value": "2026-11-27"})
+        before = json.dumps({"value": "2026-11-29"})
         after = json.dumps({"value": "2026-11-30", "reason": "Mori më shumë kohë", "reason_code": "TOOK_LONGER", "comment": "Matjet"})
-        for event_id, action in [(1, "task.start_date_changed"), (2, "task.due_date_changed")]:
+        for event_id, action, created in [
+            (1, "task.start_date_changed", "2026-11-29 15:30:00"),
+            (2, "task.due_date_changed", "2026-11-29 15:30:00"),
+            (3, "task.due_date_changed", "2026-11-29 15:29:59"),
+        ]:
+            event_after = after if event_id != 3 else json.dumps({**json.loads(after), "comment": "Para M1"})
             connection.exec_driver_sql(
                 "INSERT INTO audit_logs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (f"{event_id:032x}", "t1", "u1", "task", action, before, after, "2026-11-27 13:00:00"),
+                (f"{event_id:032x}", "t1", "u1", "task", action, before, event_after, created + ".000000"),
             )
         db = AsyncMock()
         db.execute.side_effect = connection.execute
@@ -118,15 +133,33 @@ def test_morning_collects_saved_task_reasons_since_previous_workday():
         cutoff = datetime(2026, 11, 30, 8, tzinfo=timezone.utc)
         m1 = asyncio.run(load_reorganization_reasons(db, day, cutoff, report="M1"))
         m2 = asyncio.run(load_reorganization_reasons(db, day, cutoff, report="M2"))
-        m3 = asyncio.run(load_reorganization_reasons(db, day, cutoff, report="M3"))
+        assert asyncio.run(load_reorganization_reasons(db, day, cutoff, report="M3")) == []
+        m3 = asyncio.run(load_reorganization_reasons(db, day, cutoff.replace(hour=12), report="M3"))
+
+        connection.exec_driver_sql("UPDATE users SET department_id = ? WHERE id = 'u1'", (development_id.hex,))
+        connection.exec_driver_sql("INSERT INTO users VALUES ('u2', 'Finance', 'finance', 'fin@example.com', ?)", (finance_id.hex,))
+        connection.exec_driver_sql(
+            "INSERT INTO task_daily_rlz_states VALUES ('t2', 'u2', '2026-11-30', 'OTHER', 'Arsye Finance',"
+            " '2026-11-30 11:00:00.000000', '2026-11-30 11:00:00.000000')",
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO audit_logs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (f"{4:032x}", "t2", "u2", "task", "task.due_date_changed", json.dumps({"value": "2026-11-30"}),
+             json.dumps({"value": "2026-12-01", "reason": "Tjetër", "reason_code": "OTHER", "comment": "Shtyrje Finance"}),
+             "2026-11-30 11:10:00.000000"),
+        )
+        scoped = asyncio.run(load_reorganization_reasons(db, day, cutoff.replace(hour=12), report="M3", department_id=development_id))
+        finance = asyncio.run(load_reorganization_reasons(db, day, cutoff.replace(hour=12), report="M3", department_id=finance_id))
 
     assert m1[:2] == [
-        {"day": "27.11.2026", "person": "Ana", "title": "Porosia", "reason": "Mori më shumë kohë", "comment": "Matjet"},
-        {"day": "27.11.2026", "person": "Ana", "title": "Porosia", "reason": "Problem teknik", "comment": "Serveri u ndal"},
+        {"day": "29.11.2026", "person": "Ana", "title": "Porosia", "reason": "Mori më shumë kohë", "comment": "Matjet"},
+        {"day": "29.11.2026", "person": "Ana", "title": "Porosia", "reason": "Problem teknik", "comment": "Serveri u ndal"},
     ]
     assert {item["title"] for item in m1[2:]} == {"Kontrolli", "08:00 Me plan", "Afati AM", "08:00 PM"}
     assert {item["title"] for item in m2} == {"Kontrolli", "08:00 Me plan", "Afati AM"}
-    assert {item["title"] for item in m3} == {"Kontrolli", "08:00 Me plan", "Afati AM", "Afati PM", "Sot PM", "08:00 PM"}
+    assert {item["comment"] for item in m3} == {"Para M2", "Brenda M3", "Në çastin e gjenerimit"}
+    assert scoped == m3
+    assert {item["comment"] for item in finance} == {"Arsye Finance", "Shtyrje Finance"}
 
 
 def test_m1_reasons_render_under_reorganization_with_saved_manual_answer():

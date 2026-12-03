@@ -36,7 +36,8 @@ from app.services.daily_rlz_compliance import REASON_LABELS
 from app.services.meetings_report import (
     _clean_task_title, _initials, _m3_am_pm_label, _m3_department_label,
     _m3_task_type_label, _task_owners, apply_weekly_planner_task_order,
-    common_view_task_sort_key, _render_table_cell_html,
+    common_view_task_sort_key, _render_table_cell_html, _is_paused_for_m3_day,
+    discord_unfinished_comments, merge_discord_unfinished_comments,
 )
 from app.services.m3_unheld_meetings import (
     MEETING_COLUMNS, MEETING_TITLE, add_saved_meeting_appearance, build_unheld_meetings,
@@ -168,7 +169,7 @@ def select_task_sections(tasks: list[Any], events: list[Any], day: date, *, post
                 and current["start_date"] and current["due_date"]
                 and current["start_date"] <= day <= current["due_date"]):
             sections["delivery"].append(dict(base))
-        if (status == "TODO" and current["start_date"] and current["due_date"]
+        if (status == "TODO" and not base["is_paused"] and current["start_date"] and current["due_date"]
                 and current["start_date"] <= day <= current["due_date"]):
             sections["untouched"].append(dict(base))
         if status != "DONE" and created_today and current["start_date"] == day and current["due_date"] == day:
@@ -266,6 +267,10 @@ async def build_task_data(db: AsyncSession, day: date, *, section_selector=selec
     ))).scalars().all()}
     by_id = {task.id: task for task in tasks}
     _, present_names, present_owners = policy.task_context(selected_tasks, users, owners)
+    unfinished_comments = await discord_unfinished_comments(
+        db, [uuid.UUID(row["task_id"]) for row in sections.get("untouched", [])], day, users,
+        excludes=policy.excludes,
+    )
     for key, rows in sections.items():
         for row in rows:
             task_id = uuid.UUID(row["task_id"])
@@ -280,6 +285,8 @@ async def build_task_data(db: AsyncSession, day: date, *, section_selector=selec
             # Do not replace absent daily evidence with the date-change audit reason.
             if not row.get("postponement_explanation"):
                 row.update(daily_explanation_values(evidence, users))
+            if key == "untouched":
+                row["comment"] = merge_discord_unfinished_comments(row["comment"], unfinished_comments.get(task_id, []))
             daily = progress.get(task_id)
             row["completed_today"] = daily.completed_delta if daily else 0
             row["completed_value"] = daily.completed_value if daily else None
@@ -507,14 +514,24 @@ async def with_current_task_explanations(db: AsyncSession, payload: dict, sectio
     user_ids = {state.user_id for items in states.values() for state in items}
     users = {user.id: user.full_name or user.username or user.email
              for user in (await db.execute(select(User).where(User.work_staff_filter()).where(User.id.in_(user_ids)))).scalars().all()} if user_ids else {}
+    day = date.fromisoformat(payload["report_date"])
+    untouched_ids = {uuid.UUID(row["task_id"]) for row in sections.get("untouched", []) if row.get("task_id")}
+    paused = {
+        str(task.id) for task in (await db.scalars(select(Task).where(Task.id.in_(untouched_ids)))).all()
+        if _is_paused_for_m3_day(task, day)
+    } if untouched_ids else set()
+    unfinished_comments = await discord_unfinished_comments(db, untouched_ids, day, users, excludes=policy.excludes)
     updated = {
         key: [
             {**row, **daily_explanation_values(states[uuid.UUID(row["task_id"])], users)}
             if row.get("task_id") and not row.get("postponement_explanation") else row
-            for row in rows
+            for row in rows if key != "untouched" or row.get("task_id") not in paused
         ]
         for key, rows in sections.items()
     }
+    for index, row in enumerate(updated.get("untouched", [])):
+        if row.get("task_id") and (comments := unfinished_comments.get(uuid.UUID(row["task_id"]))):
+            updated["untouched"][index] = {**row, "comment": merge_discord_unfinished_comments(row.get("comment") or "-", comments)}
     return {**payload, "data": {**payload["data"], **updated}}
 
 

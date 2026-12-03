@@ -68,3 +68,12 @@ test("DONE and other non-required tasks display saved evidence without input con
   assert.doesNotMatch(render(DailyRlzCommentField, overrides), /<input/)
   assert.match(render(DailyRlzCommentField, overrides), /Koment i ruajtur/)
 })
+
+test("PV and weekly planning hide the comment input and keep any recorded comment visible", () => {
+  for (const reason_code of ["PV", "WEEKLY_PLANNING"]) {
+    const fields = render(DailyRlzExplanationFields, { reason_code, comment_required: false, comment: "Koment i ruajtur" })
+    assert.match(fields, /role="combobox"[^>]*aria-label="Arsyeja"/)
+    assert.doesNotMatch(fields, /aria-label="Koment"/)
+    assert.match(fields, /Koment i ruajtur/)
+  }
+})

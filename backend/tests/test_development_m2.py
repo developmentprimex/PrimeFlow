@@ -55,6 +55,7 @@ def test_development_m2_uses_existing_questions_for_live_answers_and_excel():
         patch("app.api.routers.exports.read_development_reorganization", new=AsyncMock(
             return_value="KOMENT: Vetëm M2",
         )) as read_reorg,
+        patch("app.api.routers.exports.load_reorganization_reasons", new=AsyncMock(return_value=[])),
     ):
         clock.now.return_value = received.replace(hour=15)
         read_mail.return_value = {"it": {"connected": True, "messages": [{

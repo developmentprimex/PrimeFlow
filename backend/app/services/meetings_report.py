@@ -5,7 +5,6 @@ from app.services.report_rich_text import (
     mark_wrapped_title_lines, marked_note_runs, project_selected_title_strikes, runs_html,
 )
 from app.services.task_pause import TASK_PAUSE_BACKGROUND, TASK_PAUSE_FOREGROUND, TASK_PAUSE_LABEL, pause_label_on_day, pause_on_day, pause_until_on_day
-from app.services.morning_task_follow_up import is_morning_priority_task
 
 from app.services.report_attendance import LEAVE_TABLE_COLUMNS, filter_task_context, filter_report_sections
 from app.services.ga_identity import is_ga_username, resolve_ga_user
@@ -219,8 +218,8 @@ def apply_hv_task_explanations(sections: list[dict], snapshot: dict) -> list[dic
                                    snapshot.get(HV_TASK_EXPLANATIONS, {}))
 
 
-def _apply_row_explanations(sections, section_title, task_ids, overrides):
-    if not task_ids or not overrides:
+def _apply_row_explanations(sections, section_title, task_ids, overrides, *, hidden_task_ids=()):
+    if not task_ids or (not overrides and not hidden_task_ids):
         return sections
 
     for index, section in enumerate(sections):
@@ -235,6 +234,7 @@ def _apply_row_explanations(sections, section_title, task_ids, overrides):
             continue
         columns = {field: header.index(label) for field, label in HV_EXPLANATION_COLUMNS.items() if label in header}
         edits = {}
+        hidden = False
         body = lines[:header_index + 1]
         for line in lines[header_index + 1:]:
             if line.lstrip().startswith("|"):
@@ -242,7 +242,11 @@ def _apply_row_explanations(sections, section_title, task_ids, overrides):
                 number = cells[0]
                 if number:
                     offset = int(number) - 1 if number.isdecimal() else -1
-                    edits = overrides.get(task_ids[offset], {}) if 0 <= offset < len(task_ids) else {}
+                    task_id = task_ids[offset] if 0 <= offset < len(task_ids) else None
+                    edits = overrides.get(task_id, {})
+                    hidden = task_id in hidden_task_ids
+                if hidden:
+                    continue
                 if edits and len(cells) == len(header):
                     for field in edits.keys() & columns.keys():
                         value = edits[field]
@@ -254,6 +258,9 @@ def _apply_row_explanations(sections, section_title, task_ids, overrides):
                     if not any(cells):
                         continue
                     line = "| " + " | ".join(cells) + " |"
+            elif hidden and line.lstrip().startswith("+-"):
+                hidden = False
+                continue
             body.append(line)
         return [*sections[:index], {**section, "body": "\n".join(body)}, *sections[index + 1:]]
     return sections
@@ -290,15 +297,18 @@ async def refresh_m3_todo_explanations(db, sections, snapshot, report_day):
     if not any(ids):
         return sections
     tasks = (await db.scalars(select(Task).where(Task.id.in_([uuid.UUID(key) for key in ids if key])))).all()
-    priority = [task for task in tasks if is_morning_priority_task(task)]
-    if not priority:
+    if not tasks:
         return sections
-    names = await _assignee_names(db, priority)
-    owners = await _effective_task_assignee_ids(db, priority)
-    values = await _daily_rlz_values_by_task(db, priority, report_day, names, owners)
-    overrides = {str(task_id): dict(reason=reason, comment=comment)
-                 for task_id, (reason, comment) in values.items() if reason != "-" or comment != "-"}
-    return _apply_row_explanations(sections, title, ids, overrides)
+    paused = {str(task.id) for task in tasks if _is_paused_for_m3_day(task, report_day)}
+    visible = [task for task in tasks if str(task.id) not in paused]
+    names = await _assignee_names(db, visible) if visible else {}
+    owners = await _effective_task_assignee_ids(db, visible) if visible else {}
+    values = await _daily_rlz_values_by_task(db, visible, report_day, names, owners, include_discord=True)
+    overrides = {
+        str(task_id): {field: value for field, value in zip(("reason", "comment"), fields) if value != "-"}
+        for task_id, fields in values.items()
+    }
+    return _apply_row_explanations(sections, title, ids, overrides, hidden_task_ids=paused)
 
 
 async def refresh_meetings_symbols(db: AsyncSession, tomorrow: date, sections: list[dict[str, Any]],
@@ -1551,6 +1561,12 @@ def _week_start(day: date) -> date:
     return day - timedelta(days=day.weekday())
 
 
+def _is_paused_for_m3_day(task: Task, day: date) -> bool:
+    return _normalize_report_status(task.status) == "PAUSED" or bool(
+        pause_on_day(getattr(task, "pause_periods", None), day)
+    )
+
+
 def _is_without_progress_for_m3_day(task: Task, day: date) -> bool:
     """Match the unfinished pink rows shown in Daily Report My View.
 
@@ -1559,6 +1575,8 @@ def _is_without_progress_for_m3_day(task: Task, day: date) -> bool:
     start today but have a later deadline.
     """
     if _is_system_task(task) or not _is_open(task) or _normalize_report_status(task.status) != "TODO":
+        return False
+    if _is_paused_for_m3_day(task, day):
         return False
     planned_start, planned_end = planned_range_for_daily_report(task, None)
     if planned_start is None or planned_end is None:
@@ -1572,7 +1590,7 @@ async def _daily_rlz_values_by_task(
     day: date,
     names: dict[Any, str],
     assignee_ids_by_task: dict[Any, set[Any]],
-    *, user_ids: set[Any] | None = None,
+    *, user_ids: set[Any] | None = None, include_discord: bool = False,
 ) -> dict[Any, tuple[str, str]]:
     """Return the day-scoped reason/comment saved in Daily Report My View."""
     task_ids = [task.id for task in tasks]
@@ -1603,7 +1621,48 @@ async def _daily_rlz_values_by_task(
             if state.comment and state.comment.strip():
                 comments.append(f"{prefix}{state.comment.strip()}")
         result[task_id] = ("; ".join(reasons) or "-", "; ".join(comments) or "-")
+    if include_discord:
+        notes = await discord_unfinished_comments(db, task_ids, day, names)
+        for task_id, comments in notes.items():
+            reason, comment = result.get(task_id, ("-", "-"))
+            result[task_id] = (reason, merge_discord_unfinished_comments(comment, comments))
     return result
+
+
+async def discord_unfinished_comments(db: AsyncSession, task_ids, day: date, names: dict, *, excludes=None):
+    """Read standalone Discord replies that did not update the daily RLZ row."""
+    if not task_ids:
+        return {}
+    notes = (await db.execute(select(AuditLog.entity_id, AuditLog.actor_user_id, AuditLog.after).where(
+        AuditLog.entity_type == "task",
+        AuditLog.entity_id.in_(task_ids),
+        AuditLog.action == "task.discord_m2_comment",
+        AuditLog.after["kind"].astext == "unfinished",
+        AuditLog.after["day"].astext == day.isoformat(),
+    ).order_by(AuditLog.created_at, AuditLog.id))).all()
+    by_task = {}
+    for task_id, user_id, evidence in notes:
+        if excludes is not None and excludes(user_id):
+            continue
+        if comment := (evidence.get("comment") or "").strip():
+            initials = _initials(names.get(user_id))
+            by_task.setdefault(task_id, []).append((initials, comment))
+    return by_task
+
+
+def merge_discord_unfinished_comments(comment: str, discord_comments: list[tuple[str, str]]) -> str:
+    if not discord_comments:
+        return comment
+    current = comment if comment != "-" else ""
+    saved = {value.strip() for line in current.splitlines() for value in line.split("; ")}
+    saved.add(current.strip())
+    added = []
+    for initials, value in discord_comments:
+        formatted = f"{initials}: {value}" if initials != "-" else value
+        if value not in saved and formatted not in saved:
+            added.append(formatted)
+            saved.add(formatted)
+    return "; ".join(filter(None, [current, *added])) or "-"
 
 
 async def _haxhere_tomorrow_table(
@@ -1837,7 +1896,7 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
     # Both pink no-progress tasks and late system tasks show the explanation
     # entered for this report day in Daily Report My View.
     daily_rlz_by_task = await _daily_rlz_values_by_task(
-        db, [*today_todo, *system_late], report_day, names, assignee_ids_by_task
+        db, [*today_todo, *system_late], report_day, names, assignee_ids_by_task, include_discord=True,
     )
     from app.services.mira_task_comments import approved_for_day, report_fallback
 
@@ -2042,6 +2101,7 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
                 department_codes=department_codes,
                 project_titles_by_id=project_titles_by_id,
                 daily_rlz_by_task=daily_rlz_by_task,
+                escape_ascii_delimiters=True,
                 task_ids_in_order=todo_task_ids,
                 **table_kwargs,
             )

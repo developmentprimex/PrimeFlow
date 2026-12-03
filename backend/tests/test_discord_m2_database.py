@@ -27,6 +27,7 @@ from app.models.m2_reporting_points import M2ReportingPointsReport
 from app.models.user import User
 from app.models.department import Department
 from app.models.audit_log import AuditLog
+from app.models.common_entry import CommonEntry
 from app.models.discord_m2_postponement import DiscordM2Postponement
 from app.services.primeflow_report import report_timezone
 
@@ -37,7 +38,7 @@ class M2DatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.schema = 'discord_m2_test_' + uuid.uuid4().hex
         self.engine = create_async_engine(os.environ['M2_TEST_DATABASE_URL'], connect_args={
             'server_settings': {'search_path': self.schema}})
-        tables = {Question.__table__, M2ReportingPointsReport.__table__, TaskDailyRlzState.__table__,
+        tables = {Question.__table__, M2ReportingPointsReport.__table__, TaskDailyRlzState.__table__, CommonEntry.__table__,
                   TaskUserComment.__table__, TaskAssignee.__table__, AuditLog.__table__, DiscordM2Postponement.__table__}
         tables.update(getattr(self, 'extra_tables', set()))
         if getattr(self, 'full_schema', False):
@@ -108,7 +109,6 @@ class M2DatabaseTests(unittest.IsolatedAsyncioTestCase):
 
     def continuation(self, **fields):
         return api.ContinuePM(**self.actor.model_dump(), **{
-            'comment': 'Nuk e preka në AM sepse po përfundoja një detyrë tjetër.',
             'request_id': '123456', **fields})
 
     async def test_delivery_comment_does_not_confirm_delivery_and_survives_yes(self):
@@ -155,12 +155,14 @@ class M2DatabaseTests(unittest.IsolatedAsyncioTestCase):
                 assert await web.daily_pm_continuations(self.day, db, user) == {str(self.task_id): None}
                 for choice in ("JO", "JO"):
                     reply = await web.save_daily_pm_continuation(
-                        self.task_id, web.DailyPmChoice(report_date=self.day, choice=choice, comment="Arsye nga My View"), db, user,
+                        self.task_id, web.DailyPmChoice(report_date=self.day, choice=choice,
+                            reason_code="OTHER", comment="Arsye nga My View"), db, user,
                     )
                     assert reply == {"choice": "JO"}
                 assert await web.daily_pm_continuations(self.day, db, user) == {str(self.task_id): "JO"}
                 question = await db.get(Question, own_question_id)
                 assert question.platform_answer["choice"] == "JO"
+                assert question.platform_answer["reason_code"] == "OTHER"
                 assert await db.scalar(select(func.count()).where(AuditLog.action == web.pm.DAILY_PM_ANSWER)) == 1
                 queued = await api.open_question(own_question_id, self.actor, db)
                 assert queued["my_view_pm_choice"] == "JO"
@@ -175,17 +177,18 @@ class M2DatabaseTests(unittest.IsolatedAsyncioTestCase):
         async with self.sessions() as db:
             await api.answer(other_question_id, api.Answer(
                 discord_user_id="44", guild_id="22", channel_id="55",
-                choice="PO", comment="Koment nga Discord",
+                choice="JO", reason_code="TECHNICAL_PROBLEM", comment="Koment nga Discord",
             ), db)
             report = await db.scalar(select(M2ReportingPointsReport))
             assert report.manual_answers[f"pm_choice:{self.task_id}"] == "JO"
-            assert "Koment nga Discord" in report.manual_answers[f"pm_comment:{self.task_id}"]
+            assert "Problem teknik · Koment nga Discord" in report.manual_answers[f"pm_comment:{self.task_id}"]
             assert "Arsye nga My View" in report.manual_answers[f"pm_my_view_comment:{self.task_id}:{self.uid}"]
             assert (await db.get(Task, self.task_id)).finish_period == "PM"
 
-    async def test_standalone_comment_saves_once_without_answering_or_changing_task(self):
+    async def test_am_comment_saves_the_daily_explanation_once_without_changing_task_planning(self):
         qid = uuid.UUID((await self.claim())[0]['id'])
-        value = api.Comment(**self.actor.model_dump(), comment='Koment për AM', request_id='12345')
+        value = api.ReportComment(**self.actor.model_dump(), reason_code='TECHNICAL_PROBLEM',
+                                  comment='Koment për AM', request_id='12345')
         async with self.sessions() as db:
             task = await db.get(Task, self.task_id)
             before = (task.status, task.finish_period, task.start_date, task.due_date)
@@ -193,18 +196,22 @@ class M2DatabaseTests(unittest.IsolatedAsyncioTestCase):
             await api.add_comment(qid, value, db)
             question = await db.get(Question, qid)
             self.assertIsNone(question.choice)
-            self.assertIsNone(question.answered_at)
-            self.assertIsNone(question.reason_code)
+            self.assertIsNotNone(question.answered_at)
+            self.assertEqual(question.reason_code, 'TECHNICAL_PROBLEM')
             self.assertEqual((task.status, task.finish_period, task.start_date, task.due_date), before)
             personal = (await db.execute(select(TaskUserComment))).scalar_one().comment
             self.assertIn('Existing task comment', personal)
             self.assertEqual(personal.count('Koment për AM'), 1)
             report = (await db.execute(select(M2ReportingPointsReport))).scalar_one()
+            state = (await db.execute(select(TaskDailyRlzState))).scalar_one()
+            self.assertEqual((state.day_date, state.user_id, state.reason_code, state.comment),
+                             (self.day, self.uid, 'TECHNICAL_PROBLEM', 'Koment për AM'))
+            self.assertEqual(report.manual_answers[f'unfinished_reason:{self.task_id}'], state.reason_code)
             self.assertEqual(report.manual_answers[f'unfinished_comment:{self.task_id}'].count('Koment për AM'), 1)
         await self.reply(str(qid), reason_code='OTHER', comment='PËRGJIGJA tjetër')
         async with self.sessions() as db:
             report = (await db.execute(select(M2ReportingPointsReport))).scalar_one()
-            self.assertIn('Koment për AM', report.manual_answers[f'unfinished_comment:{self.task_id}'])
+            self.assertEqual(report.manual_answers[f'unfinished_reason:{self.task_id}'], 'OTHER')
             self.assertIn('PËRGJIGJA tjetër', report.manual_answers[f'unfinished_comment:{self.task_id}'])
 
     async def test_unfinished_continues_in_pm_once_and_keeps_task_planning(self):
@@ -224,19 +231,15 @@ class M2DatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await db.execute(select(func.count()).select_from(Question))).scalar_one(), 2)
             comment = (await db.execute(select(TaskUserComment))).scalar_one().comment
             self.assertEqual(comment.count('Vazhdon në PM: PO'), 1)
-            explanation = self.continuation().comment
-            self.assertEqual(comment.count(explanation), 1)
             report = (await db.execute(select(M2ReportingPointsReport))).scalar_one()
-            self.assertEqual(report.manual_answers[f'unfinished_comment:{self.task_id}'], 'First Person: ' + explanation)
-            self.assertEqual(report.manual_answers[f'pm_comment:{self.task_id}'], 'First Person: ' + explanation)
+            self.assertNotIn(f'unfinished_comment:{self.task_id}', report.manual_answers)
+            self.assertFalse(report.manual_answers[f'pm_comment:{self.task_id}'])
             self.assertEqual(report.manual_answers[f'pm_choice:{self.task_id}'], 'PO')
             self.assertIsNone((await db.get(Question, uuid.UUID(qid))).answered_at)
-            self.assertEqual((await db.execute(select(func.count()).select_from(TaskDailyRlzState))).scalar_one(), 0)
+            self.assertIsNone((await db.execute(select(TaskDailyRlzState))).scalar_one_or_none())
             payload = api.reports.report_payload(report)
             row = self.data['unfinished_priority'][0]
-            self.assertIn(explanation, api.reports.table_value(payload, row, 'comment', 1, '', 'unfinished_priority'))
-            self.assertIn(explanation, api.reports.table_value(payload, row, 'answer', 1, '', 'pm_continuation'))
-            self.assertIn(explanation, str(api.reports.export_blocks(payload)))
+            self.assertEqual(api.reports.table_value(payload, row, 'choice', 1, '', 'pm_continuation'), 'PO')
             self.assertEqual([row['task_id'] for row in report.data['pm_continuation']], [str(self.task_id)])
             # The report/email builder keeps the explicit AM choice, but never duplicates it.
             data = await api.reports.with_am_continuations(db, copy.deepcopy(self.data), self.day)
@@ -277,24 +280,28 @@ class M2DatabaseTests(unittest.IsolatedAsyncioTestCase):
             await db.rollback()
             self.assertEqual((await db.execute(select(func.count()).select_from(Question))).scalar_one(), 1)
 
-    async def test_unfinished_continue_rejects_blank_comment_without_saving(self):
-        from pydantic import ValidationError
-        for fields in ({'comment': ''}, {'comment': 'x' * 4001}):
-            with self.assertRaises(ValidationError):
-                self.continuation(**fields)
-        with self.assertRaises(ValidationError):
-            api.ContinuePM(**self.actor.model_dump(), request_id='123')
+    async def test_unfinished_continue_no_requires_explanation_and_saves_it_in_pm_report(self):
         qid = uuid.UUID((await self.claim())[0]['id'])
         async with self.sessions() as db:
-            with self.assertRaises(HTTPException) as error:
-                await api.continue_unfinished(qid, self.continuation(comment=' \n '), db)
-            self.assertEqual(error.exception.status_code, 422)
+            for reason, comment in ((None, 'Koment'), ('OTHER', ' \n ')):
+                with self.assertRaises(HTTPException) as error:
+                    await api.continue_unfinished(qid, self.continuation(choice='JO', reason_code=reason, comment=comment), db)
+                self.assertEqual(error.exception.status_code, 422)
             self.assertEqual((await db.execute(select(func.count()).select_from(Question))).scalar_one(), 1)
             self.assertEqual((await db.execute(select(func.count()).select_from(AuditLog))).scalar_one(), 0)
+            result = await api.continue_unfinished(qid, self.continuation(choice='JO', reason_code='OTHER_URGENCY',
+                comment='Po përfundoj detyrën urgjente.'), db)
+            self.assertEqual(result['continuation']['choice'], 'JO')
             report = (await db.execute(select(M2ReportingPointsReport))).scalar_one()
-            self.assertFalse(report.manual_answers)
+            self.assertEqual(report.manual_answers[f'pm_choice:{self.task_id}'], 'JO')
+            self.assertIn(api.REASON_LABELS['OTHER_URGENCY'], report.manual_answers[f'pm_comment:{self.task_id}'])
+            self.assertIn('Po përfundoj detyrën urgjente.', report.manual_answers[f'pm_comment:{self.task_id}'])
+            self.assertIn('Po përfundoj detyrën urgjente.', str(api.reports.export_blocks(api.reports.report_payload(report))))
+            switched = await api.continue_unfinished(qid, self.continuation(request_id='123457', choice='PO'), db)
+            self.assertEqual(switched['continuation']['choice'], 'PO')
+            self.assertEqual(report.manual_answers[f'pm_comment:{self.task_id}'], '')
 
-    async def test_unfinished_continue_stale_form_rolls_back_am_note_and_pm_answer(self):
+    async def test_unfinished_continue_stale_form_leaves_pm_answer_intact(self):
         qid = uuid.UUID((await self.claim())[0]['id'])
         async with self.sessions() as db:
             result = await api.continue_unfinished(qid, self.continuation(expected_answered_at=None), db)
@@ -302,15 +309,16 @@ class M2DatabaseTests(unittest.IsolatedAsyncioTestCase):
         async with self.sessions() as db:
             with self.assertRaises(HTTPException) as error:
                 await api.continue_unfinished(qid, self.continuation(request_id='123457',
-                    comment='Stale comment', expected_answered_at=None), db)
+                    choice='JO', reason_code='OTHER', comment='Stale comment', expected_answered_at=None), db)
             self.assertEqual(error.exception.status_code, 409)
             await db.rollback()
         async with self.sessions() as db:
             report = (await db.execute(select(M2ReportingPointsReport))).scalar_one()
             self.assertNotIn('Stale comment', str(report.manual_answers))
             self.assertEqual((await db.get(Question, related_id)).comment, self.continuation().comment)
+            self.assertIsNone((await db.execute(select(TaskDailyRlzState))).scalar_one_or_none())
             self.assertEqual((await db.execute(select(func.count()).select_from(AuditLog)
-                .where(AuditLog.action == 'task.discord_m2_comment'))).scalar_one(), 1)
+                .where(AuditLog.action == 'task.discord_m2_answer', AuditLog.after['kind'].astext == 'continuation'))).scalar_one(), 1)
 
     async def test_claim_is_durable_and_concurrent_replies_append_once(self):
         jobs = await self.claim()

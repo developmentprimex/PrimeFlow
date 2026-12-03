@@ -339,12 +339,17 @@ async def staff_discord_attachments(
     report_slot: str,
     response: Response,
     message_id: str = Query(pattern=r"^\d{1,32}$"),
+    attachment_id: str | None = Query(None, pattern=r"^\d{1,32}$"),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
     if report_slot not in SLOTS:
         raise HTTPException(422, "Sloti i raportit nuk është i vlefshëm.")
     files = await staff_discord_attachment_links(db, report_date, report_slot, message_id)
+    if attachment_id is not None:
+        from app.services.report_discord_attachments import preview_report_attachment
+
+        return await preview_report_attachment(files, attachment_id)
     response.headers["Cache-Control"] = "private, no-store"
     return files
 

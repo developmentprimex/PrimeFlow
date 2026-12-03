@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
@@ -54,13 +55,17 @@ def test_editing_the_shared_m2_comment_keeps_each_persons_choice():
 
 
 def test_staff_can_answer_without_discord_and_keeps_report_comments():
+    from openpyxl import load_workbook
+    from app.services.m2_reporting_points import export_blocks, render_html
+    from app.services.reporting_points_excel import render_xlsx
+
     task_id, user_id = uuid4(), uuid4()
     day = datetime.now(api.report_timezone()).date()
     key, comment_key = f"pm_choice:{task_id}", f"pm_comment:{task_id}"
     report = SimpleNamespace(id=uuid4(), data={"pm_continuation": [{"task_id": str(task_id)}]},
                              manual_answers={comment_key: "Koment ekzistues"})
     db = SimpleNamespace(add=Mock(), commit=AsyncMock())
-    payload = api.DailyPmChoice(report_date=day, choice="JO", comment=" Ndryshoi prioriteti ")
+    payload = api.DailyPmChoice(report_date=day, choice="JO", reason_code="PRIORITY_CHANGE", comment=" Ndryshoi prioriteti ")
     with (
         patch.object(pm, "eligible_tasks", AsyncMock(return_value={str(task_id)})) as eligible,
         patch.object(pm, "daily_answers", AsyncMock(return_value={})),
@@ -72,13 +77,18 @@ def test_staff_can_answer_without_discord_and_keeps_report_comments():
         assert answer == {"choice": "JO"}
     assert report.manual_answers == {
         key: "JO", comment_key: "Koment ekzistues",
-        f"pm_my_view_comment:{task_id}:{user_id}": "Stafi: Ndryshoi prioriteti",
+        f"pm_my_view_comment:{task_id}:{user_id}": "Stafi: Ndryshim prioriteti · Ndryshoi prioriteti",
     }
-    assert api.render_plain_text({"report_date": day.isoformat(), "manual_answers": report.manual_answers,
-                                  "data": report.data}).count("Stafi: Ndryshoi prioriteti") == 1
+    exported = {"report_date": day.isoformat(), "manual_answers": report.manual_answers, "data": report.data}
+    line = "Stafi: Ndryshim prioriteti · Ndryshoi prioriteti"
+    assert api.render_plain_text(exported).count(line) == 1
+    assert line in render_html(exported)
+    sheet = load_workbook(BytesIO(render_xlsx(export_blocks(exported), sheet_name="M2"))).active
+    assert any(line in str(value) for row in sheet.values for value in row)
     eligible.assert_awaited_with(db, day, user_id, task_id)
     first_event = db.add.call_args_list[0].args[0]
     assert (first_event.actor_user_id, first_event.entity_id, first_event.after["choice"]) == (user_id, task_id, "JO")
+    assert first_event.after["reason_code"] == "PRIORITY_CHANGE"
     db.commit.assert_awaited_once()
 
 
@@ -97,11 +107,12 @@ def test_historical_and_unassigned_answers_do_not_enter_the_report():
     lock.assert_not_awaited()
 
 
-def test_daily_pm_no_needs_a_comment_before_touching_the_report():
+@pytest.mark.parametrize(("reason", "comment"), [(None, "Përgjigje"), ("PV", "  ")])
+def test_daily_pm_no_needs_a_reason_and_a_comment_before_touching_the_report(reason, comment):
     day = datetime.now(api.report_timezone()).date()
     with pytest.raises(HTTPException) as caught:
         asyncio.run(api.save_daily_pm_continuation(
-            uuid4(), api.DailyPmChoice(report_date=day, choice="JO", comment="  "), None, None,
+            uuid4(), api.DailyPmChoice(report_date=day, choice="JO", reason_code=reason, comment=comment), None, None,
         ))
     assert caught.value.status_code == 422
 

@@ -18,6 +18,7 @@ const modules = {
   "react/jsx-runtime": { jsx: element, jsxs: element, Fragment: Symbol("Fragment") },
   "@/components/ui/button": { Button: "button" },
   "@/components/ui/textarea": { Textarea: "textarea" },
+  "@/lib/daily-rlz-ui": { DAILY_RLZ_REASONS: [["PV", "PV"], ["OTHER", "Tjetër"]] },
   "@/components/ui/dialog": Object.fromEntries(
     ["Dialog", "DialogContent", "DialogDescription", "DialogFooter", "DialogHeader", "DialogTitle"].map((name) => [name, name]),
   ),
@@ -54,12 +55,17 @@ test("only eligible rows offer the dropdown and the saved choice colors the whol
   const form = () => dialog().props.children.props.children[1]
   form().props.onSubmit({ preventDefault() {} })
   assert.deepEqual(saves, [])
-  form().props.children[0].props.onChange({ target: { value: " Arsyetim " } })
+  form().props.children[1].props.onChange({ target: { value: " Arsyetim " } })
+  form().props.onSubmit({ preventDefault() {} })
+  assert.deepEqual(saves, [])
+  const reasonSelect = form().props.children[0].props.children[1]
+  assert.equal(reasonSelect.props.required, true)
+  reasonSelect.props.onChange({ target: { value: "OTHER" } })
   form().props.onSubmit({ preventDefault() {} })
   await new Promise(setImmediate)
   assert.equal(dialog().props.open, false)
   await select("pending").props.onChange({ currentTarget: { value: "PO" } })
-  assert.deepEqual(saves, [["eligible", "JO", "Arsyetim"], ["pending", "PO", undefined]])
+  assert.deepEqual(saves, [["eligible", "JO", "Arsyetim", "OTHER"], ["pending", "PO", undefined, undefined]])
 })
 
 test("M2/M3 delivery renders independent choices and prints the JO comment", async () => {

@@ -8,6 +8,7 @@ import discord_ui as task_ui
 from discord_interactions import prepare_modal, open_modal
 from app.services.discord_m2 import DUE_DATE_ONLY_MESSAGE, KINDS, MOVEMENTS
 from app.services.daily_realization_explanation import reason_requires_comment
+from app.services.discord_task_status import PAUSED_TASK_MESSAGE
 
 
 def actor(interaction):
@@ -17,6 +18,9 @@ def actor(interaction):
 
 def prompt(job):
     row = job['snapshot']
+    if job.get('paused'):
+        title = discord.utils.escape_markdown(row['title'][:500])
+        return f'**M2 · Detyrë në pauzë**\n**{title}**\n\n{PAUSED_TASK_MESSAGE}'
     pause_label = row.get('pause_label')
     pause_line = '\n' + discord.utils.escape_mentions(discord.utils.escape_markdown(pause_label)) if pause_label else ''
     if job.get('platform_status') and not job.get('task_actionable'):
@@ -31,6 +35,10 @@ def prompt(job):
             return text + '\n\n✅ **Shtyrja u konfirmua nga Diellza.**'
         if job.get('answered'):
             text += ('\n\n✅ **Vazhdon në PM**' if pm else '\n\n✅ **E dorëzuar**') if job.get('choice') == 'PO' else ('\n\n⏸ **Nuk vazhdon në PM**' if pm else '\n\n⏳ **Ende pa dorëzuar**')
+            if pm and job.get('choice') == 'JO':
+                reason = next((item['label'] for item in job['reasons'] if item['value'] == job.get('reason_code')), None)
+                if reason:
+                    text += f'\nArsyeja: {reason}'
         else:
             text += '\n\nA vazhdon në PM?' if pm else '\n\nA e ke dorëzuar detyrën?'
         if job.get('postponement'):
@@ -43,7 +51,7 @@ def prompt(job):
     if job['kind'] == 'unfinished':
         status = job.get('task_status', row.get('status'))
         if row.get('priority_follow_up') and status == 'TODO':
-            text += '\n\n**Pse nuk ke vazhduar me këtë detyrë?** Shëno arsyen te Koment.'
+            text += '\n\n**Pse nuk ke vazhduar me këtë detyrë?** Te Koment, zgjidh arsyen dhe shkruaj komentin.'
         elif row.get('priority_follow_up') and status == 'IN_PROGRESS':
             text += '\n\n**A ke vazhduar sot me këtë detyrë?** Nëse jo, shëno pse te Koment.'
             if job.get('choice') == 'PO':
@@ -82,7 +90,7 @@ def controls(job):
     view = discord.ui.View(timeout=None)
     def finish():
         blocked = job.get('platform_status') in {'Detyra nuk është më aktive në PrimeFlow.',
-            'Përgjegjësit e detyrës ndryshuan në PrimeFlow.', DUE_DATE_ONLY_MESSAGE}
+            'Përgjegjësit e detyrës ndryshuan në PrimeFlow.', DUE_DATE_ONLY_MESSAGE, PAUSED_TASK_MESSAGE}
         if not blocked:
             view.add_item(discord.ui.Button(label='Koment', custom_id=f"pf:m2:note:{job['id']}"))
         return view
@@ -110,6 +118,7 @@ def controls(job):
         ):
             view.add_item(discord.ui.Button(label='Vazhdon në PM', style=discord.ButtonStyle.primary,
                 custom_id=f"pf:m2:continue:{job['id']}", disabled=job.get('continuation', {}).get('choice') == 'PO'))
+            view.add_item(discord.ui.Button(label='Nuk vazhdon në PM', custom_id=f"pf:m2:declinepm:{job['id']}"))
         if row.get('priority_follow_up') and job.get('task_status', row.get('status')) == 'IN_PROGRESS':
             view.add_item(discord.ui.Button(label='Po, ka vazhduar', style=discord.ButtonStyle.success,
                 custom_id=f"pf:m2:worked:{job['id']}", disabled=job.get('choice') == 'PO'))
@@ -170,19 +179,32 @@ async def save_reply(bot, interaction, job, *, reason=None, comment='', choice=N
     return latest
 
 
+def add_am_reason_field(modal, job):
+    selected = job.get('reason_code')
+    field = discord.ui.Select(placeholder='Zgjidh arsyen', options=[
+        discord.SelectOption(label=item['label'], value=item['value'], default=item['value'] == selected)
+        for item in job['reasons']
+    ])
+    modal.add_item(discord.ui.Label(text='Arsyeja', component=field))
+    return field
+
+
 class CommentOnlyModal(discord.ui.Modal):
     def __init__(self, bot, job):
-        super().__init__(title='Shto koment · M2', timeout=900)
+        unfinished = job['kind'] == 'unfinished'
+        super().__init__(title='Arsyeja dhe komenti · M2' if unfinished else 'Shto koment · M2', timeout=900)
         self.bot, self.job = bot, job
+        self.reason = add_am_reason_field(self, job) if unfinished else None
         self.comment = discord.ui.TextInput(label='Komenti', style=discord.TextStyle.paragraph,
             required=True, max_length=4000)
-        self.add_item(self.comment)
+        self.add_item(discord.ui.Label(text='Komenti', component=self.comment) if unfinished else self.comment)
 
     async def on_submit(self, interaction):
         await interaction.response.defer()
         try:
             await self.bot.bridge(f"/bot/m2/{self.job['id']}/comment", {**actor(interaction),
-                'comment': str(self.comment), 'request_id': str(interaction.id)})
+                'comment': str(self.comment), 'request_id': str(interaction.id),
+                **({'reason_code': self.reason.values[0]} if self.reason is not None else {})})
         except Exception as exc:
             await interaction.followup.send(self.bot.error_message(exc), ephemeral=True)
 
@@ -192,16 +214,25 @@ class ReplyModal(discord.ui.Modal):
         super().__init__(title='Komenti për PM' if job['kind'] == 'continuation' else 'Komenti për dorëzimin' if choice == 'PO' else 'PËRGJIGJA për M2', timeout=900)
         self.bot, self.job, self.reason, self.choice = bot, job, reason, choice
         self.source_message = source_message
-        comment_required = choice != 'PO' and reason_requires_comment(reason)
+        self.pm_reason = None
+        if job['kind'] == 'continuation' and choice == 'JO':
+            selected = job.get('reason_code') if job.get('choice') == 'JO' else None
+            self.pm_reason = discord.ui.Select(options=[
+                discord.SelectOption(label=item['label'], value=item['value'], default=item['value'] == selected)
+                for item in job['reasons']
+            ])
+            self.add_item(discord.ui.Label(text='Arsyeja', component=self.pm_reason))
+        comment_required = self.pm_reason is not None or (choice != 'PO' and reason_requires_comment(reason))
         self.comment = discord.ui.TextInput(label=('Pse nuk vazhdon në PM?' if job['kind'] == 'continuation' else 'Pse nuk u dorëzua?') if choice == 'JO' else 'Komenti / progresi' if comment_required else 'Komenti (opsional)',
             style=discord.TextStyle.paragraph, required=comment_required, max_length=4000,
             default=(job.get('comment') or None) if choice == job.get('choice') else None)
-        self.add_item(self.comment)
+        self.add_item(discord.ui.Label(text='Komenti', component=self.comment) if self.pm_reason is not None else self.comment)
 
     async def on_submit(self, interaction):
         await interaction.response.defer()
         try:
-            await save_reply(self.bot, interaction, self.job, reason=self.reason, comment=str(self.comment),
+            reason = self.pm_reason.values[0] if self.pm_reason is not None else self.reason
+            await save_reply(self.bot, interaction, self.job, reason=reason, comment=str(self.comment),
                              choice=self.choice, source_message=self.source_message)
         except Exception as exc:
             await interaction.followup.send(self.bot.error_message(exc), ephemeral=True)
@@ -228,26 +259,33 @@ async def refresh_unfinished(bot, interaction, latest, message, *, notice=None):
 
 class ContinuePMModal(discord.ui.Modal):
     def __init__(self, bot, job, source_message):
-        super().__init__(title='Vazhdon në PM · Komenti AM', timeout=900)
+        super().__init__(title='Nuk vazhdon në PM', timeout=900)
         self.bot, self.job, self.source_message = bot, job, source_message
-        self.comment = discord.ui.TextInput(label='Pse nuk u krye në AM?',
-            placeholder='Shpjego çfarë ndodhi në AM dhe çfarë do të vazhdosh në PM.',
+        previous = job.get('continuation') or {}
+        self.reason = add_am_reason_field(self, {**job, 'reason_code': previous.get('reason_code')})
+        self.comment = discord.ui.TextInput(label='Pse nuk vazhdon në PM?',
+            default=previous.get('comment') if previous.get('choice') == 'JO' else None,
             style=discord.TextStyle.paragraph, required=True, max_length=4000)
-        self.add_item(self.comment)
+        self.add_item(discord.ui.Label(text='Komenti', component=self.comment))
 
     async def on_submit(self, interaction):
         await interaction.response.defer()
-        try:
-            latest = await self.bot.bridge(f"/bot/m2/{self.job['id']}/continue-pm", {**actor(interaction),
-                'comment': str(self.comment), 'request_id': str(interaction.id),
-                'expected_answered_at': self.job.get('continuation', {}).get('answered_at')})
-        except Exception as exc:
-            await interaction.followup.send(self.bot.error_message(exc), ephemeral=True)
-            return
-        try:
-            await refresh_unfinished(self.bot, interaction, latest, self.source_message)
-        except Exception:
-            await interaction.followup.send('Komenti dhe vazhdimi u ruajtën në M2, por karta nuk u rifreskua.', ephemeral=True)
+        await save_am_pm_choice(self.bot, interaction, self.job, self.source_message, 'JO',
+                                reason_code=self.reason.values[0], comment=str(self.comment))
+
+
+async def save_am_pm_choice(bot, interaction, job, message, choice, **explanation):
+    try:
+        latest = await bot.bridge(f"/bot/m2/{job['id']}/continue-pm", {**actor(interaction),
+            'choice': choice, 'request_id': str(interaction.id),
+            'expected_answered_at': job.get('continuation', {}).get('answered_at'), **explanation})
+    except Exception as exc:
+        await interaction.followup.send(bot.error_message(exc), ephemeral=True)
+        return
+    try:
+        await refresh_unfinished(bot, interaction, latest, message)
+    except Exception:
+        await interaction.followup.send('Përgjigjja për PM u ruajt në M2, por karta nuk u rifreskua.', ephemeral=True)
 
 
 async def handle(bot, interaction):
@@ -258,11 +296,19 @@ async def handle(bot, interaction):
         return await bot.bridge(f'/bot/m2/{parts[3]}/open', actor(interaction))
 
     deferred = False
-    if direct_yes or parts[2] in {'open', 'detail', 'return', 'question', 'done', 'worked'}:
+    if direct_yes or parts[2] in {'open', 'detail', 'return', 'question', 'done', 'worked', 'continue'}:
         await interaction.response.defer()
         job = await load()
     else:
         job, deferred = await prepare_modal(interaction, load)
+    if job.get('paused') and parts[2] not in {'open', 'detail', 'return', 'question'}:
+        if not interaction.response.is_done():
+            await interaction.response.defer()
+        await interaction.message.edit(content=report_content(job, interaction.message), embeds=[], view=controls(job),
+            suppress=True, allowed_mentions=discord.AllowedMentions.none())
+        if deferred:
+            await interaction.edit_original_response(content=PAUSED_TASK_MESSAGE, view=None)
+        return
     if parts[2] == 'note':
         await open_modal(interaction, CommentOnlyModal(bot, job), deferred=deferred)
         return
@@ -272,10 +318,13 @@ async def handle(bot, interaction):
         latest = await bot.bridge(f"/bot/m2/{job['id']}/open", actor(interaction))
         await refresh_unfinished(bot, interaction, latest, interaction.message)
         return
-    if parts[2] in {'done', 'continue'}:
+    if parts[2] in {'done', 'continue', 'declinepm'}:
         if job['kind'] != 'unfinished':
             raise ValueError('Ky veprim vlen vetëm për detyrën AM të pambyllur.')
         if parts[2] == 'continue':
+            await save_am_pm_choice(bot, interaction, job, interaction.message, 'PO')
+            return
+        if parts[2] == 'declinepm':
             await open_modal(interaction, ContinuePMModal(bot, job, interaction.message), deferred=deferred)
             return
         notice = None
@@ -327,7 +376,7 @@ async def send_one(bot, job):
         channel = await bot.private_channel(job['guild_id'], job['channel_id'], job['discord_user_id'])
         # Recheck the link and assignment immediately before delivery.
         job = await bot.bridge(f"/bot/m2/{job['id']}/open", {key: job[key] for key in ('discord_user_id', 'guild_id', 'channel_id')})
-        if (job['answered'] or job.get('platform_status') == DUE_DATE_ONLY_MESSAGE
+        if (job['answered'] or job.get('paused') or job.get('platform_status') == DUE_DATE_ONLY_MESSAGE
                 or (job['kind'] == 'continuation' and job.get('my_view_pm_choice'))):
             return
         nonce = hashlib.sha256(f"m2:{job['id']}".encode()).hexdigest()[:24]

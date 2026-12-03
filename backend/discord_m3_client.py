@@ -6,7 +6,9 @@ import hashlib
 import logging
 import discord
 import discord_ui as task_ui
-from app.services.discord_m3 import KINDS, SLOTS, context_key, requires_untouched_reason
+from app.services.discord_m3 import KINDS, SLOTS, context_key
+from app.services.daily_realization_explanation import reason_requires_comment
+from app.services.discord_task_status import PAUSED_TASK_MESSAGE
 from app.services.daily_rlz_compliance import REASON_LABELS
 from app.services.primeflow_report import report_timezone
 from datetime import datetime
@@ -30,6 +32,9 @@ def prompt(job, page=0):
     if job.get('retired'):
         return job['resolved']
     row, kind = job['snapshot'], job['kind']
+    if job.get('paused'):
+        title = discord.utils.escape_markdown(row['title'][:500])
+        return f'**M3 · Detyrë në pauzë**\n**{title}**\n\n{PAUSED_TASK_MESSAGE}'
     if kind == 'tomorrow_task':
         title = discord.utils.escape_markdown(task_ui.heading(row))
         text = f"**[{title}](<{task_ui.task_url(job['task_id'])}>)**"
@@ -54,8 +59,7 @@ def prompt(job, page=0):
         text += '**' + discord.utils.escape_markdown(row['title'][:500]) + '**\n'
         if kind == 'untouched':
             text += 'Detyra është TODO. Pse nuk ka progres sot? Komento, shëno progresin, mbylle ose shtyje.'
-            if requires_untouched_reason(row):
-                text += '\nZgjidh arsyen dhe plotëso komentin.'
+            text += '\nZgjidh arsyen. Komenti është opsional për PV dhe Planifikim javor.'
         elif kind == 'delivery':
             text += 'A është dorëzuar për M3? Zgjidh Po ose Jo dhe shto komentin.'
         elif kind == 'realization':
@@ -117,7 +121,7 @@ def controls(job, page=0):
         return view
     if not job.get('resolved'):
         if kind == 'untouched':
-            for label, action in [('Komento', 'comment'), ('Në progres', 'progress'), ('Mbylle', 'done'), ('Shtyje', 'postpone')]:
+            for label, action in [('Shëno arsyen', 'comment'), ('Në progres', 'progress'), ('Mbylle', 'done'), ('Shtyje', 'postpone')]:
                 button(label, action)
         elif kind == 'tomorrow':
             button('Po për të gjitha', 'PO', discord.ButtonStyle.success)
@@ -177,8 +181,10 @@ async def save(bot, interaction, job, action, comment='', *, source_message=None
         message = source_message or getattr(interaction, 'message', None)
 
         async def proceed(click, slot):
-            await save(bot, click, job, action, comment, source_message=message,
-                       **{**fields, 'slot': slot, 'continue_with_16': slot == '16:00'})
+            latest = await save(bot, click, job, action, comment, source_message=message,
+                                **{**fields, 'slot': slot, 'continue_with_16': slot == '16:00'})
+            if latest is None:
+                return 'Zgjedhja kërkon konfirmim.'
 
         await confirm_16_view(interaction, result['slot_reminder'], proceed)
         return
@@ -191,7 +197,14 @@ async def save(bot, interaction, job, action, comment='', *, source_message=None
             await save(bot, click, job, action, comment, source_message=message,
                        **{**fields, 'reporting_choice_confirmations': confirmations})
 
-        await bot.show_reporting_choice(interaction, result, on_reason=save_reason)
+        async def use_peer_slot(click, slot):
+            confirmations = dict(fields.get('reporting_choice_confirmations', {}))
+            confirmations.pop(detail['confirmation_field'], None)
+            await save(bot, click, job, action, comment, source_message=message,
+                       **{**fields, 'slot': slot, 'continue_with_16': False,
+                          'reporting_choice_confirmations': confirmations})
+
+        await bot.show_reporting_choice(interaction, result, on_reason=save_reason, on_slot=use_peer_slot)
         return
     latest = await bot.bridge(f"/bot/m3/{job['id']}/open", actor(interaction))
     message = source_message or getattr(interaction, 'message', None)
@@ -261,46 +274,82 @@ async def confirm_16_view(source, message, proceed, *, channel=None):
 
 
 class AnswerModal(discord.ui.Modal):
-    def __init__(self, bot, job, action, source_message=None):
+    def __init__(self, bot, job, action, source_message=None, *, reason_code=None):
         super().__init__(title=('M3 · ' + job['snapshot']['title'])[:45], timeout=900)
         self.bot, self.job, self.action, self.source_message = bot, job, action, source_message
+        self.reason_code = reason_code
         self.dates = {}
-        self.reason = None
-        if job.get('kind') == 'untouched' and requires_untouched_reason(job['snapshot']):
-            selected = job.get('daily_reason_code', job.get('answer', {}).get('reason_code'))
-            self.reason = discord.ui.Select(options=[discord.SelectOption(label=label, value=code, default=code == selected)
-                for code, label in REASON_LABELS.items()])
-            self.add_item(discord.ui.Label(text='Arsyeja', component=self.reason))
         if action == 'postpone':
             for field, label in (('start_date', 'Start'), ('due_date', 'Due')):
                 item = discord.ui.TextInput(label=label, default=date_default(job['live_dates'].get(field)),
                     placeholder='DD.MM.YYYY', required=True, max_length=32)
                 self.dates[field] = item
-                self.add_item(discord.ui.Label(text=label, component=item) if self.reason is not None else item)
+                self.add_item(item)
         if action == 'progress':
             self.progress = discord.ui.TextInput(label='Progresi % (1–99)', default=str(max(1, min(job.get('progress', 1), 99))), max_length=2)
-            self.add_item(discord.ui.Label(text='Progresi % (1–99)', component=self.progress) if self.reason is not None else self.progress)
+            self.add_item(self.progress)
+        self.comment = None
+        if not reason_requires_comment(reason_code):
+            return
         optional = action in {'PO', 'held'}
-        label = 'Komenti' if self.reason else 'Komenti (opsional)' if optional else 'Komenti / arsyeja'
+        label = 'Komenti' if reason_code else 'Komenti (opsional)' if optional else 'Komenti / arsyeja'
         self.comment = discord.ui.TextInput(label=label,
-            style=discord.TextStyle.paragraph, required=not optional and self.reason is None, max_length=4000,
+            style=discord.TextStyle.paragraph, required=not optional, max_length=4000,
             default=job.get('comment') or None)
-        self.add_item(discord.ui.Label(text=label, component=self.comment) if self.reason is not None else self.comment)
+        self.add_item(self.comment)
 
     async def on_submit(self, interaction):
         await interaction.response.defer()
         try:
             fields = {}
-            if self.reason is not None:
-                fields['reason_code'] = self.reason.values[0]
+            if self.reason_code is not None:
+                fields['reason_code'] = self.reason_code
             if self.action == 'postpone':
-                fields = {field: form_date(str(item), self.job['live_dates'].get(field)) for field, item in self.dates.items()}
+                fields.update({field: form_date(str(item), self.job['live_dates'].get(field)) for field, item in self.dates.items()})
                 fields['expected_dates'] = self.job['live_dates']
             if self.action == 'progress':
                 fields['progress'] = int(str(self.progress))
-            await save(self.bot, interaction, self.job, self.action, str(self.comment), source_message=self.source_message, **fields)
+            comment = str(self.comment) if self.comment is not None else self.job.get('comment') or ''
+            await save(self.bot, interaction, self.job, self.action, comment, source_message=self.source_message, **fields)
         except Exception as exc:
             await interaction.followup.send(self.bot.error_message(exc), ephemeral=True)
+
+
+async def choose_untouched_reason(bot, interaction, job, action, *, deferred):
+    source_message = interaction.message
+    selected = job.get('daily_reason_code', job.get('answer', {}).get('reason_code'))
+    view = discord.ui.View(timeout=180)
+    reasons = discord.ui.Select(placeholder='Zgjidh arsyen', options=[
+        discord.SelectOption(label=label, value=code, default=code == selected)
+        for code, label in REASON_LABELS.items()
+    ])
+
+    async def select_reason(click):
+        if click.user.id != interaction.user.id:
+            await click.response.send_message('Kjo zgjedhje i përket personit që hapi pyetjen.', ephemeral=True)
+            return
+        reason = reasons.values[0]
+        if reason_requires_comment(reason) or action in {'progress', 'postpone'}:
+            latest, deferred = await prepare_modal(click, lambda: bot.bridge(f"/bot/m3/{job['id']}/open", actor(click)))
+            if latest.get('resolved'):
+                update_picker = click.edit_original_response if deferred else click.response.edit_message
+                await update_picker(content=latest['resolved'], view=None)
+                return
+            await open_modal(click, AnswerModal(bot, job, action, source_message, reason_code=reason), deferred=deferred)
+            return
+        await click.response.defer()
+        try:
+            await save(bot, click, job, action, job.get('comment') or '', source_message=source_message, reason_code=reason)
+            await click.edit_original_response(content='U ruajt në PrimeFlow.', view=None)
+        except Exception as exc:
+            await click.followup.send(bot.error_message(exc), ephemeral=True)
+
+    reasons.callback = select_reason
+    view.add_item(reasons)
+    if deferred:
+        await interaction.edit_original_response(content='Zgjidh arsyen.', view=view)
+    else:
+        await interaction.response.send_message('Zgjidh arsyen.', view=view, ephemeral=True)
 
 
 async def handle(bot, interaction):
@@ -362,6 +411,8 @@ async def handle(bot, interaction):
         await save(bot, interaction, job, 'PO', job.get('comment', ''))
     elif action == 'PO':
         await save(bot, interaction, job, 'PO', job.get('comment', '') if job.get('answer', {}).get('action') == 'PO' else '')
+    elif job['kind'] == 'untouched':
+        await choose_untouched_reason(bot, interaction, job, action, deferred=deferred)
     else:
         await open_modal(interaction, AnswerModal(bot, job, 'PO' if action == 'yescomment' else action,
             getattr(interaction, 'message', None)), deferred=deferred)

@@ -3,7 +3,7 @@
 import * as React from "react"
 import { toast } from "sonner"
 import { useAuth } from "@/lib/auth"
-import { getPlainMarkedText, parseMarkedNoteContent, renderParsedMarkedRange, toggleMarkedTextSelection } from "@/lib/note-markup"
+import { getPlainMarkedText, parseMarkedNoteContent, renderParsedMarkedRange, toggleMarkedTextSelection, type TextMarkRange } from "@/lib/note-markup"
 import type { Task } from "@/lib/types"
 import { TableCell } from "@/components/ui/table"
 
@@ -38,6 +38,8 @@ function getTextSelection(element: HTMLElement | null) {
 export function DailyTaskTitleCell({ title, task, className, financeCell, allowTaskEdit, projectTitle, prefix, editAction, actions, children, onSaved }: Props) {
   const { apiFetch, user } = useAuth()
   const textRef = React.useRef<HTMLSpanElement>(null)
+  const shortcutSelection = React.useRef<{ taskId: string; text: string; start: number; range: TextMarkRange } | null>(null)
+  const savedTaskTitle = React.useRef<{ taskId: string; previousTitle: string; title: string } | null>(null)
   const [expanded, setExpanded] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
   const [selection, setSelection] = React.useState<{ content: string; range: NonNullable<ReturnType<typeof getTextSelection>> } | null>(null)
@@ -61,6 +63,18 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
   function rememberSelection() {
     const range = getTextSelection(textRef.current)
     setSelection(range ? { content: shown, range } : null)
+    return range
+  }
+
+  function focusSelectedTitle() {
+    const range = rememberSelection()
+    const text = textRef.current
+    if (!range || !canStrike || !text || document.activeElement === text) return
+    const selection = window.getSelection()
+    if (!selection?.anchorNode || !selection.focusNode) return
+    const { anchorNode, anchorOffset, focusNode, focusOffset } = selection
+    text.focus({ preventScroll: true })
+    selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
   }
 
   async function loadNote(path: string): Promise<{ content: string; updated_at?: string | null }> {
@@ -70,6 +84,7 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
   }
 
   function toggleExpanded() {
+    shortcutSelection.current = null
     setSelection(null)
     setExpanded(!expanded)
     if (!expanded && notePath && !currentSaved && !task?.title.startsWith("PROMPT:")) {
@@ -88,7 +103,10 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
     setSaving(true)
     try {
       const note = notePath ? await loadNote(notePath) : null
-      const source = note?.content ?? task.title
+      const lastSave = savedTaskTitle.current
+      // The title returned by PATCH can reach the cell before the report refresh.
+      const taskTitle = lastSave?.taskId === task.id && lastSave.previousTitle === task.title ? lastSave.title : task.title
+      const source = note?.content ?? taskTitle
       const content = toggleMarkedTextSelection(source, parsed.text, selectedRange)
       if (content === null) {
         toast.error("Teksti ka ndryshuar. Rifresko detyrën dhe përzgjidhe sërish.")
@@ -99,20 +117,23 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(note
           ? { content, expected_updated_at: note.updated_at }
-          : { title: content, expected_title: task.title }),
+          : { title: content, expected_title: taskTitle }),
       })
       if (!response.ok) {
+        if (response.status === 409) savedTaskTitle.current = null
         const error = await response.json().catch(() => null)
         toast.error(typeof error?.detail === "string" ? error.detail : "Vijëzimi nuk u ruajt.")
         return
       }
       const result = await response.json()
       const updatedContent = note ? result.note.content as string : (result as Task).title
+      if (!note) savedTaskTitle.current = { taskId: task.id, previousTitle: task.title, title: updatedContent }
       const displayContent = getPlainMarkedText(updatedContent).trim() === parsed.text.trim()
         ? updatedContent
         : toggleMarkedTextSelection(shown, parsed.text, selectedRange)
       if (displayContent !== null) setSaved({ title, content: displayContent })
-      window.getSelection()?.removeAllRanges()
+      const liveSelection = getTextSelection(textRef.current)
+      if (liveSelection?.start === range.start && liveSelection.end === range.end) window.getSelection()?.removeAllRanges()
       setSelection(null)
       onSaved({ task: note ? undefined : result as Task, noteId: noteId ?? undefined, content: updatedContent })
       window.dispatchEvent(new Event("primex:tasks-changed"))
@@ -127,7 +148,8 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
   return (
     <Cell
       className={`${className ?? ""} ${canExpand ? "cursor-pointer" : ""}`}
-      onMouseUp={rememberSelection}
+      onPointerDown={() => { shortcutSelection.current = null }}
+      onMouseUp={focusSelectedTitle}
       onKeyUp={rememberSelection}
       onClick={(event: React.MouseEvent<HTMLTableCellElement>) => {
         if (!canExpand || window.getSelection()?.toString() || (event.target as HTMLElement).closest("button, a, input, select, textarea, [role=button]")) return
@@ -142,13 +164,26 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
           <span
             ref={textRef}
             tabIndex={canStrike ? 0 : undefined}
+            onMouseDown={canStrike ? (event) => event.stopPropagation() : undefined}
+            onBlur={() => { shortcutSelection.current = null }}
             onKeyDown={canStrike ? (event) => {
-              if (!event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || event.key.toLowerCase() !== "x") return
-              const range = getTextSelection(textRef.current)
+              if (!event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || event.key.toLowerCase() !== "x") {
+                if (!["Control", "Shift", "Alt", "Meta"].includes(event.key)) shortcutSelection.current = null
+                return
+              }
+              const remembered = shortcutSelection.current
+              const browserSelection = window.getSelection()
+              const range = getTextSelection(textRef.current) ?? (
+                browserSelection?.isCollapsed && remembered?.taskId === task?.id && remembered?.text === parsed.text && remembered.start === start
+                  ? remembered.range
+                  : null
+              )
               if (!range) return
               event.preventDefault()
               event.stopPropagation()
-              if (!event.repeat) void strike(range)
+              if (event.repeat || saving || !task) return
+              shortcutSelection.current = { taskId: task.id, text: parsed.text, start, range }
+              void strike(range)
             } : undefined}
           >
             {renderParsedMarkedRange(parsed, start, end)}
@@ -180,7 +215,7 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
         <button
           type="button"
           className="mt-1 cursor-pointer rounded border border-slate-300 bg-background px-2 py-0.5 text-[10px] font-semibold normal-case print:hidden"
-          title="Përzgjidh tekstin që dëshiron të vijëzosh (Ctrl+X)"
+          title="Përzgjidh tekstin dhe shtyp Ctrl+X. Shtype përsëri për ta kthyer vijëzimin."
           aria-keyshortcuts="Control+X"
           disabled={saving}
           onMouseDown={(event) => event.preventDefault()}

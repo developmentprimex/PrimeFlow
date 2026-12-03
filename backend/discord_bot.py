@@ -443,7 +443,7 @@ class PrimeFlowBot(discord.Client):
 
         await m3_client.confirm_16_view(source, result["message"], proceed, channel=channel)
 
-    async def show_reporting_choice(self, source, result, *, channel=None, on_reason=None):
+    async def show_reporting_choice(self, source, result, *, channel=None, on_reason=None, on_slot=None):
         detail = result["reporting_choice"]
         owner = source.author.id if channel is not None else source.user.id
         titles = {"slot": "Slot tjetër", "marker": "Simbol tjetër", "task_type": "Lloj tjetër"}
@@ -485,6 +485,33 @@ class PrimeFlowBot(discord.Client):
 
         button.callback = open_reason
         view.add_item(button)
+        if detail["field"] == "slot":
+            peer_slots = {peer.get("value") for peer in detail["peers"]}
+            for slot in m3_client.SLOTS:
+                if slot not in peer_slots:
+                    continue
+                alternate = discord.ui.Button(label=f"Si kolegu: {slot}", style=discord.ButtonStyle.secondary)
+
+                async def use_slot(interaction, selected=slot):
+                    if interaction.user.id != owner:
+                        return
+                    await interaction.response.defer(ephemeral=True, thinking=True)
+                    try:
+                        if on_slot is not None:
+                            await on_slot(interaction, selected)
+                        else:
+                            saved = await bot.bridge("/bot/command", {
+                                **actor(interaction.user.id, interaction.guild_id, interaction.channel_id),
+                                "request_id": str(interaction.id), "instruction": f"Përdor slotin e kolegut {selected}",
+                                "reporting_choice_request_id": result["reporting_choice_id"],
+                                "reporting_choice_slot": selected,
+                            })
+                            await bot.show_result(interaction, saved)
+                    except Exception as exc:
+                        await interaction.followup.send(bot.error_message(exc), ephemeral=True)
+
+                alternate.callback = use_slot
+                view.add_item(alternate)
         content = "\n".join(lines)[:1900]
         if channel is None:
             await source.followup.send(content, view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())

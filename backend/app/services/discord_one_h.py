@@ -21,7 +21,7 @@ from app.models.task_assignee import TaskAssignee
 from app.models.task_user_comment import TaskUserComment
 from app.models.task_one_h_report_slot import TaskOneHReportSlot
 from app.services.discord_task_tools import plain_text
-from app.services.discord_task_status import settled_for_questions
+from app.services.discord_task_status import question_is_paused, settled_for_questions
 from app.services.morning_task_follow_up import (
     FOLLOW_UP_BY_SLOT, discord_follow_up_groups, is_open_follow_up, local_task_day, morning_priority_groups,
 )
@@ -65,6 +65,7 @@ def question(status, title, due_date=None, day=None):
 
 
 def planned_tasks(tasks, day, slot):
+    tasks = [task for task in tasks if not question_is_paused(task.get('status'), task.get('pause_periods'), day)]
     priority = [t for t in tasks if discord_follow_up_groups(t, day, slot)]
     if slot in FOLLOW_UP_ONLY_SLOTS:
         return priority
@@ -73,7 +74,7 @@ def planned_tasks(tasks, day, slot):
 
 
 def item_question(item, day):
-    if not item.get('available'):
+    if not item.get('available') or item.get('pause_label') or question_is_paused(item['status'], None, day):
         return None
     if (item.get('is_morning_priority') or item.get('follow_up')) and not due_today(item.get('due_date'), day):
         return None

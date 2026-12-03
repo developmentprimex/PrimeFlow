@@ -195,7 +195,7 @@ async def build_tomorrow_closing_sections(
         [task for task in tasks if _is_without_progress_for_m3_day(task, report_day)]
     )
     daily_rlz = await _daily_rlz_values_by_task(
-        db, no_progress, report_day, names, assignee_ids_by_task
+        db, no_progress, report_day, names, assignee_ids_by_task, include_discord=True,
     )
     no_progress_rows: list[ClosingTableRow] = []
     for index, task in enumerate(no_progress, 1):

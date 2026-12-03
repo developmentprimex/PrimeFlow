@@ -5,7 +5,7 @@ import unittest
 import uuid
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 from zoneinfo import ZoneInfo
 
 os.environ.setdefault('DATABASE_URL', 'postgresql+asyncpg://test:test@127.0.0.1/test')
@@ -93,20 +93,18 @@ class M3RulesTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             api.validate_answer(SimpleNamespace(kind='tomorrow_task'), api.Answer(**actor, action='postpone', comment='why'))
 
-    def test_priority_todo_uses_a_reason_from_my_view(self):
-        import discord_m3_client as client
-
+    def test_every_untouched_task_requires_a_reason_and_checks_comment_by_reason(self):
         actor = dict(discord_user_id='1', guild_id='2', channel_id='3')
-        for row in ({'eight_am': True}, {'deadline_important': True, 'am_pm': 'AM'}):
+        for row in ({}, {'eight_am': True}, {'deadline_important': True, 'am_pm': 'AM'}):
             question = SimpleNamespace(kind='untouched', snapshot=row)
             with self.assertRaisesRegex(HTTPException, 'Zgjidh arsyen'):
                 api.validate_answer(question, api.Answer(**actor, action='comment', comment='Mungesë materiali'))
             with self.assertRaisesRegex(HTTPException, 'Plotëso komentin'):
                 api.validate_answer(question, api.Answer(**actor, action='comment', reason_code='MISSING_INFORMATION'))
             api.validate_answer(question, api.Answer(**actor, action='comment', reason_code='MISSING_INFORMATION', comment='Mungesë materiali'))
-            api.validate_answer(question, api.Answer(**actor, action='comment', reason_code='PV'))
-            modal = client.AnswerModal(None, {'kind': 'untouched', 'snapshot': {**row, 'title': 'Detyrë'}}, 'comment')
-            assert any(option.value == 'MISSING_INFORMATION' for option in modal.reason.options)
+            for reason in ('PV', 'WEEKLY_PLANNING'):
+                api.validate_answer(question, api.Answer(**actor, action='comment', reason_code=reason))
+                api.validate_answer(question, api.Answer(**actor, action='comment', reason_code=reason, comment='Shpjegim'))
 
     def test_migration_has_one_head_and_all_model_columns(self):
         from io import StringIO
@@ -126,6 +124,104 @@ class M3RulesTests(unittest.TestCase):
 
 
 class M3ControlsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_existing_m3_task_cards_resolve_without_actions_during_pause(self):
+        import discord_m3_client as client
+        from app.services.discord_task_status import PAUSED_TASK_MESSAGE
+
+        day = date(2026, 10, 28)
+        paused = task(progress_percentage=0, pause_periods=[{'from': str(day), 'until': str(day)}])
+        link = SimpleNamespace(discord_user_id='11', guild_id='22', channel_id='33')
+        user = SimpleNamespace(id=uuid.uuid4())
+        with patch.object(api, 'task_owned', AsyncMock(return_value=paused)):
+            for kind in ('untouched', 'delivery'):
+                q = SimpleNamespace(id=uuid.uuid4(), day=day, target_date=day, kind=kind, task_id=paused.id,
+                    meeting_id=None, snapshot={'title': paused.title}, answer=None, comment=None, answered_at=None, message_id=None)
+                result = await api.live_payload(None, q, link, user)
+                self.assertTrue(result['paused'])
+                self.assertEqual(result['resolved'], PAUSED_TASK_MESSAGE)
+                self.assertNotIn('?', client.prompt(result))
+                self.assertEqual([button.label for button in client.controls(result).children], ['Hap detyrën', 'Raporti M3'])
+
+    async def test_untouched_reason_picker_only_prompts_for_a_comment_when_required(self):
+        import discord_m3_client as client
+
+        job = self.job('untouched', daily_reason_code='MISSING_INFORMATION')
+        click = SimpleNamespace(user=SimpleNamespace(id=11), guild_id=22, channel_id=33, edit_original_response=AsyncMock(),
+            response=SimpleNamespace(defer=AsyncMock(), send_modal=AsyncMock(), edit_message=AsyncMock()))
+        action = SimpleNamespace(user=click.user, message=object(), response=SimpleNamespace(send_message=AsyncMock()))
+        bot = SimpleNamespace(error_message=str, bridge=AsyncMock(return_value=job))
+        await client.choose_untouched_reason(bot, action, job, 'comment', deferred=False)
+        picker = action.response.send_message.await_args.kwargs['view'].children[0]
+        assert any(option.value == 'MISSING_INFORMATION' and option.default for option in picker.options)
+
+        for reason in ('PV', 'WEEKLY_PLANNING'):
+            with (
+                patch.object(type(picker), 'values', new_callable=PropertyMock, return_value=[reason]),
+                patch.object(client, 'save', AsyncMock()) as save,
+            ):
+                await picker.callback(click)
+            save.assert_awaited_once_with(bot, click, job, 'comment', '',
+                                         source_message=action.message, reason_code=reason)
+        click.response.send_modal.assert_not_awaited()
+
+        with patch.object(type(picker), 'values', new_callable=PropertyMock, return_value=['MISSING_INFORMATION']):
+            await picker.callback(click)
+        modal = click.response.send_modal.await_args.args[0]
+        assert modal.reason_code == 'MISSING_INFORMATION'
+        assert modal.comment.required
+
+        from app.services.discord_task_status import PAUSED_TASK_MESSAGE
+        click.response.send_modal.reset_mock()
+        bot.bridge.return_value = {**job, 'resolved': PAUSED_TASK_MESSAGE, 'paused': True}
+        with patch.object(type(picker), 'values', new_callable=PropertyMock, return_value=['MISSING_INFORMATION']):
+            await picker.callback(click)
+        click.response.send_modal.assert_not_awaited()
+        click.response.edit_message.assert_awaited_once_with(content=PAUSED_TASK_MESSAGE, view=None)
+
+    async def test_ordinary_untouched_answer_updates_daily_evidence_and_m3_report(self):
+        day = date(2026, 10, 28)
+        item, user = task(is_1h_report=False, progress_percentage=0), SimpleNamespace(id=uuid.uuid4())
+        question = SimpleNamespace(id=uuid.uuid4(), day=day, target_date=day, kind='untouched',
+                                   task_id=item.id, answer=None, answered_at=None)
+        report = SimpleNamespace(data={}, manual_answers={})
+        sections = {'untouched': [{'task_id': str(item.id), 'reason': 'Problem teknik', 'comment': 'Nuk punon platforma'}]}
+        db = SimpleNamespace(execute=AsyncMock(return_value=Mock(scalar_one_or_none=Mock(return_value=None))),
+                             add=Mock(), flush=AsyncMock(), commit=AsyncMock())
+        value = api.Answer(discord_user_id='1', guild_id='2', channel_id='3', action='comment',
+                           reason_code='TECHNICAL_PROBLEM', comment=' Nuk punon platforma ')
+
+        with (
+            patch.object(api, 'own_question', AsyncMock(return_value=(question, None, user, report))),
+            patch.object(api, 'task_owned', AsyncMock(return_value=item)),
+            patch.object(api, 'live_payload', AsyncMock(return_value={})),
+            patch.object(api.reports, 'build_task_data', AsyncMock(return_value=sections)),
+            patch.object(api, 'load_reorganization_reasons', AsyncMock(return_value={})),
+        ):
+            assert (await api.answer(question.id, value, db))['ok']
+
+        stored = db.execute.await_args_list[1].args[0].compile().params
+        assert (stored['task_id'], stored['user_id'], stored['day_date']) == (item.id, user.id, day)
+        assert (stored['reason_code'], stored['comment']) == ('TECHNICAL_PROBLEM', 'Nuk punon platforma')
+        assert report.data['untouched'] == sections['untouched']
+        assert not report.manual_answers
+        db.commit.assert_awaited_once()
+
+    async def test_postponing_untouched_task_submits_dates_reason_and_comment_together(self):
+        import discord_m3_client as client
+
+        job = self.job('untouched', comment='Mungesë materiali')
+        bot = SimpleNamespace(error_message=str)
+        interaction = SimpleNamespace(response=SimpleNamespace(defer=AsyncMock()),
+                                      followup=SimpleNamespace(send=AsyncMock()))
+        modal = client.AnswerModal(bot, job, 'postpone', reason_code='MISSING_INFORMATION')
+        with patch.object(client, 'save', AsyncMock()) as save:
+            await modal.on_submit(interaction)
+        save.assert_awaited_once()
+        assert save.await_args.kwargs['reason_code'] == 'MISSING_INFORMATION'
+        assert save.await_args.kwargs['expected_dates'] == job['live_dates']
+        assert save.await_args.args[4] == 'Mungesë materiali'
+        interaction.followup.send.assert_not_awaited()
+
     async def test_realization_routes_departments_to_linked_managers_and_skips_existing_comments(self):
         from unittest.mock import MagicMock
         now = datetime.fromisoformat('2026-10-27T16:15:00+01:00')
@@ -297,13 +393,17 @@ class M3ControlsTests(unittest.IsolatedAsyncioTestCase):
     async def test_date_form_autofills_both_and_preserves_untouched_instant(self):
         import discord_m3_client as client
         job = self.job('untouched')
-        modal = client.AnswerModal(None, job, 'postpone')
+        modal = client.AnswerModal(None, job, 'postpone', reason_code='PV')
         self.assertEqual(modal.dates['start_date'].default, '27.10.2026')
         self.assertEqual(modal.dates['due_date'].default, '28.10.2026')
         self.assertEqual(client.form_date(modal.dates['start_date'].default, job['live_dates']['start_date']), job['live_dates']['start_date'])
         self.assertEqual(client.form_date(modal.dates['due_date'].default, job['live_dates']['due_date']), job['live_dates']['due_date'])
         self.assertEqual(client.form_date('30.10.2026', job['live_dates']['due_date']), '2026-10-30T16:00:00+01:00')
-        self.assertTrue(modal.comment.required)
+        self.assertIsNone(modal.comment)
+        self.assertEqual(len(modal.children), 2)
+        progress = client.AnswerModal(None, job, 'progress', reason_code='WEEKLY_PLANNING')
+        self.assertIsNone(progress.comment)
+        self.assertEqual(progress.children, [progress.progress])
 
     async def test_slot_buttons_parse_colons_and_allow_keep_or_peer(self):
         import discord_m3_client as client
@@ -319,6 +419,25 @@ class M3ControlsTests(unittest.IsolatedAsyncioTestCase):
             await client.handle(bot, interaction)
         self.assertEqual(bot.bridge.call_args.args[0], f"/bot/m3/{job['id']}/open")
         self.assertEqual(save.call_args.kwargs['slot'], '10:00')
+
+    async def test_matching_slot_from_conflict_retries_the_same_report_card(self):
+        import discord_m3_client as client
+        job = self.job('slot')
+        message = SimpleNamespace(edit=AsyncMock())
+        interaction = SimpleNamespace(id=1, guild_id=22, channel_id=33, user=SimpleNamespace(id=11), message=message)
+        click = SimpleNamespace(id=2, guild_id=22, channel_id=33, user=interaction.user)
+        conflict = {'reporting_choice': {'confirmation_field': 'slot', 'peers': [{'value': '10:00'}]}}
+        bot = SimpleNamespace(bridge=AsyncMock(side_effect=[conflict, {'ok': True}, job]), show_reporting_choice=AsyncMock())
+        confirmations = {'slot': {'key': 'old', 'reason': 'Different slot'}}
+        await client.save(bot, interaction, job, 'slot', slot='11:50', reporting_choice_confirmations=confirmations)
+        await bot.show_reporting_choice.await_args.kwargs['on_slot'](click, '10:00')
+        first, retry, opened = bot.bridge.await_args_list
+        self.assertEqual(retry.args[0], first.args[0])
+        self.assertEqual(retry.args[1]['slot'], '10:00')
+        self.assertEqual(retry.args[1]['reporting_choice_confirmations'], {})
+        self.assertFalse(retry.args[1]['continue_with_16'])
+        self.assertTrue(opened.args[0].endswith('/open'))
+        message.edit.assert_awaited_once()
 
     async def test_postpone_opens_modal_immediately_without_date_kind_question(self):
         import discord_m3_client as client

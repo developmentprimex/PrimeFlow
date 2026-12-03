@@ -32,6 +32,7 @@ import { TaskSkillField } from "@/components/task-skill-field"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { miraDictationLabel } from "@/lib/mira"
 import { addInsertedTextRange, adjustTextRangesForTextChange, getPlainMarkedText, getTextChangeBounds, hasNewNoteContent, NEW_NOTE_TEMPLATE, normalizeAddedRanges, normalizeTextRanges, serializeMarkedNoteContent, toggleDoneRange } from "@/lib/note-markup"
+import { useNewNoteDraft } from "@/lib/use-new-note-draft"
 import { TeamMarkerCommentsButton } from "@/components/team-marker-comments-button"
 import { KNOWLEDGE_CONFIG, knowledgeText, type KnowledgeType } from "@/components/knowledge/knowledge-config"
 import { PromptLinkButton, promptHrefFromText } from "@/components/knowledge/prompt-link"
@@ -1122,13 +1123,9 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   const urlProjectId = searchParams.get("project_id")
   const [departmentId, setDepartmentId] = React.useState(urlDepartmentId || "ALL")
   const [projectId, setProjectId] = React.useState(urlProjectId || "NONE")
-  const [content, setContentState] = React.useState(NEW_NOTE_TEMPLATE)
-  const setContent = React.useCallback((value: React.SetStateAction<string>) => {
-    setContentState((previous) => capitalizeNoteFirstLetter(
-      typeof value === "function" ? value(previous) : value
-    ))
-  }, [])
   const isGaUser = user?.email?.trim().toLowerCase() === "ga@primexeu.com"
+  const { content, setContent, textareaRef: contentTextareaRef, prefillFields, canToggleFields, canUndoFields, toggleFields, resetAfterSave } =
+    useNewNoteDraft(user, capitalizeNoteFirstLetter)
   const [noteType] = React.useState<NoteType>("GA")
   const [priority] = React.useState<NotePriority>("NONE")
   const [loading, setLoading] = React.useState(false)
@@ -1216,16 +1213,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
       return next
     })
   }, [])
-  const contentTextareaRef = React.useRef<HTMLTextAreaElement | null>(null)
   const editTextareaRef = React.useRef<HTMLTextAreaElement | null>(null)
-
-  React.useEffect(() => {
-    if (content !== NEW_NOTE_TEMPLATE) return
-    const textarea = contentTextareaRef.current
-    if (textarea && document.activeElement === textarea) {
-      textarea.setSelectionRange(0, 0)
-    }
-  }, [content])
   const editNoteVersionRef = React.useRef<string | null>(null)
   const editContentLatestRef = React.useRef("")
   const editDictationSelectionRef = React.useRef({ start: 0, end: 0 })
@@ -2035,10 +2023,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
       }
       const created = (await res.json()) as GaNote
       setNotes((prev) => [created, ...prev])
-      flushSync(() => setContent((latest) => latest === content ? NEW_NOTE_TEMPLATE : latest))
-      if (contentTextareaRef.current?.value === NEW_NOTE_TEMPLATE) {
-        contentTextareaRef.current.setSelectionRange(0, 0)
-      }
+      flushSync(() => resetAfterSave(content))
       if (selectedFiles.length > 0) {
         try {
           const attachments = await uploadNoteAttachments(created.id, selectedFiles)
@@ -3923,6 +3908,11 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                 <ListOrdered className="h-4 w-4" />
                 Numbers
               </Button>
+              {!prefillFields && (
+                <Button type="button" variant="outline" size="sm" className="h-8" onClick={toggleFields} disabled={posting || !canToggleFields}>
+                  {canUndoFields ? "Undo note fields" : "Show note fields"}
+                </Button>
+              )}
               <span className="text-xs text-muted-foreground">Select text for bold, or lines for bullets/numbers.</span>
               <Button className="ml-auto h-8 sm:hidden" onClick={() => void createNote()} disabled={posting}>
                 {posting ? "Saving..." : "Save note"}

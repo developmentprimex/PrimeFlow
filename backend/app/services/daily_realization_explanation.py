@@ -38,20 +38,23 @@ def requires_daily_explanation(
     postponed_today: bool = False,
     reason_code: str | None = None,
     is_morning_priority: bool = False,
+    is_paused: bool = False,
 ) -> DailyExplanationRequirement:
     """Return the final reason/comment rule for one task/day.
 
     Morning priority work in progress requires an explanation on its due date.
-    For other work, TODO, postponements and IN_PROGRESS work due today or
-    overdue require a reason and, depending on the reason, a comment.
+    TODO work requires a reason unless it is paused on the selected day.
+    PV and weekly planning are accepted without a comment.
     """
     normalized = (status or "TODO").upper()
     if normalized == "DONE":
         return DailyExplanationRequirement(False, False)
-    if is_morning_priority and normalized != "TODO":
+    if normalized == "TODO":
+        return DailyExplanationRequirement(not is_paused, not is_paused and reason_requires_comment(reason_code))
+    if is_morning_priority:
         required = normalized == "IN_PROGRESS" and deadline == selected_day
         return DailyExplanationRequirement(required, required and reason_requires_comment(reason_code))
-    if postponed_today or normalized == "TODO":
+    if postponed_today:
         return DailyExplanationRequirement(True, reason_requires_comment(reason_code))
     if normalized == "IN_PROGRESS" and (
         deadline_was_today or deadline is None or deadline <= selected_day

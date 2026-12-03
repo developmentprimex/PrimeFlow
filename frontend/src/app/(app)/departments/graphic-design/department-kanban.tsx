@@ -1,6 +1,7 @@
 "use client"
 
 import { taskRowHasEightAmIndicator } from "@/lib/task-title-rules"
+import { TaskReportSlotField } from "@/components/task-report-slot-field"
 import { DailyProjectCoverageNotices } from "@/components/daily-project-coverage-notices"
 import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
@@ -1338,6 +1339,7 @@ export default function DepartmentKanban() {
   const [allTodayEditTitle, setAllTodayEditTitle] = React.useState("")
   const [allTodayEditDescription, setAllTodayEditDescription] = React.useState("")
   const [allTodayEditType, setAllTodayEditType] = React.useState<AllTodayEditTypeId>("normal")
+  const [allTodayEditSlot, setAllTodayEditSlot] = React.useState<OneHReportSlot | null>()
   const [allTodayEditStatus, setAllTodayEditStatus] = React.useState<string>("TODO")
   const [allTodayPauseDays, setAllTodayPauseDays] = React.useState<number | null>()
   const [allTodayEditConfirmationAssigneeId, setAllTodayEditConfirmationAssigneeId] = React.useState("")
@@ -5477,6 +5479,7 @@ export default function DepartmentKanban() {
     setAllTodayEditTitle(task.title || "")
     setAllTodayEditDescription(task.description || "")
     setAllTodayEditType(getAllTodayTaskType(task))
+    setAllTodayEditSlot(undefined)
     const statusValue = (task.status || "").toUpperCase()
     setAllTodayEditStatus(
       ALL_TODAY_TASK_STATUS_OPTIONS.includes(statusValue as (typeof ALL_TODAY_TASK_STATUS_OPTIONS)[number])
@@ -5559,6 +5562,18 @@ export default function DepartmentKanban() {
       const isProjectLinked = hasProjectId(editingTask?.project_id)
       const startDateValue = allTodayEditStartDate ? new Date(allTodayEditStartDate).toISOString() : null
       const dueDateValue = allTodayEditDueDate ? new Date(allTodayEditDueDate).toISOString() : null
+      const currentSlot = normalizeOneHReportSlot(editingTask?.one_h_report_slot)
+      const nextSlot = allTodayEditSlot === undefined ? currentSlot : allTodayEditSlot
+      const switchingToR1 = allTodayEditType === "r1" && Boolean(editingTask?.is_1h_report)
+      const saveSlot = (allTodayEditType === "hourly" || allTodayEditType === "r1") &&
+        (nextSlot !== currentSlot || (switchingToR1 && nextSlot !== null))
+      const reportFields = {
+        // Repeating is_1h_report: false on an existing R1 task clears its slot in the task API.
+        is_1h_report: allTodayEditType === "r1" && !editingTask?.is_1h_report
+          ? undefined
+          : allTodayEditType === "hourly",
+        ...(saveSlot ? { one_h_report_slot: nextSlot } : {}),
+      }
       const res = await apiFetch(`/tasks/${allTodayEditingTaskId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -5572,7 +5587,7 @@ export default function DepartmentKanban() {
             is_deadline_important: allTodayEditDeadlineImportant,
             priority: allTodayEditType === "high" ? "HIGH" : "NORMAL",
             is_bllok: allTodayEditType === "blocked",
-            is_1h_report: allTodayEditType === "hourly",
+            ...reportFields,
             is_r1: allTodayEditType === "r1",
             is_personal: allTodayEditType === "personal",
             ...(isWaitingConfirmation(allTodayEditStatus)
@@ -5585,7 +5600,7 @@ export default function DepartmentKanban() {
               ? {
                   priority: allTodayEditType === "high" ? "HIGH" : "NORMAL",
                   is_bllok: allTodayEditType === "blocked",
-                  is_1h_report: allTodayEditType === "hourly",
+                  ...reportFields,
                   is_r1: allTodayEditType === "r1",
                   is_personal: allTodayEditType === "personal",
                   ...(isWaitingConfirmation(allTodayEditStatus)
@@ -5594,7 +5609,7 @@ export default function DepartmentKanban() {
                 }
               : {
                   is_bllok: allTodayEditType === "blocked",
-                  is_1h_report: allTodayEditType === "hourly",
+                  ...reportFields,
                   is_r1: allTodayEditType === "r1",
                   is_personal: allTodayEditType === "personal",
                 }),
@@ -6782,7 +6797,7 @@ export default function DepartmentKanban() {
                                   />
                               <DailyTaskTitleCell
                                 allowTaskEdit={canEditDepartmentReport && row.typeLabel !== "SYS"}
-                                editAction={taskId && (!filteredDepartmentReport || canEditDepartmentReport) && (
+                                editAction={row.typeLabel !== "SYS" && taskId && (!filteredDepartmentReport || canEditDepartmentReport) && (
                                   <Button
                                     type="button"
                                     variant="outline"
@@ -7638,6 +7653,17 @@ export default function DepartmentKanban() {
                           </SelectContent>
                         </Select>
                       </div>
+                      {(allTodayEditType === "hourly" || allTodayEditType === "r1") && (
+                        <TaskReportSlotField
+                          type={allTodayEditType}
+                          slots={ONE_H_REPORT_SLOT_OPTIONS}
+                          value={allTodayEditSlot === undefined ? normalizeOneHReportSlot(allTodayEditingTask?.one_h_report_slot) : allTodayEditSlot}
+                          onChange={setAllTodayEditSlot}
+                          title={allTodayEditTitle}
+                          isSystemTask={Boolean(allTodayEditingTask?.system_template_origin_id || allTodayEditingTask?.system_task_slot_id)}
+                          disabled={allTodayUpdating}
+                        />
+                      )}
                       {!allTodayEditingTask?.question_origin_id && allTodayEditStatus !== "DONE" && <TaskPauseField value={allTodayPauseDays} onChange={setAllTodayPauseDays} until={allTodayEditingTask?.pause_until} />}
 
                       {isWaitingConfirmation(allTodayEditStatus) ? (

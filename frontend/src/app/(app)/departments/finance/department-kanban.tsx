@@ -1096,12 +1096,14 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                             >
                               Description
                             </Button>
-                            {(row.canEdit || canEditDepartmentReport) ? (
-                              <Button size="sm" variant="outline" className="h-7 px-2" onClick={() => setEditingTask(row.task)}>
-                                Edit
-                              </Button>
-                            ) : (
-                              <span className="text-xs text-slate-400">No access</span>
+                            {row.kind !== "SYS" && (
+                              row.canEdit || canEditDepartmentReport ? (
+                                <Button size="sm" variant="outline" className="h-7 px-2" onClick={() => setEditingTask(row.task)}>
+                                  Edit
+                                </Button>
+                              ) : (
+                                <span className="text-xs text-slate-400">No access</span>
+                              )
                             )}
                             {row.canMarkDone ? (
                               <Button

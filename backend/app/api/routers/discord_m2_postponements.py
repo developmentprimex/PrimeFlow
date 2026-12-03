@@ -113,6 +113,11 @@ async def create_proposal(db, value, link, user, task_id, question=None, *, comm
     task = (await db.execute(select(Task).where(Task.id == task_id).with_for_update()
         .execution_options(populate_existing=True))).scalar_one()
     await task_owned(db, user.id, task_id)
+    if question:
+        from app.services.discord_task_status import PAUSED_TASK_MESSAGE, question_is_paused
+
+        if question_is_paused(task.status, getattr(task, 'pause_periods', None), question.day):
+            raise HTTPException(409, PAUSED_TASK_MESSAGE)
     if expected_dates is not None and any(rules.iso(getattr(task, field)) != rules.iso(expected_dates.get(field))
                                           for field in ('start_date', 'due_date')):
         raise HTTPException(409, 'Datat ndryshuan ndërkohë. Hape përsëri formularin.')

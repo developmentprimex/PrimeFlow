@@ -98,6 +98,7 @@ def test_m3_live_answers_and_excel_share_the_development_checklist():
         patch("app.api.routers.exports.build_development_m1", new=AsyncMock(return_value=None)),
         patch("app.api.routers.exports.build_development_m3", new=AsyncMock(return_value=report)) as build,
         patch("app.api.routers.exports.read_development_reorganization", new=AsyncMock(return_value="")) as read_reorg,
+        patch("app.api.routers.exports.load_reorganization_reasons", new=AsyncMock(return_value=[])),
     ):
         data = asyncio.run(download())
     build.assert_awaited_once_with(db, staff, checklist_items=items)

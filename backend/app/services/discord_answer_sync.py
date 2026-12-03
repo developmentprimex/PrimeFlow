@@ -18,7 +18,7 @@ from app.services.daily_realization_explanation import reason_requires_comment
 from app.services.morning_task_follow_up import is_morning_priority_task
 from app.services.discord_m2 import DUE_DATE_ONLY_MESSAGE
 from app.services.daily_m2_continuation import daily_answers, discord_answer
-from app.services.discord_task_status import is_wfe
+from app.services.discord_task_status import PAUSED_TASK_MESSAGE, is_wfe, question_is_paused
 
 MODELS = {'m2': DiscordM2Question, 'meeting': DiscordMeetingAlert}
 PREFIXES = {'delivery': ('delivery_choice', 'delivery'), 'continuation': ('pm_choice', 'pm_comment'),
@@ -73,6 +73,8 @@ async def m2_payload(db, question, link):
             TaskAssignee.task_id == task.id, TaskAssignee.user_id == link.user_id))).first()
         if not owned:
             status = 'Përgjegjësit e detyrës ndryshuan në PrimeFlow.'
+        elif question_is_paused(task.status, getattr(task, 'pause_periods', None), question.day):
+            return {**result, 'platform_status': PAUSED_TASK_MESSAGE, 'paused': True, 'task_actionable': False}
         elif is_wfe(task.status):
             status = 'Detyra është WFE; nuk kërkohet përgjigje në Discord.'
         elif str(getattr(task.status, 'value', task.status)) == 'DONE':

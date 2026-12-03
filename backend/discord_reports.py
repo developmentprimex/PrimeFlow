@@ -59,7 +59,8 @@ async def show(bot, interaction, kind, page=0, *, update=False):
     for job in data['jobs']:
         # Recheck ownership and answers just before showing each question.
         latest = await bot.bridge(f"/bot/{kind}/{job['id']}/open", actor)
-        if latest.get('retired') or (kind == 'm2' and latest['kind'] == 'continuation' and latest.get('my_view_pm_choice')):
+        if (latest.get('retired') or latest.get('paused')
+                or (kind == 'm2' and latest['kind'] == 'continuation' and latest.get('my_view_pm_choice'))):
             continue
         # Discord renders follow-ups as replies to the command's first card.
         # Regular channel messages keep each report question independent.
@@ -68,5 +69,5 @@ async def show(bot, interaction, kind, page=0, *, update=False):
         sent += 1
     if sent != len(data['jobs']):
         summary = f' · {sent} pyetje' if sent else '\nNuk ke pika për raportim sot.'
-        await interaction.edit_original_response(content=f"📋 **Raporti yt M2 · {data['day']}**{summary}",
+        await interaction.edit_original_response(content=f"📋 **Raporti yt {kind.upper()} · {data['day']}**{summary}",
             embeds=[], view=None, allowed_mentions=discord.AllowedMentions.none())

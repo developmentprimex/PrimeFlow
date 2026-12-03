@@ -7,6 +7,7 @@ import discord
 
 import discord_ui as ui
 import discord_m2_approvals as approvals
+from app.services.discord_task_status import PAUSED_TASK_MESSAGE, question_is_paused
 
 log = logging.getLogger(__name__)
 
@@ -276,6 +277,12 @@ async def handle(bot, interaction):
         if item_id not in {t['id'] for t in data['tasks'] if t['available']}:
             raise ValueError('Detyra nuk është më e disponueshme.')
         current_task = next(t for t in data['tasks'] if t['id'] == item_id)
+        if action in {'done', 'postpone'} and (current_task.get('pause_label')
+                or question_is_paused(current_task['status'], None, None)):
+            text, view = card(data, notice=PAUSED_TASK_MESSAGE, join_url=bot.one_h_url(data['bucket'], interaction.guild_id))
+            await interaction.response.edit_message(content=text, embed=None, view=view,
+                                                     allowed_mentions=discord.AllowedMentions.none())
+            return
         if action in {'done', 'postpone'} and current_task['status'] == 'DONE':
             text, view = card(data, notice='✅ Detyra është e kryer.',
                               join_url=bot.one_h_url(data['bucket'], interaction.guild_id))

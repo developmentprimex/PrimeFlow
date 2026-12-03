@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import re
 import uuid
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -31,6 +31,7 @@ from app.services.development_reorganization import (
 )
 from app.services.morning_report import normalize_morning_reorganization_body
 from app.services.primeflow_report import report_timezone
+from app.services.report_reorganization_reasons import load_reorganization_reasons
 
 
 router = APIRouter()
@@ -68,10 +69,14 @@ async def get_development_reorganization(
     ensure_reports_access(user)
     department_id = await _development_department_id(db)
     day = _development_reorganization_day(slot)
+    cutoff = datetime.now(UTC)
     response.headers["Cache-Control"] = "no-store"
     return {
         "date": day.isoformat(),
         "body": await read_development_reorganization(db, slot, day),
+        "reorganization_reasons": await load_reorganization_reasons(
+            db, day, cutoff, report="M1" if slot == "m1" else "M2", department_id=department_id,
+        ),
         "can_edit": user.role in (UserRole.ADMIN, UserRole.MANAGER) or user.department_id == department_id,
     }
 

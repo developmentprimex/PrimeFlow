@@ -8,6 +8,7 @@ from app.models.discord_assistant import DiscordLink
 from app.models.discord_m2_question import DiscordM2Question
 from app.models.user import User
 from app.services import m2_reporting_points as m2, m3_reporting_points as m3
+from app.services.daily_m2_continuation import format_pm_explanation
 from app.services.m1_reporting_points import reorganization_form_values
 from app.services.meetings_report import _initials
 
@@ -46,10 +47,15 @@ async def add_pm_answer_provenance(db, draft, result: dict) -> None:
     for log, name in logs:
         before, after = log.before or {}, log.after or {}
         for task_id, row in answered.items():
-            choice, comment = f"pm_choice:{task_id}", f"pm_comment:{task_id}"
-            if row["at"] or not any(before.get(key) != after.get(key) for key in (choice, comment)):
+            if row["at"]:
                 continue
-            if (after.get(choice) or None, after.get(comment) or None) == (row["answer"], row["comment"]):
+            task = {"task_id": task_id}
+            previous, current = [
+                tuple(m2.table_value({"manual_answers": values}, task, column, 0, None, "pm_continuation")
+                      for column in ("choice", "answer"))
+                for values in (before, after)
+            ]
+            if previous != current and current == (row["answer"] or "-", row["comment"] or "-"):
                 row.update(by=_initials(name) if name else None, at=log.created_at.isoformat())
     unresolved = {key: row for key, row in answered.items() if row["at"] is None}
     if not unresolved:
@@ -63,7 +69,8 @@ async def add_pm_answer_provenance(db, draft, result: dict) -> None:
         task_id = str(reply.task_id)
         row = unresolved[task_id]
         detail = reply.comment or "Dorëzuar"
-        if reply.choice == row["answer"] and row["comment"] in {reply.comment, f"{name}: {detail}"}:
+        formatted = format_pm_explanation(getattr(reply, "reason_code", None), detail)
+        if reply.choice == row["answer"] and row["comment"] in {reply.comment, f"{name}: {detail}", f"{name}: {formatted}"}:
             matches.setdefault(task_id, []).append((reply.answered_at, name))
     for task_id, evidence in matches.items():
         if len(evidence) == 1:

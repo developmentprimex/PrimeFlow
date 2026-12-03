@@ -267,7 +267,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Kontrollo ruajtjen, rifreskimin, ndërrimin e ditës dhe eksportin e M1.
   M2 ka formularin e njëjtë me përgjigjen e vet sipas datës. Të dy formularët
   lexohen nga API-ja e riorganizimit veç përgjigjeve automatike të checklistës.
-  Export Excel merr përgjigjen e secilit slot veçmas. Kontrollo ndërrimin
+  Arsyet automatike në Department, My View dhe Excel filtrohen sipas
+  departamentit të personit që i regjistroi. Export Excel merr përgjigjen
+  e secilit slot veçmas. Kontrollo ndërrimin
   M1/M2 në Department dhe My View dhe që M3 ruan pikat e tij.
   Mungesat, vonesat, pushimet dhe takimet lexohen nga
   Common View. Takimet externe të ditës përfshijnë të gjitha departamentet.
@@ -398,7 +400,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   detyrë ose kopjet e saj. Kontrollo dialogun, anulimin dhe arsyen në
   historik, Realization, M1/M2/M3 dhe PIKAT.
 
-- Done në Finance, Edit në Finance dhe System Task Instances, si dhe Edit te
+- Done në Finance, Edit për detyrat e redaktueshme në Finance dhe System Task Instances, si dhe Edit te
   All Today në Product Content përdorin përgjigjen e API-së së detyrës për të
   kërkuar komentin e përgjegjësit ose arsyen e përjashtimit të administratorit
   apo menaxherit. Kontrollo caktimin e instancës, anulimin, detyrat me koment
@@ -468,7 +470,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Titulli shfaqet një herë, me pjesën e mbetur pas kontrollit +/−.
   Tabelat ndjekin ngjyrat e statusit dhe renditjen e punonjësve nga Weekly Planner. Editorët
   e detyrave kërkojnë koment kur zgjedhja individuale ndryshon nga zgjedhjet
-  e kolegëve. Ruhet vlera e mëparshme, zgjedhja, homologët dhe arsyeja në
+  e kolegëve. Dialogu i slotit në aplikacion, Discord M3 dhe asistenti Discord
+  lejojnë zgjedhjen e një sloti të shfaqur të kolegut për detyrën dhe datën
+  përkatëse. Ruajtja riprovon kontrollet e zakonshme, përfshirë Bllok PM në
+  16:00 dhe komentin nëse mbeten zgjedhje të ndryshme. Në PX Notes/PX JAV
+  ndryshohet vetëm sloti i përgjegjësit të treguar dhe AM/PM i atij sloti.
+  Ruhet vlera e mëparshme, zgjedhja, homologët dhe arsyeja në
   historikun e ndryshimeve. Për rreshtat e përbashkët zgjedhja individuale
   lexohet në My View, Common View, Task Details dhe te dorëzimet për M2/M3.
   Ndryshimi i llojit te kopjet për përgjegjës përdor të njëjtin konfirmim si
@@ -521,6 +528,14 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Yandex. Për Gmail, kontrollo që rezultati bosh të vijë si JSON dhe të
   shfaqet si interval pa email. Për të dy ofruesit, kontrollo riprovën pas
   ndërprerjes dhe që një gabim i vazhdueshëm të mbetet i dukshëm.
+
+- Sinkronizimi automatik i INFO PX, IT, HOMEFACE dhe PX EU punon në
+  prapavijë, edhe kur M1 ose M2 nuk hapen apo gjenerohen. Leximi fillestar
+  përfshin 48 orët e fundit. Sinkronizimet pasuese vazhdojnë nga pika e
+  ruajtur për secilën kuti dhe riprovojnë kur leximi ose importi dështon.
+  Kontrollo PX Notes dhe eksportin Excel, shënimet në M1, M2 Post-Break,
+  M1 PIKAT, 1H Reports, 1H SHTYPI Tomorrow dhe Development M1/M2/M3.
+  Tabelat burimore të M1 dhe M2 vazhdojnë të përdorin intervalet e raporteve.
 
 - Pika 5 e M1 shfaq tabelat e kutive postare. Normalizimi heq tabelat e
   vjetra të detyrave EM nga draftet e ruajtura, pamja paraprake dhe
@@ -586,8 +601,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Post-Break, M3 End of Day dhe M1/M2/M3 PIKAT PËR RAP lexon arsyet e
   ruajtura nga My View/Daily Report (Development, Graphic Design, Product
   Content dhe Finance), shtyrjet dhe përgjigjet Discord që ruhen në
-  `task_daily_rlz_states`. M1 përfshin nga dita e fundit e punës deri në
-  datën e raportit. M2 dhe M3 marrin vetëm datën e raportit. Gjenerimi ruan
+  `task_daily_rlz_states`. M1 nis në 16:30 të ditës paraardhëse kalendarike,
+  M2 në 08:00 dhe M3 në 11:45 në datën e raportit. Kufiri i sipërm është
+  çasti i gjenerimit në zonën kohore të raporteve. Për sqarimin ditor
+  përdoret ora e përditësimit, kurse për shtyrjen ora e auditit. Gjenerimi ruan
   datën, personin, titullin, arsyen dhe komentin për secilin regjistrim.
   Përmbledhja dhe tabela filtrojnë arsyet sipas raportit. M1 ndjek
   08:00 / DL AM / DUE SOT. M2 merr vetëm detyra AM nga këto kategori.
@@ -739,6 +756,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Weekly Planning Audit, Discord Task Deliveries, pyetjet M3 dhe tabelat
   e detyrave pa slot në M1/M3. Kontrollo zbehjen e tekstit në ekran,
   SHTYPI Sot/Nesër, 1H Reports, M1/M2/M3 dhe eksportet përkatëse.
+  Pyetjet për detyrat në Discord 1H, M2 dhe M3 kontrollojnë pauzën për datën
+  e raportit gjatë përzgjedhjes dhe para se të kërkojnë arsye ose koment.
+  Provo raportimin personal dhe kartat e dërguara para aktivizimit të pauzës.
   Daily Report në My View dhe Department View, Finance, printimi
   Daily/All Today dhe eksportet ditore renditen aktive → në pauzë → DONE
   sipas datës së raportit. Renditja brenda secilit grup ruhet.
@@ -1124,12 +1144,17 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   iu përgjigj. URL-të hiqen nga teksti i komenteve. Komentet e pavarura brenda
   intervalit plotësojnë kolonën e përgjigjes. M1/M2 shfaqin datën dhe orën e
   postimit sipas zonës së raportit. Qeliza SKEDARËT lexon skedarët e mesazhit
-  në Discord kur hapet nga faqja. Miniatura e hap fotografinë brenda raportit.
+  në Discord kur hapet nga faqja. M1/M2 (përgjigje, reagime dhe Email preview),
+  1H Reports, Discord Task Deliveries dhe dorëzimet në M1/M2/M3 PIKAT përdorin
+  të njëjtën pamje paraprake në PrimeFlow. Fotot, audio/video, PDF, teksti nga
+  DOCX/TXT dhe tabelat Excel/CSV hapen brenda raportit. Formatet e tjera mund të
+  hapen nga lidhja e nënshkruar. Kontrollo mesazhin dhe skedarin e gabuar,
+  lidhjet e skaduara, skedarët e arkivuar dhe kthimin te raporti pas mbylljes.
   Backend-i që shërben faqen kërkon `DISCORD_BOT_TOKEN` dhe qasje në kanalin
   e mesazhit. Kur token-i mungon, faqja e tregon dhe ofron lidhjen te Discord. Burimi ruan
   numrin e skedarëve dhe identifikuesit e mesazhit, ndërsa URL-të e përkohshme të
-  skedarëve merren me kërkesë. Preview dhe emaili HTML lidhin mesazhin në
-  Discord dhe Word/PNG shfaqin numrin e skedarëve. Raportet e ruajtura
+  skedarëve merren me kërkesë. Emaili HTML lidh mesazhin në Discord dhe
+  Word/PNG shfaqin numrin e skedarëve. Raportet e ruajtura
   plotësohen nga evidenca e datës kur rreshti përputhet në mënyrë unike.
   Kur burimi konfirmon se s’ka mesazhe të GA-së në interval, tabela shfaq
   `Asnjë reply`. Raportet me komente, përgjigje ose skedarë të GA-së e heqin
@@ -1543,8 +1568,13 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   lidhen sipas ID-së së detyrës. Gjenerimi, preview-ja dhe daljet e dërgimit
   përdorin të njëjtën tabelë. M2 PIKAT ndan përzgjedhjen e detyrave dhe ka
   rrjedhën e vet për shpjegimet dhe komentet manuale.
-  M2 Post-Break përfshin edhe shënimet e veçanta nga Discord dhe komentet e
-  vazhdimit AM → PM. Ndryshimet manuale ruhen për secilën fushë në draftin
+  Te karta Discord M2 për detyrën AM/08:00/Deadline të pakryer, `Koment`
+  kërkon arsyen nga lista dhe komentin për sqarimin ditor të personit,
+  të cilin e lexojnë My View, M2 Post-Break, M2 PIKAT dhe seksionet përkatëse
+  të M3. Përgjigjja PM ruhet veçmas. PO ruhet me një klikim dhe JO kërkon
+  arsyen dhe komentin. Kontrollo që PO të ruajë sqarimin AM ekzistues.
+  M2 Post-Break përfshin edhe shënimet e mëparshme nga Discord. Ndryshimet
+  manuale ruhen për secilën fushë në draftin
   e M2 Post-Break dhe kanë përparësi gjatë rifreskimit dhe rigjenerimit.
   Tabela Post-Break përfshin edhe detyrat 08:00 dhe Deadline Important AM
   nga data e fillimit deri në datën e afatit, përfshirë detyrat e kryera.
@@ -1559,12 +1589,23 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   My View në katër departamentet, Kontrolli ditor RLZ dhe Realization
   kërkojnë arsyen dhe komentin për detyrat 08:00 dhe Deadline AM që janë
   TODO në ditën e raportit. Për IN PROGRESS sqarimi kërkohet në datën e
-  afatit. Pyetja M3 për detyrat TODO të këtij grupi ofron listën e arsyeve
-  dhe ruan përgjigjen në të njëjtën fushë ditore si My View. M3 PIKAT dhe
+  afatit. Për çdo detyrë TODO që merr pyetjen «Pse nuk ka progres sot?»
+  Discord M3 kërkon arsyen nga lista para hapjes së formularit. Për PV dhe
+  Planifikim javor, Discord M3 dhe My View e heqin fushën e komentit. Kur
+  veprimi kërkon progresin ose datat e shtyrjes, Discord shfaq ato fusha.
+  Përgjigjja
+  ruhet në fushat e përbashkëta të sqarimit ditor. M3 PIKAT dhe
   tabela TODO e M3 End of Day marrin shpjegimet e reja të ditës në rifreskim.
-  Arsyet PV dhe Planifikim javor e kanë komentin opsional. Kontrollo edhe
+  PV dhe Planifikim javor trajtohen si arsye me koment opsional edhe për
+  detyrat në progres, shtyrjet dhe përmbledhjen e Realization.
+  Kontrollo edhe
   pyetjet e ruajtura në Discord, datat para dhe pas afatit dhe të dhënat
   historike të lexuara nga M1/M2/M3 dhe eksportet e tyre.
+  Te detyrat pa progres në M3 End of Day, 1H SHTYPI Nesër dhe M3 PIKAT,
+  kontrollo arsyen dhe komentin ditor për çdo detyrë të tabelës, përfshirë
+  komentet e veçanta të Discord M2 për detyrat e pakryera. Detyra me pauzë
+  që mbulon datën e raportit përjashtohet nga tabela dhe nga pyetja përkatëse
+  e Discord M3. Kontrollo draftin ekzistues, preview, emailin dhe eksportet.
   M2 PIKAT ruan përzgjedhjen AM/AM-PM për afatin e ditës.
   M2 Post-Break palos detyrat IN PROGRESS me konfirmim vazhdimi nga Discord,
   kur mungon një arsye ose sqarim tjetër M2. Butoni +/− vepron në ekran.
@@ -1619,8 +1660,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   përgjegjës dhe datë. Karta AM ruan pyetjet e saj dhe paraqet zgjedhjen PM
   të ruajtur. Kontrollo përgjigjen para dërgimit dhe pas përgatitjes së
   pyetjes, llogaritë pa Discord dhe ndryshimin e zgjedhjes.
-  JO në My View hap dritaren për komentin e detyrueshëm. Komenti ruhet për
-  personin dhe datën në të njëjtën përgjigje dhe shfaqet në kolonën
+  JO në My View dhe në kartën M2 të Discord kërkon arsyen nga lista e Daily
+  Report dhe komentin. Të dy ruhen për personin dhe datën në të njëjtën
+  përgjigje dhe shfaqen në kolonën
   përkatëse të M2 PIKAT, në preview, email dhe eksporte. Kontrollo që
   anulimi të mos ruajë JO dhe komentet Discord të ruhen kur përgjigjet
   nga My View dhe Discord bashkëjetojnë në detyrat e përbashkëta.
@@ -1635,14 +1677,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   detyrë/person/ditë. Vazhdimi AM→PM nuk ndryshon periudhën apo datat e taskut;
   ruhet në pyetjen PM dhe shfaqet edhe në M2 PIKAT/email/eksport. Mbyllja kalon
   përmes komandës normale të taskut; shtyrja përmes konfirmimit të Diellzës.
-  Butoni AM “Vazhdon në PM” kërkon koment të detyrueshëm para ruajtjes. Komenti
-  ruhet bashkë me PO në një transaksion, te `unfinished_comment` (detyra AM)
-  dhe `pm_comment` (vazhdimi PM), si dhe një herë te komenti personal i detyrës.
-  Anulimi ose komenti bosh nuk konfirmon vazhdimin; shënimi AM nuk plotëson
-  automatikisht arsyen apo gjendjen ditore RLZ. Kontrollo formularët e vjetër,
-  ridërgimin pa dublime dhe email/eksportin e të dy seksioneve në M2 PIKAT.
-  Butoni i veçantë Koment ruan shënimin te komenti personal dhe te fusha M2,
-  pa plotësuar Po/Jo, arsye apo datën e përgjigjes; ruhet edhe pas përgjigjes së mëvonshme.
+  Butoni AM `Vazhdon në PM` ruan PO direkt. `Nuk vazhdon në PM` kërkon
+  arsyen nga lista dhe komentin, që ruhen te përgjigjja PM dhe shfaqen në
+  M2 PIKAT, preview, email dhe eksporte. Kontrollo kartat e vjetra,
+  ridërgimin pa dublime, formularët e vjetruar dhe kalimin nga JO në PO.
 - Common View dhe SHTYPI përdorin burim të përbashkët të dhënash, por kanë
   paraqitje të veçanta. Një ndryshim në JSX/CSS të Common View nuk ndryshon
   automatikisht HTML-in, emailin apo bashkëngjitjet e SHTYPI.
@@ -1725,11 +1763,14 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   pranishëm; mungesat e pjesshme nuk i fshehin. Kontrollo edhe fallback-un
   `tasks` kur `oneH` mbetet bosh. Snapshot-et historike ruajnë përmbajtjen
   e gjenerimit origjinal; Common View dhe të dhënat e taskut nuk ndryshojnë.
-- Formularët New Note në PX Notes dhe PX JAV përdorin modelin e përbashkët
-  `DL`, `AM/PM`, `LL` dhe `SIMBOLI` për çdo përdorues. Kontrollo hapjen,
-  ruajtjen dhe rikthimin e modelit, si edhe rastin kur vetëm modeli është
-  në fushë. Fushat janë pjesë e tekstit të Note-s dhe lexohen si tekst nga
-  raportet, eksportet dhe përshkrimi i parazgjedhur gjatë krijimit të detyrës.
+- Formularët New Note në PX Notes dhe PX JAV plotësojnë automatikisht modelin
+  `DL`, `AM/PM`, `LL` dhe `SIMBOLI` për GA. Për llogaritë e tjera, `Show note fields`
+  shton fushat që mungojnë pas tekstit të draftit. `Undo note fields` heq fushat
+  e shtuara që janë ende bosh. Pas ruajtjes, drafti i ri
+  kthehet te gjendja fillestare e llogarisë. Kontrollo shtimin me tastierë,
+  ruajtjen me dhe pa fusha dhe validimin e modelit pa tekst. Printimi, Excel-i,
+  1H Reports, After Break, M1 PIKAT dhe raporti javor PX JAV lexojnë tekstin e
+  ruajtur. Kontrollo edhe krijimin e detyrës nga shënimi në të dy formularët.
 - PX Notes dhe PX JAV lidhen me taskat përmes origjinës së Note dhe paketave
   Note–Task. Kontrollo edhe taskat për secilin përgjegjës, afatet dhe markerat.
   PX Notes lexon `/plan-notes?converted_to_task_only=true`: përfshin shënimet
@@ -2159,14 +2200,20 @@ e kontrollit nuk zëvendëson verifikimin e deployment-it real në server.
 - Në My View, qeliza TITULLI në Daily Report (Development, Graphic Design
   dhe Product Content) dhe në tabelën e Finance hap tekstin e plotë me klikim
   ose me butonin plus. `DailyTaskTitleCell` përdor përzgjedhjen e tekstit për
-  Strike / Undo ose Ctrl+X dhe ruan te burimi i përbashkët. Për Task API dërgon
+  Strike / Undo ose Ctrl+X dhe ruan te burimi i përbashkët. Në My View, në
+  raportin e filtruar sipas personit dhe në Finance, Ctrl+X i dytë heq
+  vijëzimin pa përzgjedhur sërish tekstin kur fokusi mbetet te i njëjti titull.
+  Përzgjedhja e titullit me maus i jep fokus tekstit dhe ruan përzgjedhjen.
+  Për Task API dërgon
   `expected_title`. Për PX Notes/PX JAV dërgon `expected_updated_at` në
   `task-bundle`. Kontrollo të njëjtën pjesë te dy përgjegjës, heqjen e
   vijëzimit dhe përplasjen e dy ndryshimeve.
 
-- Lapsi lart në qelizën TITULLI të Daily Report në My View në Development,
-  Graphic Design dhe Product Content hap `SourceNoteTaskEditDialog` për
-  rreshtat me ID detyre. Për detyrat
+- Lapsi lart në qelizën TITULLI të Daily Report në My View dhe në raportin e
+  filtruar sipas personit në Development, Graphic Design dhe Product Content
+  hap `SourceNoteTaskEditDialog` për rreshtat e redaktueshëm me ID detyre.
+  Rreshtat SYS e fshehin lapsin në këto pamje. Finance fsheh butonin Edit në
+  kolonën Actions për rreshtat SYS. Për detyrat
   nga PX Notes ose PX JAV, dialogu hap shënimin burimor dhe ruan fushat e
   përgjegjësve përmes `task-bundle`. Për detyrat e tjera hap `TaskEditDialog`.
   Pas ruajtjes rifreskohen detyrat dhe Daily Report. Kontrollo një detyrë me
@@ -2182,6 +2229,13 @@ e kontrollit nuk zëvendëson verifikimin e deployment-it real në server.
   oraret e tjera të disponueshme dhe ruan atë që zgjidhet. Common
   View, 1H SHTYPI Sot/Nesër, 1H Reports dhe raportet M1/M2/M3 përdorin të
   dhënat e ruajtura nga rrjedhat ekzistuese.
+
+- Dialogu Edit Task te All në Development, Graphic Design dhe Product Content
+  ruan slotin 1H/R1 me Update, edhe për kopjet nga PX Notes dhe PX JAV. Si
+  editori i përbashkët i Finance, përdor datën efektive të planifikimit nga API-ja
+  e detyrës. Zgjedhësi në tabelën Daily Report vazhdon të përdorë datën e raportit.
+  Kontrollo caktimin, heqjen dhe anulimin në My View dhe në pamjen e departamentit,
+  si edhe pasqyrimin te Common View, 1H SHTYPI Sot/Nesër, 1H Reports dhe M1/M2/M3.
 
 - Knowledge PX → Prompts hap formularin Create Task të PX Notes përmes
   `taskFor`. Titulli i marrë nga shënimi kalon në tekst të thjeshtë para

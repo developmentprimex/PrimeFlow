@@ -78,25 +78,31 @@ from app.services.meetings_report import (
 
 
 @pytest.mark.parametrize("legacy", [True, False])
-def test_m3_todo_draft_refreshes_priority_reasons_without_regenerating(legacy):
+def test_m3_todo_draft_refreshes_all_reasons_and_hides_paused_rows_without_regenerating(legacy):
     from app.services import meetings_report as m3
 
     day = date(2026, 12, 2)
-    task = Task(id=uuid.uuid4(), title="08:00 Raporti", status="TODO")
+    task = Task(id=uuid.uuid4(), title="Raporti i zakonshem", status="TODO")
+    paused = Task(id=uuid.uuid4(), title="Detyra ne pauze", status="TODO", pause_periods=[
+        {"from": day.isoformat(), "until": day.isoformat()},
+    ])
     task_ids = []
-    body = "\n".join(m3._m3_status_table("TODO", [task], {}, daily_rlz_by_task={}, task_ids_in_order=task_ids))
+    body = "\n".join(m3._m3_status_table("TODO", [task, paused], {}, daily_rlz_by_task={}, task_ids_in_order=task_ids))
     section = {"title": m3.SECTION_TITLES[3], "body": body}
-    snapshot = ({m3.MIRA_DAILY_TASKS: {section["title"]: {str(task.id): task.title}}}
+    snapshot = ({m3.MIRA_DAILY_TASKS: {section["title"]: {str(item.id): item.title for item in (task, paused)}}}
                 if legacy else {m3.M3_TODO_TASK_IDS: task_ids})
-    db = SimpleNamespace(scalars=AsyncMock(return_value=Mock(all=Mock(return_value=[task]))))
+    db = SimpleNamespace(scalars=AsyncMock(return_value=Mock(all=Mock(return_value=[task, paused]))))
+    values = AsyncMock(return_value={task.id: ("Problem teknik", "Koment nga My View; CM: Koment nga Discord")})
     with (
         patch.object(m3, "_assignee_names", AsyncMock(return_value={})),
         patch.object(m3, "_effective_task_assignee_ids", AsyncMock(return_value={})),
-        patch.object(m3, "_daily_rlz_values_by_task", AsyncMock(return_value={task.id: ("Problem teknik", "Koment nga My View")})),
+        patch.object(m3, "_daily_rlz_values_by_task", values),
     ):
         [refreshed] = asyncio.run(m3.refresh_m3_todo_explanations(db, [section], snapshot, day))
-    assert "Problem teknik | Koment nga My View" in refreshed["body"]
-    assert "08:00 Raporti" in refreshed["body"]
+    assert "Problem teknik | Koment nga My View; CM: Koment nga Discord" in refreshed["body"]
+    assert "Raporti i zakonshem" in refreshed["body"]
+    assert "Detyra ne pauze" not in refreshed["body"]
+    values.assert_awaited_once_with(db, [task], day, {}, {}, include_discord=True)
 
 
 def test_m3_pause_point_selects_the_interval_covering_the_next_reporting_day():

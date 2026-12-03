@@ -9,9 +9,27 @@ from app.models.discord_assistant import DiscordLink
 from app.models.discord_m2_question import DiscordM2Question
 from app.models.task import Task
 from app.models.task_assignee import TaskAssignee
+from app.services.daily_rlz_compliance import REASON_DEFINITIONS, REASON_LABELS
 from app.services.discord_task_status import is_wfe
 
 DAILY_PM_ANSWER = "task.daily_m2_pm_answer"
+PM_REASON_CODES = {code for code, _ in REASON_DEFINITIONS}
+
+
+def validate_pm_explanation(choice: str | None, reason: str | None, comment: str) -> tuple[str | None, str]:
+    if choice != "JO":
+        return None, ""
+    reason = (reason or "").strip()
+    if reason not in PM_REASON_CODES:
+        raise ValueError("Zgjidh arsyen pse nuk vazhdon në PM.")
+    comment = comment.strip()
+    if not comment:
+        raise ValueError("Shkruaj komentin pse nuk vazhdon në PM.")
+    return reason, comment
+
+
+def format_pm_explanation(reason: str | None, comment: str) -> str:
+    return " · ".join(filter(None, (REASON_LABELS.get(reason), comment)))
 
 
 async def eligible_tasks(db, day, user_id, task_id=None):
@@ -78,9 +96,13 @@ def report_choice(answers):
     return "JO" if "JO" in values else "PO" if "PO" in values else ""
 
 
-def sync_question(question, stamp, choice):
+def sync_question(question, stamp, choice, *, reason=None, comment=""):
     last = max((value for value in (question.answered_at, question.platform_answered_at) if value), default=None)
     if last is None or last < stamp:
         current = (question.platform_answer or {}) if last == question.platform_answered_at else {"comment": question.comment}
         question.platform_answer = {**current, "choice": choice}
+        if reason is not None:
+            question.platform_answer.update(reason_code=reason, comment=comment)
+        elif choice == "PO":
+            question.platform_answer.pop("reason_code", None)
         question.platform_answered_at = stamp

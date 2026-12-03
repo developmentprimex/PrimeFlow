@@ -16,10 +16,6 @@ KINDS = {'untouched': 'Pse nuk ka progres?', 'delivery': 'Dorëzimi M3',
          'tomorrow_task': 'A punohet nesër?', 'slot': 'Sloti 1H për nesër'}
 
 
-def requires_untouched_reason(row):
-    return bool(row.get('eight_am') or (row.get('deadline_important') and row.get('am_pm') == 'AM'))
-
-
 def collection_phase(now: datetime) -> str | None:
     local = now.astimezone(report_timezone())
     clock = local.time().replace(tzinfo=None)

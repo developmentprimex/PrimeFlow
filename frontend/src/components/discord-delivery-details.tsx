@@ -3,13 +3,14 @@
 import { ExternalLink } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { dailyChoiceTone } from "@/components/daily-pm-continuation"
+import { DiscordReplyFiles } from "@/components/discord-reply-files"
 import type { StaffDeliveryAnswer } from "@/components/daily-task-delivery"
 
 export type DiscordDelivery = {
   status: "on_time" | "late" | "missing" | "pending" | "unlinked" | "unavailable" | "ambiguous"
   verified_at?: string
   url?: string
-  details?: { content: string; attachments: { name: string; url?: string }[] }
+  details?: { content: string; report_date?: string; attachments: { name: string; url?: string }[] }
   staff_answer?: StaffDeliveryAnswer
 }
 
@@ -25,6 +26,7 @@ export function DiscordDeliveryStaffAnswer({ delivery }: { delivery?: DiscordDel
 export function DiscordDeliveryDetails({ delivery, label }: { delivery?: DiscordDelivery; label: string }) {
   const details = delivery?.details
   if (!details) return null
+  const showFiles = details.attachments.length > 0 && details.report_date && delivery.url
 
   return (
     <Dialog>
@@ -44,7 +46,10 @@ export function DiscordDeliveryDetails({ delivery, label }: { delivery?: Discord
             {details.content}
           </p>
         )}
-        {details.attachments.length > 0 && (
+        {showFiles && details.report_date ? (
+          <DiscordReplyFiles value={`${details.attachments.length} ${delivery.url}`}
+            report={{ report: "delivery", date: details.report_date }} expanded fallbackNames={details.attachments.map((file) => file.name)} />
+        ) : details.attachments.length > 0 && (
           <div className="space-y-2">
             <h3 className="text-sm font-semibold">Skedarët e bashkëngjitur</h3>
             <ul className="list-disc space-y-1 pl-5 text-sm [overflow-wrap:anywhere]">
@@ -58,7 +63,7 @@ export function DiscordDeliveryDetails({ delivery, label }: { delivery?: Discord
             </ul>
           </div>
         )}
-        {delivery.url && (
+        {delivery.url && !showFiles && (
           <a href={delivery.url} target="_blank" rel="noreferrer"
             className="flex w-fit items-center gap-1 text-sm underline underline-offset-2">
             Hap postimin në Discord <ExternalLink className="size-3" aria-hidden="true" />

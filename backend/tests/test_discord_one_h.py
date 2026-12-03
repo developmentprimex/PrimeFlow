@@ -42,6 +42,22 @@ def display(report):
 
 
 class QuestionTests(unittest.TestCase):
+    def test_active_pause_removes_new_and_already_prepared_one_h_questions(self):
+        active = task(title='08:00 Oferta', due_date=AT.date().isoformat())
+        day = AT.date().isoformat()
+        paused = {**active, 'pause_periods': [{'from': day, 'until': day}]}
+        for slot in ('10:00', '11:50'):
+            self.assertEqual(service.planned_tasks([paused], AT.date(), slot), [])
+        self.assertEqual(service.planned_tasks([paused], (AT + timedelta(days=1)).date(), '10:00'), [paused])
+
+        prepared = service.snapshot([active], AT)
+        self.assertEqual(display(prepared)['current']['id'], active['id'])
+        updated = service.refresh(prepared, [paused])
+        self.assertIsNone(display(updated)['current'])
+        with self.assertRaises(HTTPException) as raised:
+            service.save_answer(updated, active['id'], 'Koment', '', '123', AT)
+        self.assertEqual(raised.exception.status_code, 409)
+
     def test_due_today_priority_questions_follow_the_next_slots_until_done(self):
         day = AT.date().isoformat()
         early = task('TODO', None, title='08:00 Oferta', due_date=day)

@@ -5,7 +5,6 @@ import { Download, MailCheck, Plus, RefreshCw, Send, Settings2 } from "lucide-re
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -14,7 +13,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useAuth } from "@/lib/auth"
 import { applyOneHReportFilter } from "@/lib/one-h-report-filter"
 import { ReportTaskMarkerControls } from "@/components/report-task-marker-controls"
-import { DiscordReplyFiles } from "@/components/discord-reply-files"
+import { DiscordReportFilesDialog, type DiscordReportFileSource } from "@/components/discord-reply-files"
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { installReportNoteControls, ReportNoteAttachmentDialog, type ReportNoteAttachment, type ReportNoteAttachments } from "@/components/report-note-attachments"
 import type { NoteEmailHeadings, NoteEmailPreviews } from "@/lib/types"
 
@@ -39,7 +39,7 @@ export default function ReportManagementPage() {
   const [slot,setSlot] = React.useState("10:00")
   const [preview,setPreview] = React.useState<Preview|null>(null)
   const [noteFiles, setNoteFiles] = React.useState<ReportNoteAttachment[] | null>(null)
-  const [discordFiles, setDiscordFiles] = React.useState<{ value: string; date: string; slot: string } | null>(null)
+  const [discordFiles, setDiscordFiles] = React.useState<DiscordReportFileSource | null>(null)
   const discordFileEvents = React.useRef<AbortController | null>(null)
   React.useEffect(() => () => discordFileEvents.current?.abort(), [])
   const [strikesOnly,setStrikesOnly] = React.useState(false)
@@ -172,18 +172,12 @@ export default function ReportManagementPage() {
       const { reportDiscordFiles, reportDate, reportSlot } = link?.dataset ?? {}
       if (!link || !reportDiscordFiles || !reportDate || !reportSlot) return
       event.preventDefault()
-      setDiscordFiles({ value: `${reportDiscordFiles} ${link.href}`, date: reportDate, slot: reportSlot })
+      setDiscordFiles({ value: `${reportDiscordFiles} ${link.href}`, report: { report: "1H", date: reportDate, slot: reportSlot } })
     }, { signal: controller.signal })
   }
   const attachmentDialogs = <>
     <ReportNoteAttachmentDialog files={noteFiles} onClose={() => setNoteFiles(null)} />
-    <Dialog open={Boolean(discordFiles)} onOpenChange={(open) => { if (!open) setDiscordFiles(null) }}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto" aria-describedby={undefined}>
-        <DialogHeader><DialogTitle>Skedarët nga Discord</DialogTitle></DialogHeader>
-        {discordFiles && <DiscordReplyFiles key={discordFiles.value} value={discordFiles.value}
-          report={{ report: "1H", date: discordFiles.date, slot: discordFiles.slot }} expanded />}
-      </DialogContent>
-    </Dialog>
+    <DiscordReportFilesDialog selection={discordFiles} onClose={() => setDiscordFiles(null)} />
   </>
   const reportDetails = preview && (
     <details className="group rounded-md border bg-background">

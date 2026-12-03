@@ -62,6 +62,7 @@ from app.services.daily_rlz_compliance import (
 from app.services.audit import add_audit_log
 from app.services.daily_task_deliveries import DELIVERY_ANSWER_ACTION, DeliveryAnswer, staff_delivery_answers
 from app.services.daily_realization_explanation import require_report_progress_explanation, requires_daily_explanation
+from app.services.task_pause import pause_on_day
 from app.services.morning_task_follow_up import is_morning_priority_task
 from app.services.daily_realization_events import semantic_local_day
 
@@ -734,7 +735,7 @@ async def daily_report(
                     "deadline_is_overdue", "postponed_today",
                 ):
                     setattr(state, field, bool(requirement.get(field)))
-            if state is not None and item.task.id in progress_ids:
+            if state is not None and item.task.id in progress_ids and not pause_on_day(item.task.pause_periods, day):
                 require_report_progress_explanation(state)
     policy = await load_report_attendance(db, day)
     from app.services.mira_task_comments import comments_for_tasks
@@ -786,6 +787,7 @@ def _daily_rlz_state_out(
         selected_day=day, deadline=semantic_local_day(task.due_date),
         reason_code=row.reason_code if row else None,
         is_morning_priority=is_morning_priority_task(task),
+        is_paused=bool(pause_on_day(getattr(task, "pause_periods", None), day)),
     ) if task is not None else None
     reason_required = bool(requirement and requirement.reason_required)
     comment_required = bool(requirement and requirement.comment_required)

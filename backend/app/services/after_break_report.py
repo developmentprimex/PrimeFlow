@@ -66,6 +66,7 @@ from app.services.meetings_report import (
     apply_weekly_planner_task_order,
     _clean_task_title as _display_title,
     _daily_rlz_values_by_task,
+    merge_discord_unfinished_comments,
     _effective_task_assignee_ids,
     _initials,
     _is_open,
@@ -570,7 +571,7 @@ async def _append_unfinished_priority_explanations(
     mira_by_id = {str(task_id): update for task_id, update in mira_updates.items()}
     by_id = {str(task_id): fields for task_id, fields in values.items()}
     follow_up = await load_follow_up_comments(db, report_day, FOLLOW_UP_BY_SLOT) if include_morning_progress and rows else {}
-    discord_comments: dict[str, list[str]] = {}
+    discord_comments: dict[str, list[tuple[str, str]]] = {}
     progress_confirmations: dict[str, list[str]] = {}
     if selected:
         selected_ids = [task.id for task in selected]
@@ -590,6 +591,7 @@ async def _append_unfinished_priority_explanations(
                     (AuditLog.action == "task.discord_m2_comment") & (AuditLog.after["kind"].astext == "unfinished"),
                     AuditLog.action.in_(["task.discord_m2_comment", "task.discord_m2_answer"])
                     & (AuditLog.after["kind"].astext == "continuation")
+                    & AuditLog.after["choice"].astext.is_distinct_from("JO")
                     & AuditLog.after["question_id"].astext.in_(continued_from_am),
                 ),
             )
@@ -599,13 +601,16 @@ async def _append_unfinished_priority_explanations(
             comment = (evidence.get("comment") or "").strip()
             if comment:
                 initials = _initials(names.get(user_id))
-                target = progress_confirmations if evidence.get("continued") is True else discord_comments
-                target.setdefault(str(task_id), []).append(f"{initials}: {comment}" if initials != "-" else comment)
+                if evidence.get("continued") is True:
+                    progress_confirmations.setdefault(str(task_id), []).append(f"{initials}: {comment}" if initials != "-" else comment)
+                else:
+                    discord_comments.setdefault(str(task_id), []).append((initials, comment))
     result = []
     for row in rows:
         task_id = row[-1]
         reason, comment = by_id.get(task_id, ("-", "-"))
-        sources = ([comment] if comment != "-" else []) + discord_comments.get(task_id, [])
+        combined = merge_discord_unfinished_comments(comment, discord_comments.get(task_id, []))
+        sources = [combined] if combined != "-" else []
         manual = (overrides or {}).get(task_id, {})
         reason = manual.get("reason", reason) or "-"
         confirmation = progress_confirmations.get(task_id, [])

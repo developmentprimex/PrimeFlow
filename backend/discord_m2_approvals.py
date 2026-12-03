@@ -157,7 +157,7 @@ async def handle(bot, interaction):
         action = action[4:]
     prefix = 'task' if general else ''
     job = await bot.bridge(f'/bot/m2/postponements/tasks/{object_id}/open' if general else f'/bot/m2/{object_id}/open', actor)
-    if action == 'cancel':
+    if action == 'cancel' or (not general and job.get('paused')):
         await interaction.response.edit_message(content=questions.prompt(job), embed=None, view=questions.controls(job))
         return
     if action in {'request', 'dates'}:

@@ -202,7 +202,7 @@ async def _draft(db: AsyncSession, row: MeetingsReportDraft, *, refresh_symbols:
         "recipients": normalize_recipients(row.recipients),
         "sections": with_section_keys("meetings", await filter_report_sections(
             db, sections, row.report_date, tomorrow=row.tomorrow_date,
-            preserve_row_numbers_for={HV_TOMORROW_TITLE} if HV_TASK_IDS in (snapshot or {}) else None,
+            preserve_row_numbers_for={HV_TOMORROW_TITLE, SECTION_TITLES[3]},
         )),
         "generated_snapshot": snapshot,
         "status": row.status,

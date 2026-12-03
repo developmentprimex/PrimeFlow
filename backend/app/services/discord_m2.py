@@ -6,8 +6,10 @@ import json
 from datetime import datetime, time
 from app.services.daily_rlz_compliance import REASON_LABELS
 from app.services.daily_realization_explanation import reason_requires_comment
+from app.services.daily_m2_continuation import validate_pm_explanation
 from app.services.primeflow_report import report_timezone
 from app.services.discord_task_status import is_wfe
+from app.services.task_pause import is_paused_report_task
 
 KINDS = {"unfinished": "Detyrë AM / 08:00 / Deadline e pakryer",
          "postponed": "Pse u shty detyra?", "progress": "Progresi me GA / F / personalisht",
@@ -35,7 +37,8 @@ def question_rows(data: dict) -> list[tuple[str, dict]]:
                           ("postponed_am", "postponed"), (progress_section, "progress"), ("delivery", "delivery"),
                           ("pm_continuation", "continuation")):
         for row in data.get(section, []):
-            if not row.get("task_id") or is_wfe(row.get("status")) or (kind != "delivery" and row.get("status") == "DONE"):
+            if (not row.get("task_id") or is_paused_report_task(row) or is_wfe(row.get("status"))
+                    or (kind != "delivery" and row.get("status") == "DONE")):
                 continue
             key = context_key(kind, row)
             if key in seen:
@@ -55,8 +58,11 @@ def validate_answer(kind: str, reason: str | None, comment: str | None, choice: 
     if kind in {"delivery", "continuation"}:
         if choice not in {"PO", "JO"}:
             raise ValueError("Zgjidh PO ose JO.")
+        if kind == "continuation" and choice == "JO":
+            reason, comment = validate_pm_explanation(choice, reason, comment)
+            return reason, comment, choice
         if choice == "JO" and not comment:
-            raise ValueError("Shëno pse nuk vazhdon në PM." if kind == 'continuation' else "Shëno pse nuk është dorëzuar detyra.")
+            raise ValueError("Shëno pse nuk është dorëzuar detyra.")
     elif reason not in REASON_LABELS or (reason_requires_comment(reason) and not comment):
         raise ValueError("Zgjidh arsyen nga lista dhe plotëso komentin.")
     return (None if kind in {'delivery', 'continuation'} else reason or None), comment, choice if kind in {"delivery", "continuation"} else None

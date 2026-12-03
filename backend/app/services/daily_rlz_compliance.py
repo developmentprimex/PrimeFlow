@@ -97,10 +97,11 @@ def task_issue_codes(*, status: str, due_date: date | None, requires_one_h_slot:
     if status not in UNFINISHED:
         return []
     issues: list[str] = []
+    is_paused = bool(pause_on_day(pause_periods, day))
     requirement = requires_daily_explanation(
         status=status, selected_day=day, deadline=due_date,
         deadline_was_today=deadline_was_today, postponed_today=postponed_today, reason_code=reason_code,
-        is_morning_priority=is_morning_priority,
+        is_morning_priority=is_morning_priority, is_paused=is_paused,
     )
     if requirement.reason_required and not reason_code:
         issues.append("REASON_MISSING")
@@ -108,7 +109,7 @@ def task_issue_codes(*, status: str, due_date: date | None, requires_one_h_slot:
         issues.append("COMMENT_MISSING")
     if not is_system_task and (due_date is None or due_date <= day):
         issues.append("DUE_DATE_NOT_MOVED")
-    if not is_system_task and requires_one_h_slot and not one_h_report_slot and not pause_on_day(pause_periods, day):
+    if not is_system_task and requires_one_h_slot and not one_h_report_slot and not is_paused:
         issues.append("ONE_H_SLOT_MISSING")
     return issues
 
@@ -283,6 +284,7 @@ async def build_daily_rlz_compliance(db: AsyncSession, *, user_id: uuid.UUID, da
             status=status, selected_day=day, deadline=due,
             deadline_was_today=deadline_was_today, postponed_today=postponed_today, reason_code=reason,
             is_morning_priority=is_morning_priority,
+            is_paused=bool(pause_on_day(task.pause_periods, day)),
         )
         item = {
             "task_id": str(task.id), "title": task.title, "status": status,

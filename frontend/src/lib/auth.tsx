@@ -6,7 +6,7 @@ import { useTaskPostponement } from "@/components/task-postponement-dialog"
 import { withPostponementExplanation } from "@/lib/task-postponement"
 import { useTaskPauseExplanation, withPauseExplanation } from "@/components/task-pause-explanation"
 import { useTaskReportingChoice } from "@/components/task-reporting-choice-dialog"
-import { slotReminderRequest, withTaskReportingChoice } from "@/lib/task-reporting-choice"
+import { withTaskReportingChoice } from "@/lib/task-reporting-choice"
 
 import { API_HTTP_URL, API_HTTP_FALLBACK_URL, API_WS_URL } from "@/lib/config"
 import { clearDepartmentBootstrapCache } from "@/lib/department-bootstrap-cache"
@@ -258,7 +258,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const userId = user?.id ?? null
   const { requestExplanation, postponementDialog } = useTaskPostponement(userId)
   const { requestPauseExplanation, pauseDialog } = useTaskPauseExplanation(userId)
-  const { requestChoiceExplanation, reportingChoiceDialog } = useTaskReportingChoice(userId)
+  const { requestChoiceExplanation, requestSlotReminder, reportingChoiceDialog } = useTaskReportingChoice(userId)
 
   React.useEffect(() => {
     tokenRef.current = token
@@ -676,11 +676,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       const canShareRequest = method === "GET" && init.body == null && init.signal == null
       if (!canShareRequest) {
-        const send = slotReminderRequest(executeRequest, requestChoiceExplanation)
-        return withPauseExplanation(path, init, request => withPostponementExplanation(
-          path, request, updated => withTaskReportingChoice(path, updated, send, requestChoiceExplanation), requestExplanation,
-        ), requestPauseExplanation,
-        )
+        return withTaskReportingChoice(path, init, (request, noteActualRequest) => withPauseExplanation(
+          path, request, updated => withPostponementExplanation(path, updated, finalRequest => {
+            noteActualRequest(finalRequest)
+            return executeRequest(finalRequest)
+          }, requestExplanation), requestPauseExplanation,
+        ), requestChoiceExplanation, requestSlotReminder)
       }
 
       const requestKey = createRequestKey(url, headers, init)
@@ -717,7 +718,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [requestExplanation, requestChoiceExplanation, requestPauseExplanation]
+    [requestExplanation, requestChoiceExplanation, requestSlotReminder, requestPauseExplanation]
   )
 
   const prefetchApiFetch = React.useCallback(

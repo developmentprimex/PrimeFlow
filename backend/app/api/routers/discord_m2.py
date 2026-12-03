@@ -26,6 +26,7 @@ from app.services import discord_m2 as service, m2_reporting_points as reports
 from app.services import daily_m2_continuation as pm
 from app.services.audit import add_audit_log
 from app.services.daily_rlz_compliance import REASON_DEFINITIONS, REASON_LABELS
+from app.services.discord_task_status import PAUSED_TASK_MESSAGE, is_wfe, question_is_paused
 from app.services.primeflow_report import report_timezone
 from app.services.morning_task_follow_up import task_model_groups
 from app.services.report_reorganization_reasons import (
@@ -116,12 +117,12 @@ async def collect_questions(db: AsyncSession, *, now: datetime, only_user_id: uu
     pm_ids = {uuid.UUID(row["task_id"]) for kind, row in candidates if kind == "continuation"}
     web_choices = await pm.daily_answers(db, day, pm_ids) if pm_ids else {}
     ids = {uuid.UUID(row['task_id']) for _, row in candidates}
-    task_rows = (await db.execute(select(Task.id, Task.assigned_to, Task.status).where(
+    task_rows = (await db.execute(select(Task.id, Task.assigned_to, Task.status, Task.pause_periods).where(
         Task.id.in_(ids), Task.is_active.is_(True)))).all() if ids else []
-    owners = {task_id: {owner} if owner else set() for task_id, owner, _ in task_rows}
-    from app.services.discord_task_status import is_wfe
-    waiting = {task_id for task_id, _, status in task_rows if is_wfe(status)}
-    done = {task_id for task_id, _, status in task_rows if str(getattr(status, 'value', status)) == 'DONE'}
+    owners = {task_id: {owner} if owner else set() for task_id, owner, _, _ in task_rows}
+    unavailable = {task_id for task_id, _, status, pauses in task_rows
+                   if is_wfe(status) or question_is_paused(status, pauses, day)}
+    done = {task_id for task_id, _, status, _ in task_rows if str(getattr(status, 'value', status)) == 'DONE'}
     if ids:
         for task_id, owner in (await db.execute(select(TaskAssignee.task_id, TaskAssignee.user_id).where(TaskAssignee.task_id.in_(ids)))).all():
             if task_id in owners:
@@ -133,7 +134,7 @@ async def collect_questions(db: AsyncSession, *, now: datetime, only_user_id: uu
     for link in links:
         for kind, snapshot in candidates:
             task_id = uuid.UUID(snapshot['task_id'])
-            if task_id in waiting or (kind != 'delivery' and task_id in done):
+            if task_id in unavailable or (kind != 'delivery' and task_id in done):
                 continue
             if link.user_id not in owners.get(task_id, set()):
                 continue
@@ -178,7 +179,8 @@ async def collect_questions(db: AsyncSession, *, now: datetime, only_user_id: uu
         by_id = {str(q.id): q for q in existing.values()}
         jobs = [await m2_payload(db, by_id[job['id']],
             next(link for link in links if link.discord_user_id == job['discord_user_id'])) for job in jobs]
-        jobs = [job for job in jobs if job['kind'] != 'continuation' or not job.get('my_view_pm_choice')]
+        jobs = [job for job in jobs if not job.get('paused')
+                and (job['kind'] != 'continuation' or not job.get('my_view_pm_choice'))]
     await db.commit()
     return {'jobs': jobs, 'day': day.isoformat()}
 
@@ -216,10 +218,51 @@ class Comment(Actor):
 
 class ReportComment(Comment):
     continued: bool = False
+    reason_code: str | None = Field(default=None, max_length=40)
 
 
-class ContinuePM(Comment):
+class ContinuePM(Actor):
+    request_id: str = Field(pattern=r'^\d{1,32}$')
+    choice: Literal['PO', 'JO'] = 'PO'
+    reason_code: str | None = Field(default=None, max_length=40)
+    comment: str = Field(default='', max_length=4000)
     expected_answered_at: datetime | None = None
+
+
+def validate_am_explanation(reason_code: str | None, comment: str) -> str:
+    if reason_code not in REASON_LABELS:
+        raise HTTPException(422, 'Zgjidh arsyen nga lista.')
+    if not (text := comment.strip()):
+        raise HTTPException(422, 'Plotëso komentin për AM.')
+    return text
+
+
+async def has_comment_request(db, question, user, request_id):
+    return (await db.execute(select(AuditLog.id).where(AuditLog.entity_type == 'task',
+        AuditLog.entity_id == question.task_id, AuditLog.actor_user_id == user.id,
+        AuditLog.action.in_(['task.discord_m2_comment', 'task.discord_m2_answer']),
+        AuditLog.after['question_id'].astext == str(question.id),
+        AuditLog.after['request_id'].astext == request_id))).first() is not None
+
+
+async def save_daily_explanation(db, question, user, reason, comment):
+    state = insert(TaskDailyRlzState).values(task_id=question.task_id, user_id=user.id,
+        day_date=question.day, reason_code=reason, comment=comment, updated_at=question.answered_at)
+    await db.execute(state.on_conflict_do_update(constraint='uq_task_daily_rlz_state_task_user_day',
+        set_={'reason_code': reason, 'comment': comment, 'updated_at': question.answered_at}))
+
+
+async def record_am_explanation(db, report, question, user, request_id, reason, comment):
+    question.reason_code, question.comment = reason, comment
+    question.answered_at = datetime.now(timezone.utc)
+    await save_daily_explanation(db, question, user, reason, comment)
+    await db.flush()
+    await update_report_answers(db, report, question)
+    report.updated_by, report.status, report.last_error = user.id, 'DRAFT', None
+    add_audit_log(db=db, actor_user_id=user.id, entity_type='task', entity_id=question.task_id,
+        action='task.discord_m2_answer', after={'question_id': str(question.id), 'request_id': request_id,
+            'kind': question.kind, 'day': question.day.isoformat(), 'reason_code': reason,
+            'comment': comment, 'choice': question.choice, 'context': question.snapshot})
 
 
 @router.post('/{question_id}/continue-pm')
@@ -227,11 +270,17 @@ async def continue_unfinished(question_id: uuid.UUID, payload: ContinuePM, db: A
     source, link, user = await own_question(db, question_id, payload)
     if source.kind != 'unfinished':
         raise HTTPException(422, 'Ky veprim vlen vetëm për detyrën AM të pambyllur.')
-    comment = payload.comment.strip()
-    if not comment:
-        raise HTTPException(422, 'Shpjego pse detyra nuk u krye në AM para se të vazhdosh në PM.')
+    try:
+        reason, comment = pm.validate_pm_explanation(payload.choice, payload.reason_code, payload.comment)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     # Lock order matches ordinary M2 answers; no task fields are changed here.
-    report = await reports.locked_report(db, source.day)
+    await reports.locked_report(db, source.day)
+    task = await task_owned(db, user.id, source.task_id)
+    if question_is_paused(task.status, getattr(task, 'pause_periods', None), source.day):
+        raise HTTPException(409, PAUSED_TASK_MESSAGE)
+    if await has_comment_request(db, source, user, payload.request_id):
+        return await open_question(source.id, payload, db)
     saved = await pm.daily_answers(db, source.day, [source.task_id], user.id)
     if user.id in saved.get(source.task_id, {}):
         raise HTTPException(409, 'PËRGJIGJA për PM është ruajtur në My View. Rifresko mesazhin.')
@@ -252,15 +301,12 @@ async def continue_unfinished(question_id: uuid.UUID, payload: ContinuePM, db: A
     elif not reports.select_task_sections([await db.get(Task, source.task_id)], [], source.day)['pm_continuation']:
         question.snapshot = {**question.snapshot, 'continued_from_am': True}
     effective = question_payload(question, link)
-    # The AM explanation and PM choice commit together. Keep the AM note separate
-    # from a reason/realization answer and append the personal comment only once,
-    # through the ordinary PM answer below.
-    await record_report_comment(db, report, source, user, payload, comment)
+    if payload.choice == 'PO' and effective.get('choice') == 'PO':
+        comment = effective.get('comment') or ''
     expected = (payload.expected_answered_at if 'expected_answered_at' in payload.model_fields_set
                 else effective.get('answered_at'))
     await answer(question.id, Answer(**{key: getattr(payload, key) for key in Actor.model_fields},
-        choice='PO', comment=comment, expected_answered_at=expected), db)
-    await db.commit()  # Also persist an AM note if the PM answer was already identical.
+        choice=payload.choice, reason_code=reason, comment=comment, expected_answered_at=expected), db)
     return await open_question(source.id, payload, db)
 
 
@@ -291,30 +337,35 @@ async def add_comment(question_id: uuid.UUID, payload: ReportComment, db: AsyncS
     if not comment:
         raise HTTPException(422, 'Shkruaj komentin.')
     report = await reports.locked_report(db, question.day)
+    task = await task_owned(db, user.id, question.task_id)
+    if question_is_paused(task.status, getattr(task, 'pause_periods', None), question.day):
+        raise HTTPException(409, PAUSED_TASK_MESSAGE)
+    reason = None
+    if question.kind == 'unfinished' and not continued:
+        reason = payload.reason_code
+        comment = validate_am_explanation(reason, comment)
     if continued:
         await db.refresh(question)
-        task = await task_owned(db, user.id, question.task_id)
         if (question.kind != 'unfinished' or getattr(task.status, 'value', task.status) != 'IN_PROGRESS'
                 or not task_model_groups(task, question.day, include_planned_days=True)):
             raise HTTPException(409, 'Konfirmimi vlen për detyrat 08:00 ose Deadline AM që janë në progres.')
         if question.choice == 'PO':
             return {'ok': True}
-    duplicate = (await db.execute(select(AuditLog.id).where(AuditLog.entity_type == 'task',
-        AuditLog.entity_id == question.task_id, AuditLog.actor_user_id == user.id,
-        AuditLog.action == 'task.discord_m2_comment', AuditLog.after['request_id'].astext == payload.request_id))).first()
-    if duplicate:
+    if await has_comment_request(db, question, user, payload.request_id):
         return {'ok': True}
-    body = f'M2 {question.day:%d.%m.%Y} — Koment\n{comment}'
+    body = f'M2 {question.day:%d.%m.%Y} — Koment\n' + (f'{REASON_LABELS[reason]}\n' if reason else '') + comment
     existing = (await db.execute(select(TaskUserComment).where(TaskUserComment.task_id == question.task_id,
         TaskUserComment.user_id == user.id).with_for_update())).scalar_one_or_none()
     if existing:
         existing.comment = '\n\n'.join(part for part in (existing.comment, body) if part)
     else:
         db.add(TaskUserComment(task_id=question.task_id, user_id=user.id, comment=body))
-    await record_report_comment(db, report, question, user, payload, comment)
+    if reason:
+        await record_am_explanation(db, report, question, user, payload.request_id, reason, comment)
+    else:
+        await record_report_comment(db, report, question, user, payload, comment)
     if continued:
         question.choice = 'PO'
-    # This is a note, not an answer: preserve choice, reason and answered_at.
     await db.commit()
     return {'ok': True}
 
@@ -345,7 +396,15 @@ async def update_report_answers(db, report, question):
         Question.context_key == question.context_key, Question.answered_at.is_not(None))
         .order_by(Question.answered_at, Question.id))).all()
     answers = dict(report.manual_answers or {})
-    comment = '\n'.join(f'{user.full_name or user.username}: {q.comment or "Dorëzuar"}' for q, user in pairs)
+    replies = []
+    for reply, owner in pairs:
+        text = reply.comment or ''
+        if question.kind == 'continuation' and reply.choice == 'JO':
+            text = pm.format_pm_explanation(reply.reason_code, text)
+        if question.kind == 'continuation' and not text:
+            continue
+        replies.append(f'{owner.full_name or owner.username}: {text or "Dorëzuar"}')
+    comment = '\n'.join(replies)
     if question.kind != 'postponed':
         # Standalone notes survive a later Po/Jo answer on the same question.
         notes = (await db.execute(select(AuditLog, User).join(User, User.id == AuditLog.actor_user_id).where(
@@ -369,7 +428,20 @@ async def update_report_answers(db, report, question):
     if question.kind == 'progress':
         reasons = {q.reason_code for q, _ in pairs}
         answers[f'progress_reason:{question.task_id}'] = next(iter(reasons)) if len(reasons) == 1 else 'OTHER'
-    elif question.kind in {'unfinished', 'postponed'}:
+    elif question.kind == 'unfinished':
+        reasons = {q.reason_code for q, _ in pairs if q.reason_code}
+        reason_key = f'unfinished_reason:{question.task_id}'
+        if len(reasons) == 1:
+            answers[reason_key] = next(iter(reasons))
+        elif reasons:
+            answers.pop(reason_key, None)
+            reason = '\n'.join(f'{owner.full_name or owner.username}: {REASON_LABELS.get(reply.reason_code, reply.reason_code)}'
+                               for reply, owner in pairs if reply.reason_code)
+            report.data = {**(report.data or {}), 'unfinished_priority': [
+                {**row, 'reason': reason} if row['task_id'] == str(question.task_id) else row
+                for row in (report.data or {}).get('unfinished_priority', [])
+            ]}
+    elif question.kind == 'postponed':
         reasons = {q.reason_code for q, _ in pairs}
         answers[f'{question.kind}_reason:{question.task_id}'] = next(iter(reasons)) if len(reasons) == 1 else 'OTHER'
     report.manual_answers = answers
@@ -379,7 +451,8 @@ async def update_report_answers(db, report, question):
 async def answer(question_id: uuid.UUID, payload: Answer, db: AsyncSession = Depends(get_db)):
     question, link, user = await own_question(db, question_id, payload)
     task = await task_owned(db, user.id, question.task_id)
-    from app.services.discord_task_status import is_wfe
+    if question_is_paused(task.status, getattr(task, 'pause_periods', None), question.day):
+        raise HTTPException(409, PAUSED_TASK_MESSAGE)
     if is_wfe(task.status):
         raise HTTPException(409, 'Detyra është WFE; nuk kërkohet përgjigje në Discord.')
     if question.kind != 'delivery' and str(getattr(task.status, 'value', task.status)) == 'DONE':
@@ -435,10 +508,7 @@ async def answer(question_id: uuid.UUID, payload: Answer, db: AsyncSession = Dep
     question.reason_code, question.comment, question.choice = reason, comment, choice
     question.answered_at = datetime.now(timezone.utc)
     if question.kind not in {'delivery', 'continuation'}:
-        state = insert(TaskDailyRlzState).values(task_id=question.task_id, user_id=user.id,
-            day_date=question.day, reason_code=reason, comment=comment)
-        await db.execute(state.on_conflict_do_update(constraint='uq_task_daily_rlz_state_task_user_day',
-            set_={'reason_code': reason, 'comment': comment, 'updated_at': func.now()}))
+        await save_daily_explanation(db, question, user, reason, comment)
     # Keep the existing personal task comment and append the M2 response.
     label = service.KINDS[question.kind]
     body = f'M2 {question.day:%d.%m.%Y} — {label}\n' + (f'{REASON_LABELS[reason]}\n' if reason else '')

@@ -16,6 +16,44 @@ from tests import test_discord_m3_database as m3_fixtures
 
 
 class ReportUITests(unittest.IsolatedAsyncioTestCase):
+    async def test_auto_m2_delivery_rechecks_a_pause_after_claim(self):
+        from app.services.discord_task_status import PAUSED_TASK_MESSAGE
+
+        job = {'id': 'pm', 'kind': 'continuation', 'discord_user_id': '11', 'guild_id': '22',
+               'channel_id': '33', 'answered': False, 'snapshot': {'title': 'Test'}}
+        paused = {**job, 'paused': True, 'platform_status': PAUSED_TASK_MESSAGE}
+        bot = SimpleNamespace(private_channel=AsyncMock(return_value=SimpleNamespace(id=33)),
+                              bridge=AsyncMock(return_value=paused), http=SimpleNamespace(request=AsyncMock()))
+        await discord_m2_client.send_one(bot, job)
+        bot.http.request.assert_not_awaited()
+        self.assertNotIn('?', discord_m2_client.prompt(paused))
+        self.assertEqual([item.label for item in discord_m2_client.controls(paused).children], ['Hap detyrën'])
+
+    async def test_auto_m3_delivery_rechecks_a_pause_after_claim(self):
+        from app.services.discord_task_status import PAUSED_TASK_MESSAGE
+
+        job = {'id': 'task', 'kind': 'untouched', 'discord_user_id': '11', 'guild_id': '22',
+               'channel_id': '33', 'answered': False}
+        paused = {**job, 'paused': True, 'resolved': PAUSED_TASK_MESSAGE}
+        bot = SimpleNamespace(private_channel=AsyncMock(return_value=SimpleNamespace(id=33)),
+                              bridge=AsyncMock(side_effect=[{'jobs': [job]}, paused]), http=SimpleNamespace(request=AsyncMock()))
+        await discord_m3_client.deliver(bot)
+        bot.http.request.assert_not_awaited()
+        self.assertEqual([call.args[0] for call in bot.bridge.await_args_list], ['/bot/m3/claim', '/bot/m3/task/open'])
+
+    async def test_personal_reports_skip_tasks_paused_after_loading(self):
+        for kind in ('m2', 'm3'):
+            job = {'id': 'one', 'kind': 'delivery', 'snapshot': {'title': 'Task'}}
+            channel = SimpleNamespace(send=AsyncMock())
+            bot = SimpleNamespace(private_channel=AsyncMock(return_value=channel), bridge=AsyncMock(side_effect=[
+                {'jobs': [job], 'day': '2026-10-29'}, {**job, 'paused': True},
+            ]))
+            interaction = SimpleNamespace(guild_id=22, channel_id=33, user=SimpleNamespace(id=11),
+                                          edit_original_response=AsyncMock())
+            await discord_reports.show(bot, interaction, kind)
+            channel.send.assert_not_awaited()
+            self.assertIn('Nuk ke pika', interaction.edit_original_response.await_args.kwargs['content'])
+
     async def test_m2_skips_a_pm_question_answered_in_my_view_after_loading_report(self):
         job = {'id': 'pm', 'kind': 'continuation', 'discord_user_id': '11',
                'snapshot': {'title': 'Task'}}

@@ -279,6 +279,7 @@ def _delivery_details(message: dict, *, live: bool) -> dict:
 def _delivery_results(
     rows: list[dict], messages: list[dict] | None, day: date, now: datetime, *,
     guild_id: str | None = None, complete: bool = True, include_details: bool = False,
+    attachment_message_id: str | None = None,
 ) -> list[dict]:
     titles = Counter((row["discord_id"], _normalize(row["title"])) for row in rows)
     matches = defaultdict(dict)
@@ -322,6 +323,9 @@ def _delivery_results(
                 }
                 if include_details:
                     record["details"] = _delivery_details(message, live=complete)
+                    record["details"]["report_date"] = day.isoformat()
+                if message_id == attachment_message_id and message.get("attachments"):
+                    record["attachment_author"] = message["author"]["id"]
             elif messages is None or not complete:
                 record["status"] = "unavailable"
             deliveries[slot] = record
@@ -331,7 +335,7 @@ def _delivery_results(
 
 
 async def checked_deliveries(
-    db: AsyncSession, day: date, *, include_details: bool = False,
+    db: AsyncSession, day: date, *, include_details: bool = False, attachment_message_id: str | None = None,
 ) -> tuple[datetime, str, bool, list[dict]]:
     now = datetime.now(report_timezone())
     guild_id = await _staff_guild(db)
@@ -349,19 +353,35 @@ async def checked_deliveries(
                 log.warning("Discord task delivery history unavailable (%s)", type(exc).__name__)
             messages = await _archived_messages(db, guild_id, authors, day, now)
             source = "archive" if messages else "unavailable"
+    checked = _delivery_results(rows, messages, day, now, guild_id=guild_id, complete=source == "live",
+                                include_details=include_details, attachment_message_id=attachment_message_id)
+    if attachment_message_id is not None:
+        return now, source, False, checked
     comment_model = DiscordTaskDeliveryComment
     comments_available = await _comments_available(db)
     comments = dict((await db.execute(select(comment_model.row_id, comment_model.comment).where(
         comment_model.report_date == day,
     ))).tuples().all()) if rows and comments_available else {}
-    checked = _delivery_results(rows, messages, day, now, guild_id=guild_id, complete=source == "live",
-                                include_details=include_details)
     answers = await staff_delivery_answers(db, day, {UUID(row["task_id"]) for row in checked})
     for row in checked:
         for slot, delivery in row["deliveries"].items():
             if answer := answers.get(row["id"], {}).get(slot):
                 delivery["staff_answer"] = answer
     return now, source, comments_available, [{**row, "comment": comments.get(row["id"], "")} for row in checked]
+
+
+async def delivery_attachment_links(db: AsyncSession, day: date, message_id: str) -> list[dict]:
+    from app.services.discord_ga_replies import fetch_discord_message_attachments
+
+    _, _, _, rows = await checked_deliveries(db, day, attachment_message_id=message_id)
+    author = next((delivery["attachment_author"] for row in rows for delivery in row["deliveries"].values()
+                   if delivery.get("attachment_author")), None)
+    if not author:
+        raise HTTPException(404, "Mesazhi me skedarë nuk gjendet në dorëzimet e kësaj date.")
+    return await fetch_discord_message_attachments(
+        settings.DISCORD_GA_REPLIES_CHANNEL_ID, message_id, author,
+        bot_token=settings.GA_DISCORD_MENTIONS_BOT_TOKEN or settings.DISCORD_BOT_TOKEN,
+    )
 
 
 async def with_discord_delivery(db: AsyncSession, report: dict, slot: str) -> dict:

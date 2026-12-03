@@ -13,12 +13,29 @@ from app.services.daily_rlz_compliance import (
 
 
 @pytest.mark.parametrize("reason_code", ["PV", "WEEKLY_PLANNING"])
-def test_comment_exempt_reason_counts_as_complete_explanation(reason_code):
+def test_comment_exempt_reason_applies_to_progress_and_untouched_work(reason_code):
     day = date(2026, 11, 25)
-    fields = dict(status="TODO", due_date=day, requires_one_h_slot=False,
+    fields = dict(due_date=day, requires_one_h_slot=False,
                   one_h_report_slot=None, comment=None, day=day)
-    assert "COMMENT_MISSING" not in task_issue_codes(**fields, reason_code=reason_code)
-    assert "COMMENT_MISSING" in task_issue_codes(**fields, reason_code="OTHER")
+    assert "COMMENT_MISSING" not in task_issue_codes(**fields, status="IN_PROGRESS", reason_code=reason_code)
+    assert "COMMENT_MISSING" not in task_issue_codes(**fields, status="TODO", reason_code=reason_code)
+    assert "COMMENT_MISSING" in task_issue_codes(**fields, status="TODO", reason_code="OTHER")
+
+
+def test_daily_report_todo_comment_required_and_pause_excluded():
+    task = SimpleNamespace(title="Detyrë e zakonshme", status="TODO", due_date=DAY, completed_at=None)
+    saved = SimpleNamespace(reason_code="PV", comment=None, updated_at=None)
+    current = _daily_rlz_state_out(saved, DAY, task=task)
+    assert current.reason_required and not current.comment_required and not current.comment_missing
+    saved.reason_code = "TECHNICAL_PROBLEM"
+    current = _daily_rlz_state_out(saved, DAY, task=task)
+    assert current.comment_required and current.comment_missing
+
+    task.pause_periods = [{"from": str(DAY), "until": str(DAY)}]
+    paused = _daily_rlz_state_out(saved, DAY, task=task)
+    assert not paused.requires_explanation
+    assert not task_issue_codes(status="TODO", due_date=date(2026, 8, 13), requires_one_h_slot=False,
+                                one_h_report_slot=None, reason_code=None, day=DAY, pause_periods=task.pause_periods)
 from app.services.daily_rlz_control_delivery import render_html, render_plain, subject_for
 from app.api.routers.reports import _daily_rlz_state_out
 

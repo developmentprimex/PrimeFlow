@@ -159,6 +159,7 @@ class Settings(BaseSettings):
     MS_MAIL_IT_CLIENT_ID: str | None = None
     MS_MAIL_IT_CLIENT_SECRET: str | None = None
     MS_MAIL_IT_TENANT_ID: str | None = None
+    MAILBOX_AUTO_SYNC_ENABLED: bool = True
     GMAIL_PX_EU_CLIENT_ID: str | None = None
     GMAIL_PX_EU_CLIENT_SECRET: str | None = None
     GMAIL_PX_EU_REDIRECT_URI: str | None = None

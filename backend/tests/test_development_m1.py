@@ -198,6 +198,30 @@ def test_m1_save_rejects_characters_that_excel_cannot_export():
         ReorganizationUpdate(report_date=date(2026, 11, 27), body="KOMENT: \x0b")
 
 
+@pytest.mark.parametrize("slot", ["m1", "m2"])
+def test_development_reorganization_returns_department_reasons_separate_from_manual_body(slot):
+    from fastapi import Response
+    from app.api.routers import departments
+
+    department_id = uuid4()
+    day = date(2026, 11, 27)
+    reasons = [{"day": "27.11.2026", "person": "Ana Dev", "title": "Test", "reason": "Problem teknik", "comment": ""}]
+    staff = SimpleNamespace(role=UserRole.STAFF, department_id=department_id)
+    db = SimpleNamespace(scalar=AsyncMock(return_value=department_id))
+    response = Response()
+    with (
+        patch.object(departments, "_development_reorganization_day", return_value=day),
+        patch.object(departments, "read_development_reorganization", AsyncMock(return_value="KOMENT: Manual")),
+        patch.object(departments, "load_reorganization_reasons", AsyncMock(return_value=reasons)) as read_reasons,
+    ):
+        result = asyncio.run(departments.get_development_reorganization(slot, response, db, staff))
+    assert result == {"date": day.isoformat(), "body": "KOMENT: Manual", "can_edit": True,
+                      "reorganization_reasons": reasons}
+    assert read_reasons.await_args.args[:2] == (db, day)
+    assert read_reasons.await_args.kwargs == {"report": slot.upper(), "department_id": department_id}
+    assert response.headers["Cache-Control"] == "no-store"
+
+
 def test_m1_excel_places_the_colored_answer_directly_under_the_checked_question():
     checked = ChecklistItem(id=uuid4(), item_type=ChecklistItemType.CHECKBOX, title="PX Notes të reja?",
                             day="M1", is_checked=True, position=1)
@@ -223,6 +247,8 @@ def test_m1_excel_places_the_colored_answer_directly_under_the_checked_question(
          ]},
     ]}
     db = AsyncMock()
+    development_id = uuid4()
+    db.scalar.return_value = development_id
     db.execute.return_value = Mock(**{"scalars.return_value.all.return_value": [
         SimpleNamespace(items=[manual, checked, hidden, combined]),
     ]})
@@ -238,6 +264,9 @@ def test_m1_excel_places_the_colored_answer_directly_under_the_checked_question(
         patch("app.api.routers.exports.build_development_m1", new=AsyncMock(return_value=report)),
         patch("app.api.routers.exports.build_development_m2", new=AsyncMock(return_value=None)),
         patch("app.api.routers.exports.read_development_reorganization", new=AsyncMock(return_value=body)),
+        patch("app.api.routers.exports.load_reorganization_reasons", new=AsyncMock(return_value=[{
+            "day": "25.11.2026", "person": "Dev Person", "title": "Test", "reason": "Problem teknik", "comment": "",
+        }])) as read_reasons,
     ):
         workbook = load_workbook(io.BytesIO(asyncio.run(download())))
 
@@ -254,7 +283,8 @@ def test_m1_excel_places_the_colored_answer_directly_under_the_checked_question(
     assert workbook.active["B10"].value == "Rishiko planin\nIn progress · Dev Colleague, Dev Person\nKontrollo afatet"
     assert workbook.active["B11"].value == "A KA RIORGANIZIM?"
     assert workbook.active["B12"].value == "BZ M1: PO"
-    assert workbook.active["B13"].value == "KOMENT: Ndryshojmë planin\nPër pasdite"
+    assert workbook.active["B13"].value == "KOMENT: Ndryshojmë planin\nPër pasdite\n1) DP: PROBLEM TEKNIK- Test"
+    assert read_reasons.await_args.kwargs == {"report": "M1", "department_id": development_id}
     assert workbook.active["B15"].value == "MBINGARKESË: JO"
     assert workbook.active["B16"].value == "SI BËHET RIORGANIZIMI?: Rishpërndajmë punën"
     titles = [cell.value for cell in workbook.active["B"]]

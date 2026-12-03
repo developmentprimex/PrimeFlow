@@ -20,6 +20,27 @@ if AVAILABLE:
 
 @unittest.skipUnless(AVAILABLE, "Install requirements-discord.txt to test the Discord worker")
 class DiscordBotTests(unittest.IsolatedAsyncioTestCase):
+    async def test_slot_conflict_button_submits_the_peer_slot_without_a_reason(self):
+        operator = SimpleNamespace(bridge=AsyncMock(return_value={"status": "DONE"}), show_result=AsyncMock())
+        source = SimpleNamespace(user=SimpleNamespace(id=11), followup=SimpleNamespace(send=AsyncMock()))
+        await bot.PrimeFlowBot.show_reporting_choice(operator, source, {
+            "reporting_choice_id": "100", "message": "Zgjidh slotin",
+            "reporting_choice": {
+                "field": "slot", "person": "Owner", "task_title": "Shared task", "label": "11:00",
+                "peers": [{"person": "Colleague", "label": "10:00", "value": "10:00"}],
+            },
+        })
+        view = source.followup.send.await_args.kwargs["view"]
+        button = next(item for item in view.children if item.label == "Si kolegu: 10:00")
+        click = SimpleNamespace(id=101, user=SimpleNamespace(id=11), guild_id=22, channel_id=33,
+                                response=SimpleNamespace(defer=AsyncMock()))
+        await button.callback(click)
+        path, payload = operator.bridge.await_args.args
+        self.assertEqual(path, "/bot/command")
+        self.assertEqual(payload["reporting_choice_request_id"], "100")
+        self.assertEqual(payload["reporting_choice_slot"], "10:00")
+        self.assertNotIn("reporting_choice_reason", payload)
+
     async def test_personal_channel_names_use_people_and_resolve_name_collisions(self):
         self.assertEqual(bot.personal_channel_name('Rinesa Ahmedi'), 'primeflow-rinesa')
         self.assertEqual(bot.personal_channel_name('Elsa Ferati'), 'primeflow-elsa')

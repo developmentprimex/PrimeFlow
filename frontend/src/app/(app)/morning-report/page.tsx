@@ -4,6 +4,7 @@ import * as React from "react"
 import { ReportTaskSymbolsPanel } from "@/components/report-task-symbols-panel"
 import { ReportMailbox } from "@/components/report-mailbox"
 import { installReportNoteControls, ReportNoteAttachmentDialog, ReportNoteCell, type ReportNoteAttachment, type ReportNoteAttachments } from "@/components/report-note-attachments"
+import { DiscordReportFilesDialog, installDiscordReportPreviewLinks, type DiscordReportFileSource } from "@/components/discord-reply-files"
 import { NoteEmailPreview, reportEmailNoteDetails } from "@/components/note-email-preview"
 import type { NoteEmailHeadings, NoteEmailPreviews } from "@/lib/types"
 import { Eye, History, Pencil, RefreshCw, Save, Send, Settings } from "lucide-react"
@@ -202,6 +203,7 @@ export default function MorningReportPage() {
   const [sending, setSending] = React.useState(false)
   const [preview, setPreview] = React.useState<{ html: string; plain_text: string; note_attachments?: ReportNoteAttachments; note_emails?: NoteEmailPreviews; note_email_headings?: NoteEmailHeadings } | null>(null)
   const [noteFiles, setNoteFiles] = React.useState<ReportNoteAttachment[] | null>(null)
+  const [discordFiles, setDiscordFiles] = React.useState<DiscordReportFileSource | null>(null)
   const [recipientInputs, setRecipientInputs] = React.useState<RecipientInputs>({ to: "", cc: "", bcc: "" })
   const [settings, setSettings] = React.useState<ReportSettings | null>(null)
   const [settingsInputs, setSettingsInputs] = React.useState<RecipientInputs>({ to: "", cc: "", bcc: "" })
@@ -890,11 +892,16 @@ export default function MorningReportPage() {
             title={`${REPORT_LABEL} preview`}
             srcDoc={preview.html}
             className="h-[650px] w-full rounded border bg-white"
-            onLoad={(event) => installReportNoteControls(event.currentTarget.contentDocument, preview.note_attachments, setNoteFiles, preview.note_emails, preview.note_email_headings)}
+            onLoad={(event) => {
+              const document = event.currentTarget.contentDocument
+              installReportNoteControls(document, preview.note_attachments, setNoteFiles, preview.note_emails, preview.note_email_headings)
+              installDiscordReportPreviewLinks(document, { report: "M1", date: draft?.report_date ?? reportDate }, setDiscordFiles)
+            }}
           /> : null}
         </DialogContent>
       </Dialog>
       <ReportNoteAttachmentDialog files={noteFiles} onClose={() => setNoteFiles(null)} />
+      <DiscordReportFilesDialog selection={discordFiles} onClose={() => setDiscordFiles(null)} />
 
     </div>
   )

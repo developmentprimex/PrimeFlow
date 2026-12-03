@@ -7,6 +7,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
+from fastapi import HTTPException
 
 from app.services import discord_task_deliveries as deliveries
 from app.services.discord_task_deliveries import _delivery_results, _message_titles, _task_rows
@@ -120,8 +121,9 @@ def test_bz_m3_shows_only_the_matching_posts_and_discord_files(monkeypatch):
     assert result["M2"]["details"] == {
         "content": first["content"],
         "attachments": [{"name": "result.txt", "url": file_url}, {"name": "other.txt"}],
+        "report_date": DAY.isoformat(),
     }
-    assert result["M3"]["details"] == {"content": second["content"], "attachments": []}
+    assert result["M3"]["details"] == {"content": second["content"], "attachments": [], "report_date": DAY.isoformat()}
     shared = _delivery_results(rows, [first, second], DAY, now)[0]["deliveries"]
     assert all("details" not in record for record in shared.values())
 
@@ -139,8 +141,30 @@ def test_bz_m3_archive_retains_file_names_when_live_links_are_unavailable():
     result = _delivery_results([task("M3")], messages, DAY, now, complete=False,
                                include_details=True)[0]["deliveries"]["M3"]
 
-    assert result["details"] == {"content": content, "attachments": [{"name": "archived.txt"}]}
+    assert result["details"] == {"content": content, "attachments": [{"name": "archived.txt"}], "report_date": DAY.isoformat()}
     assert result["url"].endswith("/1")
+
+
+def test_delivery_attachment_links_require_a_matching_report_message_and_use_the_verified_author(monkeypatch):
+    from app.services import discord_ga_replies
+
+    monkeypatch.setattr(deliveries.settings, "DISCORD_GA_REPLIES_CHANNEL_ID", "123")
+    monkeypatch.setattr(deliveries.settings, "GA_DISCORD_MENTIONS_BOT_TOKEN", "test-token")
+    messages = [post("10", local_time(11), attachments=[{"name": "orders.pdf"}])]
+    async def checked(_db, day, *, attachment_message_id):
+        rows = _delivery_results([task("M2")], messages, day, local_time(12), guild_id="456", complete=False,
+                                 attachment_message_id=attachment_message_id)
+        return local_time(12), "archive", True, rows
+
+    monkeypatch.setattr(deliveries, "checked_deliveries", checked)
+    download = AsyncMock(return_value=[{"filename": "orders.pdf"}])
+    monkeypatch.setattr(discord_ga_replies, "fetch_discord_message_attachments", download)
+    with pytest.raises(HTTPException) as missing:
+        asyncio.run(deliveries.delivery_attachment_links(None, DAY, "20"))
+    assert missing.value.status_code == 404
+    download.assert_not_awaited()
+    assert asyncio.run(deliveries.delivery_attachment_links(None, DAY, "10")) == [{"filename": "orders.pdf"}]
+    download.assert_awaited_once_with("123", "10", "42", bot_token="test-token")
 
 
 def test_reporting_points_reuse_each_persons_discord_result_for_their_slot(monkeypatch):

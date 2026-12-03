@@ -73,6 +73,7 @@ from app.services.daily_report_logic import (
 from app.services.ga_time_table import get_ga_time_table_rows, get_ga_time_table_tasks
 from app.services.development_m1 import DEVELOPMENT_CHECKLIST_KEY, build_development_m1
 from app.services.development_reorganization import read_development_reorganization
+from app.services.report_reorganization_reasons import append_reorganization_summary, load_reorganization_reasons
 from app.services.morning_report import REORGANIZATION_TITLE, normalize_morning_reorganization_body
 from app.services.development_m2 import build_development_m2
 from app.services.development_m3 import build_development_m3
@@ -3818,6 +3819,7 @@ async def export_department_internal_meetings_xlsx(
     user=Depends(get_current_user),
 ):
     ensure_reports_access(user)
+    reorganization_cutoff = datetime.now(timezone.utc)
     checklists = (
         await db.execute(
             select(Checklist)
@@ -3854,6 +3856,10 @@ async def export_department_internal_meetings_xlsx(
         if group_key == DEVELOPMENT_CHECKLIST_KEY and any(item.day == "M3" for item in all_items) else None
     )
     development_reports = {"M1": development_m1, "M2": development_m2, "M3": development_m3}
+    development_id = (
+        await db.scalar(select(Department.id).where(Department.code == "DEV"))
+        if development_m1 or development_m2 else None
+    )
 
     wb = Workbook()
     ws = wb.active
@@ -3928,12 +3934,19 @@ async def export_department_internal_meetings_xlsx(
             item_title = answer["title"] if answer and answer["key"] == "ka_gent" else item_titles.get(str(item.id), item.title or "")
             rows.append(([item_index, item_title, "\u2713" if item.is_checked else ""], answer))
         if slot_key in {"M1", "M2"} and report is not None:
+            report_day = date.fromisoformat(report["date"])
             reorganization_body = await read_development_reorganization(
-                db, "m1" if slot_key == "M1" else "m2", date.fromisoformat(report["date"]),
+                db, "m1" if slot_key == "M1" else "m2", report_day,
             )
             body = normalize_morning_reorganization_body(
                 reorganization_body, include_empty_follow_ups=True,
             )
+            if development_id is not None:
+                reasons = await load_reorganization_reasons(
+                    db, report_day, reorganization_cutoff,
+                    report="M1" if slot_key == "M1" else "M2", department_id=development_id,
+                )
+                body = append_reorganization_summary(body, reasons)
             fields = re.split(r"\n(?=\S)", body)
             rows.append(([len(rows) + 1, REORGANIZATION_TITLE, ""], {
                 "rows": [{"title": field.replace("\n ", "\n"), "detail": ""} for field in fields],

@@ -359,6 +359,31 @@ def test_tomorrow_native_closing_tables_exclude_absent_owners(monkeypatch):
     assert any("Shared work" in row.values and "RA" in row.values for row in rows)
 
 
+def test_tomorrow_no_progress_uses_current_explanations_and_excludes_paused_tasks(monkeypatch):
+    from app.services import tomorrow_closing_sections as closing
+
+    active, paused = report_tasks()
+    paused.pause_periods = [{"from": DAY.isoformat(), "until": DAY.isoformat()}]
+    monkeypatch.setattr(closing, "apply_weekly_planner_task_order", AsyncMock())
+    monkeypatch.setattr(closing, "_all_participant_user_ids", AsyncMock(return_value={ABSENT, PRESENT}))
+
+    class ExplanationDb(TaskDb):
+        async def execute(self, statement):
+            descriptions = statement.column_descriptions
+            if descriptions[0]["entity"] is TaskDailyRlzState:
+                return Result([SimpleNamespace(task_id=active.id, user_id=ABSENT,
+                    reason_code="WAITING_CLIENT", comment="Koment nga My View")])
+            if descriptions[0]["entity"] is AuditLog and len(descriptions) == 3:
+                return Result([(active.id, ABSENT, {"comment": "Koment nga Discord"})])
+            return await super().execute(statement)
+
+    sections = asyncio.run(closing.build_tomorrow_closing_sections(ExplanationDb([], [active, paused]), DAY))
+    no_progress = next(section for section in sections if section.title == "DET PA PROGRESS")
+    [row] = no_progress.tables[0].rows
+    assert active.title in row.values
+    assert "Koment nga My View; EF: Koment nga Discord" in row.values
+
+
 @pytest.mark.parametrize("title", ["ALL FINANCE TASK REPORT", "ALL ADMIN TASK REPORT"])
 def test_all_tasks_excel_keeps_view_rows_and_initials(monkeypatch, title):
     from io import BytesIO

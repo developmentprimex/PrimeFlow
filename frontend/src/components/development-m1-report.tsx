@@ -7,6 +7,7 @@ import { toast } from "sonner"
 
 import { OriginalEmailLink } from "@/components/note-email-preview"
 import { MorningReorganization, REORGANIZATION_SECTION } from "@/components/morning-reorganization"
+import type { ReorganizationReason } from "@/components/report-reorganization-reasons"
 import { useConfirm } from "@/components/providers/confirm-dialog-provider"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { TaskMarkerDisplay } from "@/components/task-marker-display"
@@ -179,7 +180,7 @@ export function useDevelopmentMeetingReport(slot: "M1" | "M2" | "M3", enabled: b
   }
 }
 
-type DevelopmentReorganization = { date: string; body: string; can_edit: boolean }
+type DevelopmentReorganization = { date: string; body: string; can_edit: boolean; reorganization_reasons: ReorganizationReason[] }
 
 export function DevelopmentMeetingReorganization({ slot, refresh, reload }: {
   slot: "M1" | "M2"
@@ -250,7 +251,7 @@ export function DevelopmentMeetingReorganization({ slot, refresh, reload }: {
       ) : !report ? (
         <p className="mt-2 text-sm text-muted-foreground">Po ngarkohet përgjigjja e ruajtur.</p>
       ) : null}
-      <MorningReorganization body={body} showAllFollowUps showAbsenceCause={false}
+      <MorningReorganization body={body} reasons={report?.reorganization_reasons} showAllFollowUps showAbsenceCause={false}
         readOnly={report?.can_edit !== true} saving={saving} saveDisabled={loading || failed}
         onChange={(next) => { if (report) setDraft({ date: report.date, body: next }) }}
         onSave={() => void save()} />

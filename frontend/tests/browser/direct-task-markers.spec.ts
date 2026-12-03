@@ -92,6 +92,96 @@ async function fixture(page: Page, group: "oneH" | "personal" | "blocked" = "one
   return { tasks, writes }
 }
 
+for (const { slug, name, code } of [
+  { slug: "development", name: "Development", code: "DEV" },
+  { slug: "graphic-design", name: "Graphic Design", code: "GD" },
+  { slug: "project-content-manager", name: "Project Content Manager", code: "PCM" },
+  { slug: "finance", name: "Finance", code: "FIN" },
+]) {
+  test(`${slug} hides the edit action on system task rows`, async ({ page }) => {
+    const { tasks } = await fixture(page)
+    const systemTask = Object.assign(tasks[1], {
+      title: "Recurring task", task_type: "system", system_template_origin_id: tasks[1].id,
+      assigned_to: owners[0].id, assignees: [owners[0]], is_1h_report: false,
+      start_date: "2026-11-30", due_date: "2026-11-30",
+    })
+    await page.route("**/api/departments", route => route.fulfill({ json: [{ ...department, name, code }] }))
+    await page.route(/\/api\/reports\/daily\?/, route => route.fulfill({ json: {
+      system_today: [{ task: systemTask }], system_overdue: [], tasks_today: [], tasks_overdue: [],
+    } }))
+    await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+    await page.goto(`/departments/${slug}?view=mine&daily=full`)
+
+    const table = page.locator("table.daily-report-table:visible").first()
+    const editName = slug === "finance" ? "Edit" : "Edit task"
+    const systemRow = table.getByRole("row").filter({ hasText: "Recurring task" })
+    const regularRow = table.getByRole("row").filter({ hasText: "Shared task" })
+    await expect(systemRow).toBeVisible()
+    await expect(systemRow.getByRole("cell", { name: "SYS", exact: true }).first()).toBeVisible()
+    await expect(systemRow.getByRole("button", { name: editName, exact: true })).toHaveCount(0)
+    await expect(regularRow.getByRole("button", { name: editName, exact: true })).toBeVisible()
+  })
+}
+
+for (const { slug, name, code, type } of [
+  { slug: "development", name: "Development", code: "DEV", type: "1H" },
+  { slug: "graphic-design", name: "Graphic Design", code: "GD", type: "R1" },
+  { slug: "project-content-manager", name: "Project Content Manager", code: "PCM", type: "1H" },
+]) {
+  test(`${slug} saves a note task's report slot from Edit Task`, async ({ page }) => {
+    const { tasks, writes } = await fixture(page)
+    const task = tasks[0]
+    Object.assign(task, {
+      ga_note_origin_id: "77777777-7777-4777-8777-777777777777",
+      is_1h_report: type === "1H",
+      is_r1: type === "R1",
+    })
+    await page.route("**/api/departments", (route) => route.fulfill({ json: [{ ...department, name, code }] }))
+    await page.route(/\/api\/reports\/daily\?/, (route) => route.fulfill({ json: {
+      day: "2026-11-30", system_today: [], system_overdue: [], tasks_today: [], tasks_overdue: [],
+    } }))
+    await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+    await page.goto(`/departments/${slug}?view=mine&daily=full`)
+
+    const edit = page.getByRole("button", { name: /Edit .*Shared task/ }).first()
+    const dialog = page.getByRole("dialog", { name: "Edit Task" })
+    const slot = dialog.getByRole("combobox", { name: `${type} report time` })
+    const update = dialog.getByRole("button", { name: "Update", exact: true })
+
+    await edit.click()
+    await expect(slot).toHaveText("10:00")
+    await slot.focus()
+    await slot.press("Enter")
+    await page.getByRole("option", { name: "11:50" }).click()
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+    expect(writes).toEqual([])
+
+    await edit.click()
+    await expect(slot).toHaveText("10:00")
+    await slot.click()
+    await page.getByRole("option", { name: "11:50" }).click()
+    await update.click()
+    await expect(dialog).toBeHidden()
+    expect(writes[0]).toMatchObject({ id: task.id, body: { one_h_report_slot: "11:50" } })
+    expect(writes[0].body).not.toHaveProperty("title")
+    expect(tasks[1].one_h_report_slot).toBe("10:00")
+
+    await edit.click()
+    await expect(slot).toHaveText("11:50")
+    await update.click()
+    await expect(dialog).toBeHidden()
+    expect(writes[1].body).not.toHaveProperty("one_h_report_slot")
+    if (type === "R1") expect(writes[1].body).not.toHaveProperty("is_1h_report")
+
+    await edit.click()
+    await slot.click()
+    await page.getByRole("option", { name: "No slot" }).click()
+    await update.click()
+    await expect(dialog).toBeHidden()
+    expect(writes[2]).toMatchObject({ id: task.id, body: { one_h_report_slot: null } })
+  })
+}
+
 test("My View edits a PX JAV task through the source note for all assignees", async ({ page }) => {
   const { tasks, writes } = await fixture(page)
   const note = {
@@ -595,6 +685,41 @@ test("An individual symbol difference shows the colleague's value and requires a
     marker: { key: "test-conflict", reason: "Dorëzimi im është në fund të ditës." },
   })
   expect(tasks[0].one_h_marker).toBe("M2")
+})
+
+test("My View saves the colleague's slot directly from the conflict popup", async ({ page }) => {
+  const { tasks } = await fixture(page)
+  tasks[1].one_h_report_slot = "11:50"
+  const attempts: Record<string, unknown>[] = []
+  await page.route(/\/api\/reports\/daily\?/, route => route.fulfill({ json: {
+    system_today: [], system_overdue: [], tasks_today: [{ task: tasks[0] }], tasks_overdue: [],
+  } }))
+  await page.route(`**/api/tasks/${taskIds[0]}/one-h-report-slot`, async route => {
+    const body = route.request().postDataJSON()
+    attempts.push(body)
+    if (body.one_h_report_slot === "11:00") return route.fulfill({ status: 409, json: { detail: {
+      code: "TASK_REPORTING_CHOICE_REASON_REQUIRED", key: "slot-conflict", field: "slot", label: "11:00",
+      task_title: tasks[0].title, person: owners[0].full_name, owner_id: owners[0].id, date: "2026-11-30",
+      peers: [{ owner_id: owners[1].id, person: owners[1].full_name, label: "11:50", value: "11:50" }],
+    } } })
+    tasks[0].one_h_report_slot = body.one_h_report_slot
+    return route.fulfill({ json: tasks[0] })
+  })
+  await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+  await page.goto("/departments/development?view=mine&daily=full")
+  const slot = page.locator("table.daily-report-table:visible").getByRole("combobox", { name: "1H report time" }).first()
+  await slot.selectOption("11:00")
+  const warning = page.getByRole("dialog", { name: "Slot tjetër për të njëjtën detyrë" })
+  await expect(warning.getByRole("button", { name: "Vazhdo dhe ruaj" })).toBeDisabled()
+  const peerSlot = warning.getByRole("button", { name: "Përdor 11:50 të Second Owner" })
+  await peerSlot.focus()
+  await page.keyboard.press("Enter")
+  await expect(warning).toHaveCount(0)
+  await expect(slot).toHaveValue("11:50")
+  expect(attempts).toEqual([
+    { report_date: "2026-11-30", one_h_report_slot: "11:00" },
+    { report_date: "2026-11-30", one_h_report_slot: "11:50" },
+  ])
 })
 
 test("GA saves a symbol for one assignee without opening the comment dialog", async ({ page }) => {

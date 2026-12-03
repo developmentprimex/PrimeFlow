@@ -33,7 +33,7 @@ from app.services import discord_ga_replies as ga_replies
 from app.services.discord_ga_reactions import ReactionEvidence, reaction_attachment_links, record_reaction
 from app.services import discord_task_tools as tools
 from app.services.one_h_slot_reminder import MESSAGE as SLOT_REMINDER_MESSAGE, has_pm_block
-from app.services.one_h_slots import effective_slot_date
+from app.services.one_h_slots import current_effective_slot_date, effective_slot_date
 from app.services.primeflow_report import report_timezone
 
 router = APIRouter()
@@ -91,6 +91,7 @@ async def ga_reply_attachments(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(get_current_user),
     source: Literal["reply", "reaction"] = "reply",
+    attachment_id: Annotated[str | None, Query(pattern=r"^\d{1,32}$")] = None,
 ):
     from app.models.after_break_report_draft import AfterBreakReportDraft
     from app.models.morning_report_draft import MorningReportDraft
@@ -103,6 +104,10 @@ async def ga_reply_attachments(
     cutoff = datetime.fromisoformat(generated_at) if generated_at else draft.sent_at or datetime.now(timezone.utc)
     load_files = reaction_attachment_links if source == "reaction" else ga_replies.attachment_links_for_report
     files = await load_files(db, report_date, report, cutoff, message_id)
+    if attachment_id is not None:
+        from app.services.report_discord_attachments import preview_report_attachment
+
+        return await preview_report_attachment(files, attachment_id)
     response.headers["Cache-Control"] = "private, no-store"
     return files
 
@@ -131,6 +136,7 @@ class Command(Actor):
     direct_actions: list[tools.ToolAction] | None = Field(default=None, min_length=1, max_length=20)
     reporting_choice_request_id: str | None = Field(default=None, pattern=r"^\d{1,32}$")
     reporting_choice_reason: str | None = Field(default=None, max_length=2000)
+    reporting_choice_slot: Literal["10:00", "11:00", "11:50", "14:20", "16:00"] | None = None
     continue_slot_request_id: str | None = Field(default=None, pattern=r"^\d{1,32}$")
     replacement_slot: Literal["10:00", "11:00", "11:50", "14:20", "16:00"] | None = None
     # Tasks on screen in Discord (replied-to or latest bot message), in the order shown.
@@ -405,6 +411,9 @@ async def people_for_actor(payload: Selection, db: AsyncSession = Depends(get_db
 async def command(payload: Command, db: AsyncSession = Depends(get_db)):
     if payload.direct_actions is not None and (not payload.task_id or not payload.expected_fingerprint):
         raise HTTPException(422, "Veprimi direkt kërkon detyrën dhe versionin e shfaqur.")
+    peer_slot = payload.reporting_choice_slot
+    if peer_slot and not payload.reporting_choice_request_id:
+        raise HTTPException(422, "Zgjedhja e slotit kërkon konfliktin e shfaqur.")
     link, user = await identity(db, payload, lock=True)
     old = await db.get(DiscordAction, payload.request_id)
     if old:
@@ -413,14 +422,21 @@ async def command(payload: Command, db: AsyncSession = Depends(get_db)):
         return (old.result.get("reply", old.result) if old.result else
             {"message": "Kjo komandë është në përpunim ose kërkon kontroll në PrimeFlow; nuk do të përsëritet.", "status": old.status})
     reporting_plan = None
+    resumed_operations = None
     if payload.reporting_choice_request_id:
         pending = await db.get(DiscordAction, payload.reporting_choice_request_id)
         if not pending or pending.link_id != link.id or pending.status != "REPORTING_CHOICE":
             raise HTTPException(409, "Kjo kërkesë për koment nuk është më aktive.")
-        reason = (payload.reporting_choice_reason or "").strip()
-        if not reason:
-            raise HTTPException(422, "Shkruaj arsyen për zgjedhjen.")
         reporting_plan = pending.result["reporting_plan"]
+        detail = reporting_plan["detail"]
+        reason = (payload.reporting_choice_reason or "").strip()
+        if peer_slot:
+            if (reason or detail["field"] != "slot"
+                    or not any(peer.get("value") == peer_slot for peer in detail["peers"])
+                    or "one_h_report_slot" not in reporting_plan["operations"][0]["body"]):
+                raise HTTPException(422, "Zgjidh një nga slotet e shfaqura të kolegëve.")
+        elif not reason:
+            raise HTTPException(422, "Shkruaj arsyen për zgjedhjen.")
         payload = payload.model_copy(update={
             "task_id": pending.task_id, "instruction": pending.instruction,
             "expected_fingerprint": reporting_plan["fingerprint"],
@@ -431,8 +447,12 @@ async def command(payload: Command, db: AsyncSession = Depends(get_db)):
         if not pending or pending.link_id != link.id or pending.status != "SLOT_CONFIRMATION":
             raise HTTPException(409, "Ky rikujtim nuk është më aktiv.")
         plan = pending.result["slot_plan"]
-        actions = [tools.ToolAction.model_validate(item) for item in plan["actions"]]
-        if payload.replacement_slot and payload.replacement_slot != "16:00":
+        resumed_operations = plan.get("operations")
+        actions = [tools.ToolAction.model_validate(item) for item in plan.get("actions", [])]
+        if resumed_operations is not None and payload.replacement_slot:
+            operation, *remaining = resumed_operations
+            resumed_operations = [{**operation, "body": {**operation["body"], "one_h_report_slot": payload.replacement_slot}}, *remaining]
+        elif payload.replacement_slot and payload.replacement_slot != "16:00":
             for item in actions:
                 if item.tool == "slot":
                     args = json.loads(item.arguments_json)
@@ -490,7 +510,7 @@ async def command(payload: Command, db: AsyncSession = Depends(get_db)):
         users = [{k: u.get(k) for k in ("id", "full_name", "username", "email")} for u in users if u.get("is_active", True)]
         # Buttons and forms already specify the exact change. They use the same
         # validation/audit/idempotency path, without asking AI to reinterpret it.
-        plan = (tools.TaskPlan(question=None, actions=[]) if reporting_plan is not None else
+        plan = (tools.TaskPlan(question=None, actions=[]) if reporting_plan is not None or resumed_operations is not None else
                 tools.TaskPlan(question=None, actions=payload.direct_actions) if payload.direct_actions is not None
                 else await tools.interpret(payload.instruction, before, checklists, users, history))
         if not payload.continue_slot_request_id and reporting_plan is None:
@@ -504,16 +524,38 @@ async def command(payload: Command, db: AsyncSession = Depends(get_db)):
             if reporting_plan is not None:
                 first_operation, *remaining = reporting_plan["operations"]
                 detail = reporting_plan["detail"]
-                body = first_operation["body"]
+                body = {**first_operation["body"]}
                 confirmations = {**body.get("reporting_choice_confirmations", {})}
-                confirmations[detail.get("confirmation_field", detail["field"])] = {"key": detail["key"], "reason": reason}
-                operations = [{**first_operation, "body": {**body, "reporting_choice_confirmations": confirmations}},
-                              *remaining]
+                confirmation_field = detail.get("confirmation_field", detail["field"])
+                if peer_slot:
+                    body["one_h_report_slot"] = peer_slot
+                    confirmations.pop(confirmation_field, None)
+                else:
+                    confirmations[confirmation_field] = {"key": detail["key"], "reason": reason}
+                if confirmations:
+                    body["reporting_choice_confirmations"] = confirmations
+                else:
+                    body.pop("reporting_choice_confirmations", None)
+                operations = [{**first_operation, "body": body}, *remaining]
+            elif resumed_operations is not None:
+                operations = resumed_operations
             else:
                 operations = tools.compile_actions(plan, before, checklists, users, ((history + "\n") if history else "") + payload.instruction, datetime.now(ZoneInfo(settings.APP_TIMEZONE)), user_id=str(user.id))
             current = await owned_task(db, user, task_id)
             if tools.fingerprint(current) != tools.fingerprint(before):
                 raise ValueError("Detyra ndryshoi gjatë bisedës. Zgjidhe përsëri dhe ridërgo udhëzimin.")
+            if reporting_plan is not None and peer_slot == "16:00" and not before.get("is_r1") and not before.get("is_bllok"):
+                report_date = operations[0]["body"].get("report_date")
+                day = effective_slot_date(date.fromisoformat(report_date)) if report_date else current_effective_slot_date()
+                if await has_pm_block(db, day, {user.id}):
+                    result = {"status": "SLOT_CONFIRMATION", "message": SLOT_REMINDER_MESSAGE,
+                              "slot_confirmation_id": action.id}
+                    action.result = {"reply": result, "slot_plan": {
+                        "fingerprint": tools.fingerprint(before)[:16], "operations": operations,
+                    }}
+                    action.status = result["status"]
+                    await db.commit()
+                    return result
             if reporting_plan is None and not payload.continue_slot_request_id and not before.get("is_r1") and not before.get("is_bllok"):
                 for operation in operations:
                     body = operation.get("body") or {}

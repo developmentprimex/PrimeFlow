@@ -260,9 +260,15 @@ test("ASIST GA report links load the requested date on all eight PrimeFlow pages
   expect(writes).toEqual([])
 })
 
-for (const [path, api] of [["ga-ka-notes", "ga-notes"], ["next-week-plan", "plan-notes"]] as const) {
-  test(`${path} prefills the new Note template for staff and resets it after saving`, async ({ page }) => {
-    const user = { id: "notes-staff", full_name: "Notes staff", email: "staff@example.test", role: "STAFF", is_active: true }
+for (const [path, api, isGa] of [
+  ["ga-ka-notes", "ga-notes", true],
+  ["ga-ka-notes", "ga-notes", false],
+  ["next-week-plan", "plan-notes", true],
+  ["next-week-plan", "plan-notes", false],
+] as const) {
+  test(`${path} shows note fields ${isGa ? "by default for GA" : "on demand for other users"}`, async ({ page }) => {
+    const user = { id: "notes-user", full_name: "Notes user", email: isGa && path === "ga-ka-notes" ? "ga@primexeu.com" : "notes@example.test",
+      username: isGa && path === "next-week-plan" ? "gane.arifaj" : "notes-user", role: isGa ? "STAFF" : "ADMIN", is_active: true }
     const template = "\n\n\nDL:\nAM/PM:\nLL:\nSIMBOLI:"
     const noteText = "Shënim i ri për planin"
     const saved: string[] = []
@@ -289,8 +295,22 @@ for (const [path, api] of [["ga-ka-notes", "ga-notes"], ["next-week-plan", "plan
     const composer = page.locator('[data-slot="card"]').filter({ has: page.getByText("New Note", { exact: true }) })
     const text = composer.getByRole("textbox").first()
     const save = composer.getByRole("button", { name: "Save note" })
-    await expect(text).toHaveValue(template)
+    const fields = composer.getByRole("button", { name: "Show note fields" })
+    const undoFields = composer.getByRole("button", { name: "Undo note fields" })
+    await expect(text).toHaveValue(isGa ? template : "")
     await expect(text).toHaveAttribute("rows", "7")
+    if (!isGa) {
+      await fields.focus()
+      await page.keyboard.press("Enter")
+      await expect(text).toHaveValue(template)
+      await expect(text).toBeFocused()
+      await undoFields.click()
+      await expect(text).toHaveValue("")
+      await fields.click()
+      await expect(text).toHaveValue(template)
+    } else {
+      await expect(fields).toHaveCount(0)
+    }
     await save.click()
     await expect(page.getByText("Content is required", { exact: true })).toBeVisible()
     expect(saved).toEqual([])
@@ -298,8 +318,25 @@ for (const [path, api] of [["ga-ka-notes", "ga-notes"], ["next-week-plan", "plan
     expect(await text.evaluate((element: HTMLTextAreaElement) => element.selectionStart)).toBe(0)
     await page.keyboard.insertText(noteText)
     await save.click()
-    await expect(text).toHaveValue(template)
+    await expect(text).toHaveValue(isGa ? template : "")
     expect(saved).toEqual([noteText + template])
+
+    if (!isGa) {
+      await text.fill(`${noteText}\nDL: 08:00`)
+      await fields.click()
+      await expect(text).toHaveValue(`${noteText}\nDL: 08:00\n\n\nAM/PM:\nLL:\nSIMBOLI:`)
+      await undoFields.click()
+      await expect(text).toHaveValue(`${noteText}\nDL: 08:00`)
+      await fields.click()
+      await text.fill(`${noteText}\nDL: 08:00\n\n\nAM/PM: AM\nLL:\nSIMBOLI:`)
+      await undoFields.click()
+      await expect(text).toHaveValue(`${noteText}\nDL: 08:00\n\n\nAM/PM: AM`)
+      await text.fill(noteText)
+      await save.click()
+      await expect(text).toHaveValue("")
+      expect(saved).toEqual([noteText + template, noteText])
+      await expect(fields).toBeEnabled()
+    }
   })
 }
 
@@ -761,7 +798,11 @@ for (const [pagePath, report] of [["morning-report", "M1"], ["after-break-report
         } })
         return route.fulfill({ json: [{ url, filename: "screenshot.png", image: true }] })
       }
-      if (request.pathname.endsWith(`/${pagePath}`)) return route.fulfill({ json: {
+      if (request.pathname.endsWith("/draft/preview")) return route.fulfill({ json: {
+        html: '<table><thead><tr><th>REAGIMI</th><th>SKEDARËT</th></tr></thead><tbody><tr><td>👍</td><td><a href="https://discord.com/channels/1/2/5">1 skedar në Discord</a></td></tr></tbody></table>',
+        plain_text: "",
+      } })
+      if (request.pathname.endsWith(`/${pagePath}`) || request.pathname.endsWith(`/${pagePath}/draft`)) return route.fulfill({ json: {
         id: "draft", status: "SENT", report_date: day, subject: "GA replies",
         recipients: { to: [], cc: [], bcc: [] },
         sections: [{
@@ -806,6 +847,14 @@ for (const [pagePath, report] of [["morning-report", "M1"], ["after-break-report
     await expect(preview.getByRole("img", { name: "screenshot.png" })).toBeVisible()
     await preview.getByRole("button", { name: "Close" }).click()
     await expect(mediaRow.getByRole("link", { name: "Hap në Discord" })).toHaveAttribute("href", "https://discord.com/channels/1/2/3")
+    await page.locator("summary").filter({ hasText: "Menaxhimi i raportit dhe email-it" }).click()
+    await page.getByRole("button", { name: "Preview", exact: true }).click()
+    const emailPreview = page.getByRole("dialog", { name: "Email preview" })
+    await emailPreview.frameLocator("iframe").getByRole("link", { name: "Hap 1 skedar", exact: true }).click()
+    const emailFiles = page.getByRole("dialog", { name: "Skedarët nga Discord" })
+    await expect(emailFiles.getByRole("button", { name: "screenshot.png" })).toBeVisible()
+    await emailFiles.getByRole("button", { name: "Close" }).click()
+    await emailPreview.getByRole("button", { name: "Close" }).click()
     previewConfigured = false
     const summary = mediaRow.getByText("1 skedar")
     await summary.click()
@@ -1048,10 +1097,16 @@ async function openReport(page: Page, role: "ADMIN" | "STAFF", slot = "11:00", e
     const pathname = new URL(route.request().url()).pathname
     if (pathname === "/api/auth/me") return route.fulfill({ json: user })
     if (pathname.includes("marker-comments")) return route.fulfill({ json: { items: [], unread_count: 0 } })
-    if (discord && pathname.endsWith("/staff-discord/attachments")) return route.fulfill({ json: [
-      { filename: "Foto.png", image: true, url: "https://cdn.discordapp.com/attachments/50/52/photo.png" },
-      { filename: "Raport.xlsx", image: false, url: "https://cdn.discordapp.com/attachments/50/53/report.xlsx" },
-    ] })
+    if (discord && pathname.endsWith("/staff-discord/attachments")) {
+      const id = new URL(route.request().url()).searchParams.get("attachment_id")
+      if (id === "53") return route.fulfill({ json: { kind: "table", truncated: false,
+        sheets: [{ name: "Sheet 1", rows: [["Produkti", "Sasia"], ["Porosia 15", "2"]] }],
+      } })
+      return route.fulfill({ json: [
+        { filename: "Foto.png", image: true, url: "https://cdn.discordapp.com/attachments/50/52/photo.png" },
+        { filename: "Raport.xlsx", image: false, url: "https://cdn.discordapp.com/attachments/50/53/report.xlsx" },
+      ] })
+    }
     if (pathname.endsWith("/primeflow-1h-reports/preview")) return route.fulfill({ json: {
       document: { subject: `Report ${slot}`, generated_at: "2026-10-23T11:00:00Z", recipients: { to: ["preview@example.com"] },
         strike_interval: interval, done_total: done ? 1 : 0,
@@ -1086,9 +1141,48 @@ test("1H opens Discord thumbnails, full images and file links from the report ro
   const query = new URL((await request).url()).searchParams
   expect(Object.fromEntries(query)).toEqual({ report_date: "2026-10-23", report_slot: "11:00", message_id: "51" })
   const files = page.getByRole("dialog", { name: "Skedarët nga Discord" })
-  await expect(files.getByRole("link", { name: "Raport.xlsx" })).toHaveAttribute("target", "_blank")
+  await files.getByRole("button", { name: "Raport.xlsx" }).click()
+  const spreadsheet = page.getByRole("dialog", { name: "Raport.xlsx" })
+  await expect(spreadsheet.getByRole("cell", { name: "Porosia 15" })).toBeVisible()
+  await expect(spreadsheet.getByRole("link", { name: "Shkarko skedarin" })).toHaveAttribute("href", "https://cdn.discordapp.com/attachments/50/53/report.xlsx")
+  await spreadsheet.getByRole("button", { name: "Close" }).click()
   await files.getByRole("button", { name: "Foto.png" }).click()
   await expect(page.getByRole("dialog", { name: "Foto.png" }).getByRole("img", { name: "Foto.png" })).toBeVisible()
+})
+
+test("Discord Task Deliveries opens an archived attachment inside PrimeFlow", async ({ page }) => {
+  const user = { id: "22222222-2222-4222-8222-222222222222", full_name: "Test owner", email: "owner@example.test", role: "STAFF", is_active: true }
+  const day = "2026-11-23"
+  const fileUrl = "https://cdn.discordapp.com/attachments/2/4/notes.txt"
+  await page.addInitScript(account => {
+    localStorage.setItem("primex_access_token", "test-only-browser-token")
+    localStorage.setItem("primex_user", JSON.stringify(account))
+  }, user)
+  await page.route("**/api/**", async (route) => {
+    const request = new URL(route.request().url())
+    if (request.pathname === "/api/auth/me") return route.fulfill({ json: user })
+    if (request.pathname === "/api/discord-task-deliveries/attachments") {
+      expect(request.searchParams.get("report_date")).toBe(day)
+      expect(request.searchParams.get("message_id")).toBe("3")
+      return request.searchParams.get("attachment_id") === "4"
+        ? route.fulfill({ json: { kind: "text", text: "Dokumenti i dorëzimit", truncated: false } })
+        : route.fulfill({ json: [{ url: fileUrl, filename: "notes.txt", image: false }] })
+    }
+    if (request.pathname === "/api/discord-task-deliveries") return route.fulfill({ json: {
+      report_date: day, today: day, checked_at: `${day}T12:00:00Z`, timezone: "Europe/Tirane",
+      discord_source: "archive", comments_available: false, deadlines: { M2: "12:15", M3: "16:30" },
+      rows: [{ id: "task:person", title: "Dorëzimi i stafit", person: "Test owner", initials: "TO", department: "DEV", deliveries: {
+        M2: { status: "on_time", url: "https://discord.com/channels/1/2/3", verified_at: `${day}T10:00:00Z`,
+          details: { content: "U dërgua dokumenti", report_date: day, attachments: [{ name: "notes.txt" }] } },
+      } }],
+    } })
+    return route.fulfill({ json: { items: [], unread_count: 0 } })
+  })
+  await page.goto("/reports/discord-task-deliveries")
+  await page.getByRole("button", { name: /Shiko dorëzimin për/ }).click()
+  const delivery = page.getByRole("dialog", { name: "Dorëzimi në Discord" })
+  await delivery.getByRole("button", { name: "notes.txt" }).click()
+  await expect(page.getByRole("dialog", { name: "notes.txt" }).getByText("Dokumenti i dorëzimit")).toBeVisible()
 })
 
 for (const role of ["ADMIN", "STAFF"] as const) {

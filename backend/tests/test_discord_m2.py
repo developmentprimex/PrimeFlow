@@ -5,7 +5,7 @@ import importlib.util
 import os
 import unittest
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
@@ -84,8 +84,67 @@ class M2RulesTests(unittest.TestCase):
             self.assertEqual(service.validate_answer(kind, 'OTHER', 'Text', None), ('OTHER', 'Text', None))
             self.assertEqual(service.validate_answer(kind, 'PV', '', None), ('PV', '', None))
 
+    def test_paused_rows_do_not_generate_any_m2_task_questions(self):
+        paused = {'task_id': str(uuid.uuid4()), 'status': 'TODO', 'is_paused': True}
+        active = {'task_id': str(uuid.uuid4()), 'status': 'TODO'}
+        for key, kind in [('unfinished_priority', 'unfinished'), ('postponed', 'postponed'),
+                          ('ga_progress', 'progress'), ('delivery', 'delivery'), ('pm_continuation', 'continuation')]:
+            self.assertEqual(service.question_rows({key: [paused, active]}), [(kind, active)])
+
+    def test_already_sent_m2_answer_and_comment_are_rejected_during_pause(self):
+        from app.services.discord_task_status import PAUSED_TASK_MESSAGE
+
+        day = date(2026, 10, 26)
+        question = SimpleNamespace(day=day, task_id=uuid.uuid4(), kind='unfinished')
+        task = SimpleNamespace(status='TODO', pause_periods=[{'from': day.isoformat(), 'until': day.isoformat()}])
+        user = SimpleNamespace(id=uuid.uuid4())
+        db = SimpleNamespace(execute=AsyncMock(), commit=AsyncMock())
+        actor = dict(discord_user_id='1', guild_id='2', channel_id='3')
+        with (
+            patch.object(api, 'own_question', AsyncMock(return_value=(question, None, user))),
+            patch.object(api, 'task_owned', AsyncMock(return_value=task)),
+            patch.object(api.reports, 'locked_report', AsyncMock()),
+        ):
+            for endpoint, payload in [(api.answer, api.Answer(**actor, comment='Përgjigje')),
+                                      (api.add_comment, api.ReportComment(**actor, comment='Koment', request_id='42'))]:
+                with self.assertRaises(HTTPException) as raised:
+                    asyncio.run(endpoint(uuid.uuid4(), payload, db))
+                self.assertEqual((raised.exception.status_code, raised.exception.detail), (409, PAUSED_TASK_MESSAGE))
+        db.execute.assert_not_awaited()
+        db.commit.assert_not_awaited()
+
+    def test_pm_no_requires_a_list_reason_and_comment(self):
+        for reason, comment in ((None, 'Text'), ('invented', 'Text'), ('PV', '   ')):
+            with self.assertRaises(ValueError):
+                service.validate_answer('continuation', reason, comment, 'JO')
+        self.assertEqual(service.validate_answer('continuation', 'PV', ' Text ', 'JO'), ('PV', 'Text', 'JO'))
+        self.assertEqual(service.validate_answer('continuation', None, '', 'PO'), (None, '', 'PO'))
+
+    def test_am_actions_require_both_a_list_reason_and_a_comment(self):
+        for reason, comment in ((None, 'Shpjegim'), ('invented', 'Shpjegim'), ('PV', '  ')):
+            with self.assertRaises(HTTPException) as raised:
+                api.validate_am_explanation(reason, comment)
+            self.assertEqual(raised.exception.status_code, 422)
+        self.assertEqual(api.validate_am_explanation('PV', ' Komenti '), 'Komenti')
+
+    def test_m2_reports_keep_distinct_am_reasons_for_shared_tasks(self):
+        task_id = uuid.uuid4()
+        question = SimpleNamespace(task_id=task_id, kind='unfinished', day=date(2026, 10, 26), context_key='same',
+                                   reason_code='TECHNICAL_PROBLEM', comment='Pres QA.')
+        second = SimpleNamespace(reason_code='OTHER_URGENCY', comment='Po përfundoj detyrën tjetër.')
+        pairs = [(question, SimpleNamespace(full_name='Eva First')), (second, SimpleNamespace(full_name='Second Owner'))]
+        db = SimpleNamespace(execute=AsyncMock(side_effect=[SimpleNamespace(all=lambda: pairs), SimpleNamespace(all=list)]))
+        report = SimpleNamespace(manual_answers={f'unfinished_reason:{task_id}': 'OTHER'},
+                                 data={'unfinished_priority': [{'task_id': str(task_id)}]})
+        asyncio.run(api.update_report_answers(db, report, question))
+        payload = {'manual_answers': report.manual_answers, 'data': report.data}
+        row = report.data['unfinished_priority'][0]
+        reason = api.reports.table_value(payload, row, 'reason', 1, '', 'unfinished_priority')
+        self.assertIn(f'Eva First: {service.REASON_LABELS["TECHNICAL_PROBLEM"]}', reason)
+        self.assertIn(f'Second Owner: {service.REASON_LABELS["OTHER_URGENCY"]}', reason)
+
     def test_duplicate_submission_does_not_append_comment_again(self):
-        question = SimpleNamespace(answered_at=datetime.now(), task_id=uuid.uuid4(), kind='delivery',
+        question = SimpleNamespace(answered_at=datetime.now(), day=date(2026, 10, 26), task_id=uuid.uuid4(), kind='delivery',
                                    reason_code=None, comment='', choice='PO', platform_answered_at=None)
         db = SimpleNamespace(commit=AsyncMock(), execute=AsyncMock())
         with patch.object(api, 'own_question', AsyncMock(return_value=(question, None, SimpleNamespace(id=uuid.uuid4())))), \
@@ -161,12 +220,16 @@ class M2DiscordTests(unittest.TestCase):
                 self.assertEqual(bot.bridge.await_count, 1)
         asyncio.run(check())
 
-    def test_comment_only_modal_saves_note_without_a_yes_answer_or_new_message(self):
+    def test_unfinished_comment_modal_requires_and_submits_the_reason_and_comment(self):
         import discord_m2_client as client
         async def check():
-            job = {'id': str(uuid.uuid4()), 'kind': 'unfinished'}
+            job = {'id': str(uuid.uuid4()), 'kind': 'unfinished',
+                   'reasons': [{'value': 'OTHER_URGENCY', 'label': 'Urgjencë tjetër'}]}
             bot = SimpleNamespace(bridge=AsyncMock(), error_message=str)
             modal = client.CommentOnlyModal(bot, job)
+            self.assertTrue(modal.comment.required)
+            self.assertEqual([option.value for option in modal.reason.options], ['OTHER_URGENCY'])
+            modal.reason._values = ['OTHER_URGENCY']
             modal.comment._value = 'Koment i ri'
             interaction = SimpleNamespace(id=77, guild_id=1, channel_id=2, user=SimpleNamespace(id=3),
                 response=SimpleNamespace(defer=AsyncMock()), followup=SimpleNamespace(send=AsyncMock()))
@@ -174,6 +237,7 @@ class M2DiscordTests(unittest.TestCase):
             path, payload = bot.bridge.call_args.args
             self.assertTrue(path.endswith('/comment'))
             self.assertEqual(payload['comment'], 'Koment i ri')
+            self.assertEqual(payload['reason_code'], 'OTHER_URGENCY')
             self.assertNotIn('choice', payload)
             interaction.followup.send.assert_not_awaited()
         asyncio.run(check())
@@ -238,34 +302,60 @@ class M2DiscordTests(unittest.TestCase):
             self.assertEqual(closed[0].row, closed[1].row)
         asyncio.run(check())
 
-    def test_unfinished_continue_requires_a_comment_before_saving(self):
+    def test_unfinished_continue_yes_saves_directly(self):
+        import discord_m2_client as client
+        async def check():
+            job = {'id': str(uuid.uuid4()), 'kind': 'unfinished', 'snapshot': {'title': 'AM task'}}
+            latest = {**job, 'continuation': {'answered': True, 'choice': 'PO'}}
+            message = SimpleNamespace(id=99, edit=AsyncMock())
+            interaction = SimpleNamespace(id=77, guild_id=1, channel_id=2, user=SimpleNamespace(id=3), message=message,
+                data={'custom_id': f"pf:m2:continue:{job['id']}"},
+                response=SimpleNamespace(defer=AsyncMock(), send_modal=AsyncMock()))
+            bot = SimpleNamespace(private_channel=AsyncMock(), bridge=AsyncMock(side_effect=[job, latest]), error_message=str)
+            with patch.object(client, 'refresh_unfinished', AsyncMock()) as refresh:
+                await client.handle(bot, interaction)
+            interaction.response.send_modal.assert_not_awaited()
+            path, payload = bot.bridge.await_args.args
+            self.assertTrue(path.endswith('/continue-pm'))
+            self.assertEqual(payload['choice'], 'PO')
+            self.assertNotIn('reason_code', payload)
+            self.assertNotIn('comment', payload)
+            refresh.assert_awaited_once_with(bot, interaction, latest, message)
+        asyncio.run(check())
+
+    def test_unfinished_continue_no_requires_a_reason_and_comment_before_saving(self):
         import discord_m2_client as client
         async def check():
             job = {'id': str(uuid.uuid4()), 'task_id': str(uuid.uuid4()), 'kind': 'unfinished',
-                'discord_user_id': '3', 'snapshot': {'title': 'AM task'}, 'reasons': []}
+                'discord_user_id': '3', 'snapshot': {'title': 'AM task'},
+                'reasons': [{'value': 'OTHER_URGENCY', 'label': 'Urgjencë tjetër'}]}
             message = SimpleNamespace(id=99, edit=AsyncMock())
             interaction = SimpleNamespace(guild_id=1, channel_id=2, user=SimpleNamespace(id=3), message=message,
-                data={'custom_id': f"pf:m2:continue:{job['id']}"},
+                data={'custom_id': f"pf:m2:declinepm:{job['id']}"},
                 response=SimpleNamespace(defer=AsyncMock(), send_modal=AsyncMock()))
             bot = SimpleNamespace(private_channel=AsyncMock(), bridge=AsyncMock(return_value=job), error_message=str)
             await client.handle(bot, interaction)
             modal = interaction.response.send_modal.call_args.args[0]
             self.assertIsInstance(modal, client.ContinuePMModal)
             self.assertTrue(modal.comment.required)
+            self.assertEqual([option.value for option in modal.reason.options], ['OTHER_URGENCY'])
             self.assertEqual(bot.bridge.await_count, 1)  # Opening/cancelling never saves PO.
             message.edit.assert_not_awaited()
             modal.comment._value = 'Nuk e preka në AM, po përfundoja detyrën tjetër.'
-            latest = {**job, 'continuation': {'answered': True, 'choice': 'PO'}}
+            modal.reason._values = ['OTHER_URGENCY']
+            latest = {**job, 'continuation': {'answered': True, 'choice': 'JO'}}
             bot.bridge.return_value = latest
             submitted = SimpleNamespace(id=77, guild_id=1, channel_id=2, user=SimpleNamespace(id=3),
                 response=SimpleNamespace(defer=AsyncMock()), followup=SimpleNamespace(send=AsyncMock()))
             await modal.on_submit(submitted)
             path, payload = bot.bridge.call_args.args
             self.assertTrue(path.endswith('/continue-pm'))
+            self.assertEqual(payload['choice'], 'JO')
             self.assertEqual(payload['comment'], str(modal.comment))
+            self.assertEqual(payload['reason_code'], 'OTHER_URGENCY')
             self.assertEqual(payload['request_id'], '77')
             self.assertIsNone(payload['expected_answered_at'])
-            self.assertIn('✅ **Vazhdon në PM**', message.edit.call_args.kwargs['content'])
+            self.assertIn('**Nuk vazhdon në PM**', message.edit.call_args.kwargs['content'])
             submitted.followup.send.assert_not_awaited()
         asyncio.run(check())
 
@@ -273,10 +363,12 @@ class M2DiscordTests(unittest.TestCase):
         import discord_m2_client as client
         async def check():
             message = SimpleNamespace(edit=AsyncMock())
-            job = {'id': str(uuid.uuid4()), 'continuation': {'answered_at': 'previous'}}
+            job = {'id': str(uuid.uuid4()), 'continuation': {'answered_at': 'previous'},
+                   'reasons': [{'value': 'OTHER', 'label': 'Tjetër'}]}
             bot = SimpleNamespace(bridge=AsyncMock(side_effect=ValueError('Shkruaj komentin.')), error_message=str)
             modal = client.ContinuePMModal(bot, job, message)
             modal.comment._value = '   '
+            modal.reason._values = ['OTHER']
             interaction = SimpleNamespace(id=77, guild_id=1, channel_id=2, user=SimpleNamespace(id=3),
                 response=SimpleNamespace(defer=AsyncMock()), followup=SimpleNamespace(send=AsyncMock()))
             await modal.on_submit(interaction)
@@ -360,6 +452,24 @@ class M2DiscordTests(unittest.TestCase):
             interaction.followup.send.assert_not_awaited()
         asyncio.run(check())
 
+    def test_pm_no_opens_a_modal_with_a_reason_select_and_required_comment(self):
+        import discord_m2_client as client
+        async def check():
+            job = {'id': str(uuid.uuid4()), 'kind': 'continuation', 'choice': 'JO',
+                   'reason_code': 'PV', 'comment': 'Existing comment', 'reasons': [
+                       {'value': 'PV', 'label': 'PV'}, {'value': 'OTHER', 'label': 'Tjetër'},
+                   ]}
+            interaction = SimpleNamespace(guild_id=1, channel_id=2, user=SimpleNamespace(id=3),
+                data={'custom_id': f"pf:m2:reply:{job['id']}:JO"}, response=SimpleNamespace(send_modal=AsyncMock()))
+            bot = SimpleNamespace(private_channel=AsyncMock(), bridge=AsyncMock(return_value=job))
+            await client.handle(bot, interaction)
+            modal = interaction.response.send_modal.call_args.args[0]
+            self.assertEqual([option.value for option in modal.pm_reason.options], ['PV', 'OTHER'])
+            self.assertTrue(modal.pm_reason.options[0].default)
+            self.assertTrue(modal.comment.required)
+            self.assertEqual(modal.comment.default, 'Existing comment')
+        asyncio.run(check())
+
     def test_question_controls_preserve_task_identity_and_platform_reasons(self):
         import discord_m2_client as client
         async def check():
@@ -377,7 +487,7 @@ class M2DiscordTests(unittest.TestCase):
                     self.assertEqual(len(view.children), 5 if kind == 'continuation' else 4)
                 elif kind == 'unfinished':
                     self.assertEqual([item.label for item in view.children],
-                        ['Hape', 'Mbylle', 'Shtyje', 'Vazhdon në PM', 'Koment'])
+                        ['Hape', 'Mbylle', 'Shtyje', 'Vazhdon në PM', 'Nuk vazhdon në PM', 'Koment'])
                     self.assertIn('A vazhdon me këtë detyrë në PM?', client.prompt(job))
                 else:
                     self.assertEqual({option.value for option in view.children[0].options}, set(service.REASON_LABELS))

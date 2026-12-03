@@ -86,6 +86,7 @@ class DailyPmChoice(BaseModel):
     choice: Literal["PO", "JO"]
     user_id: uuid.UUID | None = None
     comment: str = Field(default="", max_length=4000)
+    reason_code: str | None = None
 
 
 @router.get("/daily-pm-continuations")
@@ -116,9 +117,10 @@ async def save_daily_pm_continuation(task_id: uuid.UUID, payload: DailyPmChoice,
     day = payload.report_date
     if day != datetime.now(report_timezone()).date():
         raise HTTPException(409, "Përgjigjja vlen vetëm për raportin e sotëm.")
-    comment = payload.comment.strip() if payload.choice == "JO" else ""
-    if payload.choice == "JO" and not comment:
-        raise HTTPException(422, "Shkruaj pse nuk vazhdon në PM.")
+    try:
+        reason, comment = pm.validate_pm_explanation(payload.choice, payload.reason_code, payload.comment)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     subject_id = await daily_report_subject_id(db, user, payload.user_id)
     if str(task_id) not in await pm.eligible_tasks(db, day, subject_id, task_id):
         raise HTTPException(403, "Kjo detyrë nuk është në listën tënde për PM.")
@@ -132,7 +134,8 @@ async def save_daily_pm_continuation(task_id: uuid.UUID, payload: DailyPmChoice,
     before = dict(report.manual_answers or {})
     comment_key = f"pm_my_view_comment:{task_id}:{subject_id}"
     subject = user if subject_id == user.id else await db.get(User, subject_id)
-    report_comment = f"{subject.full_name or subject.username}: {comment}" if comment else None
+    explanation = pm.format_pm_explanation(reason, comment)
+    report_comment = f"{subject.full_name or subject.username}: {explanation}" if explanation else None
     if previous == payload.choice and before.get(comment_key) == report_comment:
         return {"choice": previous}
     if not any(row["task_id"] == str(task_id) for row in (report.data or {}).get("pm_continuation", [])):
@@ -142,11 +145,11 @@ async def save_daily_pm_continuation(task_id: uuid.UUID, payload: DailyPmChoice,
     recorded = add_audit_log(db=db, actor_user_id=user.id, entity_type="task", entity_id=task_id,
                              action=pm.DAILY_PM_ANSWER, before={"choice": previous},
                              after={"day": day.isoformat(), "choice": payload.choice, "user_id": str(subject_id),
-                                    "comment": comment})
+                                    "reason_code": reason, "comment": comment})
     choices[subject_id] = (recorded.created_at, payload.choice)
     for question, owner in discord:
         if owner == subject_id:
-            pm.sync_question(question, recorded.created_at, payload.choice)
+            pm.sync_question(question, recorded.created_at, payload.choice, reason=reason, comment=comment)
     answers = {**before, f"pm_choice:{task_id}": pm.report_choice(choices)}
     if report_comment:
         answers[comment_key] = report_comment

@@ -1,14 +1,14 @@
 "use client"
 
-import { useState } from "react"
+import { useCallback, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { useTaskExplanationQueue } from "@/components/task-postponement-dialog"
-import type { ReportingChoiceDetails, SlotReminderDetails } from "@/lib/task-reporting-choice"
+import type { ReportingChoiceAnswer, ReportingChoiceDetails, SlotReminderDetails } from "@/lib/task-reporting-choice"
 
-function ChoiceForm({ details, onFinish }: { details: ReportingChoiceDetails; onFinish: (answer: string | null) => void }) {
+function ChoiceForm({ details, onFinish }: { details: ReportingChoiceDetails; onFinish: (answer: ReportingChoiceAnswer | null) => void }) {
   const [reason, setReason] = useState("")
   const slot = details.field === "slot"
   const title = {
@@ -20,18 +20,26 @@ function ChoiceForm({ details, onFinish }: { details: ReportingChoiceDetails; on
     <DialogContent className="sm:max-w-lg" onInteractOutside={(event) => event.preventDefault()}>
       <DialogHeader>
         <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>Shpjego arsyen për ta ruajtur këtë zgjedhje.</DialogDescription>
+        <DialogDescription>{slot ? "Përdor slotin e një kolegu ose shpjego pse po zgjedh një slot tjetër." : "Shpjego arsyen për ta ruajtur këtë zgjedhje."}</DialogDescription>
       </DialogHeader>
       <form className="space-y-4" onSubmit={(event) => {
         event.preventDefault()
-        if (reason.trim()) onFinish(reason.trim())
+        if (reason.trim()) onFinish({ reason: reason.trim() })
       }}>
         <p className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words text-sm font-medium">{details.task_title}</p>
         {slot && <p className="text-sm text-muted-foreground">Data e slotit {details.date.split("-").reverse().join(".")}</p>}
-        <dl className="divide-y rounded-md border text-sm">
-          {details.peers.map((peer) => <div key={peer.owner_id} className="flex justify-between gap-4 px-3 py-2">
-            <dt>{peer.person}</dt><dd className="font-semibold">{peer.label}</dd>
-          </div>)}
+        <dl className="max-h-52 divide-y overflow-y-auto rounded-md border text-sm">
+          {details.peers.map((peer) => {
+            const peerSlot = slot ? peer.value : null
+            return <div key={peer.owner_id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+              <dt>{peer.person}</dt>
+              <dd className="font-semibold">{peerSlot ? (
+                <Button type="button" size="sm" variant="outline" onClick={() => onFinish({ slot: peerSlot })}>
+                  Përdor {peer.label}<span className="sr-only"> të {peer.person}</span>
+                </Button>
+              ) : peer.label}</dd>
+            </div>
+          })}
           <div className="flex justify-between gap-4 bg-muted px-3 py-2">
             <dt>Zgjedhja për {details.person}</dt><dd className="font-semibold">{details.label}</dd>
           </div>
@@ -76,9 +84,18 @@ function SlotReminderForm({ details, onFinish }: { details: SlotReminderDetails;
 }
 
 export function useTaskReportingChoice(sessionId: string | null) {
-  const { requestExplanation, active } = useTaskExplanationQueue<ReportingChoiceDetails | SlotReminderDetails, string>(sessionId)
+  const { requestExplanation, active } = useTaskExplanationQueue<ReportingChoiceDetails | SlotReminderDetails, ReportingChoiceAnswer | string>(sessionId)
+  const requestChoiceExplanation = useCallback(async (details: ReportingChoiceDetails, signal?: AbortSignal | null) => {
+    const answer = await requestExplanation(details, signal)
+    return typeof answer === "string" ? null : answer
+  }, [requestExplanation])
+  const requestSlotReminder = useCallback(async (details: SlotReminderDetails, signal?: AbortSignal | null) => {
+    const answer = await requestExplanation(details, signal)
+    return typeof answer === "string" ? answer : null
+  }, [requestExplanation])
   return {
-    requestChoiceExplanation: requestExplanation,
+    requestChoiceExplanation,
+    requestSlotReminder,
     reportingChoiceDialog: active && ("message" in active.details
       ? <SlotReminderForm key={active.id} details={active.details} onFinish={active.finish} />
       : <ChoiceForm key={active.id} details={active.details} onFinish={active.finish} />),

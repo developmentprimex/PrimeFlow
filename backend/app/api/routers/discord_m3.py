@@ -35,6 +35,7 @@ from app.models.user import User
 from app.services import discord_m3 as rules, m3_reporting_points as reports
 from app.services.audit import add_audit_log
 from app.services.discord_meetings import held_question_at, m2_recipients
+from app.services.discord_task_status import PAUSED_TASK_MESSAGE, is_wfe, question_is_paused
 from app.services.primeflow_report import report_timezone
 
 router = APIRouter(dependencies=[Depends(require_bot)])
@@ -173,12 +174,12 @@ async def collect_questions(db, *, now, phase, only_user_id=None, manual=False):
         report.generated_at = now
         ids = {uuid.UUID(row['task_id']) for section in ('untouched', 'delivery') for row in data.get(section, [])}
         tasks = (await db.execute(select(Task).where(Task.id.in_(ids), Task.is_active.is_(True)))).scalars().all() if ids else []
-        from app.services.discord_task_status import is_wfe
-        waiting = {str(task.id) for task in tasks if is_wfe(task.status)}
+        unavailable = {str(task.id) for task in tasks if is_wfe(task.status)
+                       or question_is_paused(task.status, getattr(task, 'pause_periods', None), day)}
         owners = await task_owners(db, tasks)
         for kind in ('untouched', 'delivery'):
             for row in data.get(kind, []):
-                if row['task_id'] in waiting or is_wfe(row.get('status')):
+                if row['task_id'] in unavailable or row.get('is_paused') or is_wfe(row.get('status')):
                     continue
                 for uid in owners.get(row['task_id'], set()):
                     candidates.append((uid, kind, row, day))
@@ -252,7 +253,9 @@ async def collect_questions(db, *, now, phase, only_user_id=None, manual=False):
                 if exc.status_code == 403:
                     continue
                 raise
-            jobs.append(await live_payload(db, q, link, await db.get(User, link.user_id)))
+            job = await live_payload(db, q, link, await db.get(User, link.user_id))
+            if not job.get('paused'):
+                jobs.append(job)
         jobs.sort(key=lambda job: job['kind'] == 'slot')
     await db.commit()
     return {'jobs': jobs, 'day': day.isoformat()}
@@ -294,7 +297,8 @@ async def live_payload(db, q, link, user):
         task = await task_owned(db, user.id, q.task_id)
         result['live_dates'] = {field: getattr(task, field).isoformat() if getattr(task, field) else None for field in ('start_date', 'due_date')}
         result['progress'] = task.progress_percentage or 0
-        from app.services.discord_task_status import is_wfe
+        if q.kind in {'untouched', 'delivery'} and question_is_paused(task.status, getattr(task, 'pause_periods', None), q.day):
+            return {**result, 'resolved': PAUSED_TASK_MESSAGE, 'paused': True}
         if is_wfe(task.status):
             result['resolved'] = 'Detyra është WFE; nuk kërkohet përgjigje në Discord.'
             return result
@@ -302,7 +306,7 @@ async def live_payload(db, q, link, user):
             result['resolved'] = 'Detyra është përfunduar.'
         if q.kind in {'untouched', 'delivery'} and not reports.select_task_sections([task], [], q.day)[q.kind]:
             result['resolved'] = 'Detyra nuk është më në këtë pikë të M3.'
-        if q.kind == 'untouched' and rules.requires_untouched_reason(q.snapshot) and not result.get('resolved'):
+        if q.kind == 'untouched' and not result.get('resolved'):
             daily = await db.scalar(select(TaskDailyRlzState).where(
                 TaskDailyRlzState.task_id == q.task_id, TaskDailyRlzState.user_id == user.id,
                 TaskDailyRlzState.day_date == q.day,
@@ -403,8 +407,8 @@ def validate_answer(q, value):
         'tomorrow_task': {'PO', 'JO', 'comment', 'postpone'}, 'slot': {'slot'}}
     if value.action not in allowed[q.kind]:
         raise HTTPException(422, 'Ky veprim nuk lejohet për këtë pyetje.')
-    needs_reason = q.kind == 'untouched' and rules.requires_untouched_reason(getattr(q, 'snapshot', {}) or {})
-    if (needs_reason or value.reason_code is not None) and (q.kind != 'untouched' or value.reason_code not in REASON_LABELS):
+    valid_reason = value.reason_code in REASON_LABELS if q.kind == 'untouched' else value.reason_code is None
+    if not valid_reason:
         raise HTTPException(422, 'Zgjidh arsyen nga lista.')
     if (value.action in {'comment', 'progress', 'done', 'postpone', 'JO', 'canceled'}
             and reason_requires_comment(value.reason_code) and not value.comment.strip()):
@@ -425,10 +429,10 @@ async def update_report_answers(db, report, q):
         report.manual_answers = {**(report.manual_answers or {}), key: q.comment}
         report.status, report.last_error = 'DRAFT', None
         return
-    if q.kind not in {'untouched', 'delivery'}:
-        return
-    if q.kind == 'untouched' and rules.requires_untouched_reason(q.snapshot):
+    if q.kind == 'untouched':
         report.status, report.last_error = 'DRAFT', None
+        return
+    if q.kind != 'delivery':
         return
     pairs = (await db.execute(select(Question, User).join(DiscordLink, DiscordLink.id == Question.link_id)
         .join(User, User.id == DiscordLink.user_id).where(Question.day == q.day, Question.task_id == q.task_id,
@@ -437,12 +441,10 @@ async def update_report_answers(db, report, q):
     owners = (await task_owners(db, [task])).get(str(q.task_id), set()) if task else set()
     pairs = [(item, user) for item, user in pairs if user.id in owners]
     answers = dict(report.manual_answers or {})
-    prefix = 'delivery' if q.kind == 'delivery' else 'untouched_comment'
-    answers[f'{prefix}:{q.task_id}'] = '\n'.join(f'{user.full_name or user.username}: {item.comment or (item.answer or {}).get("action", "")}'
+    answers[f'delivery:{q.task_id}'] = '\n'.join(f'{user.full_name or user.username}: {item.comment or (item.answer or {}).get("action", "")}'
         for item, user in pairs if item.answered_at)
-    if q.kind == 'delivery':
-        answers[f'delivery_choice:{q.task_id}'] = ('JO' if any((item.answer or {}).get('action') == 'JO' for item, _ in pairs)
-            else 'PO' if pairs and all(item.answered_at and (item.answer or {}).get('action') == 'PO' for item, _ in pairs) else '')
+    answers[f'delivery_choice:{q.task_id}'] = ('JO' if any((item.answer or {}).get('action') == 'JO' for item, _ in pairs)
+        else 'PO' if pairs and all(item.answered_at and (item.answer or {}).get('action') == 'PO' for item, _ in pairs) else '')
     report.manual_answers = answers
     report.status, report.last_error = 'DRAFT', None
 
@@ -495,7 +497,7 @@ async def answer(question_id: uuid.UUID, value: Answer, db: AsyncSession = Depen
             else:
                 db.add(TaskUserComment(task_id=q.task_id, user_id=user.id, comment=body))
             if q.kind == 'untouched':
-                reason = value.reason_code or 'OTHER'
+                reason = value.reason_code
                 state = insert(TaskDailyRlzState).values(task_id=q.task_id, user_id=user.id,
                     day_date=q.day, reason_code=reason, comment=q.comment)
                 await db.execute(state.on_conflict_do_update(constraint='uq_task_daily_rlz_state_task_user_day',
@@ -509,9 +511,8 @@ async def answer(question_id: uuid.UUID, value: Answer, db: AsyncSession = Depen
             report.updated_by = user.id
         if q.kind == 'untouched':
             data = dict(report.data or {})
-            if value.action in {'done', 'progress', 'postpone'} or rules.requires_untouched_reason(q.snapshot):
-                data.update(await reports.build_task_data(db, q.day))
-                report.generated_at = q.answered_at
+            data.update(await reports.build_task_data(db, q.day))
+            report.generated_at = q.answered_at
             data[REORGANIZATION_REASONS] = await load_reorganization_reasons(db, q.day, q.answered_at, report="M3")
             report.data = preserve_removed_reorganization_reasons(data, report.data)
         if q.kind == 'meeting':

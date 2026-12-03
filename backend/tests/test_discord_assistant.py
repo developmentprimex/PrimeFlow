@@ -272,7 +272,7 @@ class CommandFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(error.exception.status_code, 422)
 
     async def run_command(self, parsed_plan, *, fail_comment=False, changed=False, displayed_changed=False,
-                          require_comment=False, direct=False, confirmed_slot=None, reporting_choice=False):
+                          require_comment=False, direct=False, confirmed_slot=None, reporting_choice=False, peer_slot=None):
         self.link = SimpleNamespace(id=uuid.uuid4(), selected_task_id=uuid.UUID(TASK_ID), pending_instruction=None, selected_at=None, selected_fingerprint=None)
         user = SimpleNamespace(id=uuid.UUID(USER_ID))
         self.action = None
@@ -296,6 +296,12 @@ class CommandFlowTests(unittest.IsolatedAsyncioTestCase):
                 raise HTTPException(403, "Comment refused")
             if method == "PATCH" and require_comment:
                 raise HTTPException(409, {"code": "RLZ_TASK_COMMENT_REQUIRED", "message": "Shto komentin e rezultatit."})
+            if method == "PATCH" and peer_slot and path.endswith("/one-h-report-slot") and kwargs["body"]["one_h_report_slot"] != peer_slot:
+                raise HTTPException(409, {
+                    "code": "TASK_REPORTING_CHOICE_REASON_REQUIRED", "field": "slot", "key": "slot-key",
+                    "label": "10:00", "person": "Test User", "task_title": "Test task",
+                    "peers": [{"person": "Colleague", "label": peer_slot, "value": peer_slot}],
+                })
             if method == "PATCH" and reporting_choice and not kwargs["body"].get("reporting_choice_confirmations"):
                 raise HTTPException(409, {
                     "code": "TASK_REPORTING_CHOICE_REASON_REQUIRED", "field": "task_type",
@@ -315,7 +321,7 @@ class CommandFlowTests(unittest.IsolatedAsyncioTestCase):
              patch.object(api, "owned_task", new_callable=AsyncMock, side_effect=owned), \
              patch.object(tools, "user_api", side_effect=request), \
              patch.object(tools, "interpret", new_callable=AsyncMock, return_value=parsed_plan) as interpret, \
-             patch.object(api, "has_pm_block", new=AsyncMock(return_value=bool(confirmed_slot))):
+             patch.object(api, "has_pm_block", new=AsyncMock(return_value=bool(confirmed_slot or peer_slot == "16:00"))):
             result = await api.command(payload, db)
             if confirmed_slot:
                 self.assertEqual(result["status"], "SLOT_CONFIRMATION")
@@ -339,6 +345,28 @@ class CommandFlowTests(unittest.IsolatedAsyncioTestCase):
                     reporting_choice_reason="Raportohet në 11:00",
                 ), db)
                 self.assertEqual(pending.status, "REPORTING_CHOICE_USED")
+            if peer_slot:
+                self.assertEqual(result["status"], "REPORTING_CHOICE")
+                pending = self.action
+                db.get.side_effect = lambda _model, key: pending if key == "999" else None
+                payload = api.Command(
+                    discord_user_id="12", guild_id="123", channel_id="44", request_id="1000",
+                    instruction="Përdor slotin e kolegut", reporting_choice_request_id="999",
+                    reporting_choice_slot=peer_slot,
+                )
+                with self.assertRaises(HTTPException) as error:
+                    await api.command(payload.model_copy(update={"reporting_choice_slot": "11:50"}), db)
+                self.assertEqual(error.exception.status_code, 422)
+                result = await api.command(payload, db)
+                self.assertEqual(pending.status, "REPORTING_CHOICE_USED")
+                if peer_slot == "16:00":
+                    self.assertEqual(result["status"], "SLOT_CONFIRMATION")
+                    reminder = self.action
+                    db.get.side_effect = lambda _model, key: reminder if key == "1000" else None
+                    result = await api.command(api.Command(
+                        discord_user_id="12", guild_id="123", channel_id="44", request_id="1001",
+                        instruction="Ruaj slotin 16:00", continue_slot_request_id="1000", replacement_slot="16:00",
+                    ), db)
             if direct:
                 interpret.assert_not_called()
             return result
@@ -370,6 +398,24 @@ class CommandFlowTests(unittest.IsolatedAsyncioTestCase):
                 writes = [request for request in self.requests if request[0] == "PATCH"]
                 self.assertEqual(len(writes), 1)
                 self.assertEqual(writes[0][2]["body"]["one_h_report_slot"], slot)
+
+    async def test_discord_matches_a_peer_slot_and_resumes_the_remaining_operations(self):
+        for slot in ("11:00", "16:00"):
+            with self.subTest(slot=slot):
+                result = await self.run_command(plan(
+                    ("update_task", {"priority": "HIGH"}),
+                    ("slot", {"one_h_report_slot": "10:00", "report_date": "2026-11-26"}),
+                    ("marker", {"one_h_marker": "M2"}),
+                ), direct=True, peer_slot=slot)
+                self.assertEqual(result["status"], "DONE")
+                writes = [kwargs["body"] for method, _, kwargs in self.requests if method == "PATCH"]
+                self.assertEqual(writes, [
+                    {"priority": "HIGH"},
+                    {"one_h_report_slot": "10:00", "report_date": "2026-11-26", "user_id": None,
+                     "reporting_choice_confirmations": {}},
+                    {"one_h_report_slot": slot, "report_date": "2026-11-26", "user_id": None},
+                    {"one_h_marker": "M2"},
+                ])
 
     async def test_direct_points_still_reject_changed_task(self):
         result = await self.run_command(plan(("set_points", {"field": "description", "numbers": [1, 2], "done": True})), direct=True, changed=True)

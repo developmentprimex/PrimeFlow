@@ -560,11 +560,13 @@ async def build_live_daily_realization(
                 local_day(task.start_date) if task else None, original_due or current_due, day,
             )
             state = states.get((person_id, task_id))
+            pause_label = pause_label_on_day(task.pause_periods, day) if task else ""
             requirement = requires_daily_explanation(
                 status=status_on_day, selected_day=day,
                 deadline=current_due, deadline_was_today=deadline_was_today,
                 postponed_today=postponed_today, reason_code=state.reason_code if state else None,
                 is_morning_priority=is_morning_priority_task(task),
+                is_paused=bool(pause_label),
             )
             classification = classify_daily_task(DailyClassificationInput(
                 day=day, in_baseline=bool(original), original_due_date=original_due or current_due,
@@ -609,7 +611,7 @@ async def build_live_daily_realization(
                 "baseline_due_date": original_due.isoformat() if original_due else None,
                 "current_due_date": current_due.isoformat() if current_due else None,
                 "current_status": status_on_day if task else "DELETED",
-                "is_paused": bool(pause_label := pause_label_on_day(task.pause_periods, day) if task else ""),
+                "is_paused": bool(pause_label),
                 "pause_label": pause_label,
                 "wfe": bool(task) and not completion_credited and status_on_day == "WAITING_CLIENT",
                 "classification": classification, "in_original_plan": bool(original),

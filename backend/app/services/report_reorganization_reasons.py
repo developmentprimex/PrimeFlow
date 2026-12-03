@@ -3,23 +3,21 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 from unicodedata import normalize
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from pydantic import BaseModel
 from sqlalchemy import String, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
 from app.models.audit_log import AuditLog
 from app.models.task import Task
 from app.models.task_daily_rlz_state import TaskDailyRlzState
 from app.models.user import User
-from app.services.daily_realization_events import postponement_explanation_from_events, semantic_local_day
+from app.services.daily_realization_events import postponement_explanation_from_events
 from app.services.daily_rlz_compliance import REASON_LABELS
 from app.services.morning_task_follow_up import local_task_day, morning_task_groups
 from app.services.note_markup import NOTE_MARK_TOKEN_RE
@@ -30,6 +28,8 @@ REMOVED_REORGANIZATION_REASONS = "removed_reorganization_reasons"
 REASONS_TITLE = "ARSYET E DETYRAVE"
 REASONS_SEPARATOR = f"\n\n{REASONS_TITLE}:\n"
 REORGANIZATION_TITLE = "A KA RIORGANIZIM?"
+ReorganizationReport = Literal["M1", "M2", "M3"]
+_REASON_WINDOW_START = {"M1": time(16, 30), "M2": time(8), "M3": time(11, 45)}
 _TASK_SCHEDULE = (
     Task.start_date, Task.due_date, Task.finish_period, Task.is_deadline_important,
     Task.system_template_origin_id, Task.system_task_slot_id,
@@ -44,7 +44,7 @@ REASON_COLUMNS = (
 
 
 def _qualifies_for_reorganization(
-    day: date, report: Literal["M1", "M2", "M3"], title: str,
+    day: date, report: ReorganizationReport, title: str,
     start_date, due_date, finish_period, deadline_important, template_id, slot_id,
 ) -> bool:
     period = str(finish_period or "").strip().upper()
@@ -61,11 +61,18 @@ def _qualifies_for_reorganization(
 
 
 async def load_reorganization_reasons(
-    db: AsyncSession, day: date, cutoff: datetime, *, report: Literal["M1", "M2", "M3"],
+    db: AsyncSession, day: date, cutoff: datetime, *, report: ReorganizationReport,
+    department_id: UUID | None = None,
 ) -> list[dict[str, str]]:
-    from app.services.primeflow_report import previous_working_day
+    from app.services.primeflow_report import report_timezone
 
-    first_day = previous_working_day(day) if report == "M1" else day
+    local_tz = report_timezone()
+    first_day = day - timedelta(days=1) if report == "M1" else day
+    start = datetime.combine(first_day, _REASON_WINDOW_START[report], local_tz)
+    end = min(cutoff, datetime.combine(day, time.max, local_tz))
+    if end < start:
+        return []
+    author_scope = (User.department_id == department_id,) if department_id is not None else ()
     state = TaskDailyRlzState
     rows = (await db.execute(
         select(cast(state.task_id, String), state.day_date, User.full_name, User.username, User.email,
@@ -75,12 +82,13 @@ async def load_reorganization_reasons(
         .join(User, User.id == state.user_id)
         .where(
             User.work_staff_filter(), Task.work_staff_filter(),
+            *author_scope,
             state.day_date.between(first_day, day),
-            state.created_at <= cutoff,
+            state.updated_at.between(start.astimezone(UTC), end.astimezone(UTC)),
             state.reason_code.in_(REASON_LABELS),
         )
     )).all()
-    timeline = await _load_audited_postponements(db, first_day, day, cutoff, report)
+    timeline = await _load_audited_postponements(db, start, end, report, author_scope)
     qualifying_moves = {(task_id, reason_day) for task_id, reason_day, *_ in timeline}
     evidence = [
         (task_id, reason_day, full_name or username or email, title, REASON_LABELS[code], (comment or "").strip())
@@ -97,12 +105,8 @@ async def load_reorganization_reasons(
 
 
 async def _load_audited_postponements(
-    db: AsyncSession, first_day: date, day: date, cutoff: datetime, report: Literal["M1", "M2", "M3"],
+    db: AsyncSession, start: datetime, end: datetime, report: ReorganizationReport, author_scope: tuple,
 ) -> set[tuple]:
-    local_tz = ZoneInfo(settings.REALIZATION_TIMEZONE)
-    start = datetime.combine(first_day, time.min, local_tz).astimezone(timezone.utc)
-    end = datetime.combine(day + timedelta(days=1), time.min, local_tz).astimezone(timezone.utc)
-    cutoff = cutoff.astimezone(timezone.utc)
     rows = (await db.execute(
         select(AuditLog.id, AuditLog.before, AuditLog.after, AuditLog.created_at, AuditLog.action,
                cast(AuditLog.entity_id, String).label("task_id"), Task.title, User.full_name, User.username, User.email,
@@ -112,9 +116,10 @@ async def _load_audited_postponements(
         .join(User, User.id == AuditLog.actor_user_id)
         .where(
             User.work_staff_filter(), Task.work_staff_filter(),
+            *author_scope,
             AuditLog.entity_type == "task",
             AuditLog.action.in_(("task.start_date_changed", "task.due_date_changed")),
-            AuditLog.created_at >= start, AuditLog.created_at < end, AuditLog.created_at <= cutoff,
+            AuditLog.created_at.between(start.astimezone(UTC), end.astimezone(UTC)),
             AuditLog.after["reason_code"].as_string().in_(REASON_LABELS),
         )
     )).all()
@@ -126,7 +131,10 @@ async def _load_audited_postponements(
         previous_dates = {event.action.removeprefix("task.").removesuffix("_changed"): event.before.get("value")
                           for event in movement if event.before}
         for event in movement:
-            reason_day = semantic_local_day(event.created_at)
+            wrote_at = event.created_at
+            if wrote_at.tzinfo is None:
+                wrote_at = wrote_at.replace(tzinfo=UTC)
+            reason_day = wrote_at.astimezone(start.tzinfo).date()
             if not postponement_explanation_from_events([event]) or not _qualifies_for_reorganization(
                 reason_day, report, event.title,
                 previous_dates.get("start_date", event.start_date), previous_dates.get("due_date", event.due_date),
@@ -169,6 +177,19 @@ def _reason_summary(item: dict[str, str]) -> str:
 def reorganization_comment_lines(reasons: list[dict[str, str]] | None) -> list[str]:
     unique_lines = dict.fromkeys(_reason_summary(item) for item in reasons or [])
     return [f"{index}) {line}" for index, line in enumerate(unique_lines, 1)]
+
+
+def append_reorganization_summary(body: str, reasons: list[dict[str, str]] | None) -> str:
+    summary = reorganization_comment_lines(reasons)
+    if not summary:
+        return body
+    fields = re.split(r"\n(?=\S)", body)
+    comment_index = next((i for i, field in enumerate(fields) if field.startswith("KOMENT:")), None)
+    if comment_index is None:
+        fields.append("KOMENT:")
+        comment_index = len(fields) - 1
+    fields[comment_index] += "\n " + "\n ".join(summary)
+    return "\n".join(fields)
 
 
 def preserve_removed_reorganization_reasons(fresh: dict, previous: dict | None) -> dict:
@@ -241,15 +262,7 @@ def with_reorganization_reasons(
     for index, section in enumerate(result):
         if is_reorganization_question(section, closing=kind == "M3"):
             body = section.get("body", "").partition(REASONS_SEPARATOR)[0]
-            summary = reorganization_comment_lines(reasons)
-            if summary:
-                fields = re.split(r"\n(?=\S)", body)
-                comment_index = next((i for i, field in enumerate(fields) if field.startswith("KOMENT:")), None)
-                if comment_index is None:
-                    fields.append("KOMENT:")
-                    comment_index = len(fields) - 1
-                fields[comment_index] += "\n " + "\n ".join(summary)
-                body = "\n".join(fields)
+            body = append_reorganization_summary(body, reasons)
             if kind == "M3":
                 body = body.replace("BZ M1:", "BZ M3:", 1)
             result[index] = {**section, "body": "\n\n".join(part for part in (body, table) if part)}

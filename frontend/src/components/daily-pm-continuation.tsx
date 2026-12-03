@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { useAuth } from "@/lib/auth"
+import { DAILY_RLZ_REASONS } from "@/lib/daily-rlz-ui"
 import { taskResponseError } from "@/lib/task-completion"
 import { useVisibleRefresh } from "@/lib/use-visible-refresh"
 
@@ -43,13 +44,13 @@ export function useDailyPmContinuation(day: string, enabled: boolean, subjectUse
   }, [key, load])
   useVisibleRefresh(load, Boolean(key))
 
-  async function save(taskId: string, choice: Choice, comment?: string) {
+  async function save(taskId: string, choice: Choice, comment?: string, reasonCode?: string) {
     const fallback = "Përgjigjja për PM nuk u ruajt."
     try {
       const response = await apiFetch(`${endpoint}/${taskId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ report_date: day, choice, user_id: subjectUserId, comment }),
+        body: JSON.stringify({ report_date: day, choice, user_id: subjectUserId, comment, reason_code: reasonCode }),
       })
       if (!response.ok) {
         toast.error(await taskResponseError(response, fallback))
@@ -81,7 +82,8 @@ export function DailyPmContinuationCell({ taskId, title, className, continuation
   return <td className={`${className ?? ""} ${dailyChoiceTone(choice)}`}>
     <DailyReportChoiceControl choice={choice} title={title} question="Vazhdon në PM?"
       commentTitle="Pse nuk vazhdon në PM?" commentLabel="Komenti për PM"
-      saveChoice={(next, comment) => continuation.save(taskId, next, comment)} />
+      requireReason
+      saveChoice={(next, comment, reasonCode) => continuation.save(taskId, next, comment, reasonCode)} />
   </td>
 }
 
@@ -90,22 +92,25 @@ export function dailyChoiceTone(choice?: Choice | null) {
     : choice === "JO" ? "bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-100" : ""
 }
 
-export function DailyReportChoiceControl({ choice, title, question, commentTitle, commentLabel, saveChoice }: {
+export function DailyReportChoiceControl({ choice, title, question, commentTitle, commentLabel, requireReason = false, saveChoice }: {
   choice: Choice | null
   title: string
   question: string
   commentTitle: string
   commentLabel: string
-  saveChoice: (choice: Choice, comment?: string) => Promise<boolean>
+  requireReason?: boolean
+  saveChoice: (choice: Choice, comment?: string, reasonCode?: string) => Promise<boolean>
 }) {
   const [saving, setSaving] = React.useState(false)
   const [showComment, setShowComment] = React.useState(false)
   const [comment, setComment] = React.useState("")
+  const [reasonCode, setReasonCode] = React.useState("")
   const heading = title.split("\n")[0]
-  const save = async (next: Choice, reason?: string) => {
+  const canSubmitNo = Boolean(comment.trim() && (!requireReason || reasonCode))
+  const save = async (next: Choice, explanation?: string, reason?: string) => {
     setSaving(true)
     try {
-      if (await saveChoice(next, reason)) setShowComment(false)
+      if (await saveChoice(next, explanation, reason)) setShowComment(false)
     } finally {
       setSaving(false)
     }
@@ -126,6 +131,7 @@ export function DailyReportChoiceControl({ choice, title, question, commentTitle
           if (saving || (value !== "PO" && value !== "JO") || value === choice) return
           if (value === "JO") {
             setComment("")
+            setReasonCode("")
             setShowComment(true)
           } else await save("PO")
         }}
@@ -142,13 +148,21 @@ export function DailyReportChoiceControl({ choice, title, question, commentTitle
           </DialogHeader>
           <form className="space-y-3" onSubmit={(event) => {
             event.preventDefault()
-            if (!saving && comment.trim()) void save("JO", comment.trim())
+            if (!saving && canSubmitNo) void save("JO", comment.trim(), requireReason ? reasonCode : undefined)
           }}>
+            {requireReason && <label className="block space-y-1 text-sm font-medium">
+              <span>Arsyeja</span>
+              <select className="block w-full rounded-md border bg-background px-3 py-2 text-sm"
+                value={reasonCode} onChange={(event) => setReasonCode(event.target.value)} required disabled={saving}>
+                <option value="" disabled>Zgjidh arsyen</option>
+                {DAILY_RLZ_REASONS.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+              </select>
+            </label>}
             <Textarea aria-label={commentLabel} value={comment} maxLength={4000}
               onChange={(event) => setComment(event.target.value)} required disabled={saving} />
             <DialogFooter>
               <Button type="button" variant="outline" disabled={saving} onClick={() => setShowComment(false)}>Anulo</Button>
-              <Button type="submit" disabled={saving || !comment.trim()}>Ruaj</Button>
+              <Button type="submit" disabled={saving || !canSubmitNo}>Ruaj</Button>
             </DialogFooter>
           </form>
         </DialogContent>

@@ -1,17 +1,20 @@
 import asyncio
 import csv
 import io
-from unittest.mock import patch
+import json
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
 from docx import Document
+from fastapi import HTTPException
 from openpyxl import Workbook
 from PIL import Image
 from reportlab.pdfgen import canvas
 
 from app.schemas.ga_discord_mentions import DiscordAttachmentLink
 from app.services import ga_discord_attachment_content as attachments
+from app.services import report_discord_attachments as report_files
 
 
 def test_workbook_has_named_sheets_and_a_shared_row_limit(monkeypatch):
@@ -41,6 +44,34 @@ def test_csv_uses_quoted_cells_and_detects_separator():
     result = attachments.extract_attachment(data, "porosite.csv", ".csv")
     assert result["kind"] == "table"
     assert list(csv.reader(io.StringIO(result["sheets"][0]["csv"]))) == [["Titulli", "Sasia"], ["A; B", "2"]]
+
+
+def test_report_preview_uses_only_the_selected_file_from_the_authorized_message(monkeypatch):
+    download = AsyncMock(return_value=b'Item;Quantity\n"A; B";2\n')
+    monkeypatch.setattr(report_files, "download_attachment", download)
+    files = [{"filename": "orders.csv", "url": "https://cdn.discordapp.com/attachments/1/25/orders.csv?ex=test"}]
+    with pytest.raises(HTTPException) as missing:
+        asyncio.run(report_files.preview_report_attachment(files, "26"))
+    assert missing.value.status_code == 404
+    download.assert_not_awaited()
+    response = asyncio.run(report_files.preview_report_attachment(files, "25"))
+    assert json.loads(response.body)["sheets"][0]["rows"] == [["Item", "Quantity"], ["A; B", "2"]]
+    assert response.headers["cache-control"] == "private, no-store"
+
+
+def test_report_preview_serves_pdf_bytes_and_rejects_an_html_file_renamed_to_pdf(monkeypatch):
+    pdf = io.BytesIO()
+    writer = canvas.Canvas(pdf)
+    writer.drawString(30, 650, "Preview")
+    writer.save()
+    monkeypatch.setattr(report_files, "download_attachment", AsyncMock(side_effect=[pdf.getvalue(), b"<html>wrong file</html>"]))
+    files = [{"filename": "orders.pdf", "url": "https://cdn.discordapp.com/attachments/1/25/orders.pdf"}]
+    response = asyncio.run(report_files.preview_report_attachment(files, "25"))
+    assert response.media_type == "application/pdf"
+    assert response.body == pdf.getvalue()
+    with pytest.raises(HTTPException) as wrong_format:
+        asyncio.run(report_files.preview_report_attachment(files, "25"))
+    assert wrong_format.value.status_code == 422
 
 
 def test_extracting_text_from_word_pdf_and_txt():

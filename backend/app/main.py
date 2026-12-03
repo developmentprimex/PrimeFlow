@@ -21,6 +21,7 @@ from app.services.m3_reporting_points_scheduler import run_m3_reporting_points_s
 from app.services.reporting_points_auto_scheduler import run_reporting_points_auto_scheduler_forever
 from app.services.meeting_reminder_scheduler import run_meeting_reminder_scheduler_forever
 from app.services.microsoft_calendar_sync_scheduler import run_microsoft_calendar_sync_forever
+from app.services.mailbox_sync_scheduler import run_mailbox_sync_forever
 from app.services.after_break_report_scheduler import run_after_break_report_scheduler_forever
 from app.services.end_week_bz_report_scheduler import run_end_week_bz_report_scheduler_forever
 from app.services.morning_report_scheduler import run_morning_report_scheduler_forever
@@ -76,6 +77,7 @@ tomorrow_plan_scheduler_task: asyncio.Task | None = None
 std_feedback_sync_task: asyncio.Task | None = None
 microsoft_calendar_sync_task: asyncio.Task | None = None
 meeting_reminder_scheduler_task: asyncio.Task | None = None
+mailbox_sync_task: asyncio.Task | None = None
 ga_personal_generation_task: asyncio.Task | None = None
 
 @app.get("/health")
@@ -85,6 +87,9 @@ async def health() -> dict:
 
 @app.on_event("startup")
 async def _startup() -> None:
+    global mailbox_sync_task
+    if settings.MAILBOX_AUTO_SYNC_ENABLED:
+        mailbox_sync_task = asyncio.create_task(run_mailbox_sync_forever())
     global ga_personal_generation_task
     if settings.GA_PERSONAL_ENABLED:
         ga_personal_generation_task = asyncio.create_task(run_ga_personal_generation_forever())
@@ -124,6 +129,14 @@ async def _startup() -> None:
 
 @app.on_event("shutdown")
 async def _shutdown() -> None:
+    global mailbox_sync_task
+    if mailbox_sync_task is not None:
+        mailbox_sync_task.cancel()
+        try:
+            await mailbox_sync_task
+        except asyncio.CancelledError:
+            pass
+        mailbox_sync_task = None
     global ga_personal_generation_task
     if ga_personal_generation_task is not None:
         ga_personal_generation_task.cancel()

@@ -87,7 +87,40 @@ def event(item, field="due_date", before="2026-10-05", after="2026-10-06", **cha
     return SimpleNamespace(**{**values, **changes})
 
 
+def test_current_untouched_table_hides_new_pauses_and_overlays_day_evidence(monkeypatch):
+    from app.services.report_attendance import ReportAttendance
+
+    day = datetime.now(service.report_timezone()).date()
+    active = task()
+    paused = task(pause_periods=[{"from": day.isoformat(), "until": day.isoformat()}])
+    author = uuid.uuid4()
+    state = SimpleNamespace(task_id=active.id, user_id=author, reason_code="WAITING_CLIENT", comment="My View")
+    user = SimpleNamespace(id=author, full_name="Lira Gashi")
+    db = AsyncMock()
+    db.execute.side_effect = [
+        MagicMock(**{"scalars.return_value.all.return_value": [state]}),
+        MagicMock(**{"scalars.return_value.all.return_value": [user]}),
+        MagicMock(**{"all.return_value": [(active.id, author, {"comment": "Discord"})]}),
+    ]
+    db.scalars.return_value = MagicMock(**{"all.return_value": [paused, active]})
+    monkeypatch.setattr(service, "load_report_attendance", AsyncMock(return_value=ReportAttendance()))
+    rows = [{"task_id": str(item.id), "comment": "-"} for item in [paused, active]]
+    payload = {"report_date": day.isoformat(), "data": {"untouched": rows}}
+
+    refreshed = asyncio.run(service.with_current_task_explanations(db, payload, "untouched"))
+
+    assert refreshed["data"]["untouched"] == [{"task_id": str(active.id),
+        "reason": service.REASON_LABELS["WAITING_CLIENT"], "comment": "My View; LG: Discord"}]
+    assert len(payload["data"]["untouched"]) == 2
+
+
 class SelectionTests(unittest.TestCase):
+    def test_untouched_excludes_pauses_covering_the_report_day(self):
+        active = task(pause_periods=[{"from": "2026-10-02", "until": "2026-10-04"}])
+        paused = task(pause_periods=[{"from": "2026-10-04", "until": "2026-10-05"}])
+        rows = service.select_task_sections([active, paused], [], DAY)["untouched"]
+        self.assertEqual([row["task_id"] for row in rows], [str(active.id)])
+
     def test_am_and_pm_daily_tables_exclude_tasks_originally_planned_for_another_day(self):
         for hour, period in ((8, "AM"), (14, "PM")):
             with self.subTest(period=period):
@@ -439,7 +472,7 @@ class CaptureAndWorkflowTests(unittest.IsolatedAsyncioTestCase):
                                      reason_code="WAITING_CLIENT", comment="Pres pergjigjen e klientit")]
             db = AsyncMock()
             db.execute.side_effect = [result(list(reversed(tasks))), result(events), result(users), result(departments),
-                                      result([]), result([]), result(users), result(daily), result([])]
+                                      result([]), result([]), result(users), result(daily), result([]), result([])]
             data = await service.build_task_data(db, DAY)
             for key in (("untouched", "postponed", "ga_postponed") if mode == "postponed" else ("untouched", "same_day")):
                 with self.subTest(key=key):

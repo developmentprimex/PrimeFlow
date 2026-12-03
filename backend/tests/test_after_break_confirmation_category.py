@@ -510,6 +510,7 @@ class UnfinishedPriorityTaskRowsTests(unittest.TestCase):
         db = SimpleNamespace(execute=AsyncMock(return_value=notes))
         explanations = []
         with patch.object(service, "_daily_rlz_values_by_task", AsyncMock(return_value={})), \
+             patch("app.services.mira_task_comments.approved_for_day", AsyncMock(return_value={})), \
              patch.object(service, "load_follow_up_comments", AsyncMock(return_value={})):
             result = asyncio.run(_append_unfinished_priority_explanations(
                 db, rows, tasks, day, {"ef": "Eva First"}, {},
@@ -518,6 +519,24 @@ class UnfinishedPriorityTaskRowsTests(unittest.TestCase):
         self.assertEqual([row["continued_only"] for row in explanations], [True, False, False])
         self.assertEqual(result[0][-2], "EF: Ka vazhduar.")
         self.assertIn("EF: Pres QA.", result[1][-2])
+
+    def test_am_reason_and_comment_appear_once_after_continuing_in_pm(self):
+        from app.services import after_break_report as service
+
+        day = date(2026, 8, 24)
+        task = SimpleNamespace(id=uuid.uuid4())
+        row = ["1", "EF", "DEV", "AM", "TODO", "08:00", "FT", "Title", "SOT", "TODO", str(task.id)]
+        comment = "Përfundova detyrën urgjente.\nDetyrën AM e vazhdoj në PM."
+        notes = SimpleNamespace(all=lambda: [(task.id, "ef", {"kind": "continuation", "comment": comment})])
+        db = SimpleNamespace(execute=AsyncMock(return_value=notes))
+        explanations = []
+        with patch.object(service, "_daily_rlz_values_by_task", AsyncMock(return_value={task.id: ("Urgjencë tjetër", comment)})), \
+             patch("app.services.mira_task_comments.approved_for_day", AsyncMock(return_value={})):
+            result = asyncio.run(_append_unfinished_priority_explanations(
+                db, [row], [task], day, {"ef": "Eva First"}, {}, explanation_rows=explanations,
+            ))
+        self.assertEqual(result[0][-2:], ["Urgjencë tjetër", comment])
+        self.assertEqual(explanations[0]["comment"], comment)
 
     def test_m2_manual_explanation_patch_preserves_other_saved_fields(self) -> None:
         from app.api.routers import after_break_report as api
