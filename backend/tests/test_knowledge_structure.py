@@ -200,6 +200,16 @@ class KnowledgeStructureTests(IsolatedAsyncioTestCase):
         registry = await self.client.post(f"{self.url}/upload", data={"path": "04_APPROVALS_AND_REGISTRY"},
                                           files={"file": ("x.json", b"{}")})
         self.assertEqual(registry.status_code, 403)
+        (self.root / "01_GA_KNOWLEDGE" / "02_Checklists").mkdir(parents=True)
+        (self.root / "01_GA_KNOWLEDGE" / "02_Checklists" / "ga.md").write_text("GA")
+        ga = await self.client.post(f"{self.url}/upload", data={"path": "01_GA_KNOWLEDGE/02_Checklists"},
+                                    files={"file": ("x.pdf", b"%PDF")})
+        self.assertEqual(ga.status_code, 403)
+        ga_listing = (await self.client.get(f"{self.url}/files", params={"path": "01_GA_KNOWLEDGE/02_Checklists"})).json()
+        self.assertFalse(ga_listing["can_upload"])
+        self.assertEqual([f["can_delete"] for f in ga_listing["files"]], [False])
+        ga_delete = await self.client.delete(f"{self.url}/file", params={"path": "01_GA_KNOWLEDGE/02_Checklists/ga.md"})
+        self.assertEqual(ga_delete.status_code, 403)
         self.assertEqual(sorted(p.name for p in (self.root / target).iterdir()), ["Udhëzues.pdf"])
 
         deleted = await self.client.delete(f"{self.url}/file", params={"path": f"{target}/Udhëzues.pdf"})

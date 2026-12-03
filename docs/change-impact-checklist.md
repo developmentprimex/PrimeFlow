@@ -866,7 +866,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Menaxherët dhe adminët shtojnë skedarë (deri 30 MB, kufiri i gateway-t) dhe i
   fshijnë; fshirja i zhvendos te dosja e fshehtë `.deleted` në rrënjë.
   `00_START_HERE.txt`, `04_APPROVALS_AND_REGISTRY` dhe dosjet standarde të
-  njësive mbrohen. Dosja në server është vetëm-lexim për përdoruesit; shkruan
+  njësive mbrohen. `01_GA_KNOWLEDGE` nuk merr ngarkime as fshirje nga PrimeFlow:
+  e shkruan vetëm GA me propozime `PX_GLOBAL` → `GA_KNOWLEDGE` (shërbimi i
+  pranon vetëm nga ID-të te `proposals.ga_authors`), një menaxher tjetër i
+  miraton dhe i lexon gjithë stafi. Dosja në server është vetëm-lexim për përdoruesit; shkruan
   vetëm SYSTEM (PrimeFlow dhe shërbimi Knowledge).
 - Faqja Knowledge PX bashkon Bibliotekën, Propozo knowledge, propozimet e
   autorit dhe pamjet e menaxhimit. Biblioteka lexon Knowledge General dhe

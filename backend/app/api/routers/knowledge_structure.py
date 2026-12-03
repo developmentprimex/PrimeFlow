@@ -52,8 +52,9 @@ UPLOAD_EXTENSIONS = {
 }
 # The public gateway accepts request bodies of about 32 MiB.
 MAX_UPLOAD_BYTES = 30 * 1024 * 1024
-# Read-only places: the registry belongs to the Knowledge service, the index is maintained with it.
-NO_UPLOAD_ROOTS = {"04_approvals_and_registry"}
+# Read-only places: GA Knowledge is written only by GA, through approved proposals; the registry
+# belongs to the Knowledge service and the index is maintained with it.
+NO_UPLOAD_ROOTS = {"01_ga_knowledge", "04_approvals_and_registry"}
 PROTECTED_FILES = {"00_start_here.txt"}
 TRASH = ".deleted"
 MAX_DEPTH = 20
