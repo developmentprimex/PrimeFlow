@@ -283,7 +283,7 @@ export function StructureTree({ shared = false }: { shared?: boolean }) {
   const structurePath = shared ? "/knowledge/shared/structure" : "/knowledge/structure"
   const [state, setState] = useState<LoadState<Structure>>({ kind: "loading" })
   const [revision, setRevision] = useState(0)
-  const [selected, setSelected] = useState(shared ? "00_PX_BASICS/Knowledge_General" : "")
+  const [selected, setSelected] = useState(shared ? "00_PX_BASICS/KNOWLEDGE_GENERAL" : "")
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   // Folder whose "Dosje e re" dialog opens as soon as it is shown (shortcuts in the empty panel).
   const [createIn, setCreateIn] = useState<string | null>(null)

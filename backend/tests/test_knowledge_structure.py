@@ -28,7 +28,7 @@ class KnowledgeStructureTests(IsolatedAsyncioTestCase):
         self.url = "/api/knowledge/structure"
 
     async def test_manager_sees_ordinary_folders_without_files_or_private_tree(self):
-        for relative in ("02_PROJECTS/MST/05_Source_Data", "00_PX_BASICS/Knowledge_General",
+        for relative in ("02_PROJECTS/MST/05_Source_Data", "00_PX_BASICS/KNOWLEDGE_GENERAL",
                          "01_GA_KNOWLEDGE/private", "05_TEST_CASES/DEMO"):
             (self.root / relative).mkdir(parents=True)
         (self.root / "02_PROJECTS" / "MST" / "document.txt").write_text("not for the folder tree")
@@ -36,7 +36,7 @@ class KnowledgeStructureTests(IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         self.assertEqual(response.json()["folders"], [
-            {"name": "00_PX_BASICS", "children": [{"name": "Knowledge_General", "children": []}]},
+            {"name": "00_PX_BASICS", "children": [{"name": "KNOWLEDGE_GENERAL", "children": []}]},
             {"name": "02_PROJECTS", "children": [{"name": "MST", "children": [
                 {"name": "05_Source_Data", "children": []},
             ]}]},
@@ -157,14 +157,14 @@ class KnowledgeStructureTests(IsolatedAsyncioTestCase):
             self.assertEqual(result.status_code, 403)
 
     async def test_staff_reads_shared_knowledge_general_only(self):
-        shared = "00_PX_BASICS/Knowledge_General"
+        shared = "00_PX_BASICS/KNOWLEDGE_GENERAL"
         for folder in (shared, "00_PX_BASICS/Restricted", "02_PROJECTS/MST"):
             (self.root / folder).mkdir(parents=True)
             (self.root / folder / "sample.txt").write_bytes(b"sample")
         self.user.role = UserRole.STAFF
         url = "/api/knowledge/shared/structure"
         tree = await self.client.get(url)
-        self.assertEqual(tree.json()["folders"], [{"name": "Knowledge_General", "children": []}])
+        self.assertEqual(tree.json()["folders"], [{"name": "KNOWLEDGE_GENERAL", "children": []}])
         files = await self.client.get(f"{url}/files", params={"path": shared})
         self.assertEqual(files.json()["files"][0]["name"], "sample.txt")
         self.assertFalse(files.json()["can_rename"])

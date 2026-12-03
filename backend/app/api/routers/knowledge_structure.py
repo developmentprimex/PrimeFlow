@@ -57,7 +57,7 @@ WINDOWS_DEVICE = re.compile(r"(?i)(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT
 Reviewer = Annotated[User, Depends(require_manager_or_admin)]
 Reader = Annotated[User, Depends(get_current_user)]
 RelativePath = Annotated[str, Query(min_length=1, max_length=4096)]
-SHARED_PATH = "00_PX_BASICS/Knowledge_General"
+SHARED_PATH = "00_PX_BASICS/KNOWLEDGE_GENERAL"
 _mutation_lock = Lock()
 
 
