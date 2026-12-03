@@ -145,7 +145,7 @@ module.exports = {
       env: {
         ...sharedEnv,
         PRIMEFLOW_MCP_PROFILE: "assistant",
-        PRIMEFLOW_API_BASE_URL: process.env.PRIMEFLOW_API_BASE_URL ?? "https://api-flow.primexeu.com",
+        PRIMEFLOW_API_BASE_URL: "http://127.0.0.1:18080",
         PRIMEFLOW_WEB_BASE_URL: process.env.PRIMEFLOW_WEB_BASE_URL ?? "https://primeflow.primexeu.com",
         PRIMEFLOW_MCP_HOST: process.env.PRIMEFLOW_MCP_ASSISTANT_HOST ?? "127.0.0.1",
         PRIMEFLOW_MCP_PORT: process.env.PRIMEFLOW_MCP_ASSISTANT_PORT ?? "8011",
@@ -176,7 +176,7 @@ module.exports = {
       // from backend/.env (GA_DISCORD_MENTIONS_BOT_TOKEN), never from this file.
       env: {
         ...sharedEnv,
-        PRIMEFLOW_API_BASE_URL: "http://127.0.0.1:8000",
+        PRIMEFLOW_API_BASE_URL: "http://127.0.0.1:18080",
       },
     },
     {

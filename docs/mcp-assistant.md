@@ -27,6 +27,10 @@ claude.ai ──HTTPS──> api-flow.primexeu.com  /.well-known/oauth-authoriza
 - Çdo shkrim ekzekutohet me JWT-në e GA-së. Prandaj `created_by`, `audit_logs.actor_user_id`
   dhe komentet shënojnë GA-në. Çdo veprim i asistentit shton edhe një rresht
   `audit_logs` me `entity_type="ga_assistant"` dhe `after.via="mcp_assistant"`.
+- Connector-i dhe boti `primeflow-ga-discord-mentions` thërrasin API-në përmes
+  `http://127.0.0.1:18080`. Gjatë deploy-ve me ndryshime vetëm në API, proceset
+  vazhdojnë të punojnë ndërsa gateway zgjedh origjinën aktive. Ndryshimet në
+  kodin, varësitë ose konfigurimin e një procesi kërkojnë rinisjen e tij.
 
 ## OAuth 2.1 (MCP authorization 2025-06-18)
 

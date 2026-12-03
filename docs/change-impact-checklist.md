@@ -2198,6 +2198,25 @@ gabimet HTTP dhe refuzimin e një faqeje HTTP 200 me commit të vjetër. Vetëm 
 kontrollit të commit-it të ri përditësohet shënuesi `frontend.sha`. Prova lokale
 e kontrollit nuk zëvendëson verifikimin e deployment-it real në server.
 
+## Vazhdimësia e asistentit të GA-së gjatë deploy-it
+
+Connector-i MCP i Claude dhe boti i përmendjeve në Discord përdorin API-në
+përmes gateway-t lokal në portën 18080. Ndërrimi midis porteve 8000 dhe 8080
+shërben thirrjet e Claude për detyrat, PX Notes, tabelën javore të GA-së,
+raportet 1H dhe M1/M2/M3, si dhe listën e Discord-it. Knowledge PX përdor
+connector-in e vet në portën 8772.
+
+`deploy/deploy-ga-assistant.ps1` rinis secilin proces vetëm kur ndryshojnë
+skedarët ose konfigurimi përkatës, ose kur procesi duhet rikuperuar. Aktivizimi
+i parë vendos gateway-n për të dy proceset. Një ndryshim i vetë connector-it
+mund të ndërpresë një thirrje MCP në vazhdim gjatë rinisjes.
+
+Deploy-i verifikon endpoint-in e brendshëm të OAuth dhe kontekstin e botit
+përmes gateway-t, si dhe përgjigjen OAuth të connector-it lokal dhe publik.
+Për provën në prodhim, krahaso PID-et e dy proceseve gjatë një deploy-i vetëm
+të API-së dhe provo leximin nga Claude para, gjatë dhe pas ndërrimit të
+origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
+
 ## Pikat kryesore në kod
 
 - NLL dhe AM/PM redaktohen nga rreshti i detyrës te Daily Report në My View

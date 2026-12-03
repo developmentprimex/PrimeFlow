@@ -462,11 +462,19 @@ jobs:
           & 'C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe' -m scripts.deploy_mira_release prepare
           if ($LASTEXITCODE -ne 0) { throw 'Mira preparation failed. The running bot was not stopped.' }
 
+      - name: Plan GA assistant release
+        id: ga_assistant
+        if: ${{ steps.changes.outputs.backend_changed == 'true' }}
+        shell: powershell
+        env:
+          MCP_ASSISTANT_ENABLED: ${{ vars.MCP_ASSISTANT_ENABLED || 'false' }}
+        run: ./deploy/deploy-ga-assistant.ps1 -Phase Plan
+
       - name: Prepare Backend
         if: ${{ steps.changes.outputs.backend_changed == 'true' }}
         shell: cmd
         env:
-          MCP_ASSISTANT_ENABLED: ${{ vars.MCP_ASSISTANT_ENABLED || 'false' }}
+          PREPARE_GA_ASSISTANT: ${{ steps.ga_assistant.outputs.prepare }}
           INSTALL_BACKEND_REQUIREMENTS: ${{ vars.INSTALL_BACKEND_REQUIREMENTS || 'false' }}
           MIRA_RESTART: ${{ steps.changes.outputs.mira_restart }}
         run: |
@@ -479,7 +487,7 @@ jobs:
           )
           REM The GA assistant MCP needs a newer MCP SDK; it lives in its own virtualenv
           REM so primeflow-mcp (8010) keeps the mcp version from requirements.txt.
-          if /I "%MCP_ASSISTANT_ENABLED%"=="true" (
+          if /I "%PREPARE_GA_ASSISTANT%"=="true" (
             if not exist .venv-mcp-assistant\Scripts\python.exe "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" -m venv .venv-mcp-assistant
             if errorlevel 1 exit /b 1
             .venv-mcp-assistant\Scripts\python.exe -m pip install -r requirements-mcp-assistant.txt
@@ -625,7 +633,6 @@ jobs:
           PRIMEFLOW_MCP_PASSWORD: ${{ secrets.PRIMEFLOW_MCP_PASSWORD }}
           EMAIL_USER: ${{ secrets.EMAIL_USER }}
           EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
-          MCP_ASSISTANT_ENABLED: ${{ vars.MCP_ASSISTANT_ENABLED || 'false' }}
         run: |
           cd backend
           "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" -m scripts.wait_for_shtypi_deploy --lead-minutes 15
@@ -637,8 +644,6 @@ jobs:
           REM scheduler supervised and PM2 immediately respawns it after it is killed.
           call pm2 delete primeflow-recording-timing || ver > NUL
           call pm2 delete primeflow-mcp || ver > NUL
-          call pm2 delete primeflow-mcp-assistant || ver > NUL
-          call pm2 delete primeflow-ga-discord-mentions || ver > NUL
           call pm2 delete primeflow-report-scheduler || ver > NUL
           call pm2 delete primex-tomorrow-shtypi-scheduler || ver > NUL
           call pm2 delete celery_worker || ver > NUL
@@ -684,11 +689,6 @@ jobs:
           if errorlevel 1 exit /b 1
           call pm2 start ecosystem.config.cjs --only primeflow-mcp --update-env
           if errorlevel 1 exit /b 1
-          if /I "%MCP_ASSISTANT_ENABLED%"=="true" (
-            powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort 8011 -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { Write-Host ('Killing stale listener PID ' + $_ + ' on port 8011'); Stop-Process -Id $_ -Force }"
-            call pm2 start ecosystem.config.cjs --only primeflow-mcp-assistant --update-env
-            if errorlevel 1 exit /b 1
-          )
           call pm2 start ecosystem.config.cjs --only primeflow-report-scheduler --update-env
           if errorlevel 1 exit /b 1
           call pm2 start ecosystem.config.cjs --only primex-tomorrow-shtypi-scheduler --update-env
@@ -740,26 +740,6 @@ jobs:
           }
           Write-Host "Backend health check: OK ($uri) serving build $expected"
 
-      - name: Start GA Discord Mentions Bot
-        if: ${{ steps.changes.outputs.backend_changed == 'true' }}
-        shell: powershell
-        env:
-          APP_BUILD_SHA: ${{ github.sha }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          Set-Location backend
-          $python = "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe"
-          # Read-only bot; its token lives only in backend/.env (GA_DISCORD_MENTIONS_BOT_TOKEN).
-          $configured = (& $python -c "from app.config import settings; print('yes' if settings.GA_DISCORD_MENTIONS_BOT_TOKEN and settings.DISCORD_GUILD_ID else 'no')").Trim()
-          if ($LASTEXITCODE -ne 0) { throw "Unable to read the GA Discord mentions configuration." }
-          if ($configured -ne "yes") {
-            Write-Host "GA Discord mentions bot is not configured (GA_DISCORD_MENTIONS_BOT_TOKEN); not started."
-            exit 0
-          }
-          cmd /c "pm2 start ecosystem.config.cjs --only primeflow-ga-discord-mentions --update-env" | Out-Host
-          if ($LASTEXITCODE -ne 0) { throw "Unable to start the GA Discord mentions bot." }
-          Write-Host "GA Discord mentions bot started."
-
       - name: Start Kujtesa Worker
         if: ${{ steps.changes.outputs.backend_changed == 'true' && vars.KUJTESA_EXTERNAL_MANAGED != 'true' }}
         shell: powershell
@@ -804,8 +784,6 @@ jobs:
       - name: Wait for MCP Readiness
         if: ${{ steps.changes.outputs.backend_changed == 'true' }}
         shell: powershell
-        env:
-          MCP_ASSISTANT_ENABLED: ${{ vars.MCP_ASSISTANT_ENABLED || 'false' }}
         run: |
           $ok = $false
           $port = 8010
@@ -827,28 +805,6 @@ jobs:
             exit 1
           }
           Write-Host "Primeflow MCP readiness: OK"
-          if ($env:MCP_ASSISTANT_ENABLED -eq 'true') {
-            # Unauthenticated requests must get 401 + the OAuth resource metadata pointer.
-            $assistantOk = $false
-            for ($i = 0; $i -lt 20; $i++) {
-              try {
-                Invoke-WebRequest -Uri 'http://127.0.0.1:8011/mcp' -Method Post -Body '{}' -ContentType 'application/json' -UseBasicParsing -ErrorAction Stop | Out-Null
-              } catch {
-                $response = $_.Exception.Response
-                if ($response -and [int]$response.StatusCode -eq 401 -and "$($response.Headers['WWW-Authenticate'])" -match 'resource_metadata') {
-                  $assistantOk = $true
-                  break
-                }
-              }
-              Start-Sleep -Seconds 2
-            }
-            if (-not $assistantOk) {
-              cmd /c "pm2 logs primeflow-mcp-assistant --lines 100 --nostream || ver > NUL"
-              Write-Error "Primeflow MCP assistant did not answer on 127.0.0.1:8011/mcp with an OAuth challenge."
-              exit 1
-            }
-            Write-Host "Primeflow MCP assistant readiness: OK"
-          }
 
       - name: Functional MCP and Scheduler Readiness
         if: ${{ steps.changes.outputs.backend_changed == 'true' }}
@@ -898,6 +854,13 @@ jobs:
         if: ${{ steps.changes.outputs.backend_changed == 'true' && steps.voice_guard.outputs.early_public != 'true' }}
         shell: powershell
         run: ./deploy/replace-public-api.ps1
+
+      - name: Activate and verify GA assistant services
+        if: ${{ steps.changes.outputs.backend_changed == 'true' }}
+        shell: powershell
+        env:
+          MCP_ASSISTANT_ENABLED: ${{ vars.MCP_ASSISTANT_ENABLED || 'false' }}
+        run: ./deploy/deploy-ga-assistant.ps1 -Phase Activate
 
       - name: Activate and verify Mira release
         if: ${{ steps.changes.outputs.mira_restart == 'true' }}
