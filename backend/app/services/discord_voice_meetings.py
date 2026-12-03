@@ -197,6 +197,10 @@ async def finish_session(db, session_id, payload):
     if not row.stop_authorized and row.status != 'INTERRUPTED':
         raise HTTPException(403, 'Përfundimi nuk është autorizuar.')
     row.expected_segments = payload.segment_count
+    if row.recorder == 'primary' and row.request_id.startswith('auto1h-'):
+        members = getattr(payload, 'observed_discord_members', None)
+        if members is not None:
+            row.observed_discord_members = sorted(set(members))
     row.partial = bool(row.partial or payload.partial)
     row.status, row.stopped_at = 'FINALIZING', now()
     await db.commit()

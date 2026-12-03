@@ -14,10 +14,13 @@ from app.models.ga_note import GaNote
 from app.models.mira_desktop import MiraDesktopSession as Desktop
 from app.models.mira_host import Mira1HEvent as HostEvent, Mira1HMeeting as Host, Mira1HTurn as HostTurn
 from app.models.mira_memory import MiraMemoryEvent as MemoryEvent, MiraMemoryItem as MemoryItem
+from app.models.primeflow_report_delivery_run import GA_MEETING_REPORT_TYPES, PrimeFlowReportDeliveryRun
+from app.models.primeflow_report_snapshot import PrimeFlowReportSnapshot
 from app.models.task import Task
 from app.services import discord_one_h, discord_voice_meetings, mira_desktop, mira_host, mira_memory
 from app.services.mira_development_name import meeting_note_heading, meeting_title
 from app.services.mira_note_groups import note_group
+from app.services.primeflow_report import report_timezone
 
 HOST_NOTE_KINDS = ("PX_NOTE", "SUMMARY_NOTE")
 
@@ -262,6 +265,20 @@ async def created_tasks(db, hosts, dictation):
     return result
 
 
+async def linked_ga_report(db, voice):
+    if voice.recorder != "primary" or not voice.request_id.startswith("auto1h-"):
+        return None
+    day = (voice.started_at or voice.created_at).astimezone(report_timezone()).date()
+    run = PrimeFlowReportDeliveryRun
+    report_id = await db.scalar(select(run.id)
+        .join(PrimeFlowReportSnapshot, PrimeFlowReportSnapshot.delivery_run_id == run.id)
+        .where(run.report_type.in_(GA_MEETING_REPORT_TYPES.values()), run.recipient_group == "ga",
+               run.report_date == day,
+               PrimeFlowReportSnapshot.normalized_report_json.contains({"meeting_ids": [str(voice.id)]}))
+        .order_by(run.created_at.desc(), run.id.desc()).limit(1))
+    return {"id": str(report_id), "date": day.isoformat()} if report_id else None
+
+
 async def discord_detail(db, meeting_id):
     detail = await discord_voice_meetings.meeting_record(db, meeting_id)
     voice = await db.get(Voice, meeting_id)
@@ -295,6 +312,7 @@ async def discord_detail(db, meeting_id):
         host_ids.append(str(discord_one_h.slot_id(*slot)))
     return {**detail, "source": "discord", "recorder": voice.recorder, "title": voice.mira_title or detail["title"],
             "has_custom_title": bool(voice.mira_title), "status": voice.status, "notes": notes, "host_ids": host_ids,
+            "ga_report": await linked_ga_report(db, voice),
             "created_tasks": await created_tasks(db, hosts, dictation)}
 
 

@@ -247,7 +247,7 @@ export default function M3ReportingPointsPage() {
       <ReportProposalScope key={day} day={day} enabled={!!user && !report.sent_at}
         onApproved={() => { void apiFetch(`${API}?report_date=${day}`).then(responseJson<ReportingPointsReport>).then(acceptReport).catch(() => {}) }}>
         {user && <Link className="text-sm underline"
-          href={`/reports/mira-approvals?date=${day}`}>Të gjitha propozimet e Mira-s</Link>}
+          href={`/mira?tab=propozimet&date=${day}&kind=1h`}>Të gjitha propozimet e Mira-s</Link>}
         <M3ReportingPointsView report={report} answers={answers} disabled={!canManage || !!busy} meetingCommentsDisabled={!canAccess}
           onAnswerChange={changeAnswer} realizationCommentsDisabled={!!busy || savingAnswers}
           onSaveRealizationComment={saveRealizationComment} />

@@ -10,12 +10,56 @@ export type DiscordReplyReport =
   | { report: "M1" | "M2"; date: string; source?: "reaction" }
   | { report: "1H"; date: string; slot: string }
   | { report: "delivery"; date: string }
-type DiscordFile = { url: string; filename: string; image: boolean }
+export type DiscordAttachmentFile = { url?: string; filename: string; image: boolean }
+type DiscordFile = DiscordAttachmentFile & { url: string }
 export type DiscordReportFileSource = { value: string; report: DiscordReplyReport }
 type DocumentPreview =
   | { kind: "pdf"; url: string }
   | { kind: "text"; text: string; truncated: boolean }
   | { kind: "table"; truncated: boolean; sheets: { name: string; rows: string[][] }[] }
+
+export function DiscordAttachmentFiles({ files, requestUrl }: { files: DiscordAttachmentFile[]; requestUrl?: string }) {
+  const [preview, setPreview] = React.useState<DiscordFile | null>(null)
+
+  return (
+    <>
+      {files.map(({ url, filename, image }, index) => {
+        const key = url ?? `${filename}-${index}`
+        if (!url) return <p key={key} className="break-all text-xs">{filename}</p>
+        const file = { url, filename, image }
+        if (!mediaKind(file, requestUrl)) return (
+          <a key={key} href={url} target="_blank" rel="noreferrer" className="block max-w-52 break-all text-blue-700 underline">
+            {filename}
+          </a>
+        )
+        return (
+          <button key={key} type="button" className="block max-w-52 cursor-zoom-in break-all text-left text-blue-700 underline"
+            onClick={() => setPreview(file)}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            {image ? <img src={url} alt="" loading="lazy" referrerPolicy="no-referrer" className="mb-1 max-h-36 w-auto rounded object-contain" />
+              : <FileText aria-hidden="true" className="mr-1 inline size-4" />}
+            {filename}
+          </button>
+        )
+      })}
+      <Dialog open={Boolean(preview)} onOpenChange={(open) => { if (!open) setPreview(null) }}>
+        <DialogContent className="w-[96vw] sm:max-w-5xl" aria-describedby={undefined}>
+          {preview ? (
+            <>
+              <DialogHeader>
+                <DialogTitle className="break-all pr-8">{preview.filename}</DialogTitle>
+              </DialogHeader>
+              <DiscordFilePreview key={preview.url} file={preview} requestUrl={requestUrl} />
+              <Button asChild variant="outline" size="sm" className="justify-self-end">
+                <a href={preview.url} target="_blank" rel="noreferrer" download={preview.filename}>Shkarko skedarin</a>
+              </Button>
+            </>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}
 
 const MESSAGE_SOURCE = /^(\d+)\s+(https:\/\/discord\.com\/channels\/\d+\/\d+\/(\d+))$/
 const DOCUMENT_EXTENSIONS = /\.(pdf|docx|xlsx|xlsm|xls|csv|txt)$/i
@@ -24,8 +68,9 @@ function attachmentId(url: string) {
   return /^https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)\/attachments\/\d+\/(\d+)\//.exec(url)?.[1]
 }
 
-function mediaKind(file: DiscordFile) {
+function mediaKind(file: DiscordFile, requestUrl?: string) {
   if (file.image) return "image"
+  if (!requestUrl) return null
   if (/\.(mp4|webm|mov)$/i.test(file.filename)) return "video"
   if (/\.(mp3|m4a|wav|ogg|opus)$/i.test(file.filename)) return "audio"
   if (DOCUMENT_EXTENSIONS.test(file.filename) && attachmentId(file.url)) return "document"
@@ -66,10 +111,9 @@ export function DiscordReplyFiles({ value, report, expanded = false, fallbackNam
   value: string; report: DiscordReplyReport; expanded?: boolean; fallbackNames?: string[]
 }) {
   const { apiFetch } = useAuth()
-  const [files, setFiles] = React.useState<DiscordFile[] | null>(null)
+  const [files, setFiles] = React.useState<DiscordAttachmentFile[] | null>(null)
   const [loading, setLoading] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
-  const [preview, setPreview] = React.useState<DiscordFile | null>(null)
   const source = MESSAGE_SOURCE.exec(value)
   const [, count, discordUrl, messageId] = source ?? []
   const label = count === "1" ? "1 skedar" : `${count} skedarë`
@@ -108,7 +152,9 @@ export function DiscordReplyFiles({ value, report, expanded = false, fallbackNam
   React.useEffect(() => {
     if (!expanded || !messageId) return
     const controller = new AbortController()
-    void load(controller.signal)
+    queueMicrotask(() => {
+      if (!controller.signal.aborted) void load(controller.signal)
+    })
     return () => controller.abort()
   }, [expanded, load, messageId])
   if (!source) return value || "-"
@@ -122,19 +168,7 @@ export function DiscordReplyFiles({ value, report, expanded = false, fallbackNam
       </ul> : null}
       {error && expanded ? <button type="button" className="text-blue-700 underline" onClick={() => void load()}>Provo përsëri</button> : null}
       {files?.length === 0 ? <p role="status">Mesazhi nuk ka më bashkëngjitje.</p> : null}
-      {files?.map((file) => mediaKind(file) ? (
-        <button key={file.url} type="button" className="block max-w-52 cursor-zoom-in break-all text-left text-blue-700 underline"
-          onClick={() => setPreview(file)}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          {file.image ? <img src={file.url} alt="" loading="lazy" referrerPolicy="no-referrer" className="mb-1 max-h-36 w-auto rounded object-contain" />
-            : <FileText aria-hidden="true" className="mr-1 inline size-4" />}
-          {file.filename}
-        </button>
-      ) : (
-        <a key={file.url} href={file.url} target="_blank" rel="noreferrer" className="block max-w-52 break-all text-blue-700 underline">
-          {file.filename}
-        </a>
-      ))}
+      {files?.length ? <DiscordAttachmentFiles files={files} requestUrl={requestUrl} /> : null}
       <a href={discordUrl} target="_blank" rel="noreferrer" className="block whitespace-nowrap text-blue-700 underline">
         Hap në Discord
       </a>
@@ -152,34 +186,19 @@ export function DiscordReplyFiles({ value, report, expanded = false, fallbackNam
           {fileList}
         </details>
       )}
-      <Dialog open={Boolean(preview)} onOpenChange={(open) => { if (!open) setPreview(null) }}>
-        <DialogContent className="w-[96vw] sm:max-w-5xl" aria-describedby={undefined}>
-          {preview ? (
-            <>
-              <DialogHeader>
-                <DialogTitle className="break-all pr-8">{preview.filename}</DialogTitle>
-              </DialogHeader>
-              <DiscordFilePreview key={preview.url} file={preview} requestUrl={requestUrl} />
-              <Button asChild variant="outline" size="sm" className="justify-self-end">
-                <a href={preview.url} target="_blank" rel="noreferrer" download={preview.filename}>Shkarko skedarin</a>
-              </Button>
-            </>
-          ) : null}
-        </DialogContent>
-      </Dialog>
     </>
   )
 }
 
-function DiscordFilePreview({ file, requestUrl }: { file: DiscordFile; requestUrl: string }) {
+function DiscordFilePreview({ file, requestUrl }: { file: DiscordFile; requestUrl?: string }) {
   const { apiFetch } = useAuth()
   const [document, setDocument] = React.useState<DocumentPreview | null>(null)
   const [error, setError] = React.useState<string | null>(null)
   const [sheetIndex, setSheetIndex] = React.useState(0)
-  const kind = mediaKind(file)
+  const kind = mediaKind(file, requestUrl)
 
   React.useEffect(() => {
-    if (kind !== "document") return
+    if (kind !== "document" || !requestUrl) return
     const controller = new AbortController()
     let objectUrl: string | undefined
     async function load() {

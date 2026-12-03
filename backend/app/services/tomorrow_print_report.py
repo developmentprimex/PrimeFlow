@@ -34,6 +34,7 @@ from app.services.calendar_meeting_time import meeting_time_columns
 from app.config import settings
 from app.services.meeting_palette import meeting_report_color
 from app.services.meetings_report import common_view_item_sort_key, next_working_day
+from app.services.email_recipients import is_blocked_recipient
 from app.services.primeflow_report import GmailService, PrimeFlowClient, REPORT_SENDER_EMAIL, report_timezone, task_calendar_day
 from app.services.personal_task_owner import personal_task_owner
 from app.services.one_h_ga_summary import build_ga_summary, ga_task_categories, summary_html, summary_text, TITLE as GA_SUMMARY_TITLE
@@ -209,13 +210,10 @@ COMMENT_GD_INITIALS = ("FG",)
 COMMENT_FIXED_INITIALS = COMMENT_DEV_INITIALS + COMMENT_GD_INITIALS
 COMMENT_WRITE_IN_LINE = "_" * 20
 REQUIRED_SHTYPI_RECIPIENTS = (
-    "130primex.eu@gmail.com",
     "313primex.eu@gmail.com",
     "131primex.eu@gmail.com",
     "info@primexeu.com",
 )
-# Kept for callers that use the original archive mailbox constant.
-REQUIRED_SHTYPI_RECIPIENT = REQUIRED_SHTYPI_RECIPIENTS[0]
 
 
 def ensure_required_shtypi_recipient(
@@ -228,7 +226,7 @@ def ensure_required_shtypi_recipient(
         for raw in recipients.get(key, []):
             email = str(raw or "").strip()
             normalized = email.casefold()
-            if not email or normalized in seen:
+            if not email or normalized in seen or is_blocked_recipient(email):
                 continue
             seen.add(normalized)
             result[key].append(email)

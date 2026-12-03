@@ -29,6 +29,7 @@ ATTACHMENT_EXTENSIONS = {".pdf", ".docx", ".xlsx"}
 
 _unavailable = "Shërbimi i propozimeve nuk është i disponueshëm."
 _decision_errors = {
+    403: "Propozimin nuk mund ta miratojë ose refuzojë personi që e dërgoi. Duhet një menaxher tjetër.",
     404: "Propozimi nuk u gjet.",
     409: "Propozimi ka ndryshuar ose është shqyrtuar. Rifresko të dhënat dhe kontrollo gjendjen e tij.",
     422: "Të dhënat e propozimit ose të vendimit nuk janë të vlefshme.",

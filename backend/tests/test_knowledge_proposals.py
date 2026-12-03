@@ -119,6 +119,13 @@ class KnowledgeProposalReviewTests(IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 409)
         self.assertNotIn(self.service_secret, response.text)
 
+    async def test_own_proposal_decision_is_refused_with_clear_message(self):
+        self.mock_service(lambda request: httpx.Response(403, json={"detail": self.service_secret}))
+        response = await self.client.post(self.decision_path, json={"decision": "APPROVE", "revision": 1})
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("personi që e dërgoi", response.json()["detail"])
+        self.assertNotIn(self.service_secret, response.text)
+
     async def test_detail_url_uses_canonical_hex_id_and_keeps_history(self):
         self.user.role = UserRole.ADMIN
 

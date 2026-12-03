@@ -96,6 +96,8 @@ class MeetingCaptureCoordinator:
             active={'id':row['id'],'worker':worker,'actor':actor,'capture':None,
                 'partial':False,'heartbeat':None,'finishing':False,'voice_channel':channel,
                 'listening':False,'seen_people':False,'empty_since':None}
+            if recorder == 'primary' and request_id.startswith('auto1h-'):
+                active['observed_members'] = set()
             self.active=active
             try:
                 # A visible notice is a prerequisite, never a best-effort afterthought.
@@ -122,6 +124,7 @@ class MeetingCaptureCoordinator:
                 if active['finishing'] or self.active is not active:raise ValueError('Nisja e takimit u anulua.')
                 await self.bot.bridge(PREFIX+f"/{row['id']}/listening",worker)
                 row['status']='LISTENING';active['listening']=True
+                self.observe_members(active)
                 if recorder != 'tak_int':
                     active['notice']=await notify('Mira po dëgjon në heshtje.',view=meeting_view(row))
             except Exception:
@@ -281,6 +284,7 @@ class MeetingCaptureCoordinator:
         if not active:
             await self.cleanup_idle_voice();return
         if active['finishing'] or not active.get('listening'):return
+        self.observe_members(active)
         if any(not member.bot for member in active['voice_channel'].members):
             active['seen_people']=True;active['empty_since']=None;return
         if active['empty_since'] is None:active['empty_since']=now
@@ -290,11 +294,29 @@ class MeetingCaptureCoordinator:
         elif not active['seen_people'] and empty>=timedelta(seconds=EMPTY_BEFORE_ANYONE_CAME):
             await self.auto_stop('nobody_came')
 
+    @staticmethod
+    def observe_members(active):
+        if 'observed_members' in active and active.get('listening'):
+            active['observed_members'].update(
+                str(member.id) for member in active['voice_channel'].members if not member.bot
+            )
+
+    def record_voice_join(self, member, channel):
+        active = self.active
+        if (active and 'observed_members' in active and active.get('listening')
+                and not active['finishing'] and not member.bot
+                and getattr(channel, 'id', None) == active['voice_channel'].id):
+            active['observed_members'].add(str(member.id))
+
     async def finalize(self,active,end):
         try:
             if active['capture']:await active['capture'].drain()
+            attendance = {}
+            if 'observed_members' in active and active.get('listening'):
+                attendance['observed_discord_members'] = sorted(active['observed_members'])[:1000]
             await self.bot.bridge(PREFIX+f"/{active['id']}/finish",{**active['worker'],
-                'segment_count':end['last_sequence'],'partial':bool(end['partial'] or active['partial'] or getattr(active['capture'],'failed',False))})
+                'segment_count':end['last_sequence'],'partial':bool(end['partial'] or active['partial'] or getattr(active['capture'],'failed',False)),
+                **attendance})
         except Exception:
             with suppress(Exception):await self.bot.bridge(PREFIX+f"/{active['id']}/interrupt",{**active['worker'],'reason':'finalization_failed'})
         finally:

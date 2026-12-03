@@ -107,12 +107,13 @@ async def list_mira_task_comments(status: Literal['all', 'pending', 'saved'] = '
 
 
 @router.get('/report-proposals')
-async def list_report_proposals(day: date, status: Literal['all', 'pending', 'saved'] = 'pending',
+async def list_report_proposals(day: date | None = None, status: Literal['all', 'pending', 'saved'] = 'pending',
+        kind: Literal['all', '1h', 'development'] = '1h',
         offset: int = Query(default=0, ge=0), db: AsyncSession = Depends(get_db),
         user=Depends(get_current_user)):
     result = await mira_task_comments.list_comments(db, user, status=status, offset=offset, limit=50,
-        report_day=day, reporting=True)
-    result['recordings'] = await mira_task_comments.unprocessed_recordings(db, day)
+        report_day=day, reporting=True, kind=kind)
+    result['recordings'] = await mira_task_comments.unprocessed_recordings(db, day) if day and kind != 'development' else []
     return result
 
 

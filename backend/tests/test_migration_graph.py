@@ -264,7 +264,8 @@ class MigrationGraphTests(unittest.TestCase):
         with warnings.catch_warnings():
             warnings.simplefilter("error", UserWarning)
             scripts = migration_scripts()
-            self.assertEqual(len(scripts.get_heads()), 1)
+            heads = scripts.get_heads()
+            self.assertEqual(len(heads), 1, f"Expected one Alembic head, found: {', '.join(heads) or '(none)'}")
             revisions = list(scripts.walk_revisions())
         self.assertEqual(len({item.revision for item in revisions}), len(revisions))
 

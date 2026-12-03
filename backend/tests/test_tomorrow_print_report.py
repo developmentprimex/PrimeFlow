@@ -412,7 +412,6 @@ def test_required_shtypi_recipients_are_always_in_to_without_duplicates() -> Non
     }) == {
         "to": [
             "ga@primexeu.com",
-            "130primex.eu@gmail.com",
             "313primex.eu@gmail.com",
             "131primex.eu@gmail.com",
             "info@primexeu.com",
@@ -428,7 +427,6 @@ def test_required_shtypi_recipients_are_always_in_to_without_duplicates() -> Non
         "to": [
             "ga@primexeu.com",
             "313PRIMEX.EU@GMAIL.COM",
-            "130primex.eu@gmail.com",
             "131primex.eu@gmail.com",
             "info@primexeu.com",
         ],

@@ -106,6 +106,13 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 
 ## Varësi që nuk duhen harruar
 
+- Bllokimi i një adrese te shërbimi i përbashkët SMTP zbatohet në To, Cc dhe
+  Bcc për 1H Reports, 1H SHTYPI Sot/Nesër, Kontrolli ditor RLZ, Weekly Planning
+  Check, raportet M1/M2/M3 dhe PIKAT, End Week BZ dhe PX JAV Kontrolli.
+  Kontrollo listat e ruajtura dhe parazgjedhjet, dërgimet manuale e automatike
+  dhe riprovimin e raporteve të ruajtura. Verifiko që dërgimi pa asnjë adresë
+  të lejuar ndalet para lidhjes SMTP.
+
 - Në Daily Report të Development, Graphic Design dhe Product Content,
   kolona T/Y/O shfaq Start dhe Due njëra poshtë tjetrës. Klikimi mbi secilën
   hap të dyja datat në të njëjtin dialog. Editori dërgon fushat e ndryshuara
@@ -342,7 +349,13 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   ripërdor lidhjen e After Break Report. Subjekti i emailit hap tekstin
   brenda pikës në Department dhe My View.
   Nëse Outlook kthen URL-në, aty mund të hapet edhe emaili origjinal.
-  Excel përdor subjektin, dërguesin dhe orën për pikën e inbox-it.
+  Te pika IT/STD, «Diskutuar» dhe «Close» ruhen sipas ID-së së email-it
+  origjinal në Development M2. Email-et mbeten të dukshme me statusin aktual
+  në Department, My View dhe Export Excel. Excel përfshin edhe subjektin,
+  dërguesin dhe orën. PX Notes përdor statusin e vet, ndërsa After Break Report
+  lexon kutinë IT drejtpërdrejt. Grupi «Email-et» i inbox-it përdor të njëjtën
+  strukturë me numërim dhe butonat «YES» dhe «Close» si grupi i email-eve në
+  pikën e PX Notes. Subjekti hapet me të njëjtin kontroll +/− si në PX Notes.
   Dorëzimet GA përdorin rregullin M2/M2_M3 të M2 PIKAT, të filtruar për
   Development. Pikat për punën e paradites dhe planin PM plotësohen në takim. Si në M1,
   “YES” dhe “Close” ofrohen për çdo PX Note në Department dhe My View
@@ -370,8 +383,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Discord të lidhur dhe të botit për historikun e kanalit. M1 lexon nga
   dita e fundit e punës në 16:30 deri në 08:15, M2 nga 08:15 deri në
   12:00 dhe M3 nga 12:00 deri në 16:30, me kufi te ora e kontrollit.
-  Excel përfshin autorin, orën, tekstin dhe lidhjen origjinale. Skedarët
-  paraqiten me emër te postimi dhe hapen përmes mesazhit në Discord.
+  Fotot e bashkëngjitura shfaqen si miniatura dhe hapen në panelin e pamjes
+  paraprake. Skedarët e tjerë hapen nga lidhja me emrin e tyre. Rifreskimi i
+  raportit lexon lidhjet e reja nga Discord. Excel përfshin autorin, orën,
+  tekstin, emrat e skedarëve dhe lidhjen e mesazhit origjinal në Discord.
+  Pamja paraprake ripërdor komponentin e bashkëngjitjeve të përgjigjeve të
+  stafit në M1/M2 dhe në Admin → 1H Reports.
 
 - Arsyeja `PV` pranohet pa koment në raportin ditor RLZ, te shtyrjet e
   detyrave dhe në përgjigjet M2 që përdorin listën e arsyeve. Kontrollo
@@ -827,6 +844,17 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   krijojnë dhe të riemërtojnë dosje bosh në rrënjën e konfiguruar, të hapin
   PDF, imazhe dhe tekst dhe të shkarkojnë skedarët origjinalë. Kontrollo kufijtë
   e shtigjeve, dosjet e rezervuara dhe lejet e leximit dhe shkrimit.
+  Një dosje e re direkt nën `02_PROJECTS` ose `07_DEPARTMENTS` është njësi
+  knowledge: emri është ID me shkronja të mëdha dhe krijohet bashkë me
+  `00_START_HERE.txt` dhe dosjet standarde (`UNIT_FOLDERS` në
+  `knowledge_structure.py`). Kur ndryshon ky model, kontrollo edhe destinacionet
+  e Propozo knowledge, që shërbimi i Knowledge PX i lexon nga e njëjta pemë,
+  dhe projektet/departamentet që duhen regjistruar në shërbim.
+  Menaxherët dhe adminët shtojnë skedarë (deri 30 MB, kufiri i gateway-t) dhe i
+  fshijnë; fshirja i zhvendos te dosja e fshehtë `.deleted` në rrënjë.
+  `00_START_HERE.txt`, `04_APPROVALS_AND_REGISTRY` dhe dosjet standarde të
+  njësive mbrohen. Dosja në server është vetëm-lexim për përdoruesit; shkruan
+  vetëm SYSTEM (PrimeFlow dhe shërbimi Knowledge).
 - Faqja Knowledge PX bashkon Bibliotekën, Propozo knowledge, propozimet e
   autorit dhe pamjet e menaxhimit. Biblioteka lexon Knowledge General dhe
   publikimet sipas lejeve të projektit. Propozo knowledge zbulon destinacionet
@@ -1693,13 +1721,19 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Kontrollo folësin, datën, lidhjen te fragmenti, filtrat e gjendjes,
   faqosjen dhe përditësimin në Task Details, Daily Report, Realization e Excel
   pasi një propozim lidhet. Kontrollo edhe hapjen e lidhjeve të vjetra te Simbolet.
-- **Raportet → Për aprovim nga Mira** mbledh propozimet e regjistruesit 1H
-  nga Discord. Mira lidh detyrën nga citimi i përgjigjes ose pyetjes së afërt,
+- **Mira → Propozimet** mbledh në tabelë propozimet 1H dhe ZHVILLIM
+  për të gjitha datat, me filtra për datën, gjendjen dhe llojin e takimit.
+  ZHVILLIM ruan lejet dhe zgjedhjen e detyrës si te Komente → Nga Mira.
+  Lidhjet nga M2/M3 PIKAT hapin propozimet 1H në datën e raportit. Mira lidh
+  detyrën nga citimi i përgjigjes ose pyetjes së afërt,
   lista e folësit dhe sloti i datës. Rastet pa lidhje të mbështetur nuk
   shfaqen. Detyra dhe përditësimi aprovohen bashkë te lista ose te rreshti në
   M2/M3 PIKAT. Përdoruesit e kyçur mund të shohin, aprovojnë ose heqin
   propozimet 1H në të gjitha departamentet. Arsyeja, komenti dhe vazhdimi PM përdoren si plotësim i
   fushave boshe, me përparësi për përgjigjet e ruajtura në raport.
+  1H dhe ZHVILLIM verifikojnë citimin, referencën dhe vlerën për raportim në
+  një kalim të dytë. Demonstrimet e ndërfaqes dhe referencat e përgjithshme
+  përjashtohen. Komentet e miratuara më parë mbeten të arritshme.
   Kontrollo M2 Post-Break, M3 Meetings Report, Task Details, Daily Report,
   Realization ditor/javor dhe Excel-in ditor, si edhe preview, emailin,
   eksportet e PIKAT dhe kufirin e aprovimit për raportet e dërguara.
@@ -2357,6 +2391,24 @@ e kontrollit nuk zëvendëson verifikimin e deployment-it real në server.
   ndarjen e vet sipas marrësit në `primeflow_report_delivery.py`. SHTYPI
   Today/Tomorrow dhe eksporti GA Time Table kanë rrjedha të veçanta.
 
+- Kontrolli i Asistentit GA dërgohet veçmas në adresën e GA pas 1H dhe pas
+  raporteve M1 (09:00), M2 dhe M3. Kontrollo oraret e raporteve, praninë e
+  vërejtur nga regjistruesi 1H, përgjigjet personale në Discord, M2/M3 PIKAT, lidhjet nga
+  transkripti dhe historikun e progresit e të strikes për 08:00/DL AM.
+  Emaili ka përmbledhjen e shkurtër në trup dhe raportin e plotë të
+  bashkëngjitur. Për 1H/M1 dallon hyrjet e vërejtura nga raportuesit e
+  verifikuar në transkript ose formular. Kur mungon lista e hyrjeve, shfaq
+  folësit e identifikuar. M2/M3 përdorin përgjigjet individuale. Urgjencat,
+  problemet dhe pikat kryesore kanë citim burimor në raportin e plotë.
+  Mira → Raportet e Ganës dhe API-ja `/ga-assistant/reports`
+  lexojnë dërgesat sipas llojit, ditës dhe slotit. Mira → Takimet lidh
+  regjistrimin me raportin përkatës sipas ID-së së ruajtur në dërgesë.
+  Kontrollo që lidhja ta hapë raportin e duhur dhe që emaili dhe
+  bashkëngjitja e arkivuar të përputhen dhe që pamjen ta hapin të gjithë
+  përdoruesit e kyçur.
+- Mira → Takimet përdor një panel të vetëm për komentet e detyrave në detajet
+  e një regjistrimi ZHVILLIM. Kontrollo që paneli të mos përsëritet kur kalon
+  midis Përmbledhjes, Shënimeve dhe transkriptit dhe Pikave të takimit.
 - Njoftimi automatik i deployment-it në Discord përdor workflow-n dhe
   `backend/scripts/notify_discord_deploy.py`: lexon lidhjet aktive dhe dërgon
   paralajmërimin 7 minuta në kanalet personale para migrimeve/rinisjeve.
@@ -2364,13 +2416,22 @@ e kontrollit nuk zëvendëson verifikimin e deployment-it real në server.
   `/push` manual mbetet i ndarë. Nuk bllokon redaktimin në faqet e aplikacionit.
   Shih [njoftimet e deployment-it](discord-deployment-notices.md).
 
-- Apliko migrimet në prodhim nga workflow `Primex Auto Deploy`, pasi skedari
-  i migrimit të jetë në `main`. Për ndryshime të backend-it, `plan` lexon
-  revizionet nga konfigurimi i databazës në runner dhe kontrollon rrugën e
-  përditësimit për commit-in që publikohet. Kontrolli përsëritet me
-  konfigurimin e deployment-it para `upgrade head`. Nëse revizioni aktiv
-  mungon në Git, rikthe migrimin dhe verifiko skemën përpara një deployment-i
-  të ri. Workflow i pull request-it kontrollon grafin pa lidhje me prodhimin.
+- Apliko migrimet në prodhim nga workflow `Primex Auto Deploy` pas push-it në
+  `main`. Për ndryshime të backend-it, `plan` kontrollon grafin dhe lexon
+  skemën e revizionet aktive të databazës nga i njëjti snapshot. Kur ka migrime
+  në pritje, rikthen vetëm skemën në një PostgreSQL të përkohshëm në runner dhe
+  ekzekuton të gjithë rrugën `alembic upgrade head` për commit-in e deploy-it.
+  Një dështim ndal deploy-in para build-it. Para migrimit real kontrollohet
+  që revizionet në prodhim ende përputhen me ato të provës. PostgreSQL i provës
+  përdor mjetet e të njëjtit version kryesor në runner. Për instalime në një
+  rrugë tjetër përdoret `MIGRATION_POSTGRES_BIN`. Nëse revizioni aktiv mungon
+  në Git, rikthe migrimin dhe verifiko skemën. Për një migrim të ri,
+  sinkronizo `main` dhe kontrollo `alembic heads` para zgjedhjes së
+  `down_revision`. Kur dy degë kanë migrime, vendos migrimin ende të
+  paaplikuar pas atij të publikuar. Nëse të dy revizionet janë aplikuar diku,
+  ruaji të dy ID-të dhe shto një revizion bashkues. Për migrimet që ndryshojnë
+  të dhëna, shto teste me rreshta shembull. Prova e skemës nuk kopjon rreshtat
+  e prodhimit. Kontrolli në GitHub vazhdon të provojë 0232/0233 me të dhëna prove.
 
 - Integrimi i jashtëm NEWS-PX merr GA Time Table nga printimi ditor i Admin
   Tasks dhe `/api/exports/ga-time.xlsx` për email-et 07:00/21:00

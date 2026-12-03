@@ -47,9 +47,9 @@ export function OriginalEmailLink({ sourceUrl }: { sourceUrl?: string }) {
   )
 }
 
-export function EmailNoteDisclosure({ title, children, sourceUrl, kind, outlookUrl }: {
+export function EmailNoteDisclosure({ title, subtitle, children, sourceUrl, kind, outlookUrl }: {
   title: string; children: React.ReactNode; sourceUrl?: string; kind?: ReturnType<typeof emailSubjectKind>
-  outlookUrl?: string
+  outlookUrl?: string; subtitle?: string
 }) {
   const [expanded, setExpanded] = React.useState(false)
   return (
@@ -58,6 +58,7 @@ export function EmailNoteDisclosure({ title, children, sourceUrl, kind, outlookU
         <span className="min-w-0">
           <EmailKindBadge kind={kind} />
           <strong>{title}</strong>
+          {subtitle ? <span className="block text-xs">{subtitle}</span> : null}
         </span>
         <span
           className="inline-flex size-6 shrink-0 items-center justify-center rounded border border-blue-900 bg-blue-800 text-base font-bold leading-none text-white group-hover:bg-blue-950 print:hidden"

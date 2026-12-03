@@ -2,11 +2,11 @@ import asyncio
 from datetime import date, datetime
 from io import BytesIO
 from types import SimpleNamespace
+from unittest import TestCase
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-import pytest
 from fastapi import HTTPException
 
 from app.services import discord_task_deliveries as deliveries
@@ -159,9 +159,9 @@ def test_delivery_attachment_links_require_a_matching_report_message_and_use_the
     monkeypatch.setattr(deliveries, "checked_deliveries", checked)
     download = AsyncMock(return_value=[{"filename": "orders.pdf"}])
     monkeypatch.setattr(discord_ga_replies, "fetch_discord_message_attachments", download)
-    with pytest.raises(HTTPException) as missing:
+    with TestCase().assertRaises(HTTPException) as missing:
         asyncio.run(deliveries.delivery_attachment_links(None, DAY, "20"))
-    assert missing.value.status_code == 404
+    assert missing.exception.status_code == 404
     download.assert_not_awaited()
     assert asyncio.run(deliveries.delivery_attachment_links(None, DAY, "10")) == [{"filename": "orders.pdf"}]
     download.assert_awaited_once_with("123", "10", "42", bot_token="test-token")
@@ -227,7 +227,6 @@ def test_reporting_points_reuse_each_persons_discord_result_for_their_slot(monke
 
 
 def test_daily_delivery_saves_by_person_and_report(monkeypatch):
-    from fastapi import HTTPException
     from app.api.routers import reports
 
     task_id, user_id = uuid4(), uuid4()
@@ -245,9 +244,9 @@ def test_daily_delivery_saves_by_person_and_report(monkeypatch):
     pending = asyncio.run(reports.daily_deliveries(day, db=db, user=user))
     assert pending == {str(task_id): {"M2": {"choice": "PO", "comment": ""}, "M3": None}}
     payload = reports.DailyDeliveryAnswer(report_date=day, report="M3", choice="JO")
-    with pytest.raises(HTTPException) as exc:
+    with TestCase().assertRaises(HTTPException) as exc:
         asyncio.run(reports.save_daily_delivery(task_id, payload, db=db, user=user))
-    assert exc.value.status_code == 422
+    assert exc.exception.status_code == 422
     audit.assert_not_called()
 
     saved = asyncio.run(reports.save_daily_delivery(task_id, payload.model_copy(update={"comment": "  Në pritje  "}), db=db, user=user))

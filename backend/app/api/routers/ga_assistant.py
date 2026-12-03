@@ -4,7 +4,7 @@ Reads build one agenda from PrimeFlow tasks, meetings, Outlook and Microsoft To 
 (see app.services.ga_assistant). Writes reuse the existing PrimeFlow operations
 (task update, task comment, meeting occurrence status) so permissions, audit and
 side effects stay identical to the web app, and each write adds its own
-``ga_assistant`` audit entry. Only the GA account or an admin may call these.
+``ga_assistant`` audit entry. The report archive is available to all signed-in users.
 """
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from datetime import date as Date
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,6 +25,8 @@ from app.models.enums import TaskStatus, UserRole
 from app.models.ga_icloud_sync_connection import GaIcloudSyncConnection
 from app.models.ga_time_slot_entry import GaTimeSlotEntry
 from app.models.oauth import GaAssistantItemTime
+from app.models.primeflow_report_delivery_run import GA_MEETING_REPORT_TYPES, PrimeFlowReportDeliveryRun
+from app.models.primeflow_report_snapshot import PrimeFlowReportSnapshot
 from app.models.system_task_template_alignment_user import SystemTaskTemplateAlignmentUser
 from app.models.task import Task
 from app.models.task_alignment_user import TaskAlignmentUser
@@ -106,6 +109,80 @@ def ensure_assistant_user(user: User) -> None:
     if is_ga_user(user) or user.role == UserRole.ADMIN:
         return
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the GA account or an admin can use the GA assistant")
+
+
+GA_REPORT_KINDS = {report_type: kind for kind, report_type in GA_MEETING_REPORT_TYPES.items()}
+
+
+def _ga_report_runs():
+    run = PrimeFlowReportDeliveryRun
+    return select(run).where(run.report_type.in_(GA_REPORT_KINDS), run.recipient_group == "ga")
+
+
+def _ga_report_row(run):
+    return {
+        "id": str(run.id), "kind": GA_REPORT_KINDS[run.report_type], "date": run.report_date, "slot": run.report_slot,
+        "subject": run.subject, "status": run.status, "finished_at": run.finished_at,
+    }
+
+
+@router.get("/reports")
+async def ga_reports(
+    response: Response, kind: str | None = None, day: Date | None = None,
+    offset: int = Query(default=0, ge=0), limit: int = Query(default=20, ge=1, le=50),
+    db: AsyncSession = Depends(get_db), _user: User = Depends(get_current_user),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    run = PrimeFlowReportDeliveryRun
+    query = _ga_report_runs()
+    if kind is not None:
+        if kind not in GA_MEETING_REPORT_TYPES:
+            raise HTTPException(422, "Lloji i raportit nuk njihet.")
+        query = query.where(run.report_type == GA_MEETING_REPORT_TYPES[kind])
+    if day is not None:
+        query = query.where(run.report_date == day)
+    rows = (await db.scalars(query.order_by(
+        run.report_date.desc(), run.report_slot.desc(), run.created_at.desc(), run.id.desc(),
+    ).offset(offset).limit(limit + 1))).all()
+    return {"reports": [_ga_report_row(row) for row in rows[:limit]], "has_more": len(rows) > limit}
+
+
+async def _ga_report_snapshot(db, report_id):
+    run = await db.scalar(_ga_report_runs().where(PrimeFlowReportDeliveryRun.id == report_id))
+    if run is None:
+        raise HTTPException(404, "Raporti nuk u gjet.")
+    snapshot = await db.scalar(select(PrimeFlowReportSnapshot).where(PrimeFlowReportSnapshot.delivery_run_id == run.id))
+    return run, snapshot
+
+
+@router.get("/reports/{report_id}")
+async def ga_report_details(
+    report_id: uuid.UUID, response: Response, db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    run, snapshot = await _ga_report_snapshot(db, report_id)
+    content = snapshot.normalized_report_json if snapshot is not None else {}
+    return {
+        **_ga_report_row(run), "recipient_emails": content.get("recipient_emails", []),
+        "summary": snapshot.plain_text_body if snapshot is not None else None,
+        "full_text": content.get("full_text"), "attachment_name": content.get("attachment_name"),
+    }
+
+
+@router.get("/reports/{report_id}/attachment")
+async def ga_report_attachment(
+    report_id: uuid.UUID, db: AsyncSession = Depends(get_db), _user: User = Depends(get_current_user),
+):
+    _, snapshot = await _ga_report_snapshot(db, report_id)
+    content = snapshot.normalized_report_json if snapshot is not None else {}
+    if not content.get("attachment_html") or not content.get("attachment_name"):
+        raise HTTPException(404, "Raporti i plotë nuk është ruajtur.")
+    return Response(content["attachment_html"], media_type="text/html", headers={
+        "Content-Disposition": f'attachment; filename="{content["attachment_name"]}"',
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 def require_ga_discord_author(user: User = Depends(get_current_user)) -> User:

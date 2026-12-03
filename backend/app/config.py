@@ -111,7 +111,7 @@ class Settings(BaseSettings):
     WEEKLY_PLANNING_AUDIT_ENABLED: bool = True
     WEEKLY_PLANNING_AUDIT_TIMEZONE: str = "Europe/Tirane"
     WEEKLY_PLANNING_AUDIT_RECIPIENTS: str = (
-        "130primex.eu@gmail.com,info@primexeu.com,ga@primexeu.com"
+        "info@primexeu.com,ga@primexeu.com"
     )
     # Exact user IDs, usernames, or email addresses that are intentionally
     # excluded from the report. Active accounts are reportable by default.

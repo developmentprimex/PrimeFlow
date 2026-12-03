@@ -350,7 +350,7 @@ export function IntakeForm() {
                     <FolderChoices nodes={folderTree(allowedFolders)} selected={targetFolder} onChange={(path) => { setTargetFolder(path); setError("") }} />
                   </div>
                 ) : <p className="text-sm text-muted-foreground">Ky projekt nuk ka folderë të disponueshëm për publikim.</p>}
-                {hasTarget ? <KnowledgeDestination path={project === "PX_GLOBAL" ? `00_PX_BASICS/${targetFolder}` : `02_PROJECTS/${project}/${targetFolder}`} folder /> : null}
+                {hasTarget ? <KnowledgeDestination path={project === "PX_GLOBAL" ? (targetFolder === "GA_KNOWLEDGE" ? "01_GA_KNOWLEDGE" : `00_PX_BASICS/${targetFolder}`) : `02_PROJECTS/${project}/${targetFolder}`} folder /> : null}
               </fieldset>
             ) : null}
             <div className="space-y-2">

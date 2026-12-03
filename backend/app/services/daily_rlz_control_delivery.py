@@ -18,6 +18,7 @@ from app.services.daily_realization_report import (
     build_daily_realization_report,
     report_delta,
 )
+from app.services.email_recipients import is_blocked_recipient
 from app.services.primeflow_report import GmailService
 from app.services.primeflow_report_delivery import configured_recipients
 from app.services.note_markup import marked_task_html, marked_task_plain_lines, parse_marked_note_content
@@ -26,7 +27,7 @@ REPORT_TYPE = "rlz_daily_control"
 SCHEDULE_TYPE = "RLZ_DAILY_CONTROL"
 REPORT_SLOT = "16:10"
 DEFAULT_VARIANT_TIMES = {"PRECHECK": "16:10", "FINAL": "16:40", "CORRECTION": "17:05"}
-FINAL_REQUIRED_RECIPIENTS = ("ga@primexeu.com", "130primex.eu@gmail.com")
+FINAL_REQUIRED_RECIPIENTS = ("ga@primexeu.com",)
 
 
 def final_recipient_map(recipients: dict[str, list[str]]) -> dict[str, list[str]]:
@@ -37,7 +38,7 @@ def final_recipient_map(recipients: dict[str, list[str]]) -> dict[str, list[str]
         for raw in recipients.get(key, []):
             email = str(raw).strip()
             normalized = email.casefold()
-            if email and normalized not in seen:
+            if email and normalized not in seen and not is_blocked_recipient(email):
                 result[key].append(email)
                 seen.add(normalized)
     for email in FINAL_REQUIRED_RECIPIENTS:

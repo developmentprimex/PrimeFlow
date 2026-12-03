@@ -1,5 +1,7 @@
 """Read the production revision and validate the deployment's upgrade path."""
 
+import argparse
+import json
 import os
 from pathlib import Path
 import sys
@@ -29,6 +31,10 @@ def planned_head(scripts: ScriptDirectory, current: tuple[str, ...]) -> str:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rehearse", action="store_true", help="Run pending migrations on a scratch schema.")
+    parser.add_argument("--expect-rehearsal", action="store_true", help="Verify the production revisions rehearsed by the plan.")
+    args = parser.parse_args()
     backend = Path(__file__).resolve().parents[1]
     database_url = os.environ.get("DATABASE_URL") or dotenv_values(backend / ".env").get("DATABASE_URL")
     if not database_url:
@@ -37,21 +43,31 @@ def main() -> int:
 
     current: tuple[str, ...] = ()
     try:
+        config = Config()
+        config.set_main_option("script_location", str(backend / "alembic"))
+        scripts = ScriptDirectory.from_config(config)
         url = sa.make_url(database_url).set(drivername="postgresql+psycopg2")
         engine = sa.create_engine(url, connect_args={
             "connect_timeout": 5,
             "options": "-c default_transaction_read_only=on -c statement_timeout=5000",
-        })
+        }, isolation_level="REPEATABLE READ", poolclass=sa.pool.NullPool)
         try:
             with engine.connect() as connection:
-                current = MigrationContext.configure(connection).get_current_heads()
+                current = tuple(sorted(MigrationContext.configure(connection).get_current_heads()))
+                head = planned_head(scripts, current)
+                migration_base = json.dumps(current, separators=(",", ":"))
+                if args.expect_rehearsal and migration_base != os.environ.get("EXPECTED_MIGRATION_BASE"):
+                    raise CommandError("Production database revisions differ from the rehearsal. Run a new deployment plan.")
+                if args.rehearse:
+                    from scripts.rehearse_deploy_migrations import rehearse
+
+                    rehearse(connection, url, current, head, backend)
+                    if output := os.environ.get("GITHUB_OUTPUT"):
+                        with open(output, "a", encoding="utf-8") as stream:
+                            stream.write(f"migration_base={migration_base}\n")
         finally:
             engine.dispose()
-
-        config = Config()
-        config.set_main_option("script_location", str(backend / "alembic"))
-        head = planned_head(ScriptDirectory.from_config(config), current)
-    except (CommandError, UserWarning, KeyError) as error:
+    except (CommandError, UserWarning, KeyError, RuntimeError) as error:
         revisions = ", ".join(current) or "(none)"
         print(f"Migration preflight failed (production revisions: {revisions}): {error}", file=sys.stderr)
         return 1

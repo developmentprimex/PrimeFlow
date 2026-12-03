@@ -9,6 +9,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
 
+GA_MEETING_REPORT_TYPES = {kind: f"ga_meeting_{kind.lower()}" for kind in ("1H", "M1", "M2", "M3")}
+
 
 class PrimeFlowReportDeliveryRun(Base):
     __tablename__ = "primeflow_report_delivery_runs"

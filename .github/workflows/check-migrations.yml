@@ -4,6 +4,7 @@ on:
   pull_request:
     branches: [main]
   merge_group:
+  workflow_call:
 
 permissions:
   contents: read
@@ -12,6 +13,15 @@ jobs:
   migration-graph:
     name: Alembic migration graph
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: primeflow_migration_test
+          POSTGRES_PASSWORD: migration-test
+        ports:
+          - 5432/tcp
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 10
     defaults:
       run:
         working-directory: backend
@@ -21,6 +31,10 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install migration test dependencies
-        run: awk -F '==' '$1 == "SQLAlchemy[asyncio]" || $1 == "alembic" || $1 == "python-dotenv" {print}' requirements.txt | xargs python -m pip install
+        run: awk -F '==' '$1 == "SQLAlchemy[asyncio]" || $1 == "alembic" || $1 == "python-dotenv" || $1 == "psycopg2-binary" {print}' requirements.txt | xargs python -m pip install
       - name: Validate migration graph
         run: python -m unittest tests.test_migration_graph
+      - name: Rehearse recent migrations on PostgreSQL
+        env:
+          MIGRATION_TEST_DATABASE_URL: postgresql+psycopg2://postgres:migration-test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/primeflow_migration_test
+        run: python -m unittest tests.test_recent_postgres_migrations

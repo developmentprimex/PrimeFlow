@@ -25,6 +25,7 @@ from app.services.mailbox_sync_scheduler import run_mailbox_sync_forever
 from app.services.after_break_report_scheduler import run_after_break_report_scheduler_forever
 from app.services.end_week_bz_report_scheduler import run_end_week_bz_report_scheduler_forever
 from app.services.morning_report_scheduler import run_morning_report_scheduler_forever
+from app.services.ga_meeting_control_report import run_forever as run_ga_meeting_control_forever
 from app.services.tomorrow_print_report_scheduler import run_tomorrow_print_report_scheduler_forever
 from app.services.today_print_report_scheduler import run_today_print_report_scheduler_forever
 from app.services.today_print_report_freeze import run_today_print_report_freeze_scheduler_forever
@@ -79,6 +80,7 @@ microsoft_calendar_sync_task: asyncio.Task | None = None
 meeting_reminder_scheduler_task: asyncio.Task | None = None
 mailbox_sync_task: asyncio.Task | None = None
 ga_personal_generation_task: asyncio.Task | None = None
+ga_meeting_control_task: asyncio.Task | None = None
 
 @app.get("/health")
 async def health() -> dict:
@@ -88,6 +90,7 @@ async def health() -> dict:
 @app.on_event("startup")
 async def _startup() -> None:
     global mailbox_sync_task
+    global ga_meeting_control_task
     if settings.MAILBOX_AUTO_SYNC_ENABLED:
         mailbox_sync_task = asyncio.create_task(run_mailbox_sync_forever())
     global ga_personal_generation_task
@@ -107,6 +110,7 @@ async def _startup() -> None:
             run_system_task_daily_reconciliation_forever()
         )
     if settings.REPORT_SCHEDULERS_ENABLED:
+        ga_meeting_control_task = asyncio.create_task(run_ga_meeting_control_forever())
         today_print_report_freeze_scheduler_task = asyncio.create_task(run_today_print_report_freeze_scheduler_forever())
         tomorrow_plan_scheduler_task = asyncio.create_task(run_tomorrow_plan_scheduler_forever())
         m3_reporting_points_scheduler_task = asyncio.create_task(run_m3_reporting_points_scheduler_forever())
@@ -137,6 +141,14 @@ async def _shutdown() -> None:
         except asyncio.CancelledError:
             pass
         mailbox_sync_task = None
+    global ga_meeting_control_task
+    if ga_meeting_control_task is not None:
+        ga_meeting_control_task.cancel()
+        try:
+            await ga_meeting_control_task
+        except asyncio.CancelledError:
+            pass
+        ga_meeting_control_task = None
     global ga_personal_generation_task
     if ga_personal_generation_task is not None:
         ga_personal_generation_task.cancel()
