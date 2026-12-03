@@ -22,7 +22,7 @@ from app.models.user import User
 
 router = APIRouter()
 VISIBLE_ROOTS = {
-    "00_PX_BASICS", "02_PROJECTS", "03_CONTROL_STANDARDS", "04_APPROVALS_AND_REGISTRY", "05_TEST_CASES",
+    "00_PX_BASICS", "01_GA_KNOWLEDGE", "02_PROJECTS", "03_CONTROL_STANDARDS", "04_APPROVALS_AND_REGISTRY", "05_TEST_CASES",
     "07_DEPARTMENTS",
 }
 # A new folder directly under one of these roots is a knowledge unit (project or

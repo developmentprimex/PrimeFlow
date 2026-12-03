@@ -29,7 +29,7 @@ class KnowledgeStructureTests(IsolatedAsyncioTestCase):
 
     async def test_manager_sees_ordinary_folders_without_files_or_private_tree(self):
         for relative in ("02_PROJECTS/MST/05_Source_Data", "00_PX_BASICS/KNOWLEDGE_GENERAL",
-                         "01_GA_KNOWLEDGE/private", "05_TEST_CASES/DEMO"):
+                         "06_GA_PRIVATE/private", "05_TEST_CASES/DEMO"):
             (self.root / relative).mkdir(parents=True)
         (self.root / "02_PROJECTS" / "MST" / "document.txt").write_text("not for the folder tree")
         response = await self.client.get(self.url)
@@ -140,11 +140,11 @@ class KnowledgeStructureTests(IsolatedAsyncioTestCase):
     async def test_folder_and_file_endpoints_enforce_boundaries(self):
         project = "02_PROJECTS/MST"
         (self.root / project).mkdir(parents=True)
-        (self.root / "01_GA_KNOWLEDGE").mkdir()
+        (self.root / "06_GA_PRIVATE").mkdir()
         for invalid in ("../escape", "NUL.txt", "doc:stream", ".", "hidden."):
             result = await self.client.post(f"{self.url}/folders", json={"path": project, "name": invalid})
             self.assertEqual(result.status_code, 422, invalid)
-        for invalid in ("01_GA_KNOWLEDGE", "02_PROJECTS/../01_GA_KNOWLEDGE", "02_PROJECTS//MST"):
+        for invalid in ("06_GA_PRIVATE", "02_PROJECTS/../06_GA_PRIVATE", "02_PROJECTS//MST"):
             result = await self.client.get(f"{self.url}/files", params={"path": invalid})
             self.assertEqual(result.status_code, 404, invalid)
         self.user.role = UserRole.STAFF
