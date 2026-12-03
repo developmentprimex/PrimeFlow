@@ -4,10 +4,13 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
-from fastapi import Response
+from fastapi import HTTPException, Response
 
-from app.api.routers import ga_notes as notes_api
+from app.api.routers import ga_notes as notes_api, tasks as tasks_api
 from app.api.routers.ga_notes import get_ga_note_email
+from app.models.enums import GaNoteStatus
+from app.schemas.ga_note import GaNoteUpdate
+from app.schemas.task import TaskCreate
 from app.services import after_break_report, morning_report
 from app.services.m1_reporting_points import _newest_notes_first, _px_notes_only
 from app.services.meetings_report import _section_report_table_rows
@@ -18,6 +21,44 @@ from app.services.report_note_attachments import NOTE_REFERENCES, match_note_row
 
 
 class ReportNoteAttachmentsTests(IsolatedAsyncioTestCase):
+    async def test_report_close_keeps_notes_that_already_have_a_task(self):
+        note = SimpleNamespace(id=uuid4(), is_converted_to_task=True)
+        db = AsyncMock()
+        db.execute.return_value.scalar_one_or_none = lambda: note
+        with patch.object(notes_api, "_ensure_note_access", new_callable=AsyncMock):
+            with self.assertRaises(HTTPException) as raised:
+                await notes_api.update_ga_note(
+                    note.id, GaNoteUpdate(status=GaNoteStatus.CLOSED), db, SimpleNamespace(),
+                    only_if_unconverted=True,
+                )
+        self.assertEqual(raised.exception.status_code, 409)
+        db.commit.assert_not_awaited()
+
+    async def test_report_task_creation_rejects_a_note_closed_while_the_form_was_open(self):
+        note = SimpleNamespace(id=uuid4(), status=GaNoteStatus.CLOSED)
+        db = AsyncMock()
+        db.execute.return_value.scalar_one_or_none = lambda: note
+        with self.assertRaises(HTTPException) as raised:
+            await tasks_api.create_task_in_session(
+                TaskCreate(title="PX Note follow-up", ga_note_origin_id=note.id), db,
+                SimpleNamespace(id=uuid4()), require_open_ga_note=True,
+            )
+        self.assertEqual(raised.exception.status_code, 409)
+        db.commit.assert_not_awaited()
+
+    async def test_report_actions_require_saved_source_ids(self):
+        note_id = uuid4()
+        values = ["1", "NO", "Legacy note", "GA", "09:15"]
+        sections = [{"title": SECTION_TITLES[3], "body": _notes_section([values])}]
+        with patch("app.services.report_note_attachments.match_note_rows", new_callable=AsyncMock,
+                   return_value={"1": str(note_id)}), patch(
+            "app.services.report_note_attachments.note_controls_by_row", new_callable=AsyncMock,
+            return_value={"note_emails": {}, "note_attachments": {"1": [{"id": "file"}]}},
+        ):
+            controls = await section_note_controls(AsyncMock(), sections, SECTION_TITLES[3], None)
+        self.assertEqual(controls["note_action_ids"], {})
+        self.assertIn("1", controls["note_attachments"])
+
     async def test_px_notes_and_reports_hide_existing_discord_notification_imports(self):
         now = datetime(2026, 11, 30, 10, tzinfo=timezone.utc)
         subject = "LaurentHoxhaa mentioned you in PrimEx Server"
@@ -137,6 +178,18 @@ class ReportNoteAttachmentsTests(IsolatedAsyncioTestCase):
             "id": str(note_id), "title": "EM IT: 08:00 POROSIA", "subject": "Porosia", "sender": "Drita <drita@example.test>",
         }
         assert not controls["note_attachments"]
+        assert controls["note_action_ids"] == {"1": str(note_id)}
+        assert controls["resolved_note_rows"] == []
+
+        db.execute.side_effect = [
+            SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [])),
+            SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [note_id])),
+        ]
+        resolved = await section_note_controls(db, sections, SECTION_TITLES[3], {
+            NOTE_REFERENCES: [[str(note_id), values[0]]],
+        })
+        assert resolved["resolved_note_rows"] == ["1"]
+        db.execute.side_effect = None
 
         response = Response()
         db.execute.return_value = SimpleNamespace(one_or_none=lambda: (note, None))
@@ -169,6 +222,7 @@ class ReportNoteAttachmentsTests(IsolatedAsyncioTestCase):
         sections = [{"title": SECTION_TITLES[3], "body": _notes_section([values])}]
         db = AsyncMock()
         db.execute.side_effect = [
+            SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [])),
             SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [])),
             SimpleNamespace(all=lambda: [(note_id, content)]),
         ]

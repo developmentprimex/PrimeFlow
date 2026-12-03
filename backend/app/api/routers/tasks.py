@@ -22,7 +22,7 @@ from app.api.access import daily_report_subject_id, ensure_department_access, en
 from app.api.deps import get_current_user
 from app.config import settings
 from app.db import get_db
-from app.models.enums import NotificationType, ProjectPhaseStatus, TaskPriority, TaskSkillCategory, TaskStatus, UserRole
+from app.models.enums import GaNoteStatus, NotificationType, ProjectPhaseStatus, TaskPriority, TaskSkillCategory, TaskStatus, UserRole
 from app.models.department import Department
 from app.models.ga_note import GaNote
 from app.models.plan_note import PlanNote
@@ -1949,12 +1949,16 @@ async def create_task(
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
     slot_reminder: SlotReminderHeader = None,
+    require_open_ga_note: bool = False,
 ) -> TaskOut:
-    return await create_task_in_session(payload, db, user, slot_reminder=slot_reminder)
+    return await create_task_in_session(
+        payload, db, user, slot_reminder=slot_reminder, require_open_ga_note=require_open_ga_note,
+    )
 
 
 async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
-                                 before_commit=None, slot_reminder: str | None = None) -> TaskOut:
+                                 before_commit=None, slot_reminder: str | None = None,
+                                 require_open_ga_note: bool = False) -> TaskOut:
     """Existing creation flow; an internal hook can attach provenance atomically.
 
     The hook is not an API parameter. It supports an ordinary task or one
@@ -2026,6 +2030,8 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
         ).scalar_one_or_none()
         if ga_note is None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="GA note not found")
+        if require_open_ga_note and ga_note.status == GaNoteStatus.CLOSED:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="PX Note is closed")
         email = email_preview(ga_note)
         email_title = email_title_from_content(ga_note.content or "") or (email["title"] if email else None)
         if email_title:

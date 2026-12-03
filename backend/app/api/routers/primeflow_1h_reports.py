@@ -321,15 +321,17 @@ async def preview(
         return HTMLResponse(email_html)
     slot_start = strike_interval_start(payload.report_date, payload.report_slot)
     slot_end = strike_interval_end(payload.report_date, payload.report_slot)
+    note_ids = {
+        str(index): note.note_id
+        for index, note in enumerate(document.undiscussed_notes, 1) if note.note_id is not None
+    }
     return {
         "document": document.model_dump(mode="json"), "html": email_html,
         "slot_strike_interval": f"{slot_start:%H:%M}–{slot_end:%H:%M}",
         "plain_text": render_plain_text(document), "task_count": document.task_count,
         "notes_html": render_html(notes_document), "note_count": len(document.undiscussed_notes),
-        **(await note_controls_by_row(db, {
-            str(index): note.note_id
-            for index, note in enumerate(document.undiscussed_notes, 1) if note.note_id is not None
-        }, include_manual_emails=True)),
+        "note_action_ids": note_ids,
+        **(await note_controls_by_row(db, note_ids, include_manual_emails=True)),
         "warning": "No tasks found" if document.task_count == 0 and not payload.notes_only else None,
     }
 

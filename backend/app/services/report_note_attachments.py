@@ -3,12 +3,14 @@ from datetime import datetime
 from uuid import UUID
 
 from bs4 import BeautifulSoup
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import noload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ga_note_attachment import GaNoteAttachment
 from app.models.ga_note import GaNote
+from app.models.enums import GaNoteStatus
+from app.models.task import Task
 from app.services.after_break_report import BLUE_NOTE_COLUMNS, NOTE_REFERENCES, load_blue_notes, order_blue_note_references
 from app.services.meetings_report import _section_report_table_rows
 from app.services.px_note_email import (
@@ -155,6 +157,18 @@ async def section_note_controls(
     rows = _section_note_rows(sections, title)
     note_ids = await match_note_rows(db, rows, snapshot)
     controls = await note_controls_by_row(db, note_ids)
+    # A text match can recover a preview for a legacy row, but it cannot
+    # establish the original identity well enough to modify a note.
+    controls["note_action_ids"] = note_ids if (snapshot or {}).get(NOTE_REFERENCES) is not None else {}
+    controls["resolved_note_rows"] = []
+    if controls["note_action_ids"]:
+        linked = select(Task.id).where(Task.ga_note_origin_id == GaNote.id, Task.is_active.is_(True)).exists()
+        resolved = await db.execute(select(GaNote.id).where(
+            GaNote.id.in_({UUID(note_id) for note_id in note_ids.values()}),
+            or_(GaNote.status == GaNoteStatus.CLOSED, GaNote.is_converted_to_task.is_(True), linked),
+        ))
+        resolved_ids = {str(note_id) for note_id in resolved.scalars().all()}
+        controls["resolved_note_rows"] = [number for number, note_id in note_ids.items() if note_id in resolved_ids]
     manual_ids = {
         row[0]: note_ids[row[0]] for row in rows
         if row[0] in note_ids and row[0] not in controls["note_emails"] and email_title_from_content(row[2])

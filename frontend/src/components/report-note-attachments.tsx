@@ -5,6 +5,8 @@ import { Paperclip } from "lucide-react"
 import { toast } from "sonner"
 
 import { emailNoteTextWithoutLink, NO_EMAIL_SUMMARY, originalEmailUrl, ORIGINAL_EMAIL_LABEL } from "@/components/note-email-preview"
+import { PX_NOTE_ACTIONS } from "@/components/px-note-action-button"
+import { ReportPxNoteActions, type ReportPxNoteAction } from "@/components/report-px-note-actions"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useAuth } from "@/lib/auth"
@@ -17,22 +19,27 @@ function viewLabel(files: ReportNoteAttachment[]) {
   return files.length === 1 ? "View" : `View (${files.length})`
 }
 
-export function ReportNoteCell({ text, files, onOpen }: {
+export function ReportNoteCell({ text, files, onOpen, noteId, onNoteResolved }: {
   text: React.ReactNode
-  files: ReportNoteAttachment[]
-  onOpen: (files: ReportNoteAttachment[]) => void
+  files?: ReportNoteAttachment[]
+  onOpen?: (files: ReportNoteAttachment[]) => void
+  noteId?: string
+  onNoteResolved?: (id: string) => void
 }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+    <div className={noteId
+      ? "relative flex flex-wrap items-start justify-end gap-x-2 gap-y-1 [&:has([data-note-disclosure-toggle])]:pr-8 [&_[data-note-disclosure-toggle]]:absolute [&_[data-note-disclosure-toggle]]:right-0 [&_[data-note-disclosure-toggle]]:top-0.5 print:[&:has([data-note-disclosure-toggle])]:pr-0"
+      : "flex flex-wrap items-start justify-between gap-x-3 gap-y-1"}>
       <div className="min-w-0 flex-1 break-words">{text || "-"}</div>
-      <button
+      {files?.length && onOpen ? <button
         type="button"
         className="inline-flex shrink-0 items-center gap-1 rounded border border-blue-300 bg-white px-2 py-0.5 font-medium text-blue-800 hover:bg-blue-50 print:hidden"
         title={files.map((file) => file.original_filename).join("\n")}
         onClick={() => onOpen(files)}
       >
         <Paperclip className="size-3" /> {viewLabel(files)}
-      </button>
+      </button> : null}
+      {noteId && <ReportPxNoteActions key={noteId} noteId={noteId} onChanged={() => onNoteResolved?.(noteId)} />}
     </div>
   )
 }
@@ -43,11 +50,13 @@ export function installReportNoteControls(
   onOpen: (files: ReportNoteAttachment[]) => void,
   emails?: NoteEmailPreviews,
   headings?: NoteEmailHeadings,
+  actions?: { ids?: Record<string, string>; results: Record<string, string>; pending: string | null; run: (id: string, action: ReportPxNoteAction) => void },
+  resolvedRows?: string[],
 ) {
   if (!document) return
   const className = "px-note-attachment-view"
-  document.querySelectorAll(`.${className}`).forEach((button) => button.remove())
-  if (!Object.keys(attachments ?? {}).length && !Object.keys(emails ?? {}).length && !Object.keys(headings ?? {}).length) return
+  document.querySelectorAll(`.${className}, .px-note-row-actions`).forEach((control) => control.remove())
+  if (!Object.keys(attachments ?? {}).length && !Object.keys(emails ?? {}).length && !Object.keys(headings ?? {}).length && !Object.keys(actions?.ids ?? {}).length && !resolvedRows?.length) return
   if (!document.getElementById("px-note-attachment-styles")) {
     const style = document.createElement("style")
     style.id = "px-note-attachment-styles"
@@ -64,7 +73,20 @@ export function installReportNoteControls(
       .px-note-email-link { display:inline-flex; align-items:center; min-height:26px; margin-top:6px; padding:0 8px;
         border:1px solid #93c5fd; border-radius:4px; background:#fff; color:#1e40af; font-weight:600; text-decoration:underline; }
       .px-note-email-body { margin-top:6px; padding:6px; border:1px solid #cbd5e1; max-height:18em; overflow-y:auto; overscroll-behavior:contain; white-space:pre-wrap; overflow-wrap:anywhere; text-align:left; }
-      @media print { .${className}, .px-note-email-symbol, .px-note-email-link, .px-note-email-body { display:none; } }
+      .px-note-row-layout { position:relative; display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:flex-start; gap:4px 8px; }
+      .px-note-row-layout:has(.px-note-email-symbol) { padding-right:32px; }
+      .px-note-row-layout .px-note-email-symbol { position:absolute; top:2px; right:0; }
+      .px-note-row-content { flex:1 1 7rem; min-width:0; }
+      .px-note-row-actions { display:flex; flex:none; flex-wrap:wrap; gap:8px; align-items:center; }
+      .px-note-row-actions button { box-sizing:border-box; color:var(--note-action-text); background:#fff;
+        border:1px solid var(--note-action-border); border-radius:8px; height:28px; padding:0 12px;
+        font-family:inherit; font-size:12px; font-weight:500; line-height:16px; white-space:nowrap;
+        box-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05); cursor:pointer; }
+      .px-note-row-actions button:hover:not(:disabled) { background:var(--note-action-hover); }
+      .px-note-row-actions button:focus-visible { outline:2px solid #2563eb; outline-offset:2px; }
+      .px-note-row-actions button:disabled { opacity:0.5; cursor:default; }
+      @media print { .px-note-row-layout:has(.px-note-email-symbol) { display:block; padding-right:0; } }
+      @media print { .${className}, .px-note-email-symbol, .px-note-email-link, .px-note-email-body, .px-note-row-actions { display:none; } }
     `
     document.head.append(style)
   }
@@ -83,6 +105,11 @@ export function installReportNoteControls(
     const files = attachments?.[number]
     const cell = row.cells[noteColumn]
     if (!cell) continue
+    const noteId = actions?.ids?.[number]
+    if (resolvedRows?.includes(number) || (noteId && actions?.results[noteId])) {
+      row.style.display = "none"
+      continue
+    }
     const email = emails?.[number]
     const heading = headings?.[number]
     const existingText = cell.innerText.trim().replace(/\s+/g, " ")
@@ -123,6 +150,31 @@ export function installReportNoteControls(
       }
       details.append(body)
       cell.replaceChildren(details)
+    }
+    if (noteId && actions) {
+      let layout = cell.querySelector<HTMLDivElement>(":scope > .px-note-row-layout")
+      if (!layout) {
+        layout = document.createElement("div")
+        layout.className = "px-note-row-layout"
+        const content = document.createElement("div")
+        content.className = "px-note-row-content"
+        content.append(...Array.from(cell.childNodes))
+        layout.append(content)
+        cell.append(layout)
+      }
+      const group = document.createElement("div")
+      group.className = "px-note-row-actions"
+      for (const action of ["close", "create"] as const) {
+        const button = document.createElement("button")
+        const { label, colors } = PX_NOTE_ACTIONS[action]
+        button.type = "button"
+        button.textContent = label
+        Object.entries(colors).forEach(([property, value]) => button.style.setProperty(property, value))
+        button.disabled = Boolean(actions.pending)
+        button.addEventListener("click", () => actions.run(noteId, action))
+        group.append(button)
+      }
+      layout.append(group)
     }
     if (!files?.length) continue
     const button = document.createElement("button")

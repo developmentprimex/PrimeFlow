@@ -6,6 +6,8 @@ import type { ReactNode } from "react"
 import { MorningTaskFeedback, type TaskFeedback, type TaskFeedbackRow, type TaskFeedbackRows } from "@/components/morning-task-feedback"
 import { EmailNoteDisclosure, NoteEmailPreview, splitManualEmailNote } from "@/components/note-email-preview"
 import type { NoteEmailPreview as EmailPreview } from "@/lib/types"
+import { ReportNoteCell } from "@/components/report-note-attachments"
+import { useResolvedReportNotes } from "@/components/report-px-note-actions"
 import { Badge } from "@/components/ui/badge"
 import { TaskPauseBadge } from "@/components/task-pause-field"
 import { TaskOneHMarkerFromLabel } from "@/components/task-one-h-marker"
@@ -19,7 +21,7 @@ export type ManualKey = "reorganization" | "reorganization_form"
 export type ManualAnswers = Partial<Record<ManualKey, string>>
 
 type AttendanceRow = { id: string; person: string; note?: string | null; from?: string; to?: string; start?: string; until?: string }
-type NoteRow = { id: string; author?: string; content: string; created_at: string; email_preview?: EmailPreview }
+type NoteRow = { id: string; source?: string; author?: string; content: string; created_at: string; email_preview?: EmailPreview }
 function PointNote({ note }: { note: NoteRow }) {
   if (note.email_preview) return <NoteEmailPreview email={note.email_preview} />
   const email = splitManualEmailNote(note.content)
@@ -93,14 +95,16 @@ function GaTaskGrid({ name, rows }: { name: string; rows: GaTaskRow[] }) {
     }))} />
 }
 
-function Created({ rows, kind }: { rows: NoteRow[] | TaskRow[]; kind: "note" | "task" }) {
+function Created({ rows, kind, onNoteResolved }: { rows: NoteRow[] | TaskRow[]; kind: "note" | "task"; onNoteResolved?: (id: string) => void }) {
   return <Grid name={kind === "note" ? "Notes të reja" : "Detyrat e reja"} flexColumnIndex={kind === "note" ? 2 : 5}
     labels={kind === "note" ? ["NR", "KUSH", "NOTE", "KRIJUAR"] : ["NR", "KUSH", "DEP", "AM/PM", "LLOJI", "DETYRA", "SIMBOLI", "PËR KUR", "KRIJUAR"]}
     widths={kind === "note" ? [32, 48, 510, 150] : [32, 58, 55, 65, 65, 510, 60, 100, 150]}
     empty={kind === "note" ? "Asnjë note e re në këtë interval." : "Asnjë detyrë e krijuar në këtë interval."}
     rows={rows.map((row, index) => ({ id: row.id, fill: kind === "note" ? "#dbeafe" : STATUS_COLORS[(row as TaskRow).status] || "#ffffff", cells: kind === "note" ? [
       index + 1, <strong key="author">{noteAuthorInitials((row as NoteRow).author)}</strong>,
-      <div key="note" className="whitespace-pre-wrap"><PointNote note={row as NoteRow} /></div>,
+      <div key="note" className="whitespace-pre-wrap">
+        <ReportNoteCell text={<PointNote note={row as NoteRow} />} noteId={(row as NoteRow).source === "PX Notes" ? row.id : undefined} onNoteResolved={onNoteResolved} />
+      </div>,
       `${reportDate(row.created_at)} ${reportTime(row.created_at)}`,
     ] : [
       index + 1, (row as TaskRow).assignees || "—", (row as TaskRow).department || "—",
@@ -118,6 +122,8 @@ export function M1ReportingPointsView({ report, answers, disabled, onAnswerChang
   onMorningTaskSave?: (row: TaskFeedbackRow, edit: Partial<TaskFeedback>) => void
 }) {
   const cutoffTime = report.data.captured_until ? reportTime(report.data.captured_until) : "08:30"
+  const resolvedNotes = useResolvedReportNotes()
+  const notes = (report.data.notes || []).filter(note => !resolvedNotes.ids.has(note.id))
   const tasks = report.data.tasks || []
   const todayTasks = tasks.filter((task) => task.start_date === report.report_date)
   const otherTasks = tasks.filter((task) => task.start_date !== report.report_date)
@@ -130,7 +136,7 @@ export function M1ReportingPointsView({ report, answers, disabled, onAnswerChang
         ? <ReportingTaskTable rows={report.data.postponed} kind="postponed" />
         : <p className="px-5 py-6 text-sm text-muted-foreground">Asnjë detyrë e shtyrë.</p>}
     </Point>
-    <Point id="m1-notes" title="4. NOTES TË REJA?" count={(report.data.notes || []).length} description={`Të krijuara nga dje 16:30 deri sot ${cutoffTime}.`}><Created rows={report.data.notes || []} kind="note" /></Point>
+    <Point id="m1-notes" title="4. NOTES TË REJA?" count={notes.length} description={`Të krijuara nga dje 16:30 deri sot ${cutoffTime}.`}><Created rows={notes} kind="note" onNoteResolved={resolvedNotes.resolve} /></Point>
     <Point id="m1-tasks" title="5. DETYRA TË REJA TË KRIJUARA SOT?" count={tasks.length} description={`Të krijuara sot nga 00:00 deri në ${cutoffTime}.`}>
       {([
         ["1. TË KRIJUARA SOT ME START DATE SOT", todayTasks],

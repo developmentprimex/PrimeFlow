@@ -602,6 +602,7 @@ export function ReportSectionPreview({
   emphasizeOwnerSeparator = false,
   discordReplyReport,
   hideRow,
+  emptyFilteredText = "Asnjë detyrë për këtë filtër.",
   renderCell,
   renderLine,
 }: {
@@ -617,6 +618,7 @@ export function ReportSectionPreview({
   emphasizeOwnerSeparator?: boolean
   discordReplyReport?: DiscordReplyReport
   hideRow?: (rowNumber: string) => boolean
+  emptyFilteredText?: string
   renderCell?: (label: string, rowNumber: string, header: string, text: string) => React.ReactNode
   renderLine?: (text: string) => React.ReactNode
 }) {
@@ -975,7 +977,7 @@ export function ReportSectionPreview({
           </thead>
           <tbody>
             {(hideRow || (canFilterDueDate && dueDateFilter !== "all")) && !visibleDataRows.length ? (
-              <tr><td colSpan={headers.length + Number(canCollapseTasks)} className="px-2 py-2 text-slate-600">Asnjë detyrë për këtë filtër.</td></tr>
+              <tr><td colSpan={headers.length + Number(canCollapseTasks)} className="px-2 py-2 text-slate-600">{emptyFilteredText}</td></tr>
             ) : null}
             {visibleDataRows.map((row, rowIndex) => {
                 const visible = displayCells(row)

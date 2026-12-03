@@ -727,6 +727,18 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Tomorrow mbajnë ID-në e Note-s. Raportet e vjetra përputhen me tekstin, inicialet
   dhe orën kur ka një burim të vetëm. Emaili, printimi dhe eksportet ruajnë formatin e tyre.
 
+- Veprimet e PX Notes në raporte lidhen me ID-në e shënimit origjinal.
+  Kontrollo Close dhe Create Task te M1 Start of Day,
+  M2 Post-Break, M1 PIKAT, Development M1/M2/M3 dhe 1H Reports (edhe Vetëm
+  Notes). Rreshtat e këtyre pamjeve nuk kanë buton të veçantë PX Notes.
+  Kontrollet shfaqen djathtas, pranë shenjës + kur shënimi ka detaje të palosura.
+  Close dhe Create Task përdorin ngjyrat dhe përmasat e butonave të PX Notes.
+  Pas Close ose Create Task, shënimi hiqet nga lista aktive. M1 dhe M2
+  kontrollojnë gjendjen aktuale sipas ID-së edhe kur hapet një draft i ruajtur.
+  Create Task përdor formularin, kontrollet dhe lidhjen me shënimin
+  e PX Notes. Kontrollo që veprimet të mungojnë në 1H SHTYPI Tomorrow dhe
+  në printim, email e eksporte.
+
 - Statusi i taskut: përveç API-së dhe pamjeve, kontrollo listat e vlerave të
   pranuara në `backend/mcp_server.py` dhe udhëzimet në `discord_task_tools.py`.
   Për taskat nga PX Notes kontrollo edhe kufizimin `ck_tasks_ga_note_status_valid`.

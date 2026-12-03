@@ -11354,7 +11354,7 @@ export default function DepartmentKanban() {
                                   <DevelopmentMeetingAnswer section={answer} canUpdateMeetingStatus={internalSlot !== "M2"}
                                     pending={checklistReport.loading || checklistReport.failed} savingNote={checklistReport.savingNote}
                                     updateNote={checklistReport.updateNote} savingMeeting={checklistReport.savingMeeting}
-                                    updateMeetingStatus={checklistReport.updateMeetingStatus} />
+                                    updateMeetingStatus={checklistReport.updateMeetingStatus} resolveNote={checklistReport.resolveNote} />
                                 </details>
                               ) : (
                                 <PlainPoint htmlFor={checkboxId} className={`block text-sm text-muted-foreground ${rowChecksOnClick ? "cursor-pointer after:absolute after:inset-0 after:rounded-xl" : ""}`}>

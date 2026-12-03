@@ -439,11 +439,20 @@ async def update_ga_note(
     payload: GaNoteUpdate,
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
+    only_if_unconverted: bool = False,
 ) -> GaNoteOut:
-    note = (await db.execute(select(GaNote).where(GaNote.id == note_id))).scalar_one_or_none()
+    note_query = select(GaNote).where(GaNote.id == note_id)
+    guarded_close = only_if_unconverted and payload.status == GaNoteStatus.CLOSED
+    if guarded_close:
+        note_query = note_query.with_for_update()
+    note = (await db.execute(note_query)).scalar_one_or_none()
     if note is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="GA note not found")
     await _ensure_note_access(note, user, db)
+    if guarded_close and (note.is_converted_to_task or await db.scalar(
+        select(Task.id).where(Task.ga_note_origin_id == note.id, Task.is_active.is_(True)).limit(1)
+    )):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="PX Note already has a task")
 
     old_content = note.content
     if payload.content is not None:

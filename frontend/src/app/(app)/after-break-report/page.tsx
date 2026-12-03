@@ -7,6 +7,7 @@ import { useReportDate } from "@/lib/report-link-date"
 import { ReportTaskSymbolsPanel } from "@/components/report-task-symbols-panel"
 import { AfterBreakReportMailboxes, type MailResult, type ReportMailboxSource } from "@/components/report-mailbox"
 import { installReportNoteControls, ReportNoteAttachmentDialog, ReportNoteCell, type ReportNoteAttachment, type ReportNoteAttachments } from "@/components/report-note-attachments"
+import { useResolvedReportNotes } from "@/components/report-px-note-actions"
 import { DiscordReportFilesDialog, installDiscordReportPreviewLinks, type DiscordReportFileSource } from "@/components/discord-reply-files"
 import { NoteEmailPreview, reportEmailNoteDetails } from "@/components/note-email-preview"
 import type { NoteEmailHeadings, NoteEmailPreviews } from "@/lib/types"
@@ -56,6 +57,8 @@ type Draft = {
   unfinished_task_explanations?: TaskExplanation[]
   generated_snapshot?: { new_email_mailboxes?: Partial<Record<ReportMailboxSource, MailResult>>; reorganization_reasons?: ReorganizationReason[] } | null
   note_attachments?: ReportNoteAttachments
+  note_action_ids?: Record<string, string>
+  resolved_note_rows?: string[]
   note_emails?: NoteEmailPreviews
   note_email_headings?: NoteEmailHeadings
   status: string
@@ -197,13 +200,14 @@ export default function AfterBreakReportPage() {
   const canManageDelivery = isManagerOrAdmin
   const [reportDate, setReportDate] = useReportDate(todayIso)
   const [draft, setDraft] = React.useState<Draft | null>(null)
+  const resolvedNotes = useResolvedReportNotes()
   const [expandedContinuationsDate, setExpandedContinuationsDate] = React.useState<string | null>(null)
   const explanationSaveQueue = React.useRef<Promise<void>>(Promise.resolve())
   const pendingExplanationValues = React.useRef(new Map<string, string>())
   const [loading, setLoading] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
   const [sending, setSending] = React.useState(false)
-  const [preview, setPreview] = React.useState<{ html: string; plain_text: string; note_attachments?: ReportNoteAttachments; note_emails?: NoteEmailPreviews; note_email_headings?: NoteEmailHeadings } | null>(null)
+  const [preview, setPreview] = React.useState<{ html: string; plain_text: string; note_attachments?: ReportNoteAttachments; note_emails?: NoteEmailPreviews; note_email_headings?: NoteEmailHeadings; resolved_note_rows?: string[] } | null>(null)
   const [noteFiles, setNoteFiles] = React.useState<ReportNoteAttachment[] | null>(null)
   const [discordFiles, setDiscordFiles] = React.useState<DiscordReportFileSource | null>(null)
   const [recipientInputs, setRecipientInputs] = React.useState<RecipientInputs>({ to: "", cc: "", bcc: "" })
@@ -430,6 +434,8 @@ export default function AfterBreakReportPage() {
     const nextDraft = {
       ...draft, sections,
       note_attachments: notesEdited ? undefined : draft.note_attachments,
+      note_action_ids: notesEdited ? undefined : draft.note_action_ids,
+      resolved_note_rows: notesEdited ? undefined : draft.resolved_note_rows,
       note_emails: notesEdited ? undefined : draft.note_emails,
       note_email_headings: notesEdited ? undefined : draft.note_email_headings,
     }
@@ -810,9 +816,12 @@ export default function AfterBreakReportPage() {
                         filterWfeAge={isWaitingClientSection(section)}
                         filterDueDate={editsExplanations}
                         colorEightAmByStatus={editsExplanations}
-                        hideRow={continuedCount > 0 && !showContinuations
+                        hideRow={(section.section_key || section.title) === NOTES_SECTION ? number =>
+                          (draft.resolved_note_rows?.includes(number) ?? false) ||
+                          resolvedNotes.ids.has(draft.note_action_ids?.[number] ?? "") : continuedCount > 0 && !showContinuations
                           ? (number) => explanationsByRow?.get(number)?.continued_only === true
                           : undefined}
+                        emptyFilteredText={(section.section_key || section.title) === NOTES_SECTION ? "Asnjë shënim për diskutim." : undefined}
                         renderCell={editsExplanations && canEdit ? (_label, number, header) => {
                           const task = explanationsByRow?.get(number)
                           if (!task) return null
@@ -851,13 +860,13 @@ export default function AfterBreakReportPage() {
                         } : (section.section_key || section.title) === NOTES_SECTION ? (label, number, header, text) => {
                           if (label !== "NOTES:" || header !== "NOTE") return null
                           const files = draft.note_attachments?.[number]
+                          const noteId = draft.note_action_ids?.[number]
                           const email = draft.note_emails?.[number]
-                          if (email) {
-                            const preview = <NoteEmailPreview key={email.id} email={email} />
-                            return files?.length ? <ReportNoteCell text={preview} files={files} onOpen={setNoteFiles} /> : preview
-                          }
-                          const formatted = reportEmailNoteDetails(text, draft.note_email_headings?.[number])
-                          return files?.length ? <ReportNoteCell text={formatted ?? text} files={files} onOpen={setNoteFiles} /> : formatted
+                          const formatted = email ? <NoteEmailPreview key={email.id} email={email} />
+                            : reportEmailNoteDetails(text, draft.note_email_headings?.[number])
+                          return noteId || files?.length
+                            ? <ReportNoteCell text={formatted ?? text} files={files} noteId={noteId} onOpen={setNoteFiles} onNoteResolved={resolvedNotes.resolve} />
+                            : formatted
                         } : undefined}
                       />
                     )}
@@ -930,7 +939,7 @@ export default function AfterBreakReportPage() {
             className="h-[650px] w-full rounded border bg-white"
             onLoad={(event) => {
               const document = event.currentTarget.contentDocument
-              installReportNoteControls(document, preview.note_attachments, setNoteFiles, preview.note_emails, preview.note_email_headings)
+              installReportNoteControls(document, preview.note_attachments, setNoteFiles, preview.note_emails, preview.note_email_headings, undefined, preview.resolved_note_rows)
               installDiscordReportPreviewLinks(document, { report: "M2", date: draft?.report_date ?? reportDate }, setDiscordFiles)
             }}
           /> : null}

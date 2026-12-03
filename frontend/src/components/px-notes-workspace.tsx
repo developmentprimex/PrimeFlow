@@ -18,6 +18,7 @@ import { toast } from "sonner"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { PxNoteActionButton } from "@/components/px-note-action-button"
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -1083,11 +1084,16 @@ function isGraphicDesignDepartment(dept?: Department | null) {
   return name === "GRAPHIC DESIGN" || code === "GD" || code === "GDS"
 }
 
-export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSaved, embeddedEditor = false }: {
+export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSaved, embeddedEditor = false,
+  reportTaskNote, onReportTaskClose, onReportTaskCreated, onReportTaskUnavailable }: {
   editorNote?: GaNote & { source?: "GA_KA" | "PX_JAV" }
   onEditorClose?: () => void
   onEditorSaved?: () => void
   embeddedEditor?: boolean
+  reportTaskNote?: GaNote
+  onReportTaskClose?: () => void
+  onReportTaskCreated?: () => void
+  onReportTaskUnavailable?: () => void
 } = {}) {
   const { user, apiFetch } = useAuth()
   const canViewStrikeTimestamps = user?.role === "ADMIN"
@@ -1096,7 +1102,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   const router = useRouter()
   // Deep link from Knowledge PX > Prompts: open this page's task dialog for a note,
   // then return to the calling page once the task is created or the dialog is closed.
-  const taskForNoteId = searchParams.get("taskFor")
+  const taskForNoteId = reportTaskNote ? null : searchParams.get("taskFor")
   const taskReturnTo = React.useMemo(() => {
     const value = searchParams.get("returnTo")
     return value && value.startsWith("/") && !value.startsWith("//") ? value : null
@@ -1104,7 +1110,10 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   // Opened from the iPhone home screen icon: skip the banner so the note box is first.
   const quickMode = searchParams.get("quick") === "1"
   const deepLinkTaskStateRef = React.useRef<"idle" | "open" | "done">("idle")
-  const [notes, setNotes] = React.useState<GaNotesTableNote[]>(() => editorNote ? [editorNote] : [])
+  const [notes, setNotes] = React.useState<GaNotesTableNote[]>(() => {
+    const initialNote = editorNote ?? reportTaskNote
+    return initialNote ? [initialNote] : []
+  })
   const notesRef = React.useRef<GaNotesTableNote[]>([])
   notesRef.current = notes
   const noteOriginsKey = React.useMemo(
@@ -1183,6 +1192,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   const [editNoteId, setEditNoteId] = React.useState<string | null>(null)
   const [loadingEditNote, setLoadingEditNote] = React.useState(false)
   const [editorLookupsReady, setEditorLookupsReady] = React.useState(false)
+  const [taskProjectsReady, setTaskProjectsReady] = React.useState(false)
   const editorStartedRef = React.useRef(false)
   const editorOpenedRef = React.useRef(false)
   const [editContent, setEditContent] = React.useState("")
@@ -1451,7 +1461,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
 
 
   const fetchNotes = React.useCallback(async ({ silent = false }: { silent?: boolean } = {}) => {
-    if (editorNote || !user?.id) return false
+    if (editorNote || reportTaskNote || !user?.id) return false
     // Polling/focus refreshes are best-effort. If another notes request is
     // already running, keep the current table and let that request finish.
     if (silent && notesRequestInFlightRef.current) return false
@@ -1499,7 +1509,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         if (!silent) setLoading(false)
       }
     }
-  }, [apiFetch, departmentId, projectId, user?.id, editorNote])
+  }, [apiFetch, departmentId, projectId, user?.id, editorNote, reportTaskNote])
 
   // Sync state with URL parameters when they change
   React.useEffect(() => {
@@ -1514,16 +1524,13 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   }, [searchParams])
 
   React.useEffect(() => {
-    void loadDepartments()
-  }, [loadDepartments])
+    const lookups = Promise.all([loadDepartments(), loadProjects()])
+    void lookups.then(() => setTaskProjectsReady(true)).catch(() => toast.error("Could not load departments and projects"))
+  }, [loadDepartments, loadProjects])
 
   React.useEffect(() => {
     void loadUsers().catch(() => toast.error("Could not load users")).finally(() => setEditorLookupsReady(true))
   }, [loadUsers])
-
-  React.useEffect(() => {
-    void loadProjects()
-  }, [loadProjects])
 
   React.useEffect(() => {
     void fetchNotes()
@@ -1683,7 +1690,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   useVisibleRefresh(async () => {
     await fetchNotes({ silent: true })
     await loadNoteTasks()
-  }, !editorNote && !editNoteId && !savingEdit)
+  }, !editorNote && !reportTaskNote && !editNoteId && !savingEdit)
 
   // Load tasks linked to notes to show assignees/descriptions
   React.useEffect(() => {
@@ -2571,10 +2578,17 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     setTaskSkillAutoSuggested(Boolean(inferredCategory))
     setTaskSkillAiReason("")
     void requestAiSkillCategory(defaultTitle, taskContext)
+    return true
   }
 
   const openTaskDialogRef = React.useRef(openTaskDialog)
   openTaskDialogRef.current = openTaskDialog
+
+  React.useEffect(() => {
+    if (!reportTaskNote || !editorLookupsReady || !taskProjectsReady || deepLinkTaskStateRef.current !== "idle") return
+    deepLinkTaskStateRef.current = "open"
+    if (!openTaskDialogRef.current(reportTaskNote)) onReportTaskClose?.()
+  }, [reportTaskNote, editorLookupsReady, taskProjectsReady, onReportTaskClose])
 
   React.useEffect(() => {
     if (!taskForNoteId || deepLinkTaskStateRef.current !== "idle" || loading) return
@@ -2597,10 +2611,10 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   }, [loading, notes, router, taskForNoteId, taskReturnTo])
 
   React.useEffect(() => {
-    if (deepLinkTaskStateRef.current !== "open" || taskDialogNoteId) return
+    if (reportTaskNote || deepLinkTaskStateRef.current !== "open" || taskDialogNoteId) return
     deepLinkTaskStateRef.current = "done"
     if (taskReturnTo) router.push(taskReturnTo)
-  }, [router, taskDialogNoteId, taskReturnTo])
+  }, [router, taskDialogNoteId, taskReturnTo, reportTaskNote])
 
   // Get available priority/type options based on whether a project is selected
   const availablePriorityOptions = React.useMemo<readonly TaskTypeOption[]>(() => {
@@ -2618,6 +2632,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
       )
       setTaskDialogNoteId(null)
       toast.info("Task already exists for this note")
+      onReportTaskCreated?.()
       return
     }
     const hasProject = Boolean(note.project_id)
@@ -2747,7 +2762,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
           prev.map((item) => (item.id === note.id ? { ...item, knowledge_tester_id: taskPromptTesterId } : item))
         )
       }
-      const taskRes = await apiFetch("/tasks", {
+      const taskRes = await apiFetch(reportTaskNote ? "/tasks?require_open_ga_note=true" : "/tasks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -2780,7 +2795,11 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         }),
       })
       if (!taskRes.ok) {
-        toast.error("Failed to create task")
+        const failure = reportTaskNote && taskRes.status === 409 ? await taskRes.json().catch(() => null) : null
+        if (failure?.detail === "PX Note is closed") {
+          toast.info("Ky shënim është mbyllur.")
+          onReportTaskUnavailable?.()
+        } else toast.error("Failed to create task")
         return
       }
       // Task creation already marks the note converted in the same backend
@@ -2789,9 +2808,10 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
       setNotes((prev) =>
         prev.map((item) => (item.id === note.id ? { ...item, is_converted_to_task: true } : item))
       )
-      await loadNoteTasks([note.id])
+      if (!reportTaskNote) await loadNoteTasks([note.id])
       setTaskDialogNoteId(null)
       toast.success("Task created from note")
+      onReportTaskCreated?.()
     } finally {
       creatingTaskRef.current = false
       setCreatingTask(false)
@@ -3808,6 +3828,10 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     }
   }}><DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-3xl">{editDialogContent}</DialogContent></Dialog>
 
+  const dismissTaskDialog = () => {
+    setTaskDialogNoteId(null)
+    onReportTaskClose?.()
+  }
   // The same editor and save path are used both here and from the comments inbox.
   if (editorNote) {
     const content = editNoteId ? editDialogContent : <><DialogHeader className="shrink-0"><DialogTitle>Edit Note</DialogTitle></DialogHeader><p role="status">Duke ngarkuar detyrën…</p></>
@@ -3817,7 +3841,8 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   }
 
   return (
-    <div className="space-y-6">
+    <div className={reportTaskNote ? undefined : "space-y-6"}>
+      {!reportTaskNote && <>
       <audio ref={miraAudio} autoPlay className="hidden" />
       <div className={`rounded-2xl border bg-gradient-to-r from-amber-50 via-indigo-50 to-cyan-50 p-6 shadow-sm${quickMode ? " hidden" : ""}`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -5120,14 +5145,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                 Task Created
                               </Badge>
                             ) : canCreateTask ? (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-7 text-xs border-indigo-200 text-indigo-700 hover:bg-indigo-50"
-                                onClick={() => openTaskDialog(note)}
-                              >
-                                Create Task
-                              </Button>
+                              <PxNoteActionButton action="create" onClick={() => openTaskDialog(note)} />
                             ) : showManualOnly ? (
                               <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-slate-50 text-slate-600 border-slate-200 h-7 flex items-center">
                                 Manual only
@@ -5159,17 +5177,14 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                         <td className="border border-slate-600 p-2 align-middle whitespace-nowrap min-w-[80px] w-[80px] max-w-[80px]" style={{ verticalAlign: 'bottom' }}>
                           <div className="flex justify-center">
                             {note.status !== "CLOSED" ? (
-                              <Button
-                                variant="outline"
-                                size="sm"
+                              <PxNoteActionButton
+                                action="close"
                                 disabled={hasTask}
                                 aria-disabled={hasTask}
                                 title={hasTask ? "Close disabled when task exists" : "Close"}
-                                className={`h-7 text-xs border-emerald-200 text-emerald-700 hover:bg-emerald-50 ${hasTask ? "opacity-50 cursor-not-allowed" : ""}`}
+                                className={hasTask ? "opacity-50 cursor-not-allowed" : undefined}
                                 onClick={() => void closeNote(note.id)}
-                              >
-                                Close
-                              </Button>
+                              />
                             ) : (
                               <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-emerald-50 text-emerald-700 border-emerald-200 h-7 flex items-center">
                                 Closed
@@ -5454,7 +5469,9 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         </DialogContent>
       </Dialog>
 
-      <Dialog open={Boolean(taskDialogNoteId)} onOpenChange={(open) => (!open ? setTaskDialogNoteId(null) : null)}>
+      </>}
+
+      <Dialog open={Boolean(taskDialogNoteId || reportTaskNote)} onOpenChange={(open) => { if (!open && !creatingTask) dismissTaskDialog() }}>
         <DialogContent className="flex max-h-[calc(100dvh-2rem)] w-[95vw] flex-col overflow-hidden sm:max-w-3xl">
           <DialogHeader className="shrink-0">
             <DialogTitle>Create Task from Note</DialogTitle>
@@ -5796,7 +5813,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
               </div>
             </div>
               <div className="flex shrink-0 justify-end gap-2 border-t border-slate-200 bg-background pt-3">
-                <Button variant="outline" onClick={() => setTaskDialogNoteId(null)}>
+                <Button variant="outline" disabled={creatingTask} onClick={dismissTaskDialog}>
                   Cancel
                 </Button>
                 <Button disabled={creatingTask} onClick={() => void createTaskFromNote(taskDialogNote)}>
@@ -5804,11 +5821,11 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                 </Button>
               </div>
             </>
-          ) : null}
+          ) : <p role="status">Duke ngarkuar shënimin…</p>}
         </DialogContent>
       </Dialog>
 
-      {editDialog}
+      {!reportTaskNote && editDialog}
     </div>
   )
 }

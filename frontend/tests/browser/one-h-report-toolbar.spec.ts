@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test"
+import { test, expect, type Locator, type Page } from "@playwright/test"
 import { execFileSync } from "node:child_process"
 import path from "node:path"
 
@@ -893,8 +893,38 @@ print(json.dumps({"sections": sections,
 `], { cwd: backend, encoding: "utf8", env: { ...process.env, PYTHONIOENCODING: "utf-8" } }))
 }
 
+async function expectActionsBesideNoteToggle(row: Locator) {
+  const toggle = row.locator("summary").getByLabel("Hap detajet e shënimit")
+  const close = row.getByRole("button", { name: "Close", exact: true })
+  const create = row.getByRole("button", { name: "Create Task", exact: true })
+  await expect(toggle).toHaveCount(1)
+  const [toggleBox, closeBox, createBox] = await Promise.all([toggle.boundingBox(), close.boundingBox(), create.boundingBox()])
+  if (!toggleBox || !closeBox || !createBox) throw new Error("Expected all three note controls to be visible")
+  expect(closeBox.height).toBe(28)
+  expect(createBox.height).toBe(28)
+  await expect(close).toHaveCSS("border-radius", "8px")
+  await expect(create).toHaveCSS("border-radius", "8px")
+  await expect(close).toHaveCSS("color", "oklch(0.508 0.118 165.612)")
+  await expect(create).toHaveCSS("color", "oklch(0.457 0.24 277.023)")
+  await expect(close).toHaveCSS("border-top-color", "oklch(0.905 0.093 164.15)")
+  await expect(create).toHaveCSS("border-top-color", "oklch(0.87 0.065 274.039)")
+  const toggleCenter = toggleBox.y + toggleBox.height / 2
+  expect(Math.abs(closeBox.y + closeBox.height / 2 - toggleCenter)).toBeLessThanOrEqual(3)
+  expect(Math.abs(createBox.y + createBox.height / 2 - toggleCenter)).toBeLessThanOrEqual(3)
+  expect(closeBox.x + closeBox.width).toBeLessThanOrEqual(createBox.x)
+  const gap = toggleBox.x - createBox.x - createBox.width
+  expect(gap).toBeGreaterThanOrEqual(0)
+  expect(gap).toBeLessThanOrEqual(12)
+}
+
 for (const reportName of ["morning-report", "after-break-report", "tomorrow-print-report", "1h-reports"] as const) {
   test(`${reportName} opens the files for the matching PX Note`, async ({ page }) => {
+    const duplicateKeys: string[] = []
+    page.on("console", message => {
+      if (message.type() === "error" && message.text().includes("Encountered two children with the same key")) {
+        duplicateKeys.push(message.text())
+      }
+    })
     const fixture = pxNoteReportFixtures()
     const reportDay = "2026-11-23"
     const originalUrl = "https://outlook.office.com/mail/deeplink/read/test"
@@ -904,6 +934,10 @@ for (const reportName of ["morning-report", "after-break-report", "tomorrow-prin
     const noteAttachments = {
       "1": [{ id: "file-one", original_filename: "First.docx" }, { id: "file-two", original_filename: "Second.xlsx" }],
     }
+    const departmentId = "11111111-1111-4111-8111-111111111111"
+    const assignee = { ...user, full_name: "Report assignee", department_id: departmentId }
+    let closedNoteId: string | undefined
+    let taskNoteId: string | undefined
     await page.addInitScript(({ user }) => {
       localStorage.setItem("primex_access_token", "test-only-browser-token")
       localStorage.setItem("primex_user", JSON.stringify(user))
@@ -911,6 +945,21 @@ for (const reportName of ["morning-report", "after-break-report", "tomorrow-prin
     await page.route("**/api/**", async (route) => {
       const pathname = new URL(route.request().url()).pathname
       if (pathname === "/api/auth/me") return route.fulfill({ json: user })
+      if (pathname === "/api/departments") return route.fulfill({ json: [{ id: departmentId, name: "Development" }] })
+      if (pathname === "/api/users" || pathname === "/api/users/lookup") return route.fulfill({ json: [assignee] })
+      if (pathname === "/api/ga-notes/file-note" && route.request().method() === "PATCH") {
+        expect(route.request().postDataJSON()).toEqual({ status: "CLOSED" })
+        closedNoteId = "file-note"
+        return route.fulfill({ json: { id: closedNoteId, status: "CLOSED" } })
+      }
+      if (pathname === "/api/ga-notes/imported-note") {
+        return route.fulfill({ json: { id: "imported-note", status: "OPEN", content: importedEmail.title,
+          department_id: departmentId, email_preview: importedEmail } })
+      }
+      if (pathname === "/api/tasks" && route.request().method() === "POST") {
+        taskNoteId = route.request().postDataJSON().ga_note_origin_id
+        return route.fulfill({ json: { id: "created-task", ga_note_origin_id: taskNoteId } })
+      }
       if (pathname.includes("marker-comments")) return route.fulfill({ json: { items: [], unread_count: 0 } })
       if (pathname.match(/\/attachments\/file-(one|two)\/preview$/)) {
         expect(route.request().headers().authorization).toBe("Bearer test-only-browser-token")
@@ -924,6 +973,8 @@ for (const reportName of ["morning-report", "after-break-report", "tomorrow-prin
       } })
       const html = fixture[reportName]
       const payload = { html, plain_text: "", note_attachments: noteAttachments,
+        note_action_ids: { "1": "file-note", "4": "imported-note" },
+        resolved_note_rows: [...(closedNoteId ? ["1"] : []), ...(taskNoteId ? ["4"] : [])],
         note_emails: { "4": importedEmail },
         note_email_headings: { "3": { original: "EM GA: 09:50 STD-STAUD", title: "EM GA: 08:00 STD-STAUD", original_email_url: originalUrl } },
       }
@@ -963,15 +1014,18 @@ for (const reportName of ["morning-report", "after-break-report", "tomorrow-prin
     await expect(emailNote.getByText("Kontrollo dokumentet.")).toBeVisible()
     await expect(emailNote.getByRole("link", { name: "Hap emailin origjinal" })).toHaveAttribute("href", originalUrl)
     const importedNote = notes.locator("tr").filter({ hasText: importedEmail.title }).last()
+    if (reportName !== "tomorrow-print-report") await expectActionsBesideNoteToggle(importedNote)
     const importedDetails = importedNote.getByLabel("Detajet e shënimit", { exact: true })
     await expect(importedDetails).toBeHidden()
-    await importedNote.locator("summary").click()
+    await importedNote.locator("summary").getByLabel("Hap detajet e shënimit").click()
     await expect(importedDetails).toBeVisible()
     await expect(importedDetails).toHaveText(importedEmail.summary)
+    expect(duplicateKeys).toEqual([])
     await expect(importedNote.getByRole("link", { name: "Hap emailin origjinal" })).toHaveAttribute("href", originalUrl)
     const fileRow = notes.locator("tr").filter({ hasText: "Note with files" }).last()
     const emptyRow = notes.locator("tr").filter({ hasText: "Note without files" }).last()
     await expect(fileRow.getByRole("button", { name: "View (2)" })).toBeVisible()
+    await expect(fileRow.getByRole("link", { name: "PX Notes", exact: true })).toHaveCount(0)
     await expect(emptyRow.getByRole("button")).toHaveCount(0)
     await view.click()
     const dialog = page.getByRole("dialog")
@@ -1001,8 +1055,75 @@ for (const reportName of ["morning-report", "after-break-report", "tomorrow-prin
       await expect(page.getByRole("dialog", { name: "First.docx" }).frameLocator('iframe[title="First.docx"]')
         .getByText("Document content")).toBeVisible()
     }
+    await page.reload()
+    if (reportName === "1h-reports") {
+      await page.getByRole("button", { name: "Generate report", exact: true }).click()
+      await page.getByRole("button", { name: "Vetëm Notes", exact: true }).click()
+    }
+    await expect(emptyRow).toBeVisible()
+    if (reportName === "tomorrow-print-report") {
+      await expect(fileRow.getByRole("button", { name: "Close", exact: true })).toHaveCount(0)
+      await expect(fileRow.getByRole("button", { name: "Create Task", exact: true })).toHaveCount(0)
+    } else {
+      await fileRow.getByRole("button", { name: "Close", exact: true }).click()
+      await expect(fileRow).toBeHidden()
+      expect(closedNoteId).toBe("file-note")
+    }
+    if (reportName === "after-break-report") {
+      await importedNote.getByRole("button", { name: "Create Task", exact: true }).click()
+      const create = page.getByRole("dialog", { name: "Create Task from Note" })
+      await expect(create.getByText("Add assignee")).toBeVisible()
+      await create.getByText("Add assignee").click()
+      await page.getByRole("option", { name: /Report assignee/i }).click()
+      await create.getByRole("button", { name: "Create task", exact: true }).click()
+      await expect(importedNote).toBeHidden()
+      expect(taskNoteId).toBe("imported-note")
+      await expect(page).toHaveURL(/\/after-break-report/)
+    }
+    if (reportName === "morning-report" || reportName === "after-break-report") {
+      await page.reload()
+      await expect(emptyRow).toBeVisible()
+      await expect(fileRow).toBeHidden()
+      if (reportName === "after-break-report") await expect(importedNote).toBeHidden()
+    }
   })
 }
+
+test("M1 PIKAT closes its PX Note by source ID", async ({ page }) => {
+  const user = { id: "m1-points-user", email: "staff@example.test", role: "STAFF", is_active: true }
+  const reportDate = "2026-11-23"
+  const note = { id: "m1-original-note", content: "PX Note at M1", source: "PX Notes", created_at: `${reportDate}T08:00:00Z`,
+    email_preview: { id: "m1-original-note", title: "PX Note at M1", subject: "Test message", summary: "Email body" } }
+  await page.addInitScript(account => {
+    localStorage.setItem("primex_access_token", "test-only-browser-token")
+    localStorage.setItem("primex_user", JSON.stringify(account))
+  }, user)
+  await page.route("**/api/**", route => {
+    const pathname = new URL(route.request().url()).pathname
+    if (pathname === "/api/auth/me") return route.fulfill({ json: user })
+    if (pathname === "/api/m1-reporting-points") {
+      return route.fulfill({ json: { id: "m1-points", report_date: reportDate, status: "DRAFT",
+        manual_answers: {}, data: { notes: [note] } } })
+    }
+    if (pathname === `/api/ga-notes/${note.id}`) {
+      if (route.request().method() === "PATCH") {
+        expect(route.request().postDataJSON()).toEqual({ status: "CLOSED" })
+        expect(new URL(route.request().url()).searchParams.get("only_if_unconverted")).toBe("true")
+      }
+      return route.fulfill({ json: { ...note, status: "CLOSED" } })
+    }
+    return route.fulfill({ json: [] })
+  })
+  await page.goto(`/m1-reporting-points?date=${reportDate}`)
+  const row = page.getByRole("row").filter({ hasText: note.content })
+  await expectActionsBesideNoteToggle(row)
+  await expect(row.getByRole("link", { name: "PX Notes", exact: true })).toHaveCount(0)
+  await row.getByRole("button", { name: "Close", exact: true }).click()
+  await expect(row).toHaveCount(0)
+  await page.goto(`/ga-ka-notes?noteId=${note.id}`)
+  await expect(page.getByRole("article").getByText(note.content)).toBeVisible()
+  await expect(page.getByRole("dialog", { name: "Edit Note" })).toHaveCount(0)
+})
 
 function printFixture(legacy: boolean) {
   const python = process.env.ONE_H_FILTER_PYTHON || path.join(backend, process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python")

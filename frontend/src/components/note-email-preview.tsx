@@ -61,6 +61,7 @@ export function EmailNoteDisclosure({ title, subtitle, children, sourceUrl, kind
           {subtitle ? <span className="block text-xs">{subtitle}</span> : null}
         </span>
         <span
+          data-note-disclosure-toggle
           className="inline-flex size-6 shrink-0 items-center justify-center rounded border border-blue-900 bg-blue-800 text-base font-bold leading-none text-white group-hover:bg-blue-950 print:hidden"
           aria-label={expanded ? "Mbyll detajet e shënimit" : "Hap detajet e shënimit"}
         >{expanded ? "−" : "+"}</span>

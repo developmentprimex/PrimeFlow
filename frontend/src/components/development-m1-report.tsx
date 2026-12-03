@@ -6,6 +6,7 @@ import { Minus, Plus } from "lucide-react"
 import { toast } from "sonner"
 
 import { DiscordAttachmentFiles, type DiscordAttachmentFile } from "@/components/discord-reply-files"
+import { ReportPxNoteActions, useResolvedReportNotes } from "@/components/report-px-note-actions"
 import { EmailNoteDisclosure } from "@/components/note-email-preview"
 import { MorningReorganization, REORGANIZATION_SECTION } from "@/components/morning-reorganization"
 import type { ReorganizationReason } from "@/components/report-reorganization-reasons"
@@ -14,6 +15,7 @@ import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { TaskMarkerDisplay } from "@/components/task-marker-display"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { PxNoteActionButton } from "@/components/px-note-action-button"
 import { useAuth } from "@/lib/auth"
 import { formatTimeLabel } from "@/lib/calendar-meeting-time"
 import { formatDateDMY } from "@/lib/dates"
@@ -85,6 +87,7 @@ export function useDevelopmentMeetingReport(slot: "M1" | "M2" | "M3", enabled: b
   const { apiFetch } = useAuth()
   const confirm = useConfirm()
   const [report, setReport] = useState<DevelopmentMeetingReport | null>(null)
+  const resolvedNotes = useResolvedReportNotes()
   const [refresh, setRefresh] = useState(0)
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -118,13 +121,18 @@ export function useDevelopmentMeetingReport(slot: "M1" | "M2" | "M3", enabled: b
     if (savingNote) return
     setSavingNote({ id, action })
     try {
-      const response = await apiFetch(isEmail ? "/departments/development/m2/email-review" : `/ga-notes/${id}`, {
+      const endpoint = isEmail ? "/departments/development/m2/email-review"
+        : `/ga-notes/${id}${action === "close" ? "?only_if_unconverted=true" : ""}`
+      const response = await apiFetch(endpoint, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(isEmail ? { message_id: id, action }
           : action === "close" ? { status: "CLOSED" } : { is_discussed: true }),
       })
-      if (!response.ok) throw new Error("PX Note update failed")
+      if (!isEmail && action === "close" && response.status === 409) {
+        toast.info("Ky shënim e ka tashmë një detyrë.")
+      } else if (!response.ok) throw new Error("PX Note update failed")
+      if (!isEmail && action === "close") resolvedNotes.resolve(id)
       setRefresh((previous) => previous + 1)
     } catch {
       const subject = isEmail ? "Emaili" : "Shënimi"
@@ -181,7 +189,10 @@ export function useDevelopmentMeetingReport(slot: "M1" | "M2" | "M3", enabled: b
   }
 
   return {
-    report, loading, failed, savingNote, updateNote, savingMeeting, updateMeetingStatus, refresh,
+    report: report && { ...report, sections: report.sections.map(section => section.key === "notes"
+      ? { ...section, rows: section.rows.filter(row => !resolvedNotes.ids.has(row.id)) } : section) },
+    loading, failed, savingNote, updateNote, savingMeeting, updateMeetingStatus, refresh,
+    resolveNote: resolvedNotes.resolve,
     reload: () => setRefresh((previous) => previous + 1),
   }
 }
@@ -282,7 +293,7 @@ function meetingAppearance(meeting: M1Meeting) {
 }
 
 export function DevelopmentMeetingAnswer({
-  section, canUpdateMeetingStatus, pending, savingNote, updateNote, savingMeeting, updateMeetingStatus,
+  section, canUpdateMeetingStatus, pending, savingNote, updateNote, savingMeeting, updateMeetingStatus, resolveNote,
 }: {
   section: DevelopmentMeetingReport["sections"][number]
   canUpdateMeetingStatus: boolean
@@ -291,6 +302,7 @@ export function DevelopmentMeetingAnswer({
   updateNote: (id: string, action: NoteAction, isEmail?: boolean) => void
   savingMeeting: { id: string; date: string } | null
   updateMeetingStatus: (meeting: M1Meeting, title: string, status: MeetingStatus) => void
+  resolveNote: (id: string) => void
 }) {
   const emailRows = section.rows.filter((row) => row.email_heading || row.email_body !== undefined)
   const groups: { horizontal: boolean; rows: typeof section.rows }[] = []
@@ -417,7 +429,7 @@ export function DevelopmentMeetingAnswer({
               ) : null}
             </div>
             {!discord && (section.key === "notes" || row.email_review) ? (
-              <div className="flex flex-wrap items-center gap-2" aria-busy={Boolean(savingNoteAction)}>
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-2" aria-busy={Boolean(savingNoteAction)}>
                 {row.email_review?.is_discussed ? (
                   <Badge variant="outline" className="h-6 rounded-md border-emerald-700 bg-emerald-600 px-2 text-[10px] font-semibold text-white" aria-label="Diskutuar">YES</Badge>
                 ) : (
@@ -431,12 +443,10 @@ export function DevelopmentMeetingAnswer({
                 {row.email_review?.is_closed ? (
                   <Badge variant="outline" className="h-7 rounded-md border-emerald-200 bg-emerald-50 px-1.5 py-0 text-[10px] text-emerald-700">Closed</Badge>
                 ) : (
-                  <Button type="button" size="sm" variant="outline" disabled={pending || savingNote !== null}
-                    className="h-7 text-xs border-emerald-200 text-emerald-700 hover:bg-emerald-50 print:hidden"
-                    onClick={() => updateNote(row.id, "close", isEmailMessage)}>
-                    Close
-                  </Button>
+                  <PxNoteActionButton action="close" disabled={pending || savingNote !== null}
+                    className="print:hidden" onClick={() => updateNote(row.id, "close", isEmailMessage)} />
                 )}
+                {section.key === "notes" && <ReportPxNoteActions noteId={row.id} createOnly onChanged={() => resolveNote(row.id)} />}
               </div>
             ) : null}
           </li>
