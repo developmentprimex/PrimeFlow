@@ -25,7 +25,7 @@ const sharedEnv = {
   WEEKLY_PLANNING_AUDIT_TIMEZONE: process.env.WEEKLY_PLANNING_AUDIT_TIMEZONE ?? "Europe/Tirane",
   WEEKLY_PLANNING_AUDIT_RECIPIENTS:
     process.env.WEEKLY_PLANNING_AUDIT_RECIPIENTS ??
-    "130primex.eu@gmail.com,info@primexeu.com,ga@primexeu.com",
+    "info@primexeu.com,ga@primexeu.com",
   PX_JAV_WEEKLY_REPORT_ENABLED: process.env.PX_JAV_WEEKLY_REPORT_ENABLED ?? "true",
   PX_JAV_WEEKLY_REPORT_TIMEZONE:
     process.env.PX_JAV_WEEKLY_REPORT_TIMEZONE ?? "Europe/Tirane",
@@ -234,7 +234,7 @@ module.exports = {
         PRIMEFLOW_EMAIL: process.env.PRIMEFLOW_EMAIL ?? "",
         PRIMEFLOW_PASSWORD: process.env.PRIMEFLOW_PASSWORD ?? "",
         PRIMEFLOW_REPORT_TIMEZONE: process.env.PRIMEFLOW_REPORT_TIMEZONE ?? "Europe/Tirane",
-        PRIMEFLOW_REPORT_RECIPIENTS: process.env.PRIMEFLOW_REPORT_RECIPIENTS ?? "130primex.eu@gmail.com,ga@primexeu.com",
+        PRIMEFLOW_REPORT_RECIPIENTS: process.env.PRIMEFLOW_REPORT_RECIPIENTS ?? "ga@primexeu.com",
         EMAIL_HOST: process.env.EMAIL_HOST ?? "smtp.gmail.com",
         EMAIL_PORT: process.env.EMAIL_PORT ?? "587",
         EMAIL_USER: process.env.EMAIL_USER ?? "",

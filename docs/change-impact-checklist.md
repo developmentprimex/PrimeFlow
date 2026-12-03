@@ -106,6 +106,13 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 
 ## Varësi që nuk duhen harruar
 
+- Bllokimi i një adrese te shërbimi i përbashkët SMTP zbatohet në To, Cc dhe
+  Bcc për 1H Reports, 1H SHTYPI Sot/Nesër, Kontrolli ditor RLZ, Weekly Planning
+  Check, raportet M1/M2/M3 dhe PIKAT, End Week BZ dhe PX JAV Kontrolli.
+  Kontrollo listat e ruajtura dhe parazgjedhjet, dërgimet manuale e automatike
+  dhe riprovimin e raporteve të ruajtura. Verifiko që dërgimi pa asnjë adresë
+  të lejuar ndalet para lidhjes SMTP.
+
 - Në Daily Report të Development, Graphic Design dhe Product Content,
   kolona T/Y/O shfaq Start dhe Due njëra poshtë tjetrës. Klikimi mbi secilën
   hap të dyja datat në të njëjtin dialog. Editori dërgon fushat e ndryshuara
@@ -807,6 +814,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   krijojnë dhe të riemërtojnë dosje bosh në rrënjën e konfiguruar, të hapin
   PDF, imazhe dhe tekst dhe të shkarkojnë skedarët origjinalë. Kontrollo kufijtë
   e shtigjeve, dosjet e rezervuara dhe lejet e leximit dhe shkrimit.
+  Një dosje e re direkt nën `02_PROJECTS` ose `07_DEPARTMENTS` është njësi
+  knowledge: emri është ID me shkronja të mëdha dhe krijohet bashkë me
+  `00_START_HERE.txt` dhe dosjet standarde (`UNIT_FOLDERS` në
+  `knowledge_structure.py`). Kur ndryshon ky model, kontrollo edhe destinacionet
+  e Propozo knowledge, që shërbimi i Knowledge PX i lexon nga e njëjta pemë,
+  dhe projektet/departamentet që duhen regjistruar në shërbim.
 - Faqja Knowledge PX bashkon Bibliotekën, Propozo knowledge, propozimet e
   autorit dhe pamjet e menaxhimit. Biblioteka lexon Knowledge General dhe
   publikimet sipas lejeve të projektit. Propozo knowledge zbulon destinacionet

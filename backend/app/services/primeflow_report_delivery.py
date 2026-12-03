@@ -28,6 +28,7 @@ from app.services.report_note_visibility import is_mira_note, mira_note_expressi
 from app.models.plan_note import PlanNote
 from app.models.primeflow_report_delivery_run import PrimeFlowReportDeliveryRun
 from app.models.primeflow_report_recipient import PrimeFlowReportRecipient
+from app.services.email_recipients import is_blocked_recipient
 from app.models.primeflow_report_snapshot import PrimeFlowReportSnapshot
 from app.models.task import Task
 from app.models.task_strike_event import TaskStrikeEvent
@@ -102,8 +103,8 @@ def _regular_recipient_document(document: ReportDocument) -> ReportDocument:
 
 
 def _environment_recipients() -> list[str]:
-    raw = os.getenv("PRIMEFLOW_REPORT_RECIPIENTS", "130primex.eu@gmail.com,ga@primexeu.com")
-    return [value.strip() for value in raw.split(",") if value.strip()]
+    raw = os.getenv("PRIMEFLOW_REPORT_RECIPIENTS", "ga@primexeu.com")
+    return [value.strip() for value in raw.split(",") if value.strip() and not is_blocked_recipient(value)]
 
 
 def validate_report_config(*, require_gmail: bool = True, require_api: bool = True) -> None:
@@ -140,7 +141,8 @@ async def configured_recipients(report_type: str = "ONE_H") -> dict[str, list[st
         return {"to": [], "cc": [], "bcc": []}
     result = {"to": [], "cc": [], "bcc": []}
     for row in rows:
-        result[row.recipient_type.lower()].append(row.email)
+        if not is_blocked_recipient(row.email):
+            result[row.recipient_type.lower()].append(row.email)
     return result
 
 

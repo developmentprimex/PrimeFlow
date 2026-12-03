@@ -2,7 +2,9 @@
 
 import os
 import re
+import shutil
 import stat
+import uuid
 from contextlib import closing
 from pathlib import Path
 from threading import Lock
@@ -18,7 +20,27 @@ from app.config import settings
 from app.models.user import User
 
 router = APIRouter()
-VISIBLE_ROOTS = {"00_PX_BASICS", "02_PROJECTS", "04_APPROVALS_AND_REGISTRY", "05_TEST_CASES"}
+VISIBLE_ROOTS = {
+    "00_PX_BASICS", "02_PROJECTS", "03_CONTROL_STANDARDS", "04_APPROVALS_AND_REGISTRY", "05_TEST_CASES",
+    "07_DEPARTMENTS",
+}
+# A new folder directly under one of these roots is a knowledge unit (project or
+# department). It is created with the standard folders, ready for approved proposals.
+UNIT_ROOTS = {"02_projects": "Projekt", "07_departments": "Departament"}
+UNIT_ID = re.compile(r"[A-Z0-9][A-Z0-9_\-]{0,79}")
+UNIT_FOLDERS = (
+    ("01_Instructions/30_TRAJNIME", "Si bëhet puna hap pas hapi"),
+    ("01_Instructions/40_DEFINIME", "Çfarë është diçka dhe si realizohet"),
+    ("01_Instructions/50_RREGULLORE", "Rregulla të detyrueshme"),
+    ("02_Checklists", "Checklista model; plotësohet vetëm kopja"),
+    ("03_Templates", "Modelet bazë; nuk punohet mbi origjinalin"),
+    ("04_Calculations", "Llogaritjet dhe formulat, vetëm kur nevojiten"),
+    ("05_Source_Data", "Origjinalet burimore me indeksin e tyre"),
+    ("06_Examples", "Shembuj të miratuar të rezultatit"),
+    ("07_Controls", "Kontrollet specifike KO1/KO2"),
+    ("08_Prompts", "Prompts të miratuar"),
+    ("09_Source_Text", "Teksti i nxjerrë nga burimet"),
+)
 MAX_DEPTH = 20
 MAX_FOLDERS = 2500
 MAX_FILES = 1000
@@ -35,7 +57,7 @@ WINDOWS_DEVICE = re.compile(r"(?i)(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT
 Reviewer = Annotated[User, Depends(require_manager_or_admin)]
 Reader = Annotated[User, Depends(get_current_user)]
 RelativePath = Annotated[str, Query(min_length=1, max_length=4096)]
-SHARED_PATH = "00_PX_BASICS/Knowledge_General"
+SHARED_PATH = "00_PX_BASICS/KNOWLEDGE_GENERAL"
 _mutation_lock = Lock()
 
 
@@ -134,16 +156,58 @@ def protected_folder(path: str) -> bool:
     parts = [part.casefold() for part in path.split("/")]
     return (
         len(parts) == 1
-        or (parts[0] == "02_projects" and len(parts) == 2)
+        or (parts[0] in UNIT_ROOTS and len(parts) == 2)
         or parts == ["00_px_basics", "knowledge_general"]
         or parts[-1] in {"01_instructions", "approved"}
     )
+
+
+def unit_kind(path: str) -> str | None:
+    """'Projekt' or 'Departament' when a new folder in ``path`` is a knowledge unit."""
+    return UNIT_ROOTS.get(path.casefold()) if "/" not in path else None
+
+
+def start_here_text(name: str, kind: str) -> str:
+    rows = "\n".join(f"| {folder} | {purpose} |" for folder, purpose in UNIT_FOLDERS)
+    return (
+        f"# {name} — Knowledge\n\n"
+        f"Lloji: {kind}. Struktura u krijua nga PrimeFlow → Knowledge PX → Dosjet e serverit.\n"
+        "Ky indeks plotësohet kur miratohen materialet e para. Knowledge shtohet përmes "
+        "Knowledge PX → Propozo knowledge dhe miratimit nga menaxheri.\n\n"
+        "| Folderi | Çfarë ruhet |\n| --- | --- |\n"
+        f"{rows}\n\n"
+        "Rregulli i projektit ka përparësi ndaj rregullit të departamentit; "
+        "rregulli i departamentit ka përparësi ndaj rregullit të përgjithshëm PX.\n"
+        "Puna e kryer (raporte, outputet, fast tasks) ruhet në Files, jo këtu. "
+        "Fjalëkalime, API keys dhe certifikata personale nuk ruhen kurrë në Knowledge.\n"
+    )
+
+
+def create_unit(parent: Path, name: str, kind: str) -> None:
+    """Build the unit in a hidden staging folder, then publish it with one rename."""
+    staging = parent / f".{name}.{uuid.uuid4().hex}.tmp"
+    try:
+        staging.mkdir()
+        for folder, _ in UNIT_FOLDERS:
+            (staging / folder).mkdir(parents=True)
+        (staging / "00_START_HERE.txt").write_text(start_here_text(name, kind), encoding="utf-8")
+        staging.rename(parent / name)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
 
 
 def change_folder(change: FolderChange, *, rename: bool) -> JSONResponse:
     name = change.name.strip()
     if not visible_name(name) or name != change.name:
         raise HTTPException(422, "Emri i dosjes nuk është i vlefshëm.")
+    kind = None if rename else unit_kind(change.path)
+    if kind and not UNIT_ID.fullmatch(name):
+        raise HTTPException(
+            422,
+            f"Emri i {kind.lower()}it përdoret si ID: vetëm shkronja të mëdha, numra, _ ose -, "
+            "p.sh. GD ose AMAZON_FEINKOST.",
+        )
     root = structure_root()
     with _mutation_lock:
         source = existing_path(root, change.path)
@@ -163,6 +227,8 @@ def change_folder(change: FolderChange, *, rename: bool) -> JSONResponse:
                     if next(children, None) is not None:
                         raise HTTPException(409, "Mund të riemërtosh vetëm dosje bosh.")
                 source.rename(target)
+            elif kind:
+                create_unit(parent, name, kind)
             else:
                 target.mkdir()
         except FileExistsError:

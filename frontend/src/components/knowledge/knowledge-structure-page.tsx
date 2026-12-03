@@ -65,6 +65,13 @@ function FolderBranch({ node, parent, selected, expanded, onSelect, onToggle }: 
   )
 }
 
+const UNIT_ROOTS: Record<string, "Projekt" | "Departament"> = { "02_PROJECTS": "Projekt", "07_DEPARTMENTS": "Departament" }
+
+/** A new folder directly under 02_PROJECTS or 07_DEPARTMENTS gets the standard knowledge folders. */
+function unitKind(path: string) {
+  return UNIT_ROOTS[path.toUpperCase()] ?? null
+}
+
 function FolderEditor({ path, action, onClose, onSave }: {
   path: string
   action: FolderAction
@@ -75,7 +82,8 @@ function FolderEditor({ path, action, onClose, onSave }: {
   const [name, setName] = useState(action === "rename" ? (path.split("/").at(-1) ?? "") : "")
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
-  const title = action === "rename" ? "Riemërto dosjen" : "Dosje e re"
+  const unit = action === "create" ? unitKind(path) : null
+  const title = action === "rename" ? "Riemërto dosjen" : unit ? `${unit} i ri` : "Dosje e re"
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -110,10 +118,22 @@ function FolderEditor({ path, action, onClose, onSave }: {
         </DialogHeader>
         <form className="space-y-4" onSubmit={(event) => void submit(event)}>
           <div className="space-y-1.5">
-            <label htmlFor="knowledge-folder-name" className="text-sm font-medium">Emri i dosjes</label>
-            <Input id="knowledge-folder-name" value={name} onChange={(event) => setName(event.target.value)}
-              maxLength={255} disabled={saving} required />
+            <label htmlFor="knowledge-folder-name" className="text-sm font-medium">
+              {unit ? `ID e ${unit === "Projekt" ? "projektit" : "departamentit"}` : "Emri i dosjes"}
+            </label>
+            <Input id="knowledge-folder-name" value={name}
+              onChange={(event) => setName(unit ? event.target.value.toUpperCase() : event.target.value)}
+              maxLength={unit ? 80 : 255} disabled={saving} required
+              aria-describedby={unit ? "knowledge-unit-hint" : undefined} />
           </div>
+          {unit && (
+            <p id="knowledge-unit-hint" className="text-sm text-muted-foreground">
+              Vetëm shkronja të mëdha, numra, _ ose -, p.sh. {unit === "Projekt" ? "AMAZON_FEINKOST" : "GD"}.
+              Krijohen automatikisht 00_START_HERE.txt dhe dosjet standarde: 01_Instructions (30_TRAJNIME,
+              40_DEFINIME, 50_RREGULLORE), 02_Checklists, 03_Templates, 04_Calculations, 05_Source_Data,
+              06_Examples, 07_Controls, 08_Prompts dhe 09_Source_Text.
+            </p>
+          )}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" disabled={saving} onClick={onClose}>Anulo</Button>
@@ -125,12 +145,13 @@ function FolderEditor({ path, action, onClose, onSave }: {
   )
 }
 
-function FolderContents({ path, revision, onSaved, structurePath, shared }: {
+function FolderContents({ path, revision, onSaved, structurePath, shared, startCreate = false }: {
   path: string; revision: number; onSaved: (path: string) => void; structurePath: string; shared: boolean
+  startCreate?: boolean
 }) {
   const { apiFetch } = useAuth()
   const [state, setState] = useState<LoadState<FolderFiles>>({ kind: "loading" })
-  const [action, setAction] = useState<FolderAction | null>(null)
+  const [action, setAction] = useState<FolderAction | null>(startCreate && !shared ? "create" : null)
   const [pendingFile, setPendingFile] = useState<string | null>(null)
   const [error, setError] = useState("")
   const [preview, setPreview] = useState<FilePreview | null>(null)
@@ -262,8 +283,10 @@ export function StructureTree({ shared = false }: { shared?: boolean }) {
   const structurePath = shared ? "/knowledge/shared/structure" : "/knowledge/structure"
   const [state, setState] = useState<LoadState<Structure>>({ kind: "loading" })
   const [revision, setRevision] = useState(0)
-  const [selected, setSelected] = useState(shared ? "00_PX_BASICS/Knowledge_General" : "")
+  const [selected, setSelected] = useState(shared ? "00_PX_BASICS/KNOWLEDGE_GENERAL" : "")
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
+  // Folder whose "Dosje e re" dialog opens as soon as it is shown (shortcuts in the empty panel).
+  const [createIn, setCreateIn] = useState<string | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -277,7 +300,8 @@ export function StructureTree({ shared = false }: { shared?: boolean }) {
     return () => controller.abort()
   }, [apiFetch, revision, structurePath])
 
-  function select(path: string) {
+  function select(path: string, create = false) {
+    setCreateIn(create ? path : null)
     setSelected(path)
     const parts = path.split("/")
     setExpanded((previous) => new Set([...previous, ...parts.map((_, index) => parts.slice(0, index + 1).join("/"))]))
@@ -319,11 +343,31 @@ export function StructureTree({ shared = false }: { shared?: boolean }) {
             {state.data.truncated && <p role="status" className="border-t p-4 text-sm text-muted-foreground">Pema e dosjeve është e pjesshme.</p>}
           </nav>
           {selected ? (
-            <FolderContents key={selected} path={selected} revision={revision} structurePath={structurePath} shared={shared} onSaved={(path) => {
+            <FolderContents key={selected} path={selected} revision={revision} structurePath={structurePath} shared={shared}
+              startCreate={createIn === selected} onSaved={(path) => {
               select(path)
               refresh()
             }} />
-          ) : <p className="p-4 text-sm text-muted-foreground">Zgjidh një dosje për të parë skedarët e saj.</p>}
+          ) : shared ? <p className="p-4 text-sm text-muted-foreground">Zgjidh një dosje për të parë skedarët e saj.</p> : (
+            <div className="space-y-4 p-4 text-sm">
+              <p className="text-muted-foreground">
+                Zgjidh në pemë dosjen ku do të krijosh dosjen e re, pastaj kliko <span className="font-medium text-foreground">Dosje e re</span>.
+                Projektet dhe departamentet e reja krijohen me dosjet standarde.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {state.data.folders.filter((node) => unitKind(node.name)).map((node) => (
+                  <Button key={node.name} type="button" size="sm" onClick={() => select(node.name, true)}>
+                    <FolderPlus /> {unitKind(node.name)} i ri
+                  </Button>
+                ))}
+                {state.data.folders.some((node) => node.name === "00_PX_BASICS") && (
+                  <Button type="button" size="sm" variant="outline" onClick={() => select("00_PX_BASICS", true)}>
+                    <FolderPlus /> Dosje e re te 00_PX_BASICS
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

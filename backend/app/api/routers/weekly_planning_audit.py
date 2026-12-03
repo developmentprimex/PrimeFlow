@@ -29,6 +29,7 @@ from app.schemas.weekly_planning_audit import (
     WeeklyPlanningAuditSettingsPatch,
 )
 from app.services.audit import add_audit_log
+from app.services.email_recipients import is_blocked_recipient
 from app.services.weekly_planning_audit import build_weekly_planning_audit
 from app.services.weekly_planning_audit_delivery import (
     MANUAL,
@@ -272,7 +273,8 @@ async def patch_weekly_planning_audit_settings(
         "recipient_config_version": config.recipient_config_version,
     }
     changes = {
-        key: value
+        key: [str(item) for item in value if not is_blocked_recipient(str(item))]
+        if key.startswith("recipients_") else value
         for key, value in payload.model_dump(exclude_unset=True).items()
         if value is not None
     }
@@ -282,8 +284,6 @@ async def patch_weekly_planning_audit_settings(
         for key, value in changes.items()
     )
     for key, value in changes.items():
-        if key.startswith("recipients_"):
-            value = [str(item) for item in value]
         if key == "recipients_to":
             value = list(dict.fromkeys([*value, *REQUIRED_RECIPIENTS]))
         setattr(config, key, value)

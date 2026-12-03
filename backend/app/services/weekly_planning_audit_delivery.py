@@ -19,6 +19,7 @@ from app.models.weekly_planning_audit import (
     WeeklyPlanningAuditRun,
     WeeklyPlanningAuditSettings,
 )
+from app.services.email_recipients import is_blocked_recipient
 from app.services.primeflow_report import GmailService, REPORT_SENDER_EMAIL
 from app.services.weekly_planning_audit import (
     build_weekly_planning_audit,
@@ -37,7 +38,6 @@ SCHEDULED = "SCHEDULED"
 MANUAL = "MANUAL"
 APPROVED_SLOT = "10:30"
 REQUIRED_RECIPIENTS = (
-    "130primex.eu@gmail.com",
     "info@primexeu.com",
     "ga@primexeu.com",
 )
@@ -51,7 +51,7 @@ def _environment_recipients() -> list[str]:
     configured = [
         value.strip()
         for value in settings.WEEKLY_PLANNING_AUDIT_RECIPIENTS.split(",")
-        if value.strip()
+        if value.strip() and not is_blocked_recipient(value)
     ]
     return list(dict.fromkeys([*configured, *REQUIRED_RECIPIENTS]))
 
@@ -95,9 +95,8 @@ async def get_or_create_settings(db: AsyncSession) -> WeeklyPlanningAuditSetting
 
 def recipient_snapshot(config: WeeklyPlanningAuditSettings) -> dict[str, list[str]]:
     return {
-        "to": list(config.recipients_to or []),
-        "cc": list(config.recipients_cc or []),
-        "bcc": list(config.recipients_bcc or []),
+        kind: [email for email in (getattr(config, f"recipients_{kind}") or []) if not is_blocked_recipient(email)]
+        for kind in ("to", "cc", "bcc")
     }
 
 
