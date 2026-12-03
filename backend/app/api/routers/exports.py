@@ -3964,15 +3964,25 @@ async def export_department_internal_meetings_xlsx(
                     answer_rows.append({"title": answer["message"] or "Nuk ka për sot.", "detail": ""})
                 if discord:
                     answer_rows.append({"title": "Discord · #zhvillim-text", "detail": discord.get("interval", ""), "heading": True})
-                    answer_rows.extend({**row, "discord_message_url": row["href"]} for row in discord["rows"])
+                    for post in discord["rows"]:
+                        filenames = ", ".join(file["filename"] for file in post.get("attachments", []))
+                        attachment_text = f"Skedarë: {filenames}" if filenames else ""
+                        answer_rows.append({
+                            **post,
+                            "detail": "\n".join(filter(None, (post["detail"], attachment_text))),
+                            "discord_message_url": post["href"],
+                        })
                     if discord["message"]:
                         answer_rows.append({"title": discord["message"], "detail": ""})
                 for index, row in enumerate(answer_rows):
                     symbol = one_h_marker_label(row.get("marker"), row.get("marker_by_ga", False))
                     detail = "\n".join(filter(None, (", ".join(row.get("task_assignees", [])), row["detail"])))
+                    email_review = row.get("email_review", {})
                     details = " · ".join(filter(None, (
                         *row.get("labels", []), symbol, detail, row.get("marker_comment"),
                         row.get("meeting_url") if not row.get("canceled") else None,
+                        "Diskutuar" if email_review.get("is_discussed") else None,
+                        "Closed" if email_review.get("is_closed") else None,
                     )))
                     content = "\n".join(filter(None, (row["title"], details)))
                     cell = ws.cell(row=row_idx, column=2, value=content)

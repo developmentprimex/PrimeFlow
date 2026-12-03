@@ -14,12 +14,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check_migrations:
+    uses: ./.github/workflows/check-migrations.yml
+
   plan:
+    needs: check_migrations
     outputs:
       backend: ${{ steps.changes.outputs.backend_changed }}
       mira_restart: ${{ steps.changes.outputs.mira_restart }}
       frontend: ${{ steps.changes.outputs.frontend_changed }}
       runner: ${{ steps.changes.outputs.runner }}
+      migration_base: ${{ steps.migration_rehearsal.outputs.migration_base }}
     runs-on: self-hosted
     env:
       PM2_HOME: C:\pm2-system
@@ -193,13 +198,15 @@ jobs:
           # A failed marker lookup above must not fail the step.
           exit 0
 
-      - name: Check production database migration path
+      - name: Rehearse pending migrations on a copy of the production schema
+        id: migration_rehearsal
         if: ${{ steps.changes.outputs.backend_changed == 'true' }}
         shell: powershell
         working-directory: backend
+        timeout-minutes: 10
         run: |
-          & 'C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe' -m scripts.check_deploy_migrations
-          if ($LASTEXITCODE -ne 0) { throw 'Production migration preflight failed before build.' }
+          & 'C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe' -m scripts.check_deploy_migrations --rehearse
+          if ($LASTEXITCODE -ne 0) { throw 'Migration rehearsal failed before build.' }
  
   build_frontend:
     needs: plan
@@ -504,13 +511,11 @@ jobs:
         shell: powershell
         env:
           PRIMEFLOW_REPORT_TIMEZONE: Europe/Tirane
+          EXPECTED_MIGRATION_BASE: ${{ needs.plan.outputs.migration_base }}
         run: |
           $ErrorActionPreference = "Stop"
           Set-Location backend
           $python = "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe"
-
-          & $python -m scripts.check_deploy_migrations
-          if ($LASTEXITCODE -ne 0) { throw 'Production migration path changed after planning.' }
 
           $headOutput = @(& $python -m alembic heads)
           if ($LASTEXITCODE -ne 0) {
@@ -543,6 +548,9 @@ jobs:
 
           & $python -m scripts.wait_for_shtypi_deploy
           if ($LASTEXITCODE -ne 0) { throw 'SHTYPI deployment guard failed before migration.' }
+
+          & $python -m scripts.check_deploy_migrations --expect-rehearsal
+          if ($LASTEXITCODE -ne 0) { throw 'Production migration path changed after planning.' }
 
           # Prevent the legacy scheduler from reloading rows while migrations run.
           cmd /c "pm2 stop primeflow-report-scheduler || ver > NUL" | Out-Host

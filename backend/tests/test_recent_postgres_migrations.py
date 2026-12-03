@@ -1,0 +1,73 @@
+import os
+import unittest
+from unittest.mock import patch
+
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+import sqlalchemy as sa
+
+from tests.test_migration_graph import migration_scripts
+
+
+class RecentPostgresMigrationTests(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("MIGRATION_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
+    def test_recipient_cleanup_and_email_reviews_upgrade_on_postgresql(self):
+        url = sa.make_url(os.environ["MIGRATION_TEST_DATABASE_URL"])
+        if url.host not in {"127.0.0.1", "localhost"} or url.database != "primeflow_migration_test":
+            self.fail("Use a disposable local primeflow_migration_test database.")
+
+        engine = sa.create_engine(url)
+        self.addCleanup(engine.dispose)
+        with engine.connect() as connection:
+            # Recreate the affected tables as they existed at 0231. The
+            # historical migration chain depends on a pre-Alembic schema.
+            connection.exec_driver_sql("CREATE TABLE primeflow_report_recipients (email text NOT NULL)")
+            for table in (
+                "morning_report_settings", "after_break_report_settings", "meetings_report_settings",
+                "end_week_bz_report_settings", "today_print_report_settings", "tomorrow_print_report_settings",
+            ):
+                connection.exec_driver_sql(f"CREATE TABLE {table} (id integer PRIMARY KEY, recipients jsonb)")
+            for table in (
+                "morning_report_drafts", "after_break_report_drafts", "meetings_report_drafts", "end_week_bz_report_drafts",
+            ):
+                connection.exec_driver_sql(
+                    f"CREATE TABLE {table} (id integer PRIMARY KEY, recipients jsonb, status text NOT NULL)",
+                )
+            connection.exec_driver_sql(
+                "CREATE TABLE reporting_points_settings "
+                "(report_type text PRIMARY KEY, recipients jsonb NOT NULL, manual_recipients jsonb NOT NULL)",
+            )
+            connection.exec_driver_sql(
+                "CREATE TABLE weekly_planning_audit_settings "
+                "(id integer PRIMARY KEY, recipients_to jsonb, recipients_cc jsonb, recipients_bcc jsonb)",
+            )
+            connection.execute(sa.text(
+                "INSERT INTO reporting_points_settings VALUES ('M2', CAST(:recipients AS jsonb), CAST(:manual AS jsonb))",
+            ), {
+                "recipients": '{"to":["first@example.com","130primex.eu@gmail.com","last@example.com"]}',
+                "manual": '{"cc":["1.3.0primexeu+test@googlemail.com"],"bcc":["keep@example.com"]}',
+            })
+
+            scripts = migration_scripts()
+            steps = scripts._upgrade_revs("0233_dev_m2_email_reviews", "0231_ga_meeting_attendance")
+            self.assertEqual([step.revision.revision for step in steps], [
+                "0232_block_130_email_recipient", "0233_dev_m2_email_reviews",
+            ])
+            operations = Operations(MigrationContext.configure(connection))
+            for step in steps:
+                migration = step.revision.module
+                with patch.object(migration, "op", operations):
+                    migration.upgrade()
+
+            actual = connection.exec_driver_sql(
+                "SELECT recipients, manual_recipients FROM reporting_points_settings WHERE report_type = 'M2'",
+            ).one()
+            self.assertEqual(actual, (
+                {"to": ["first@example.com", "last@example.com"]},
+                {"cc": [], "bcc": ["keep@example.com"]},
+            ))
+            statuses = connection.exec_driver_sql(
+                "INSERT INTO development_m2_email_reviews (message_id) VALUES ('test-email') "
+                "RETURNING is_discussed, is_closed",
+            ).one()
+            self.assertEqual(statuses, (False, False))

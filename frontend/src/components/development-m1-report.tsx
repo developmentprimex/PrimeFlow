@@ -2,14 +2,16 @@
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
-import { ChevronDown, Minus, Plus } from "lucide-react"
+import { Minus, Plus } from "lucide-react"
 import { toast } from "sonner"
 
-import { OriginalEmailLink } from "@/components/note-email-preview"
+import { DiscordAttachmentFiles, type DiscordAttachmentFile } from "@/components/discord-reply-files"
+import { EmailNoteDisclosure } from "@/components/note-email-preview"
 import { MorningReorganization, REORGANIZATION_SECTION } from "@/components/morning-reorganization"
 import { useConfirm } from "@/components/providers/confirm-dialog-provider"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { TaskMarkerDisplay } from "@/components/task-marker-display"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useAuth } from "@/lib/auth"
 import { formatTimeLabel } from "@/lib/calendar-meeting-time"
@@ -54,6 +56,8 @@ type DevelopmentMeetingReport = {
       detail: string
       email_heading?: string
       email_body?: string
+      email_review?: { is_discussed: boolean; is_closed: boolean }
+      attachments?: DiscordAttachmentFile[]
       heading?: boolean
       href?: string
       meeting_url?: string
@@ -69,7 +73,7 @@ type DevelopmentMeetingReport = {
       marker_comment?: string | null
     }[]
     discord_notes?: {
-      rows: { id: string; title: string; detail: string; labels?: string[]; href?: string }[]
+      rows: { id: string; title: string; detail: string; labels?: string[]; href?: string; attachments?: DiscordAttachmentFile[] }[]
       message: string | null
       interval?: string
     }
@@ -109,19 +113,21 @@ export function useDevelopmentMeetingReport(slot: "M1" | "M2" | "M3", enabled: b
     return () => controller.abort()
   }, [apiFetch, enabled, refresh, slot])
 
-  async function updateNote(id: string, action: NoteAction) {
+  async function updateNote(id: string, action: NoteAction, isEmail = false) {
     if (savingNote) return
     setSavingNote({ id, action })
     try {
-      const response = await apiFetch(`/ga-notes/${id}`, {
+      const response = await apiFetch(isEmail ? "/departments/development/m2/email-review" : `/ga-notes/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(action === "close" ? { status: "CLOSED" } : { is_discussed: true }),
+        body: JSON.stringify(isEmail ? { message_id: id, action }
+          : action === "close" ? { status: "CLOSED" } : { is_discussed: true }),
       })
       if (!response.ok) throw new Error("PX Note update failed")
       setRefresh((previous) => previous + 1)
     } catch {
-      toast.error(action === "close" ? "Shënimi nuk u mbyll." : "Shënimi nuk u shënua si i diskutuar.")
+      const subject = isEmail ? "Emaili" : "Shënimi"
+      toast.error(action === "close" ? `${subject} nuk u mbyll.` : `${subject} nuk u shënua si i diskutuar.`)
     } finally {
       setSavingNote(null)
     }
@@ -281,20 +287,20 @@ export function DevelopmentMeetingAnswer({
   canUpdateMeetingStatus: boolean
   pending: boolean
   savingNote: NoteUpdate | null
-  updateNote: (id: string, action: NoteAction) => void
+  updateNote: (id: string, action: NoteAction, isEmail?: boolean) => void
   savingMeeting: { id: string; date: string } | null
   updateMeetingStatus: (meeting: M1Meeting, title: string, status: MeetingStatus) => void
 }) {
-  const emailRows = section.rows.filter((row) => row.email_heading)
+  const emailRows = section.rows.filter((row) => row.email_heading || row.email_body !== undefined)
   const groups: { horizontal: boolean; rows: typeof section.rows }[] = []
   for (const row of section.rows) {
-    if (row.email_heading) continue
+    if (row.email_heading || row.email_body !== undefined) continue
     const horizontal = Boolean(row.meeting)
     const previous = groups.at(-1)
     if (previous?.horizontal === horizontal) previous.rows.push(row)
     else groups.push({ horizontal, rows: [row] })
   }
-  const noteNumbers = section.key === "notes"
+  const noteNumbers = section.key === "notes" || section.key === "emails"
     ? new Map([...groups.flatMap((group) => group.rows), ...emailRows].map((row, index) => [row.id, index + 1]))
     : undefined
 
@@ -379,20 +385,9 @@ export function DevelopmentMeetingAnswer({
                 {row.email_heading ? (
                   <span className="block max-w-[80ch] truncate" title={row.email_heading}>{row.email_heading}</span>
                 ) : isEmailMessage ? (
-                  <details className="group/email-message">
-                    <summary className="group/subject flex cursor-pointer list-none items-start justify-between gap-2 rounded [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden">
-                      <span>
-                        <span className="font-medium group-hover/subject:underline">{row.title}</span>
-                        {row.detail ? <span className="block text-xs">{row.detail}</span> : null}
-                      </span>
-                      <ChevronDown aria-hidden="true" className="size-4 shrink-0 group-open/email-message:rotate-180 print:hidden" />
-                    </summary>
-                    <OriginalEmailLink sourceUrl={row.href} />
-                    <div className="mt-2 max-h-72 overflow-y-auto overscroll-contain whitespace-pre-wrap rounded border bg-background p-3 [overflow-wrap:anywhere] print:hidden"
-                      tabIndex={0} aria-label="Emaili i plotë">
-                      {row.email_body || "Ky email nuk ka tekst."}
-                    </div>
-                  </details>
+                  <EmailNoteDisclosure title={row.title} subtitle={row.detail} sourceUrl={row.href}>
+                    {row.email_body || "Ky email nuk ka tekst."}
+                  </EmailNoteDisclosure>
                 ) : (
                   <span className={row.canceled ? "line-through decoration-red-600 decoration-2" : undefined}>
                     {row.href?.startsWith("http") ? (
@@ -413,25 +408,34 @@ export function DevelopmentMeetingAnswer({
                 </div>
               ) : null}
               {row.detail && !row.email_heading && !isEmailMessage ? <p className="whitespace-pre-line text-xs">{row.detail}</p> : null}
+              {discord && row.attachments?.length ? <DiscordAttachmentFiles files={row.attachments} /> : null}
               {row.meeting_url && !row.canceled ? (
                 <a href={row.meeting_url} target="_blank" rel="noreferrer" className="text-xs font-medium underline">
                   Hap takimin
                 </a>
               ) : null}
             </div>
-            {section.key === "notes" && !discord ? (
-              <div className="flex flex-wrap items-center gap-2 print:hidden" aria-busy={Boolean(savingNoteAction)}>
-                <Button type="button" size="sm" variant="outline" disabled={pending || savingNote !== null}
-                  className="h-6 px-2 text-[11px] border-dashed border-slate-300 bg-white text-slate-500 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
-                  title="Shëno si të diskutuar"
-                  onClick={() => updateNote(row.id, "discuss")}>
-                  YES
-                </Button>
-                <Button type="button" size="sm" variant="outline" disabled={pending || savingNote !== null}
-                  className="h-7 text-xs border-emerald-200 text-emerald-700 hover:bg-emerald-50"
-                  onClick={() => updateNote(row.id, "close")}>
-                  Close
-                </Button>
+            {!discord && (section.key === "notes" || row.email_review) ? (
+              <div className="flex flex-wrap items-center gap-2" aria-busy={Boolean(savingNoteAction)}>
+                {row.email_review?.is_discussed ? (
+                  <Badge variant="outline" className="h-6 rounded-md border-emerald-700 bg-emerald-600 px-2 text-[10px] font-semibold text-white" aria-label="Diskutuar">YES</Badge>
+                ) : (
+                  <Button type="button" size="sm" variant="outline" disabled={pending || savingNote !== null}
+                    className="h-6 px-2 text-[11px] border-dashed border-slate-300 bg-white text-slate-500 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 print:hidden"
+                    title="Shëno si të diskutuar"
+                    onClick={() => updateNote(row.id, "discuss", isEmailMessage)}>
+                    YES
+                  </Button>
+                )}
+                {row.email_review?.is_closed ? (
+                  <Badge variant="outline" className="h-7 rounded-md border-emerald-200 bg-emerald-50 px-1.5 py-0 text-[10px] text-emerald-700">Closed</Badge>
+                ) : (
+                  <Button type="button" size="sm" variant="outline" disabled={pending || savingNote !== null}
+                    className="h-7 text-xs border-emerald-200 text-emerald-700 hover:bg-emerald-50 print:hidden"
+                    onClick={() => updateNote(row.id, "close", isEmailMessage)}>
+                    Close
+                  </Button>
+                )}
               </div>
             ) : null}
           </li>

@@ -5,6 +5,7 @@ import re
 import uuid
 from datetime import date, datetime
 from pathlib import Path
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
@@ -19,6 +20,7 @@ from app.api.deps import get_current_user
 from app.config import settings
 from app.db import get_db
 from app.models.department import Department
+from app.models.development_m2_email_review import DevelopmentM2EmailReview
 from app.models.enums import UserRole
 from app.schemas.department import DepartmentOut, DepartmentRealizationModeUpdate
 from app.services.department_order import department_sort_key
@@ -104,6 +106,25 @@ async def get_development_m2(response: Response, db: AsyncSession = Depends(get_
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Development department not found")
     response.headers["Cache-Control"] = "no-store"
     return report
+
+
+class DevelopmentM2EmailReviewUpdate(BaseModel):
+    message_id: str = Field(min_length=1, max_length=1024, pattern=r"^[!-~]+$")
+    action: Literal["discuss", "close"]
+
+
+@router.patch("/development/m2/email-review", status_code=status.HTTP_204_NO_CONTENT)
+async def update_development_m2_email_review(
+    payload: DevelopmentM2EmailReviewUpdate,
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+) -> Response:
+    ensure_reports_access(user)
+    field = "is_discussed" if payload.action == "discuss" else "is_closed"
+    statement = insert(DevelopmentM2EmailReview).values(message_id=payload.message_id, **{field: True})
+    await db.execute(statement.on_conflict_do_update(index_elements=["message_id"], set_={field: True}))
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/development/m3")

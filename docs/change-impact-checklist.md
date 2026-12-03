@@ -347,7 +347,13 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   ripërdor lidhjen e After Break Report. Subjekti i emailit hap tekstin
   brenda pikës në Department dhe My View.
   Nëse Outlook kthen URL-në, aty mund të hapet edhe emaili origjinal.
-  Excel përdor subjektin, dërguesin dhe orën për pikën e inbox-it.
+  Te pika IT/STD, «Diskutuar» dhe «Close» ruhen sipas ID-së së email-it
+  origjinal në Development M2. Email-et mbeten të dukshme me statusin aktual
+  në Department, My View dhe Export Excel. Excel përfshin edhe subjektin,
+  dërguesin dhe orën. PX Notes përdor statusin e vet, ndërsa After Break Report
+  lexon kutinë IT drejtpërdrejt. Grupi «Email-et» i inbox-it përdor të njëjtën
+  strukturë me numërim dhe butonat «YES» dhe «Close» si grupi i email-eve në
+  pikën e PX Notes. Subjekti hapet me të njëjtin kontroll +/− si në PX Notes.
   Dorëzimet GA përdorin rregullin M2/M2_M3 të M2 PIKAT, të filtruar për
   Development. Pikat për punën e paradites dhe planin PM plotësohen në takim. Si në M1,
   “YES” dhe “Close” ofrohen për çdo PX Note në Department dhe My View
@@ -375,8 +381,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Discord të lidhur dhe të botit për historikun e kanalit. M1 lexon nga
   dita e fundit e punës në 16:30 deri në 08:15, M2 nga 08:15 deri në
   12:00 dhe M3 nga 12:00 deri në 16:30, me kufi te ora e kontrollit.
-  Excel përfshin autorin, orën, tekstin dhe lidhjen origjinale. Skedarët
-  paraqiten me emër te postimi dhe hapen përmes mesazhit në Discord.
+  Fotot e bashkëngjitura shfaqen si miniatura dhe hapen në panelin e pamjes
+  paraprake. Skedarët e tjerë hapen nga lidhja me emrin e tyre. Rifreskimi i
+  raportit lexon lidhjet e reja nga Discord. Excel përfshin autorin, orën,
+  tekstin, emrat e skedarëve dhe lidhjen e mesazhit origjinal në Discord.
+  Pamja paraprake ripërdor komponentin e bashkëngjitjeve të përgjigjeve të
+  stafit në M1/M2 dhe në Admin → 1H Reports.
 
 - Arsyeja `PV` pranohet pa koment në raportin ditor RLZ, te shtyrjet e
   detyrave dhe në përgjigjet M2 që përdorin listën e arsyeve. Kontrollo
@@ -2343,13 +2353,22 @@ e kontrollit nuk zëvendëson verifikimin e deployment-it real në server.
   `/push` manual mbetet i ndarë. Nuk bllokon redaktimin në faqet e aplikacionit.
   Shih [njoftimet e deployment-it](discord-deployment-notices.md).
 
-- Apliko migrimet në prodhim nga workflow `Primex Auto Deploy`, pasi skedari
-  i migrimit të jetë në `main`. Për ndryshime të backend-it, `plan` lexon
-  revizionet nga konfigurimi i databazës në runner dhe kontrollon rrugën e
-  përditësimit për commit-in që publikohet. Kontrolli përsëritet me
-  konfigurimin e deployment-it para `upgrade head`. Nëse revizioni aktiv
-  mungon në Git, rikthe migrimin dhe verifiko skemën përpara një deployment-i
-  të ri. Workflow i pull request-it kontrollon grafin pa lidhje me prodhimin.
+- Apliko migrimet në prodhim nga workflow `Primex Auto Deploy` pas push-it në
+  `main`. Për ndryshime të backend-it, `plan` kontrollon grafin dhe lexon
+  skemën e revizionet aktive të databazës nga i njëjti snapshot. Kur ka migrime
+  në pritje, rikthen vetëm skemën në një PostgreSQL të përkohshëm në runner dhe
+  ekzekuton të gjithë rrugën `alembic upgrade head` për commit-in e deploy-it.
+  Një dështim ndal deploy-in para build-it. Para migrimit real kontrollohet
+  që revizionet në prodhim ende përputhen me ato të provës. PostgreSQL i provës
+  përdor mjetet e të njëjtit version kryesor në runner. Për instalime në një
+  rrugë tjetër përdoret `MIGRATION_POSTGRES_BIN`. Nëse revizioni aktiv mungon
+  në Git, rikthe migrimin dhe verifiko skemën. Për një migrim të ri,
+  sinkronizo `main` dhe kontrollo `alembic heads` para zgjedhjes së
+  `down_revision`. Kur dy degë kanë migrime, vendos migrimin ende të
+  paaplikuar pas atij të publikuar. Nëse të dy revizionet janë aplikuar diku,
+  ruaji të dy ID-të dhe shto një revizion bashkues. Për migrimet që ndryshojnë
+  të dhëna, shto teste me rreshta shembull. Prova e skemës nuk kopjon rreshtat
+  e prodhimit. Kontrolli në GitHub vazhdon të provojë 0232/0233 me të dhëna prove.
 
 - Integrimi i jashtëm NEWS-PX merr GA Time Table nga printimi ditor i Admin
   Tasks dhe `/api/exports/ga-time.xlsx` për email-et 07:00/21:00

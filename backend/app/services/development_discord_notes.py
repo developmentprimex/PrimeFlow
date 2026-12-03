@@ -4,6 +4,7 @@ import asyncio
 import logging
 import re
 from datetime import datetime, time
+from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import select
@@ -17,6 +18,8 @@ CHANNEL_NAME = "zhvillim-text"
 READ_PERMISSIONS = (1 << 10) | (1 << 16)  # VIEW_CHANNEL and READ_MESSAGE_HISTORY
 ADMINISTRATOR = 1 << 3
 DISCORD_EPOCH_MS = 1420070400000
+ATTACHMENT_HOSTS = {"cdn.discordapp.com", "media.discordapp.net"}
+PREVIEW_IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"}
 END_TIMES = {"M1": time(8, 15), "M2": time(12), "M3": time(16, 30)}
 logger = logging.getLogger(__name__)
 
@@ -62,6 +65,29 @@ def _safe_text(value):
     return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", "", value or "").strip()
 
 
+def _message_attachments(message, channel_id):
+    files = []
+    for attachment in message.get("attachments", []):
+        if not (filename := _safe_text(attachment.get("filename"))):
+            continue
+        file = {"filename": filename, "image": False}
+        url = attachment.get("url") or ""
+        try:
+            asset = urlsplit(url)
+        except ValueError:
+            asset = None
+        if (asset and asset.scheme == "https" and asset.netloc in ATTACHMENT_HOSTS
+                and asset.path.startswith(f"/attachments/{channel_id}/")):
+            file["url"] = url
+            # Keep spoiler attachments behind an explicit link.
+            file["image"] = (
+                attachment.get("content_type") in PREVIEW_IMAGE_TYPES
+                and not filename.startswith("SPOILER_") and not (attachment.get("flags", 0) & (1 << 3))
+            )
+        files.append(file)
+    return files
+
+
 async def _read_messages(client, guild_id, channel_id, start, end):
     before = (int(end.timestamp() * 1000) - DISCORD_EPOCH_MS) << 22
     rows = []
@@ -78,14 +104,12 @@ async def _read_messages(client, guild_id, channel_id, start, end):
             if not content:
                 content = "\n".join(filter(None, (_safe_text(embed.get("description") or embed.get("title"))
                                                    for embed in message.get("embeds", []))))
-            attachments = [_safe_text(item.get("filename")) for item in message.get("attachments", [])]
-            if attachments := list(filter(None, attachments)):
-                content = "\n".join(filter(None, (content, f"Skedarë: {', '.join(attachments)}")))
-            if not content and message.get("type", 0) in (0, 19) and not (
+            attachments = _message_attachments(message, channel_id)
+            if not (content or attachments) and message.get("type", 0) in (0, 19) and not (
                 message.get("sticker_items") or message.get("poll") or message.get("message_snapshots")
             ):
                 unreadable = True
-            if content:
+            if content or attachments:
                 author = message["author"]
                 # IDs are Discord snowflakes and form an original-message URL.
                 message_id = str(int(message["id"]))
@@ -93,6 +117,7 @@ async def _read_messages(client, guild_id, channel_id, start, end):
                     "id": message_id,
                     "title": _safe_text(author.get("global_name") or author.get("username")) or "Discord",
                     "detail": content,
+                    "attachments": attachments,
                     "labels": [posted.strftime("%d.%m.%Y %H:%M")],
                     "href": f"https://discord.com/channels/{guild_id}/{channel_id}/{message_id}",
                 })

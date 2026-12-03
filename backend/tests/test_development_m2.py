@@ -10,6 +10,7 @@ from openpyxl import load_workbook
 
 from app.api.routers.exports import export_department_internal_meetings_xlsx
 from app.models.checklist_item import ChecklistItem
+from app.models.development_m2_email_review import DevelopmentM2EmailReview
 from app.models.enums import ChecklistItemType, UserRole
 from app.services.development_m1 import DEVELOPMENT_CHECKLIST_KEY
 from app.services.development_m2 import build_development_m2
@@ -32,7 +33,14 @@ def test_development_m2_uses_existing_questions_for_live_answers_and_excel():
     items[-1].title = "Dorëzimet"
     db = AsyncMock()
     db.scalar.return_value = SimpleNamespace(id=uuid4())
-    db.scalars.return_value = Mock(**{"all.return_value": items})
+    async def scalars(statement):
+        if statement.column_descriptions[0]["entity"] is DevelopmentM2EmailReview:
+            return Mock(**{"all.return_value": [DevelopmentM2EmailReview(
+                message_id="mail", is_discussed=True, is_closed=True,
+            )]})
+        return Mock(**{"all.return_value": items})
+
+    db.scalars.side_effect = scalars
     db.execute.return_value = Mock(**{"scalars.return_value.all.return_value": [SimpleNamespace(items=items)]})
     user = SimpleNamespace(role=UserRole.ADMIN, full_name="Dev Person", username="dev")
     tz = ZoneInfo("Europe/Tirane")
@@ -71,6 +79,8 @@ def test_development_m2_uses_existing_questions_for_live_answers_and_excel():
         read_discord.return_value = {"rows": [{
             "id": "post", "title": "Autor Discord", "detail": "Shënimi nga zhvillim-text",
             "labels": ["25.11.2026 11:00"], "href": "https://discord.com/channels/1/2/3",
+            "attachments": [{"filename": "foto.png", "image": True,
+                             "url": "https://cdn.discordapp.com/attachments/2/4/foto.png?ex=1"}],
         }], "message": None}
 
         report = asyncio.run(build_development_m2(db, user))
@@ -87,6 +97,7 @@ def test_development_m2_uses_existing_questions_for_live_answers_and_excel():
     email, = next(section["rows"] for section in report["sections"] if section["key"] == "emails")
     assert email["email_body"] == "Teksti i plotë\nRreshti i dytë"
     assert email["href"] == "https://outlook.office.com/mail/inbox/id/test"
+    assert email["email_review"] == {"is_discussed": True, "is_closed": True}
     note_rows = next(section["rows"] for section in report["sections"] if section["key"] == "notes")
     assert "email_heading" not in note_rows[0]
     assert note_rows[1]["email_heading"] == "EM IT: 08:00 PROJEKTI"
@@ -95,11 +106,13 @@ def test_development_m2_uses_existing_questions_for_live_answers_and_excel():
     notes_title = report["item_titles"][str(items[1].id)]
     questions = {row[1]: index for index, row in enumerate(rows) if row[0] in range(1, 6)}
     assert rows[questions[titles[0]]][2] == "✓"
-    assert rows[questions[titles[0]] + 1][1] == "Email për projektin\n10:30 · Klienti"
+    assert rows[questions[titles[0]] + 1][1] == "Email për projektin\n10:30 · Klienti · Diskutuar · Closed"
     assert rows[questions[notes_title] + 1][1] == "Shënim i ri\nDP · 10:35"
     assert rows[questions[notes_title] + 2][1] == "EM IT: 08:00 PROJEKTI · Subjekti · Dërguesi\n- · 10:40"
     discord_cell = sheet.cell(questions[notes_title] + 5, 2)
     assert "Shënimi nga zhvillim-text" in discord_cell.value
+    assert "Skedarë: foto.png" in discord_cell.value
+    assert "cdn.discordapp.com" not in discord_cell.value
     assert discord_cell.hyperlink.target == "https://discord.com/channels/1/2/3"
     assert questions[titles[2]] + 1 == questions[titles[3]]
     assert questions[titles[3]] + 1 == questions[items[-1].title]

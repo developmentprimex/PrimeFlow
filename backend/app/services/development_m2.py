@@ -9,6 +9,7 @@ from app.api.access import ensure_reports_access
 from app.models.checklist import Checklist
 from app.models.checklist_item import ChecklistItem
 from app.models.department import Department
+from app.models.development_m2_email_review import DevelopmentM2EmailReview
 from app.models.enums import ChecklistItemType
 from app.models.task import Task
 from app.models.user import User
@@ -47,7 +48,7 @@ def development_m2_item_sections(items):
     return mapped
 
 
-async def _email_section(day, cutoff):
+async def _email_section(db, day, cutoff):
     mailbox = report_mailbox("it")
     end_label = cutoff.strftime("%H:%M")
     section = {"key": "emails", "title": "Email-et IT/STD", "rows": []}
@@ -60,9 +61,19 @@ async def _email_section(day, cutoff):
     if not inbox.get("connected") or inbox.get("error"):
         return {**section, "message": inbox.get("error") or f"Kutia {mailbox.email} nuk është e lidhur."}
     messages = sorted(inbox["messages"], key=lambda message: message["received_datetime"], reverse=True)
+    reviews = {}
+    if messages:
+        reviews = {review.message_id: review for review in (await db.scalars(
+            select(DevelopmentM2EmailReview).where(
+                DevelopmentM2EmailReview.message_id.in_([message["id"] for message in messages]),
+            ),
+        )).all()}
     for message in messages:
+        review = reviews.get(message["id"])
         row = {"id": message["id"], "title": message["subject"], "detail": message["sender"],
-               "labels": [message["received_at"]], "email_body": message.get("body") or ""}
+               "labels": [message["received_at"]], "email_body": message.get("body") or "",
+               "email_review": {"is_discussed": review.is_discussed if review else False,
+                                "is_closed": review.is_closed if review else False}}
         if url := message.get("original_email_url"):
             try:
                 parsed = urlsplit(url)
@@ -108,7 +119,7 @@ async def build_development_m2(db, user, *, checklist_items=None):
     cutoff = min(now, start.replace(hour=12))
     sections = []
     if "emails" in active_sections:
-        sections.append(await _email_section(day, cutoff))
+        sections.append(await _email_section(db, day, cutoff))
     if "notes" in active_sections:
         notes = await load_blue_notes(db, created_from=start, created_before=cutoff) if cutoff >= start else []
         sections.append({
