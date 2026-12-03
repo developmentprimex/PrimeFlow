@@ -2303,6 +2303,20 @@ e kontrollit nuk zëvendëson verifikimin e deployment-it real në server.
   ndarjen e vet sipas marrësit në `primeflow_report_delivery.py`. SHTYPI
   Today/Tomorrow dhe eksporti GA Time Table kanë rrjedha të veçanta.
 
+- Kontrolli i Asistentit GA dërgohet veçmas në adresën e GA pas 1H dhe pas
+  raporteve M1 (09:00), M2 dhe M3. Kontrollo oraret e raporteve, praninë e
+  vërejtur nga regjistruesi 1H, përgjigjet personale në Discord, M2/M3 PIKAT, lidhjet nga
+  transkripti dhe historikun e progresit e të strikes për 08:00/DL AM.
+  Emaili ka përmbledhjen e shkurtër në trup dhe raportin e plotë të
+  bashkëngjitur. Mira → Raportet e Ganës dhe API-ja `/ga-assistant/reports`
+  lexojnë dërgesat sipas llojit, ditës dhe slotit. Mira → Takimet lidh
+  regjistrimin me raportin përkatës sipas ID-së së ruajtur në dërgesë.
+  Kontrollo që lidhja ta hapë raportin e duhur dhe që emaili dhe
+  bashkëngjitja e arkivuar të përputhen dhe që pamjen ta hapin të gjithë
+  përdoruesit e kyçur.
+- Mira → Takimet përdor një panel të vetëm për komentet e detyrave në detajet
+  e një regjistrimi ZHVILLIM. Kontrollo që paneli të mos përsëritet kur kalon
+  midis Përmbledhjes, Shënimeve dhe transkriptit dhe Pikave të takimit.
 - Njoftimi automatik i deployment-it në Discord përdor workflow-n dhe
   `backend/scripts/notify_discord_deploy.py`: lexon lidhjet aktive dhe dërgon
   paralajmërimin 7 minuta në kanalet personale para migrimeve/rinisjeve.

@@ -159,6 +159,10 @@ class PrimeFlowBot(discord.Client):
         self.http_bridge = httpx.AsyncClient(base_url=settings.PRIMEFLOW_API_BASE_URL.rstrip("/") + "/api/discord",
             timeout=90, headers={"X-Primeflow-Discord-Secret": settings.DISCORD_BRIDGE_SECRET})
 
+    async def on_voice_state_update(self, member, before, after):
+        if before.channel != after.channel:
+            self.meeting_capture.record_voice_join(member, after.channel)
+
     async def bridge(self, path: str, payload: dict):
         response = await self.http_bridge.post(path, json=payload)
         if response.is_error:

@@ -1,5 +1,5 @@
 import uuid
-from typing import Literal
+from typing import Annotated, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 VoiceRecorder = Literal['primary', 'ai_agent', 'px_jav_short', 'tak_int']
@@ -43,6 +43,9 @@ class RecordingNotice(Worker):
 class Finish(Worker):
     segment_count: int = Field(ge=0)
     partial: bool = False
+    observed_discord_members: list[Annotated[str, Field(pattern=r'^\d{1,32}$')]] | None = Field(
+        default=None, max_length=1000,
+    )
 
 class SegmentMeta(Worker):
     sequence: int = Field(ge=0)

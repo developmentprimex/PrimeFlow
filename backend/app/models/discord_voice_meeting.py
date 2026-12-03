@@ -27,6 +27,7 @@ class DiscordVoiceMeeting(Base):
     partial: Mapped[bool] = mapped_column(Boolean, default=False)
     error: Mapped[str | None] = mapped_column(String(500))
     expected_segments: Mapped[int | None] = mapped_column(Integer)
+    observed_discord_members: Mapped[list | None] = mapped_column(JSONB)
     stop_authorized: Mapped[bool] = mapped_column(Boolean, default=False)
     draft_text: Mapped[str | None] = mapped_column(Text)
     quick_summary: Mapped[dict | None] = mapped_column(JSONB)

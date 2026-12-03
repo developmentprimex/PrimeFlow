@@ -75,6 +75,7 @@ export function browserTabTitle(pathname: string, params: Pick<URLSearchParams, 
   if (path === "/comments") {
     return `${PAGE_TITLES[path]} · ${params.get("scope") === "all" ? "Të gjitha" : "Të miat"}`
   }
+  if (path === "/mira" && params.get("tab") === "raportet-ga") return "Raportet e Ganës · Mira"
   if (PAGE_TITLES[path]) return PAGE_TITLES[path]
   const project = /^\/projects\/(?:(dev|pcm|design)\/)?[^/]+$/.exec(path)
   if (project) return project[1] ? `Project · ${{ dev: "Development", pcm: "Product Content", design: "Graphic Design" }[project[1]]}` : "Project"

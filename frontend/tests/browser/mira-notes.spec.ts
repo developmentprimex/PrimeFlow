@@ -138,6 +138,57 @@ test("a Development transcript can save a proposed update to the selected task",
   await expect(page.locator("#segment-speech-segment")).toHaveAttribute("data-source", "true")
 })
 
+test("switching Development meeting tabs keeps one task comments panel", async ({ page }) => {
+  await shell(page)
+  const segment = { id: "speech-segment", start_ms: 5000, end_ms: 8500, speaker: "Arta",
+    text: "Pikat e takimit." }
+  const path = `**/api/mira/meeting-catalog/discord/${meetingId}`
+  await page.route(path, route => route.fulfill({ json: {
+    ...meeting, source: "discord", recorder: "ai_agent", transcript: [segment], notes: [], host_ids: [],
+  } }))
+  await page.route(`${path}/task-comments`, route => route.fulfill({ json: { analyzed: true, proposals: [] } }))
+
+  await page.goto(`/mira?tab=takimet&meeting=${meetingId}&source=discord&view=quick`)
+  const navigation = page.getByRole("navigation", { name: "Pamjet e takimit" })
+  for (const name of ["Shënimet dhe transkripti", "Përmbledhja", "Pikat e takimit", "Shënimet dhe transkripti", "Përmbledhja"]) {
+    const tab = navigation.getByRole("link", { name, exact: true })
+    await tab.click()
+    await expect(tab).toHaveAttribute("aria-current", "page")
+    await expect(page.getByRole("heading", { name: "Komente për detyrat" })).toHaveCount(1)
+    await expect(page.getByText("Nuk u gjetën përditësime konkrete për detyrat.")).toHaveCount(1)
+  }
+  await expect(page.getByRole("tab", { name: "Raportet e Ganës" })).toBeVisible()
+})
+
+test("a meeting opens its own report in the Mira GA archive", async ({ page }) => {
+  await shell(page)
+  const day = "2026-10-28"
+  const reportId = "55555555-5555-4555-8555-555555555555"
+  const other = { id: "66666666-6666-4666-8666-666666666666", kind: "M3", date: day, slot: "16:30",
+    status: "SENT", subject: "Asistenti GA · M3", finished_at: null }
+  const matching = { ...other, id: reportId, kind: "M1", slot: "09:00", subject: "Asistenti GA · M1" }
+  await page.route(`**/api/mira/meeting-catalog/discord/${meetingId}`, route => route.fulfill({ json: {
+    ...meeting, source: "discord", recorder: "primary", transcript: [], notes: [], host_ids: [],
+    ga_report: { id: reportId, date: day },
+  } }))
+  await page.route("**/api/ga-assistant/reports?*", route =>
+    route.fulfill({ json: { reports: [other, matching], has_more: false } }))
+  await page.route(`**/api/ga-assistant/reports/${reportId}`, route =>
+    route.fulfill({ json: { ...matching, recipient_emails: ["ga@primexeu.com"], summary: "4/10 detyra të raportuara." } }))
+
+  await page.goto(`/mira?tab=takimet&meeting=${meetingId}&source=discord`)
+  await page.getByRole("link", { name: "Shiko raportin e Ganës" }).click()
+  await expect(page.getByRole("tab", { name: "Raportet e Ganës" })).toHaveAttribute("aria-selected", "true")
+  await expect(page.getByLabel("Data", { exact: true })).toHaveValue(day)
+  await expect(page.getByRole("heading", { name: matching.subject })).toBeVisible()
+  await expect(page.getByText("4/10 detyra të raportuara.")).toBeVisible()
+  await expect(page.getByRole("button", { name: /M3/ })).toBeVisible()
+
+  await page.goto("/ga-reports")
+  await expect(page).toHaveURL(/\/mira\?tab=raportet-ga$/)
+  await expect(page.getByRole("tab", { name: "Raportet e Ganës" })).toHaveAttribute("aria-selected", "true")
+})
+
 test("the Mira comments tab shows provenance and links a pending comment", async ({ page }) => {
   await shell(page)
   let taskId: string | null = null

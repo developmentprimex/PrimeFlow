@@ -7,6 +7,7 @@ import { useAuth } from "@/lib/auth"
 import { cn } from "@/lib/utils"
 import { MiraMemoryPage } from "@/components/mira-memory/mira-memory-page"
 import { KnowledgeTab } from "@/components/mira/knowledge-tab"
+import { GaReportsTab } from "@/components/mira/ga-reports-tab"
 import { MeetingNotes, UnlinkedNotes, type MeetingNote } from "@/components/mira/notes-tab"
 import { miraMeetingUrl, NotetakerTab, type MeetingSource } from "@/components/mira/notetaker-tab"
 import { SettingsTab } from "@/components/mira/settings-tab"
@@ -15,6 +16,7 @@ import { clock, json, type HostStatus, type MiraTab } from "@/lib/mira"
 const ACCENT = "#2f5d8a"
 const TABS: { id: MiraTab; label: string }[] = [
   { id: "takimet", label: "Takimet" },
+  { id: "raportet-ga", label: "Raportet e Ganës" },
   { id: "knowledge", label: "Knowledge" },
   { id: "kujtesa", label: "Kujtesa" },
   { id: "cilesimet", label: "Cilësimet" },
@@ -60,6 +62,8 @@ export function MiraPage() {
   const source = requestedSource === "host" || requestedSource === "desktop" ? requestedSource : "discord"
   const noteId = params.get("note")
   const view = params.get("view") ?? (requested === "shenimet" ? "full" : null)
+  const gaReportDate = params.get("date") ?? ""
+  const gaReportId = params.get("report")
   const canManage = user?.role === "ADMIN" || user?.role === "MANAGER"
   const [status, setStatus] = React.useState<HostStatus | null>(null)
 
@@ -108,6 +112,8 @@ export function MiraPage() {
       {tab === "takimet" && (noteId ? <NoteMeeting key={noteId} id={noteId} /> :
         params.get("archive") === "1" ? <UnlinkedNotes /> :
           <NotetakerTab meetingId={params.get("meeting")} source={source} view={view} filter={params.get("filter")} />)}
+      {tab === "raportet-ga" && <GaReportsTab key={`${gaReportDate}:${gaReportId ?? ""}`}
+        initialDate={gaReportDate} initialReportId={gaReportId} />}
       {tab === "knowledge" && <KnowledgeTab canManage={canManage} />}
       {tab === "kujtesa" && <div className="-mx-4 md:-mx-8"><MiraMemoryPage itemId={params.get("item")} /></div>}
       {/* The form starts from the loaded settings; it remounts once they arrive. */}

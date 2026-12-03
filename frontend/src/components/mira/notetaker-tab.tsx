@@ -70,6 +70,7 @@ type MeetingDetail = Pick<Meeting, "id" | "source" | "title" | "has_custom_title
   memory?: { points: MemoryPoint[]; previous: PreviousPoint[]; status?: string | null }
   host?: HostDetail
   host_ids: string[]
+  ga_report?: { id: string; date: string } | null
   notes: MeetingNote[]
   created_tasks?: {
     id: string; title: string; assignees: string[]; assignee_initials: string[];
@@ -605,11 +606,15 @@ export function NotetakerTab({ meetingId, source, view, filter }: {
           {sources[detail.source]}
           {detail.status && recordingStatuses[detail.status] && ` · ${recordingStatuses[detail.status]}`}
         </p>
+        {detail.ga_report && <Link className="mt-2 inline-block text-sm font-medium underline underline-offset-4"
+          href={`/mira?tab=raportet-ga&date=${detail.ga_report.date}&report=${detail.ga_report.id}`}>
+          Shiko raportin e Ganës
+        </Link>}
       </header>
       {detail.partial && <p className="rounded-md border border-amber-500/50 px-3 py-2 text-sm">Regjistrimi ose transkripti është i pjesshëm.</p>}
       {detail.source === "discord" && detail.recorder === "ai_agent" &&
         (detail.status === "READY" || detail.status === "SAVED") && detail.transcript.length > 0 &&
-        <MeetingTaskComments key={detail.id} meetingId={detail.id} transcriptUrl={url("transcript")} />}
+        <MeetingTaskComments key={`task-comments:${detail.id}`} meetingId={detail.id} transcriptUrl={url("transcript")} />}
       {(createdTasks.length > 0 || createdNotes.length > 0) && <section className="space-y-2 rounded-lg border border-violet-200 bg-violet-50/60 p-3 dark:border-violet-900 dark:bg-violet-950/30">
         <h3 className="text-sm font-semibold">Detyra dhe shënime nga takimi</h3>
         <Table aria-label="Detyra dhe shënime nga takimi"
@@ -678,7 +683,7 @@ export function NotetakerTab({ meetingId, source, view, filter }: {
       {active === "report" && hostIds.map(id => <HostMeetingPanel key={id} id={id} initial={detail.host} canManage={canManage} />)}
       {active === "full" && <>
         {detail.error && <p className="text-sm">{detail.error}</p>}
-        <MeetingNotes key={detail.id} notes={detail.notes} draft={detail.full_notes ?? detail.host?.recorder?.notes}
+        <MeetingNotes key={`notes:${detail.id}`} notes={detail.notes} draft={detail.full_notes ?? detail.host?.recorder?.notes}
           inlineTranscript={detail.source === "discord" && detail.transcript.length > 0}
           transcript={<section id="transkripti" className="scroll-mt-20 space-y-2 rounded-lg border border-violet-200 bg-background p-3 dark:border-violet-900">
             <h3 className="text-sm font-semibold">Transkripti me kohë</h3>
@@ -691,7 +696,7 @@ export function NotetakerTab({ meetingId, source, view, filter }: {
             </p>}
           </section>} />
       </>}
-      {(active === "quick" || (active === "memory" && pointFilter !== "history")) && <Clarifications key={detail.id} detail={detail}
+      {(active === "quick" || (active === "memory" && pointFilter !== "history")) && <Clarifications key={`clarifications:${detail.id}`} detail={detail}
         onAnswer={(itemId, question, answer, version) => setDetail((current) => {
           if (!current?.memory || current.id !== detail.id) return current
           return { ...current, memory: { ...current.memory, points: current.memory.points.map((point) => point.id === itemId
