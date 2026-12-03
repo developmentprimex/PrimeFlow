@@ -23,7 +23,7 @@ def _clean_array(value: str) -> str:
     )"""
 
 
-def _clean_map(table: str, column: str, condition: str = "TRUE") -> None:
+def _clean_map(table: str, column: str, condition: str = "TRUE", key: str = "id") -> None:
     for kind in ("to", "cc", "bcc"):
         value = f"{column}->'{kind}'"
         # A draft may have an empty recipient object or inherit its settings.
@@ -31,11 +31,11 @@ def _clean_map(table: str, column: str, condition: str = "TRUE") -> None:
             UPDATE {table} AS target
             SET {column} = jsonb_set(target.{column}, '{{{kind}}}', cleaned.filtered)
             FROM (
-                SELECT id, CASE WHEN jsonb_typeof({value}) = 'array'
+                SELECT {key}, CASE WHEN jsonb_typeof({value}) = 'array'
                     THEN {_clean_array(value)} END AS filtered
                 FROM {table} WHERE {condition}
             ) AS cleaned
-            WHERE target.id = cleaned.id AND cleaned.filtered <> target.{value}
+            WHERE target.{key} = cleaned.{key} AND cleaned.filtered <> target.{value}
         """)
 
 
@@ -45,10 +45,12 @@ def upgrade() -> None:
     for table in (
         "morning_report_settings", "after_break_report_settings", "meetings_report_settings",
         "end_week_bz_report_settings", "today_print_report_settings",
-        "tomorrow_print_report_settings", "reporting_points_settings",
+        "tomorrow_print_report_settings",
     ):
         _clean_map(table, "recipients")
-    _clean_map("reporting_points_settings", "manual_recipients")
+    # reporting_points_settings has one row per report type and no id column.
+    _clean_map("reporting_points_settings", "recipients", key="report_type")
+    _clean_map("reporting_points_settings", "manual_recipients", key="report_type")
 
     for table in (
         "morning_report_drafts", "after_break_report_drafts",
