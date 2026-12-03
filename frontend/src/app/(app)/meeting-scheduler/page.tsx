@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { calendarMeetingTimeRange } from "@/lib/calendar-meeting-time";
+import { hasOutlookBlockCategory } from "@/lib/meeting-tone";
 import {
   CalendarDays,
   ChevronLeft,
@@ -179,6 +180,8 @@ const meetingSchedulerError = async (
 };
 
 const calendarMeetingTone = (item: CalendarItem) => {
+  if (hasOutlookBlockCategory(item.calendar_categories))
+    return "outlook-block text-slate-950";
   const categories = (item.calendar_categories || []).map((category) =>
     category.trim().toLowerCase(),
   );

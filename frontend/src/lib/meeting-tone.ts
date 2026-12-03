@@ -1,5 +1,6 @@
 export type MeetingTone =
   | "outlook-manual"
+  | "outlook-block"
   | "outlook-violet"
   | "outlook-blue"
   | "outlook-teal"
@@ -48,12 +49,17 @@ export const internalMeetingRelation = (meeting: InternalMeetingToneInput): "PAR
   return undefined
 }
 
+export const hasOutlookBlockCategory = (categories?: string[]): boolean =>
+  Boolean(categories?.some((category) => category.trim().toLowerCase() === "takim bllok"))
+
 export const meetingLegendTone = ({
   categories,
   recurrenceType,
   meetingType,
   calendarImported,
 }: MeetingToneInput): MeetingTone => {
+  if (hasOutlookBlockCategory(categories)) return "outlook-block"
+
   const values = (categories || []).map((category) => category.trim().toLowerCase())
   const normalizedRecurrence = (recurrenceType || "").trim().toLowerCase()
 

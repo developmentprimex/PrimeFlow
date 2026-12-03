@@ -72,6 +72,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 | Projekte - ndryshime të përgjithshme | Projects, Department Views, My View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, PX Notes, PX JAV, Weekly Planner, Monthly Planner, Meeting Scheduler, Realization, Reports, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT, Task Details, Open Tasks, Weekly Planning Check |
 | Projekte - faza / checklista | Projects, Meetings, Common View, Department Views, My View, Exports, Task Details |
 | Takime externe | Weekly Planner Short, Common View, My View, Department Views, 1H SHTYPI Today, 1H SHTYPI Tomorrow, Meeting Scheduler, Projects, Admin Tasks, M1 / M2 / M3 |
+| Kategoritë e takimeve nga Outlook | Common View, Meeting Scheduler, GA Time Table i Admin Tasks, M1 i Development dhe Excel, M1 / M2 / M3, End Week BZ, M3 PIKAT, 1H SHTYPI Today/Tomorrow dhe bashkëngjitja GA e 1H Reports. Kontrollo paletën e përbashkët të ekranit, paletën e raporteve, printimin dhe eksportet me ngjyra. `TAKIM BLLOK` përdor `#B8A3D3` sipas emrit të plotë të kategorisë, edhe te takimet PARA/PAS që trashëgojnë paletën e takimit ekstern. |
 | Takime interne | Common View, My View, Department Views, 1H SHTYPI Today, 1H SHTYPI Tomorrow, Meeting Scheduler, Admin Tasks, M1 / M2 / M3 |
 | Checklista takimesh | Projects, Meetings, Common View, Department Views, My View, Exports |
 | PX Notes | PX Notes, My View, Department Views, Finance View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, 1H Reports, Projects, Weekly Planner, Reports, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT |
