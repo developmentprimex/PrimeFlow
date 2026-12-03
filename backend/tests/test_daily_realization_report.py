@@ -63,10 +63,10 @@ def _report(comment="Fillestar"):
 
 def test_report_variant_schedule_and_required_recipients():
     assert DEFAULT_VARIANT_TIMES == {"PRECHECK": "16:10", "FINAL": "16:40", "CORRECTION": "17:05"}
-    merged = final_recipient_map({"to": ["GA@primexeu.com"], "cc": ["ga@primexeu.com"], "bcc": ["extra@example.com"]})
+    merged = final_recipient_map({"to": ["GA@primexeu.com"], "cc": ["ga@primexeu.com"], "bcc": ["extra@example.com", "130PRIMEX.EU@GMAIL.COM"]})
     flattened = [email.casefold() for values in merged.values() for email in values]
     assert flattened.count("ga@primexeu.com") == 1
-    assert flattened.count("130primex.eu@gmail.com") == 1
+    assert "130primex.eu@gmail.com" not in flattened
 
 
 def test_authoritative_summary_uses_shared_daily_metrics():

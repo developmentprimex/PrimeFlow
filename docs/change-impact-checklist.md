@@ -106,6 +106,13 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 
 ## Varësi që nuk duhen harruar
 
+- Bllokimi i një adrese te shërbimi i përbashkët SMTP zbatohet në To, Cc dhe
+  Bcc për 1H Reports, 1H SHTYPI Sot/Nesër, Kontrolli ditor RLZ, Weekly Planning
+  Check, raportet M1/M2/M3 dhe PIKAT, End Week BZ dhe PX JAV Kontrolli.
+  Kontrollo listat e ruajtura dhe parazgjedhjet, dërgimet manuale e automatike
+  dhe riprovimin e raporteve të ruajtura. Verifiko që dërgimi pa asnjë adresë
+  të lejuar ndalet para lidhjes SMTP.
+
 - Në Daily Report të Development, Graphic Design dhe Product Content,
   kolona T/Y/O shfaq Start dhe Due njëra poshtë tjetrës. Klikimi mbi secilën
   hap të dyja datat në të njëjtin dialog. Editori dërgon fushat e ndryshuara

@@ -102,7 +102,6 @@ technical markup leakage, and summary/detail integrity.
 
 Required To recipients are always preserved:
 
-- `130primex.eu@gmail.com`
 - `info@primexeu.com`
 - `ga@primexeu.com`
 
@@ -118,7 +117,7 @@ retention period while run/delivery metadata remains in PostgreSQL.
 ```env
 WEEKLY_PLANNING_AUDIT_ENABLED=true
 WEEKLY_PLANNING_AUDIT_TIMEZONE=Europe/Tirane
-WEEKLY_PLANNING_AUDIT_RECIPIENTS=130primex.eu@gmail.com,info@primexeu.com,ga@primexeu.com
+WEEKLY_PLANNING_AUDIT_RECIPIENTS=info@primexeu.com,ga@primexeu.com
 WEEKLY_PLANNING_AUDIT_EXCLUDED_ACCOUNTS=
 WEEKLY_PLANNING_AUDIT_AI_ENABLED=true
 WEEKLY_PLANNING_AUDIT_AI_MODEL=gpt-5.2

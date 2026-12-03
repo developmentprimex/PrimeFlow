@@ -14,7 +14,7 @@ import io
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, tzinfo
 from email.message import EmailMessage
-from email.utils import make_msgid
+from email.utils import getaddresses, make_msgid
 from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
 
@@ -26,6 +26,7 @@ from app.services.compact_report_questions import (
     friday_question_slot, layout_question_parts, question_parts, questions_html, thursday_question_slot,
 )
 from app.config import settings
+from app.services.email_recipients import is_blocked_recipient
 from app.services.one_h_ga_summary import GaTaskCounts, build_ga_summary, summary_html, summary_text, TITLE as GA_SUMMARY_TITLE
 from app.services.px_note_email import is_email_note_content
 from app.services.morning_task_follow_up import (
@@ -2426,16 +2427,25 @@ class GmailService:
         attachments: list[tuple[str, bytes, str]] | None = None,
         message_id: str | None = None,
     ) -> dict[str, Any]:
-        recipient_map = recipients if isinstance(recipients, dict) else {"to": recipients, "cc": [], "bcc": []}
+        requested = recipients if isinstance(recipients, dict) else {"to": recipients}
+        recipient_map = {
+            kind: [
+                address for _, address in getaddresses(requested.get(kind, []))
+                if address and not is_blocked_recipient(address)
+            ]
+            for kind in ("to", "cc", "bcc")
+        }
         all_recipients = sum(recipient_map.values(), [])
-        if not recipient_map["to"]:
+        if not all_recipients:
+            raise ValueError("No permitted email recipients")
+        if not requested.get("to"):
             raise ValueError("At least one To recipient is required")
         message = EmailMessage()
         message_id = message_id or make_msgid(domain=self.sender.rsplit("@", 1)[-1])
         if not message_id.startswith("<"):
             message_id = f"<{message_id}>"
         message["From"] = self.sender
-        message["To"] = ", ".join(recipient_map["to"])
+        message["To"] = ", ".join(recipient_map["to"]) or "undisclosed-recipients:;"
         message["Subject"] = subject
         message["Message-ID"] = message_id
         message["X-Entity-Ref-ID"] = message_id.strip("<>")

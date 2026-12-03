@@ -25,12 +25,13 @@ from app.services.meetings_report import (
     send_meetings_report,
     subject_for,
 )
+from app.services.email_recipients import is_blocked_recipient
 from app.services.report_section_merge import preserve_manual_sections
 
 logger = logging.getLogger(__name__)
 
 
-DEFAULT_RECIPIENTS = {"to": ["130primex.eu@gmail.com"], "cc": [], "bcc": []}
+DEFAULT_RECIPIENTS = {"to": [], "cc": [], "bcc": []}
 M3_AUTO_SEND_TIMES = (time(16, 30),)
 
 
@@ -55,7 +56,7 @@ def normalize_recipients(value: dict | None) -> dict[str, list[str]]:
         for email in rows:
             cleaned = str(email).strip()
             normalized = cleaned.lower()
-            if not cleaned or normalized in seen:
+            if not cleaned or normalized in seen or is_blocked_recipient(cleaned):
                 continue
             seen.add(normalized)
             result[kind].append(cleaned)

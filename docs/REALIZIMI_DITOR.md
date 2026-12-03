@@ -222,7 +222,7 @@ The scheduled `RLZ_DAILY_CONTROL` FINAL variant runs at 16:40 in
 Its FINAL adapter consumes `build_live_daily_realization`, the shared Daily
 metrics, and day-scoped compliance/close facts. It does not recalculate plan,
 postponement, deadline, BLL, or realization percentages. Scheduled delivery always includes
-`ga@primexeu.com` and `130primex.eu@gmail.com`; delivery runs are idempotent.
+`ga@primexeu.com`; delivery runs are idempotent.
 Plan Realization and Deadline Compliance are reported separately, with each
 employee's tasks, day-scoped reason/comment, postponement history, approval and
 CLEAN DAY/ACTION REQUIRED state. The HTML uses the PrimeFlow semantic palette:

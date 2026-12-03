@@ -345,14 +345,14 @@ jobs:
           echo PRIMEFLOW_PASSWORD=%PRIMEFLOW_MCP_PASSWORD% >> backend\.env
           echo PRIMEFLOW_READONLY_DATABASE_URL=%PRIMEFLOW_READONLY_DATABASE_URL% >> backend\.env
           echo PRIMEFLOW_REPORT_TIMEZONE=Europe/Tirane >> backend\.env
-          echo PRIMEFLOW_REPORT_RECIPIENTS=130primex.eu@gmail.com,ga@primexeu.com >> backend\.env
+          echo PRIMEFLOW_REPORT_RECIPIENTS=ga@primexeu.com >> backend\.env
           echo EMAIL_HOST=smtp.gmail.com >> backend\.env
           echo EMAIL_PORT=587 >> backend\.env
           echo EMAIL_USER=%EMAIL_USER% >> backend\.env
           echo EMAIL_PASSWORD=%EMAIL_PASSWORD% >> backend\.env
           echo WEEKLY_PLANNING_AUDIT_ENABLED=true >> backend\.env
           echo WEEKLY_PLANNING_AUDIT_TIMEZONE=Europe/Tirane >> backend\.env
-          echo WEEKLY_PLANNING_AUDIT_RECIPIENTS=130primex.eu@gmail.com,info@primexeu.com,ga@primexeu.com >> backend\.env
+          echo WEEKLY_PLANNING_AUDIT_RECIPIENTS=info@primexeu.com,ga@primexeu.com >> backend\.env
           echo REPORT_STORAGE_DIR=%REPORT_STORAGE_DIR% >> backend\.env
           echo REPORT_RETENTION_DAYS=90 >> backend\.env
           echo OPENAI_API_KEY=%OPENAI_API_KEY% >> backend\.env
@@ -653,10 +653,10 @@ jobs:
           set PRIMEFLOW_API_BASE_URL=http://127.0.0.1:8000
           set PRIMEFLOW_EMAIL=%PRIMEFLOW_MCP_EMAIL%
           set PRIMEFLOW_PASSWORD=%PRIMEFLOW_MCP_PASSWORD%
-          set PRIMEFLOW_REPORT_RECIPIENTS=130primex.eu@gmail.com,ga@primexeu.com
+          set PRIMEFLOW_REPORT_RECIPIENTS=ga@primexeu.com
           set WEEKLY_PLANNING_AUDIT_ENABLED=true
           set WEEKLY_PLANNING_AUDIT_TIMEZONE=Europe/Tirane
-          set WEEKLY_PLANNING_AUDIT_RECIPIENTS=130primex.eu@gmail.com,info@primexeu.com,ga@primexeu.com
+          set WEEKLY_PLANNING_AUDIT_RECIPIENTS=info@primexeu.com,ga@primexeu.com
           set REPORT_RETENTION_DAYS=90
           set RUNNER_TRACKING_ID=
           "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" -m scripts.wait_for_shtypi_deploy

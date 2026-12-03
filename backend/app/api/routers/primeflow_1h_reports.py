@@ -23,6 +23,7 @@ from app.models.user import User
 from app.models.enums import UserRole
 from app.services.audit import add_audit_log
 from app.services.primeflow_report_access import can_manage_reports
+from app.services.email_recipients import is_blocked_recipient
 from app.services.primeflow_report import ReportDocument, SLOTS, notes_only_document, render_docx, render_html, render_plain_text, render_png
 from app.services.report_note_attachments import note_controls_by_row
 from app.services.primeflow_report_delivery import (
@@ -492,6 +493,8 @@ async def recipients(report_type: str = "ONE_H", db: AsyncSession = Depends(get_
 @router.post("/recipients", status_code=201)
 async def create_recipient(payload: RecipientCreate, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     require_report_type_access(user, payload.report_type)
+    if is_blocked_recipient(payload.email):
+        raise HTTPException(422, "This email address is blocked for Primeflow delivery")
     row = PrimeFlowReportRecipient(**payload.model_dump(mode="json"), created_by=user.id, updated_by=user.id)
     db.add(row)
     await db.flush()
@@ -504,7 +507,7 @@ async def create_recipient(payload: RecipientCreate, db: AsyncSession = Depends(
 @router.post("/recipients/restore-defaults")
 async def restore_default_recipients(db: AsyncSession = Depends(get_db), user: User = Depends(require_report_manager)):
     restored = []
-    for order, email in enumerate(("130primex.eu@gmail.com", "ga@primexeu.com"), 1):
+    for order, email in enumerate(("ga@primexeu.com",), 1):
         row = (await db.execute(select(PrimeFlowReportRecipient).where(
             PrimeFlowReportRecipient.email == email,
             PrimeFlowReportRecipient.recipient_type == "TO",
@@ -539,6 +542,8 @@ async def update_recipient(recipient_id: uuid.UUID, payload: RecipientUpdate, db
     require_report_type_access(user, row.report_type)
     before = _recipient(row)
     changes = payload.model_dump(exclude_unset=True)
+    if changes.get("email") and is_blocked_recipient(changes["email"]):
+        raise HTTPException(422, "This email address is blocked for Primeflow delivery")
     if changes.get("recipient_type"):
         changes["recipient_type"] = changes["recipient_type"].upper()
         if changes["recipient_type"] not in {"TO", "CC", "BCC"}:
