@@ -172,3 +172,60 @@ class KnowledgeStructureTests(IsolatedAsyncioTestCase):
                              (f"{shared}/../Restricted", 404), ("02_PROJECTS/MST", 404)):
             result = await self.client.get(f"{url}/file", params={"path": f"{path}/sample.txt", "preview": True})
             self.assertEqual(result.status_code, status)
+
+    async def test_manager_uploads_and_soft_deletes_files_inside_units(self):
+        project = "02_PROJECTS/MST"
+        (self.root / project / "05_Source_Data").mkdir(parents=True)
+        (self.root / "04_APPROVALS_AND_REGISTRY").mkdir()
+        target = f"{project}/05_Source_Data"
+        upload = {"path": target}
+        created = await self.client.post(f"{self.url}/upload", data=upload,
+                                         files={"file": ("Udhëzues.pdf", b"%PDF-1.7 body", "application/pdf")})
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertEqual((self.root / target / "Udhëzues.pdf").read_bytes(), b"%PDF-1.7 body")
+        listing = (await self.client.get(f"{self.url}/files", params={"path": target})).json()
+        self.assertTrue(listing["can_upload"])
+        self.assertEqual([(f["name"], f["can_delete"]) for f in listing["files"]], [("Udhëzues.pdf", True)])
+        self.assertEqual((await self.client.get(f"{self.url}/files", params={"path": project})).json()["folders"],
+                         ["05_Source_Data"])
+
+        same = await self.client.post(f"{self.url}/upload", data=upload,
+                                      files={"file": ("UDHËZUES.PDF", b"other", "application/pdf")})
+        self.assertEqual(same.status_code, 409)
+        for name, status in (("tool.exe", 415), ("../x.pdf", 422), (".hidden.pdf", 422)):
+            bad = await self.client.post(f"{self.url}/upload", data=upload, files={"file": (name, b"x")})
+            self.assertEqual(bad.status_code, status, name)
+        empty = await self.client.post(f"{self.url}/upload", data=upload, files={"file": ("bosh.txt", b"")})
+        self.assertEqual(empty.status_code, 422)
+        registry = await self.client.post(f"{self.url}/upload", data={"path": "04_APPROVALS_AND_REGISTRY"},
+                                          files={"file": ("x.json", b"{}")})
+        self.assertEqual(registry.status_code, 403)
+        self.assertEqual(sorted(p.name for p in (self.root / target).iterdir()), ["Udhëzues.pdf"])
+
+        deleted = await self.client.delete(f"{self.url}/file", params={"path": f"{target}/Udhëzues.pdf"})
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertFalse((self.root / target / "Udhëzues.pdf").exists())
+        kept = self.root / deleted.json()["kept_in"]
+        self.assertEqual(kept.read_bytes(), b"%PDF-1.7 body")
+        tree = (await self.client.get(self.url)).json()["folders"]
+        self.assertNotIn(".deleted", [node["name"] for node in tree])
+
+        self.user.role = UserRole.STAFF
+        blocked = await self.client.post(f"{self.url}/upload", data=upload, files={"file": ("a.pdf", b"x")})
+        self.assertEqual(blocked.status_code, 403)
+
+    async def test_index_and_standard_folders_are_protected(self):
+        self.assertEqual((await self.client.post(f"{self.url}/folders",
+                          json={"path": "02_PROJECTS", "name": "NEW"})).status_code, 404)
+        (self.root / "02_PROJECTS").mkdir()
+        await self.client.post(f"{self.url}/folders", json={"path": "02_PROJECTS", "name": "NEW"})
+        start = await self.client.delete(f"{self.url}/file", params={"path": "02_PROJECTS/NEW/00_START_HERE.txt"})
+        self.assertEqual(start.status_code, 403)
+        self.assertTrue((self.root / "02_PROJECTS/NEW/00_START_HERE.txt").exists())
+        for folder in ("02_Checklists", "01_Instructions/40_DEFINIME"):
+            renamed = await self.client.patch(f"{self.url}/folders",
+                                              json={"path": f"02_PROJECTS/NEW/{folder}", "name": "Tjeter"})
+            self.assertEqual(renamed.status_code, 409, folder)
+        listing = (await self.client.get(f"{self.url}/files", params={"path": "02_PROJECTS/NEW"})).json()
+        self.assertEqual(listing["files"][0]["name"], "00_START_HERE.txt")
+        self.assertFalse(listing["files"][0]["can_delete"])

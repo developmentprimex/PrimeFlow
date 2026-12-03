@@ -830,6 +830,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   `knowledge_structure.py`). Kur ndryshon ky model, kontrollo edhe destinacionet
   e Propozo knowledge, që shërbimi i Knowledge PX i lexon nga e njëjta pemë,
   dhe projektet/departamentet që duhen regjistruar në shërbim.
+  Menaxherët dhe adminët shtojnë skedarë (deri 30 MB, kufiri i gateway-t) dhe i
+  fshijnë; fshirja i zhvendos te dosja e fshehtë `.deleted` në rrënjë.
+  `00_START_HERE.txt`, `04_APPROVALS_AND_REGISTRY` dhe dosjet standarde të
+  njësive mbrohen. Dosja në server është vetëm-lexim për përdoruesit; shkruan
+  vetëm SYSTEM (PrimeFlow dhe shërbimi Knowledge).
 - Faqja Knowledge PX bashkon Bibliotekën, Propozo knowledge, propozimet e
   autorit dhe pamjet e menaxhimit. Biblioteka lexon Knowledge General dhe
   publikimet sipas lejeve të projektit. Propozo knowledge zbulon destinacionet
