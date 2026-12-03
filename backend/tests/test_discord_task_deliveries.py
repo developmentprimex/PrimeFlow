@@ -2,11 +2,10 @@ import asyncio
 from datetime import date, datetime
 from io import BytesIO
 from types import SimpleNamespace
+from unittest import TestCase
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 from zoneinfo import ZoneInfo
-
-import pytest
 
 from app.services import discord_task_deliveries as deliveries
 from app.services.discord_task_deliveries import _delivery_results, _message_titles, _task_rows
@@ -221,9 +220,9 @@ def test_daily_delivery_saves_by_person_and_report(monkeypatch):
     pending = asyncio.run(reports.daily_deliveries(day, db=db, user=user))
     assert pending == {str(task_id): {"M2": {"choice": "PO", "comment": ""}, "M3": None}}
     payload = reports.DailyDeliveryAnswer(report_date=day, report="M3", choice="JO")
-    with pytest.raises(HTTPException) as exc:
+    with TestCase().assertRaises(HTTPException) as exc:
         asyncio.run(reports.save_daily_delivery(task_id, payload, db=db, user=user))
-    assert exc.value.status_code == 422
+    assert exc.exception.status_code == 422
     audit.assert_not_called()
 
     saved = asyncio.run(reports.save_daily_delivery(task_id, payload.model_copy(update={"comment": "  Në pritje  "}), db=db, user=user))
