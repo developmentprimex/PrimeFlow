@@ -55,10 +55,9 @@ function Sync-Service([string]$Name, [bool]$Enabled, [string]$Fingerprint, [stri
         return
     }
     $processId = Get-ServiceProcessId $Name
-    $ready = if ($Name -eq $assistant) {
-        (Test-AssistantListener $processId) -and (Test-OAuthChallenge 'http://127.0.0.1:8011/mcp')
-    } else { $processId -gt 0 }
-    if (-not $ready -or -not (Test-Path -LiteralPath $Marker) -or
+    # The gateway can respond slowly after an API cutover. Retry readiness
+    # below so a slow probe cannot interrupt an existing MCP session.
+    if ($processId -le 0 -or -not (Test-Path -LiteralPath $Marker) -or
         (Get-Content -Raw -LiteralPath $Marker).Trim() -ne $Fingerprint) {
         pm2.cmd startOrRestart backend/ecosystem.config.cjs --only $Name --update-env | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "Unable to start $Name." }
