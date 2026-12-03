@@ -6,6 +6,7 @@ from typing import Any
 
 MEETING_TONE_COLORS: dict[str, str] = {
     "meeting-manual": "#FFF4CC",
+    "meeting-block": "#B8A3D3",
     "meeting-violet": "#E5E7FB",
     "meeting-blue": "#DCECFF",
     "meeting-teal": "#CCEFF1",
@@ -70,6 +71,8 @@ def meeting_report_tone(source: Any, *, meeting_type: str | None = None) -> str:
     ]
     categories = [str(category).strip().casefold() for category in raw_categories if str(category).strip()]
 
+    if "takim bllok" in categories:
+        return "meeting-block"
     if any(any(token in category for token in ("daily", "weekly", "standup", "brown")) for category in categories):
         return "meeting-brown"
     if any("red" in category or "online" in category for category in categories):

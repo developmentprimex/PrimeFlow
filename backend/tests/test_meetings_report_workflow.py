@@ -1230,6 +1230,26 @@ class MeetingsReportTaskTypeColumnTests(unittest.TestCase):
         self.assertNotIn("[[mt:non_daily_weekly]]", html)
         self.assertNotIn("[[mc:meeting-red]]", html)
 
+    def test_outlook_block_meeting_color_is_rendered_without_the_marker(self) -> None:
+        lines = _common_meeting_lines(
+            [
+                {
+                    "id": "outlook-block",
+                    "title": "External block meeting",
+                    "date": "2026-08-11",
+                    "time": "10:00",
+                    "calendarImported": True,
+                    "calendarCategories": ["TAKIM BLLOK"],
+                },
+            ],
+            date(2026, 8, 11),
+        )
+        html = _render_ascii_table_html(_tomorrow_meeting_table("TAK EXTERNE", lines))
+
+        self.assertIn('bgcolor="#B8A3D3"', html)
+        self.assertIn("External block meeting", html)
+        self.assertNotIn("[[mc:meeting-block]]", html)
+
     def test_common_view_one_time_meetings_receive_the_highlight_marker(self) -> None:
         lines = _common_meeting_lines(
             [

@@ -492,10 +492,10 @@ function splitMeetingHighlightMarker(value: string) {
 }
 
 function splitMeetingToneMarker(value: string) {
-  const match = value.match(/\s*\[\[\s*mc\s*:\s*(meeting-(?:manual|violet|blue|teal|yellow|brown|orange|red))\s*\]\]/i)
+  const match = value.match(/\s*\[\[\s*mc\s*:\s*(meeting-(?:manual|block|violet|blue|teal|yellow|brown|orange|red))\s*\]\]/i)
   return {
     text: value
-      .replace(/\s*\[\[\s*mc\s*:\s*meeting-(?:manual|violet|blue|teal|yellow|brown|orange|red)\s*\]\]/gi, "")
+      .replace(/\s*\[\[\s*mc\s*:\s*meeting-(?:manual|block|violet|blue|teal|yellow|brown|orange|red)\s*\]\]/gi, "")
       .replace(/\s+/g, " ")
       .trim(),
     tone: match?.[1]?.toLowerCase() || "",
@@ -507,6 +507,7 @@ function meetingRowTone(headers: string[], cells: string[]) {
   const tone = titleIndex >= 0 ? splitMeetingToneMarker(cells[titleIndex] || "").tone : ""
   const tones: Record<string, string> = {
     "meeting-manual": "!bg-[#FFF4CC]",
+    "meeting-block": "!bg-[#B8A3D3]",
     "meeting-violet": "!bg-[#E5E7FB]",
     "meeting-blue": "!bg-[#DCECFF]",
     "meeting-teal": "!bg-[#CCEFF1]",

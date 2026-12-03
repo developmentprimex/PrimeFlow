@@ -335,7 +335,7 @@ TASK_LINE_STATUS = re.compile(r"^\[([A-Z_]+)\]\s*")
 MEETING_HIGHLIGHT_MARKER = "[[mt:non_daily_weekly]]"
 MEETING_HIGHLIGHT_PATTERN = re.compile(r"\s*\[\[\s*mt\s*:\s*non_daily_weekly\s*\]\]", re.I)
 MEETING_TONE_PATTERN = re.compile(
-    r"\s*\[\[\s*mc\s*:\s*(meeting-(?:manual|violet|blue|teal|yellow|brown|orange|red))\s*\]\]",
+    r"\s*\[\[\s*mc\s*:\s*(meeting-(?:manual|block|violet|blue|teal|yellow|brown|orange|red))\s*\]\]",
     re.I,
 )
 TASK_TONE_PATTERN = re.compile(r"\s*\[\[\s*pt\s*:\s*(deadline|eight_am)\s*\]\]", re.I)

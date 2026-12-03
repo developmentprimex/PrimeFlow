@@ -25,6 +25,21 @@ def test_uncategorized_imported_meeting_uses_external_online_red() -> None:
     assert meeting_report_color(meeting) == "#FFD5DC"
 
 
+def test_exact_outlook_block_category_uses_legend_color() -> None:
+    assert meeting_report_color({
+        "calendarCategories": ["Red category", " takim bllok "],
+        "calendarImported": True,
+    }) == "#B8A3D3"
+    assert meeting_report_tone({
+        "calendarCategories": ["Bllok"],
+        "calendarImported": True,
+    }) == "meeting-red"
+    assert meeting_report_color({
+        "pairedExternalMeetingId": "external-id",
+        "linkedExternalCalendarCategories": ["TAKIM BLLOK"],
+    }, meeting_type="internal") == "#B8A3D3"
+
+
 def test_manual_internal_and_weekly_fallbacks_match_common_view() -> None:
     assert meeting_report_tone({}, meeting_type="internal") == "meeting-manual"
     assert meeting_report_color({}, meeting_type="internal") == "#FFF4CC"

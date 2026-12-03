@@ -195,6 +195,7 @@ tr:has(> td [data-task-pause-badge]):not(:has(> td tr [data-task-pause-badge])) 
 }
 
 .outlook-manual { background: #fff4cc !important; border-color: #d6b44c !important; }
+.outlook-block { background: #b8a3d3 !important; border-color: #785b99 !important; }
 .outlook-violet { background: #e5e7fb !important; border-color: #7167d9 !important; }
 .outlook-blue { background: #dcecff !important; border-color: #5b9fe8 !important; }
 .outlook-teal { background: #cceff1 !important; border-color: #35abb4 !important; }
