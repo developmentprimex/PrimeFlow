@@ -24,18 +24,26 @@ def test_coverage_counts_distinct_tasks_and_requires_an_answer_or_linked_transcr
     monkeypatch.setattr(report, "load_common_view", AsyncMock(return_value={"items": {"tasks": tasks}}))
     monkeypatch.setattr(report, "_reminders", AsyncMock(return_value=[(reminder, "123", "Ana", "ana")]))
     monkeypatch.setattr(report, "_voice_evidence", AsyncMock(return_value=(
-        {"123"}, set(), [], {tasks[index]["task_id"]: ["Përditësim nga biseda"] for index in (1, 4, 5)}, [],
+        {"123", "456", "789"}, {"123", "456"}, [("Transkript, Ana", "Përditësim nga biseda", "123"),
+        ("Transkript, Besa", "Përditësim nga biseda", "456")],
+        {tasks[index]["task_id"]: ["Përditësim nga biseda"] for index in (1, 4, 5)}, [], {"123"},
     )))
     monkeypatch.setattr(report, "_analyze_issues", AsyncMock(return_value=(
-        [(True, "Webi i klientit nuk punon.", "Discord, Ana", "Citim nga burimi")], True,
+        [("URGENT", "Dorëzimi kërkohet sot.", "Discord, Ana", "Citim nga burimi"),
+         ("BLOCKER", "Webi i klientit nuk punon.", "Transkript, Ana", "Citim nga burimi"),
+         ("KEY_POINT", "U miratua afati i ri.", "Transkript, Besa", "Citim nga burimi")], {1}, True,
     )))
     db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [("123", "Ana")])))
     brief, body = asyncio.run(report.build_summary(
         db, "1H", cutoff.date(), "11:00", cutoff, [], None, include_brief=True,
     ))
     assert brief.splitlines() == [
-        "Urgjente — Webi i klientit nuk punon.",
-        "Prania — 1/1 në Discord.",
+        "Urgjenca — Dorëzimi kërkohet sot.",
+        "Probleme — Webi i klientit nuk punon.",
+        "Pika kryesore — U miratua afati i ri.",
+        "Prania — 3 persona hynë në takim.",
+        "Raportuan — 2/3 nga të pranishmit.",
+        "Hyrje pa raportim të verifikuar — 1.",
         "Detyrat — 4/10 të raportuara.",
         "",
         "Raporti i plotë është bashkëngjitur.",
@@ -50,14 +58,27 @@ def test_coverage_counts_distinct_tasks_and_requires_an_answer_or_linked_transcr
 
 def test_issues_require_exact_evidence(monkeypatch):
     issues = {"issues": [
-        {"index": 0, "summary": "Webi i klientit nuk punon", "quote": "webi nuk punon", "urgent": True},
-        {"index": 0, "summary": "Pretendim pa burim", "quote": "dështoi serveri", "urgent": True},
-    ]}
+        {"index": 0, "summary": "Webi i klientit nuk punon", "quote": "webi nuk punon", "kind": "BLOCKER"},
+        {"index": 0, "summary": "Pretendim pa burim", "quote": "dështoi serveri", "kind": "URGENT"},
+    ], "spoken_reports": [{"index": 0, "quote": "webi nuk punon"}, {"index": 1, "quote": "e shkrova në formular"}]}
     monkeypatch.setattr(report.discord_voice_openai, "with_retries", AsyncMock(return_value={}))
     monkeypatch.setattr(report.discord_voice_openai, "output_text", lambda _: json.dumps(issues))
-    found, complete = asyncio.run(report._analyze_issues([("Ana", "S’e vazhdova punën sepse webi nuk punon.")]))
+    found, spoken, complete = asyncio.run(report._analyze_issues(
+        [("Ana", "S’e vazhdova punën sepse webi nuk punon."), ("Formulari", "E shkrova në formular")], spoken_count=1,
+    ))
     assert complete
-    assert found == [(True, "Webi i klientit nuk punon", "Ana", "webi nuk punon")]
+    assert found == [("BLOCKER", "Webi i klientit nuk punon", "Ana", "webi nuk punon")]
+    assert spoken == {0}
+
+
+def test_participation_distinguishes_missing_roster_from_a_written_response():
+    assert report._participation_lines(None, {"123", "456"}, {"123"}, {"123"}) == [
+        "Prania — 2 folës · hyrjet të paverifikuara.",
+        "Raportues të verifikuar — 1.",
+    ]
+    assert "1 me përgjigje të ruajtur e pa hyrje të vërejtur" in report._participation_lines(
+        {"123"}, {"123"}, {"123"}, {"789"},
+    )[1]
 
 
 def test_1h_waits_for_a_closed_meeting_then_has_a_grace_period():

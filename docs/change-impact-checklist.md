@@ -2342,7 +2342,11 @@ e kontrollit nuk zëvendëson verifikimin e deployment-it real në server.
   vërejtur nga regjistruesi 1H, përgjigjet personale në Discord, M2/M3 PIKAT, lidhjet nga
   transkripti dhe historikun e progresit e të strikes për 08:00/DL AM.
   Emaili ka përmbledhjen e shkurtër në trup dhe raportin e plotë të
-  bashkëngjitur. Mira → Raportet e Ganës dhe API-ja `/ga-assistant/reports`
+  bashkëngjitur. Për 1H/M1 dallon hyrjet e vërejtura nga raportuesit e
+  verifikuar në transkript ose formular. Kur mungon lista e hyrjeve, shfaq
+  folësit e identifikuar. M2/M3 përdorin përgjigjet individuale. Urgjencat,
+  problemet dhe pikat kryesore kanë citim burimor në raportin e plotë.
+  Mira → Raportet e Ganës dhe API-ja `/ga-assistant/reports`
   lexojnë dërgesat sipas llojit, ditës dhe slotit. Mira → Takimet lidh
   regjistrimin me raportin përkatës sipas ID-së së ruajtur në dërgesë.
   Kontrollo që lidhja ta hapë raportin e duhur dhe që emaili dhe
