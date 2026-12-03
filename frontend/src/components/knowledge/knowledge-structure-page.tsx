@@ -20,6 +20,7 @@ type FolderFiles = {
 const FOLDER_HINTS: Record<string, string> = {
   "00_PX_BASICS": "Rregullat për gjithë PrimEx",
   KNOWLEDGE_GENERAL: "Dokumentet e përbashkëta për të gjithë stafin",
+  "01_GA_KNOWLEDGE": "Knowledge i GA-së për gjithë stafin",
   "02_PROJECTS": "Klientët dhe projektet",
   "03_CONTROL_STANDARDS": "KO1/KO2 të përbashkëta",
   "04_APPROVALS_AND_REGISTRY": "Regjistri i sistemit (vetëm lexim)",
