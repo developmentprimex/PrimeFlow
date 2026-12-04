@@ -2236,9 +2236,10 @@ export default function DepartmentKanban() {
       ].join(" "),
     [isTaskDueOnSelectedAllDate, isTaskStartingOnSelectedAllDate]
   )
-  const selectedDayDateRowClass = React.useCallback(
+  const dailyReportRowClass = React.useCallback(
     (startDate?: string | null, dueDate?: string | null, isDeadlineImportant = false) =>
       [
+        isDeadlineImportant ? "daily-report-deadline-important" : "",
         isDateStartingOnSelectedAllDate(startDate) ? STARTS_ON_SELECTED_DAY_TASK_ROW_CLASS : "",
         isDeadlineImportant && isDateStartingOnSelectedAllDate(dueDate) ? DUE_ON_SELECTED_DAY_TASK_ROW_CLASS : "",
       ].join(" "),
@@ -7319,7 +7320,7 @@ export default function DepartmentKanban() {
                           const isDeadlineImportant = planningTask?.is_deadline_important ?? Boolean(row.taskId && deadlineImportantTaskIds.has(row.taskId))
                           const hasEightAmIndicator = taskRowHasEightAmIndicator(row)
                           const selectedDayClass = row.taskId
-                            ? selectedDayDateRowClass(
+                            ? dailyReportRowClass(
                               dailyReportStartDateByTaskId.get(row.taskId),
                               dailyReportDueDateByTaskId.get(row.taskId),
                               isDeadlineImportant,
@@ -7330,7 +7331,7 @@ export default function DepartmentKanban() {
                               key={dailyReportScope + ":" + rowId}
                               className={[
                                 dragDailyReportRowId === rowId ? "ring-2 ring-blue-300" : "",
-                                overDailyReportRowId === rowId ? "bg-blue-50/60" : "",
+                                overDailyReportRowId === rowId ? "daily-report-drop-target bg-blue-50/60" : "",
                                 selectedDayClass,
                               ].join(" ")}
                             onClick={() => {
@@ -10024,7 +10025,7 @@ export default function DepartmentKanban() {
                           <tr
                             key={`${row.typeLabel}-${row.title}-${index}`}
                             className={[
-                              selectedDayDateRowClass(
+                              dailyReportRowClass(
                                 row.startDate,
                                 row.dueDate,
                                 Boolean(row.taskId && deadlineImportantTaskIds.has(row.taskId)),
@@ -10160,7 +10161,7 @@ export default function DepartmentKanban() {
                           key={`${row.typeLabel}-${row.title}-${index}`}
                           className={[
                             row.taskId
-                              ? selectedDayDateRowClass(
+                              ? dailyReportRowClass(
                                 dailyReportStartDateByTaskId.get(row.taskId),
                                 dailyReportDueDateByTaskId.get(row.taskId),
                                 deadlineImportantTaskIds.has(row.taskId),

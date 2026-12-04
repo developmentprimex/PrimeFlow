@@ -127,7 +127,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 - Etiketa e kuqe DL pranë butonit të hapjes së titullit në Daily Report
   të Development, Graphic Design dhe Product Content
   vendos ose heq `is_deadline_important` te `PATCH /tasks/{id}`.
-  Kontrollo shenjën, titullin dhe T/Y/O pas rifreskimit. Common View,
+  Në My View, pamjen e departamentit dhe printimin e Daily Report të këtyre
+  tri departamenteve, rreshti ka sfond të kuq të lehtë sa kohë mban DL.
+  Data e afatit të zgjedhur shton konturin e kuq. Kolona STATUSI ruan ngjyrën
+  e statusit dhe pauza ruan sfondin gri. Kontrollo shenjën, titullin, sfondin
+  dhe T/Y/O pas rifreskimit. Common View,
   planifikuesit, Realization, 1H SHTYPI Today/Tomorrow, 1H Reports, M1/M2/M3
   dhe eksportet lexojnë vlerën e ruajtur sipas rregullave të veta.
 

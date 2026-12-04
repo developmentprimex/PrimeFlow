@@ -61,6 +61,24 @@ tr:where(:not([data-task-pause-cards] > tbody > tr)):has(> td [data-task-pause-b
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+.daily-report-table .daily-report-deadline-important {
+  print-color-adjust: exact;
+}
+
+.daily-report-table .daily-report-deadline-important:not(.task-row-due-selected-day, .daily-report-drop-target) {
+  background-color: #fef2f2 !important;
+}
+
+.daily-report-table .daily-report-deadline-important > td.bg-white {
+  background-color: transparent;
+}
+
+@media screen {
+  .dark .daily-report-table .daily-report-deadline-important:not(.task-row-due-selected-day, .daily-report-drop-target) {
+    background-color: #42232c !important;
+  }
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
