@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react"
 import { CheckCircle2, FileText, Folder, Loader2, Send, Sparkles, X } from "lucide-react"
 
 import { KnowledgeDestination } from "@/components/knowledge/knowledge-destination"
+import { DocTypeBadge } from "@/components/knowledge/knowledge-name"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card"
@@ -11,6 +12,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { useAuth } from "@/lib/auth"
+import { DOC_TYPES, knowledgeTitle, type DocTypeCode } from "@/lib/knowledge-doc-types"
 
 const intakePath = "/knowledge/intake"
 const maxFiles = 5
@@ -148,6 +150,7 @@ export function IntakeForm() {
   const [files, setFiles] = useState<File[]>([])
   const [instruction, setInstruction] = useState("")
   const [draft, setDraft] = useState<Draft>()
+  const [docType, setDocType] = useState<DocTypeCode | "">("")
   const [receipt, setReceipt] = useState<Receipt>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -230,6 +233,10 @@ export function IntakeForm() {
   async function submitDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy || !draft) return
+    if (!docType) {
+      setError("Zgjidh llojin e dokumentit.")
+      return
+    }
     if (!draft.title.trim() || !draft.content.trim()) {
       setError("Plotëso titullin dhe përmbajtjen e draftit.")
       return
@@ -239,12 +246,13 @@ export function IntakeForm() {
     const result = await readResult<Receipt>(apiFetch(`${intakePath}/submit`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ draft_id: draft.draft_id, title: draft.title.trim(), content: draft.content.trim() }),
+      body: JSON.stringify({ draft_id: draft.draft_id, title: draft.title.trim(), content: draft.content.trim(), doc_type: docType }),
     }), "Propozimi nuk u dërgua. Provo përsëri.")
     setBusy(false)
     if (result.ok) {
       setReceipt({ ...result.value, target_path: result.value.target_path ?? draft.target_path })
       setDraft(undefined)
+      setDocType("")
       setInstruction("")
     } else {
       setError(result.error)
@@ -295,9 +303,28 @@ export function IntakeForm() {
         <form onSubmit={submitDraft} aria-busy={busy}>
           <fieldset disabled={busy} className="space-y-5">
             {draft.target_path ? <KnowledgeDestination path={draft.target_path} /> : null}
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">Lloji i dokumentit</legend>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {DOC_TYPES.map((type) => (
+                  <label key={type.code} className="flex cursor-pointer items-start gap-2 rounded-md border p-2.5 text-sm hover:bg-muted has-checked:border-primary has-checked:bg-muted">
+                    <input type="radio" name="doc_type" value={type.code} checked={docType === type.code} required
+                      className="mt-1 shrink-0 accent-primary" onChange={() => { setDocType(type.code); setError("") }} />
+                    <span className="min-w-0 space-y-0.5">
+                      <span className="flex items-center gap-1.5 font-medium"><DocTypeBadge code={type.code} />{type.name}</span>
+                      <span className="block text-xs text-muted-foreground">{type.hint}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Pas miratimit dokumenti merr numrin e radhës: <span className="font-mono">{project === "PX_GLOBAL" ? (targetFolder === "GA_KNOWLEDGE" ? "GA" : "PX") : project}-{docType || "DEF"}-NNN</span>.
+              </p>
+            </fieldset>
             <div className="space-y-2">
               <Label htmlFor="intake-title">Titulli</Label>
               <Input id="intake-title" value={draft.title} maxLength={160} required onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
+              {draft.title.trim() ? <p className="text-xs text-muted-foreground">Do të shfaqet si <span className="font-medium text-foreground">{knowledgeTitle(draft.title, docType)}</span></p> : null}
             </div>
             <div className="space-y-2">
               <Label htmlFor="intake-content">Përmbajtja</Label>
@@ -306,7 +333,7 @@ export function IntakeForm() {
             <DraftSources draft={draft} />
             {error ? <p role="alert" className="text-sm text-destructive wrap-anywhere">{error}</p> : null}
             <div className="flex flex-wrap justify-between gap-3">
-              <Button variant="outline" type="button" onClick={() => { setError(""); setDraft(undefined) }}>Fillo draft të ri</Button>
+              <Button variant="outline" type="button" onClick={() => { setError(""); setDraft(undefined); setDocType("") }}>Fillo draft të ri</Button>
               <Button type="submit"><Send />Dërgo për miratim</Button>
             </div>
           </fieldset>

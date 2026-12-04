@@ -12,6 +12,7 @@ from app.services.gmail_px_notes import GMAIL_NOTE_ORIGIN
 from app.integrations.gmail_mail import PX_EU_NOTE_ORIGIN
 from app.integrations.homeface_mail import NOTE_ORIGIN as HF_NOTE_ORIGIN
 from app.integrations.microsoft_mail import INFO_PX_NOTE_ORIGIN, IT_NOTE_ORIGIN
+from app.services.knowledge_proposal_notes import KNOWLEDGE_PROPOSAL_NOTE_ORIGIN
 
 
 router = APIRouter()
@@ -41,6 +42,8 @@ async def list_public_ga_notes(
         .where(GaNote.knowledge_type.is_distinct_from(IT_NOTE_ORIGIN))
         .where(GaNote.knowledge_type.is_distinct_from(PX_EU_NOTE_ORIGIN))
         .where(GaNote.knowledge_type.is_distinct_from(HF_NOTE_ORIGIN))
+        # Knowledge proposals stay inside PrimeFlow: the watch page needs no login.
+        .where(GaNote.knowledge_type.is_distinct_from(KNOWLEDGE_PROPOSAL_NOTE_ORIGIN))
         .order_by(GaNote.created_at.desc())
         .limit(PUBLIC_NOTES_LIMIT)
     )

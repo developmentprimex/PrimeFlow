@@ -136,7 +136,10 @@ class KnowledgeProposalReviewTests(IsolatedAsyncioTestCase):
         self.mock_service(handle)
         response = await self.client.get(f"{self.path}/{self.proposal_id}")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["history"], [{"revision": 1}])
+        history = response.json()["history"]
+        self.assertEqual([item["revision"] for item in history], [1])
+        # PrimeFlow adds readable names; without a proposer or account they stay empty.
+        self.assertEqual((history[0]["proposer"], history[0]["channel"]), (None, "AI"))
 
     async def test_attachment_download_requires_reviewer_and_returns_original_bytes(self):
         content = b"original attachment"

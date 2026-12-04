@@ -2,7 +2,7 @@
 
 import base64
 from collections.abc import AsyncIterator
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
@@ -10,13 +10,15 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError, field_validator
 from python_multipart.exceptions import MultipartParseError
 from starlette.datastructures import UploadFile
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.formparsers import MultiPartException, MultiPartParser
 
 from app.api.deps import get_current_user
 from app.api.routers.knowledge_proposals import (
-    MAX_ATTACHMENT_BASE64_BYTES, MAX_ATTACHMENT_BYTES, _service_json,
+    MAX_ATTACHMENT_BASE64_BYTES, MAX_ATTACHMENT_BYTES, _people_response, _service_json,
     _service_request, attachment_response, valid_attachment_name,
 )
+from app.db import get_db
 from app.models.enums import UserRole
 from app.models.user import User
 
@@ -64,6 +66,8 @@ class SubmitInput(BaseModel):
     draft_id: UUID
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
     content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50_000)]
+    # DEF definim, RR rregullore, UDH udhëzues, CHK checklistë, TRJ trajnim, PRM prompt.
+    doc_type: Literal["DEF", "RR", "UDH", "CHK", "TRJ", "PRM"]
 
 
 class BodyTooLarge(MultiPartException):
@@ -149,24 +153,30 @@ async def submit_intake_draft(request: Request, author: Author) -> JSONResponse:
     except BodyTooLarge:
         raise HTTPException(413, "Teksti i draftit është shumë i gjatë.") from None
     except (ValidationError, ValueError):
-        raise HTTPException(422, "Kontrollo draftin, titullin dhe përmbajtjen e propozimit.") from None
-    return await _service_request(
+        raise HTTPException(422, "Kontrollo draftin, llojin, titullin dhe përmbajtjen e propozimit.") from None
+    response = await _service_request(
         "POST", "/intake/submit", errors=_intake_errors, json={
             "draft_id": payload.draft_id.hex, "title": payload.title, "content": payload.content,
-            "author_id": str(author.id),
+            "author_id": str(author.id), "doc_type": payload.doc_type,
         },
     )
+    # Managers see the PX Note at once instead of after the next sync.
+    from app.services.knowledge_proposal_notes import sync_knowledge_proposal_notes_safely
+
+    await sync_knowledge_proposal_notes_safely()
+    return response
 
 
 @router.get("/mine")
-async def own_proposals(author: Author, offset: Annotated[int, Query(ge=0, le=1000000)] = 0) -> JSONResponse:
-    return await _service_request("POST", "/intake/mine", errors=_intake_errors,
+async def own_proposals(author: Author, offset: Annotated[int, Query(ge=0, le=1000000)] = 0,
+                        db: AsyncSession = Depends(get_db)) -> JSONResponse:
+    return await _people_response(db, "POST", "/intake/mine", errors=_intake_errors,
                                   json={"author_id": str(author.id), "offset": offset})
 
 
 @router.get("/mine/{proposal_id}")
-async def own_proposal(author: Author, proposal_id: UUID) -> JSONResponse:
-    return await _service_request("POST", "/intake/mine/detail", errors=_intake_errors,
+async def own_proposal(author: Author, proposal_id: UUID, db: AsyncSession = Depends(get_db)) -> JSONResponse:
+    return await _people_response(db, "POST", "/intake/mine/detail", errors=_intake_errors,
                                   json={"author_id": str(author.id), "proposal_id": proposal_id.hex})
 
 
