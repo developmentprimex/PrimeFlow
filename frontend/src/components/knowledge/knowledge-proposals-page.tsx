@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { Check, Download, FileText, Loader2, RotateCw, X } from "lucide-react"
 
 import { KnowledgeDestination } from "@/components/knowledge/knowledge-destination"
+import { KnowledgeDiff } from "@/components/knowledge/knowledge-diff"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -31,11 +32,43 @@ type Proposal = {
   decided_at: string | null
   decision_comment: string | null
   revision: number
+  kind?: "ADD" | "UPDATE"
+  base_version?: number | null
+  previous_content?: string | null
+  // Names added by PrimeFlow: the person (asked by the AI), the account used, the channel and the reviewer.
+  proposer?: string | null
+  account_name?: string | null
+  channel?: string | null
+  decided_by_name?: string | null
 }
 
 type ProposalAttachment = { name: string; sha256: string }
 type ProposalDetail = Proposal & { history?: Proposal[]; attachments?: ProposalAttachment[] }
-type ProposalPage = { proposals: Proposal[]; next_offset: number | null }
+type ProposalPage = { proposals: Proposal[]; next_offset: number | null; pending_total?: number }
+
+const fileName = (path?: string | null) => (path ? path.split("/").pop() || path : "")
+
+function KindBadge({ proposal }: { proposal: Proposal }) {
+  if (proposal.kind === "UPDATE") return <Badge variant="outline" className="border-sky-200 bg-sky-50 text-sky-800">Ndryshim</Badge>
+  if (proposal.revision > 1) return <Badge variant="outline" className="border-violet-200 bg-violet-50 text-violet-800">Ridërguar v{proposal.revision}</Badge>
+  return <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-800">I ri</Badge>
+}
+
+function ProposerLabel({ proposal }: { proposal: Proposal }) {
+  const who = proposal.proposer || "I panjohur"
+  const sharedAccount = proposal.account_name && proposal.account_name !== who
+  return (
+    <span className="block min-w-0">
+      <span className="font-medium wrap-anywhere">{who}</span>
+      {proposal.channel || sharedAccount ? (
+        <span className="block text-xs text-muted-foreground wrap-anywhere">
+          {proposal.channel ? `përmes ${proposal.channel}` : null}
+          {sharedAccount ? `${proposal.channel ? " · " : ""}llogaria ${proposal.account_name}` : null}
+        </span>
+      ) : null}
+    </span>
+  )
+}
 type Result<T> = { ok: true; value: T; status: number } | { ok: false; error: string; status?: number }
 
 const dateFormatter = new Intl.DateTimeFormat("sq-AL", { dateStyle: "short", timeStyle: "short" })
@@ -66,20 +99,30 @@ async function readResult<T>(request: Promise<Response>): Promise<Result<T>> {
   }
 }
 
-function ProposalText({ proposal }: { proposal: Proposal }) {
+function ProposalFacts({ proposal }: { proposal: Proposal }) {
   return (
     <div className="space-y-4">
-      <dl className="grid gap-3 text-sm sm:grid-cols-2">
+      <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
         <div className="min-w-0"><dt className="text-muted-foreground">Projekti</dt><dd className="break-words font-medium">{proposal.project_id}</dd></div>
-        <div className="min-w-0"><dt className="text-muted-foreground">Dërguar nga</dt><dd className="break-words font-medium">{proposal.submitted_by}</dd></div>
+        <div className="min-w-0"><dt className="text-muted-foreground">Propozuar nga</dt><dd><ProposerLabel proposal={proposal} /></dd></div>
         <div><dt className="text-muted-foreground">Data e dërgimit</dt><dd>{dateLabel(proposal.created_at)}</dd></div>
-        <div><dt className="text-muted-foreground">Versioni</dt><dd>{proposal.revision}</dd></div>
+        <div><dt className="text-muted-foreground">Lloji · versioni</dt><dd className="flex flex-wrap items-center gap-2"><KindBadge proposal={proposal} /> v{proposal.revision}</dd></div>
       </dl>
       {proposal.target_path ? <KnowledgeDestination path={proposal.target_path} /> : null}
-      <section className="space-y-1">
-        <h3 className="text-sm font-semibold">Përmbajtja</h3>
-        <div className="max-h-80 overflow-auto rounded-md border bg-muted/30 p-4 text-sm whitespace-pre-wrap wrap-anywhere" tabIndex={0}>{proposal.content}</div>
-      </section>
+    </div>
+  )
+}
+
+function ProposalText({ proposal, showContent = true }: { proposal: Proposal; showContent?: boolean }) {
+  return (
+    <div className="space-y-4">
+      <ProposalFacts proposal={proposal} />
+      {showContent ? (
+        <section className="space-y-1">
+          <h3 className="text-sm font-semibold">Përmbajtja</h3>
+          <div className="max-h-80 overflow-auto rounded-md border bg-muted/30 p-4 text-sm whitespace-pre-wrap wrap-anywhere" tabIndex={0}>{proposal.content}</div>
+        </section>
+      ) : null}
       <section className="space-y-1">
         <h3 className="text-sm font-semibold">Arsyeja e propozimit</h3>
         <p className="text-sm whitespace-pre-wrap wrap-anywhere">{proposal.reason}</p>
@@ -101,7 +144,7 @@ function ProposalOutcome({ proposal }: { proposal: Proposal }) {
         <ProposalStatusBadge status={proposal.status} />
         {proposal.decided_at ? <span className="text-muted-foreground">{dateLabel(proposal.decided_at)}</span> : null}
       </div>
-      {proposal.decided_by ? <p className="wrap-anywhere"><span className="text-muted-foreground">Shqyrtuar nga</span> {proposal.decided_by}</p> : null}
+      {proposal.decided_by ? <p className="wrap-anywhere"><span className="text-muted-foreground">Shqyrtuar nga</span> {proposal.decided_by_name || proposal.decided_by}</p> : null}
       {proposal.decision_comment ? <p className="whitespace-pre-wrap wrap-anywhere">{proposal.decision_comment}</p> : null}
       {proposal.document_id ? <p className="wrap-anywhere"><span className="text-muted-foreground">Dokumenti</span> {proposal.document_id}</p> : null}
     </section>
@@ -138,7 +181,7 @@ function ProposalAttachments({ proposalPath, attachments }: { proposalPath: stri
 
   return (
     <section className="space-y-2 rounded-md border p-4 text-sm">
-      <h3 className="font-semibold">Skedarët origjinalë</h3>
+      <h3 className="font-semibold">Skedarët e shtuar ({attachments.length})</h3>
       <ul className="space-y-1">
         {attachments.map((attachment, index) => (
           <li key={`${attachment.sha256}-${index}`}>
@@ -151,6 +194,50 @@ function ProposalAttachments({ proposalPath, attachments }: { proposalPath: stri
         ))}
       </ul>
       {downloadError ? <p role="alert" className="text-destructive">{downloadError}</p> : null}
+    </section>
+  )
+}
+
+type Comparison = { id: string; label: string; before: string; beforeLabel: string }
+
+function comparisonsFor(proposal: ProposalDetail): Comparison[] {
+  const options: Comparison[] = []
+  if (proposal.kind === "UPDATE" && typeof proposal.previous_content === "string") {
+    const version = proposal.base_version ? ` v${proposal.base_version}` : ""
+    options.push({
+      id: "document", label: "Me dokumentin aktual", before: proposal.previous_content,
+      beforeLabel: `Dokumenti aktual · ${fileName(proposal.target_path)}${version}`,
+    })
+  }
+  const previous = proposal.history?.[0]
+  if (previous) {
+    options.push({
+      id: "revision", label: `Me versionin v${previous.revision} të propozimit`, before: previous.content,
+      beforeLabel: `Propozimi v${previous.revision}${previous.status === "REJECTED" ? " (i refuzuar)" : ""}`,
+    })
+  }
+  return options
+}
+
+function ProposalComparison({ proposal, options }: { proposal: ProposalDetail; options: Comparison[] }) {
+  const [choice, setChoice] = useState(options[0]?.id)
+  const current = options.find((option) => option.id === choice) ?? options[0]
+  if (!current) return null
+  return (
+    <section className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold">Çfarë ndryshon</h3>
+        {options.length > 1 ? (
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Krahaso">
+            {options.map((option) => (
+              <Button key={option.id} type="button" size="sm" variant={option.id === current.id ? "default" : "outline"}
+                aria-pressed={option.id === current.id} onClick={() => setChoice(option.id)}>{option.label}</Button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+      <KnowledgeDiff before={current.before} after={proposal.content} beforeLabel={current.beforeLabel}
+        afterLabel={`Propozimi v${proposal.revision}`} />
     </section>
   )
 }
@@ -171,7 +258,8 @@ function ProposalReview({ summary, onClose, onDecision, mine }: {
   const [outcome, setOutcome] = useState("")
   const rejectionComment = useRef<HTMLTextAreaElement>(null)
   const proposal = result?.ok ? result.value : undefined
-  const proposalPath = `${mine ? "/knowledge/intake/mine" : proposalsPath}/${summary.id}`
+  const comparisons = proposal ? comparisonsFor(proposal) : []
+  const proposalPath =`${mine ? "/knowledge/intake/mine" : proposalsPath}/${summary.id}`
 
   useEffect(() => {
     const controller = new AbortController()
@@ -227,7 +315,7 @@ function ProposalReview({ summary, onClose, onDecision, mine }: {
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose() }}>
-      <DialogContent className="sm:max-w-3xl" showCloseButton={!saving}>
+      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-6xl" showCloseButton={!saving}>
         <DialogHeader>
           <DialogTitle className="pr-5 wrap-anywhere">{proposal?.title ?? summary.title}</DialogTitle>
           <DialogDescription>{mine ? "Detajet e propozimit tënd" : "Shqyrtimi i propozimit për Knowledge PX"}</DialogDescription>
@@ -241,7 +329,17 @@ function ProposalReview({ summary, onClose, onDecision, mine }: {
           <p role="status" className="text-sm text-muted-foreground">Po ngarkohet propozimi…</p>
         ) : (
           <>
-            <ProposalText proposal={proposal} />
+            {comparisons.length ? (
+              <>
+                <ProposalText proposal={proposal} showContent={false} />
+                <ProposalComparison proposal={proposal} options={comparisons} />
+              </>
+            ) : (
+              <>
+                <p className="text-sm text-muted-foreground">Dokument i ri: i gjithë teksti më poshtë shtohet te Knowledge.</p>
+                <ProposalText proposal={proposal} />
+              </>
+            )}
             {proposal.attachments?.length ? <ProposalAttachments proposalPath={proposalPath} attachments={proposal.attachments} /> : null}
             <ProposalOutcome proposal={proposal} />
             {outcome ? <p role="status" className="text-sm font-medium">{outcome}</p> : null}
@@ -326,6 +424,8 @@ export function ProposalList({ mine = false }: { mine?: boolean }) {
   }
 
   const nextOffset = result?.ok ? result.value.next_offset : null
+  // "Mine" mixes statuses; the review list shows the reviewer once a proposal is decided.
+  const decided = mine || status !== "PENDING"
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -336,7 +436,8 @@ export function ProposalList({ mine = false }: { mine?: boolean }) {
                 setStatus(filter)
                 refreshList()
               }
-            }}>{statusLabels[filter]}</Button>
+            }}>{statusLabels[filter]}{filter === "PENDING" && result?.ok && typeof result.value.pending_total === "number"
+              ? ` (${result.value.pending_total})` : ""}</Button>
           ))}
         </div>}
         <Button variant="outline" size="sm" onClick={refreshList}><RotateCw /> Rifresko</Button>
@@ -347,21 +448,40 @@ export function ProposalList({ mine = false }: { mine?: boolean }) {
         ) : !result ? (
           <p role="status" className="p-6 text-sm text-muted-foreground">Po ngarkohen propozimet…</p>
         ) : result.value.proposals.length ? (
-          <table className="w-full min-w-[620px] text-left text-sm">
+          <table className="w-full min-w-[900px] text-left text-sm">
             <thead className="border-b bg-muted/40 text-muted-foreground">
-              <tr><th scope="col" className="px-4 py-3 font-medium">Propozimi</th><th scope="col" className="px-4 py-3 font-medium">Projekti</th><th scope="col" className="px-4 py-3 font-medium">Dërguar më</th><th scope="col" className="px-4 py-3 font-medium">Statusi</th></tr>
+              <tr>
+                <th scope="col" className="w-12 px-3 py-3 text-right font-medium">NR</th>
+                <th scope="col" className="px-4 py-3 font-medium">Propozimi</th>
+                <th scope="col" className="px-4 py-3 font-medium">Lloji</th>
+                <th scope="col" className="px-4 py-3 font-medium">Projekti</th>
+                <th scope="col" className="px-4 py-3 font-medium">Propozuar nga</th>
+                <th scope="col" className="px-4 py-3 font-medium">Dërguar më</th>
+                {decided ? <th scope="col" className="px-4 py-3 font-medium">Shqyrtuar nga</th> : null}
+                <th scope="col" className="px-4 py-3 font-medium">Statusi</th>
+              </tr>
             </thead>
             <tbody className="divide-y">
-              {result.value.proposals.map((proposal) => (
+              {result.value.proposals.map((proposal, index) => (
                 <tr key={proposal.id} className="hover:bg-muted/30">
-                  <th scope="row" className="max-w-96 px-4 py-3 font-medium">
+                  <td className="px-3 py-3 text-right align-top tabular-nums text-muted-foreground">{offset + index + 1}</td>
+                  <th scope="row" className="max-w-96 px-4 py-3 align-top font-medium">
                     <button type="button" className="flex items-start gap-2 text-left wrap-anywhere hover:underline" onClick={() => setSelected(proposal)}>
-                      <FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" /> {proposal.title}
+                      <FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <span>
+                        {proposal.title}
+                        {proposal.kind === "UPDATE" && proposal.target_path ? (
+                          <span className="block text-xs font-normal text-muted-foreground">{fileName(proposal.target_path)}</span>
+                        ) : null}
+                      </span>
                     </button>
                   </th>
-                  <td className="px-4 py-3">{proposal.project_id}</td>
-                  <td className="px-4 py-3 whitespace-nowrap">{dateLabel(proposal.created_at)}</td>
-                  <td className="px-4 py-3"><ProposalStatusBadge status={proposal.status} /></td>
+                  <td className="px-4 py-3 align-top"><KindBadge proposal={proposal} /></td>
+                  <td className="px-4 py-3 align-top wrap-anywhere">{proposal.project_id}</td>
+                  <td className="max-w-56 px-4 py-3 align-top"><ProposerLabel proposal={proposal} /></td>
+                  <td className="px-4 py-3 align-top whitespace-nowrap">{dateLabel(proposal.created_at)}</td>
+                  {decided ? <td className="px-4 py-3 align-top wrap-anywhere">{proposal.decided_by_name || "—"}</td> : null}
+                  <td className="px-4 py-3 align-top"><ProposalStatusBadge status={proposal.status} /></td>
                 </tr>
               ))}
             </tbody>

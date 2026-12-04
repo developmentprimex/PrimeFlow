@@ -373,9 +373,10 @@ function FolderContents({ path, revision, onSaved, onNavigate, onChanged, struct
           ) : null}
           {state.data.files.length ? (
             <ul className="divide-y">
-              {state.data.files.map((file) => (
+              {state.data.files.map((file, index) => (
                 <li key={file.name} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3">
                   <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span className="w-6 shrink-0 text-right text-xs tabular-nums text-muted-foreground" aria-label={`Nr. ${index + 1}`}>{index + 1}</span>
                     <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                     <div className="min-w-0">
                       <p className="break-words text-sm font-medium">{file.name}</p>

@@ -15,9 +15,13 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_manager_or_admin
 from app.config import settings
+from app.db import get_db
+from app.models.oauth import OAuthClient
 from app.models.user import User
 
 router = APIRouter()
@@ -123,21 +127,74 @@ async def _service_request(method: str, suffix: str = "", **kwargs) -> JSONRespo
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
+def _user_id(value: object) -> UUID | None:
+    try:
+        return UUID(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def proposal_channel(item: Mapping, clients: Mapping[str, str | None]) -> str:
+    """Where the proposal was written: the AI client's name, PrimeFlow upload, or AI."""
+    client_id = item.get("client_id")
+    if isinstance(client_id, str) and client_id:
+        return clients.get(client_id) or "AI"
+    if str(item.get("source") or "").startswith("Ngarkim PrimeFlow"):
+        return "PrimeFlow"
+    return "AI"
+
+
+async def with_people(db: AsyncSession, result: dict) -> dict:
+    """Add readable names: the person who proposed, the PrimeFlow account, the reviewer and the channel.
+
+    Several people may share one AI account, so the person comes from ``proposed_by`` (asked by the
+    assistant) and the account from ``submitted_by``. A PrimeFlow upload is proposed by its own user.
+    """
+    items: list[dict] = []
+    for item in result.get("proposals", []) if "proposals" in result else [result, *result.get("history", [])]:
+        if isinstance(item, dict):
+            items.append(item)
+    user_ids = {uid for item in items for key in ("submitted_by", "decided_by") if (uid := _user_id(item.get(key)))}
+    client_ids = {item["client_id"] for item in items if isinstance(item.get("client_id"), str) and item["client_id"]}
+    names: dict[UUID, str] = {}
+    if user_ids:
+        rows = await db.execute(select(User.id, User.full_name, User.username).where(User.id.in_(user_ids)))
+        names = {uid: full_name or username or "" for uid, full_name, username in rows}
+    clients: dict[str, str | None] = {}
+    if client_ids:
+        rows = await db.execute(select(OAuthClient.client_id, OAuthClient.client_name).where(OAuthClient.client_id.in_(client_ids)))
+        clients = dict(rows.all())
+    for item in items:
+        account = names.get(_user_id(item.get("submitted_by"))) if _user_id(item.get("submitted_by")) else None
+        item["account_name"] = account
+        item["decided_by_name"] = names.get(_user_id(item.get("decided_by"))) if _user_id(item.get("decided_by")) else None
+        item["channel"] = proposal_channel(item, clients)
+        proposed_by = item.get("proposed_by")
+        item["proposer"] = proposed_by.strip() if isinstance(proposed_by, str) and proposed_by.strip() else account
+    return result
+
+
+async def _people_response(db: AsyncSession, method: str, suffix: str = "", **kwargs) -> JSONResponse:
+    result = await with_people(db, await _service_json(method, suffix, **kwargs))
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
 @router.get("")
 async def list_proposals(
     _: Reviewer,
     status: ProposalStatus | None = None,
     offset: Annotated[int, Query(ge=0)] = 0,
+    db: AsyncSession = Depends(get_db),
 ) -> JSONResponse:
     params: dict[str, str | int] = {"offset": offset}
     if status is not None:
         params["status"] = status
-    return await _service_request("GET", params=params)
+    return await _people_response(db, "GET", params=params)
 
 
 @router.get("/{proposal_id}")
-async def get_proposal(proposal_id: UUID, _: Reviewer) -> JSONResponse:
-    return await _service_request("GET", f"/{proposal_id.hex}")
+async def get_proposal(proposal_id: UUID, _: Reviewer, db: AsyncSession = Depends(get_db)) -> JSONResponse:
+    return await _people_response(db, "GET", f"/{proposal_id.hex}")
 
 
 @router.get("/{proposal_id}/attachments/{sha256}")
@@ -178,11 +235,13 @@ def attachment_response(result: dict, sha256: str, preview: bool = False) -> Res
 
 
 @router.post("/{proposal_id}/decision")
-async def decide_proposal(proposal_id: UUID, payload: DecisionRequest, reviewer: Reviewer) -> JSONResponse:
+async def decide_proposal(
+    proposal_id: UUID, payload: DecisionRequest, reviewer: Reviewer, db: AsyncSession = Depends(get_db),
+) -> JSONResponse:
     comment = payload.comment.strip()
     if payload.decision == "REJECT" and not comment:
         raise HTTPException(status_code=422, detail="Shkruaj arsyen e refuzimit.")
-    return await _service_request(
+    result = await with_people(db, await _service_json(
         "POST",
         f"/{proposal_id.hex}/decision",
         json={
@@ -191,4 +250,9 @@ async def decide_proposal(proposal_id: UUID, payload: DecisionRequest, reviewer:
             "comment": comment,
             "reviewer_id": str(reviewer.id),
         },
-    )
+    ))
+    # Close the proposal's PX Note at once instead of waiting for the next sync.
+    from app.services.knowledge_proposal_notes import sync_knowledge_proposal_notes_safely
+
+    await sync_knowledge_proposal_notes_safely()
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})

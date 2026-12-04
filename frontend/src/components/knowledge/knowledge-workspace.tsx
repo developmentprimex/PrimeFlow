@@ -14,7 +14,7 @@ import { useAuth } from "@/lib/auth"
 import { cn } from "@/lib/utils"
 
 const sections = [
-  { id: "", label: "Biblioteka", icon: BookOpen },
+  { id: "", label: "Knowledge i miratuar", icon: BookOpen },
   { id: "te-mijat", label: "Propozimet e mia", icon: History },
   { id: "shqyrtim", label: "Për shqyrtim", icon: ClipboardCheck, reviewer: true },
   { id: "struktura", label: "Dosjet e serverit", icon: FolderTree, reviewer: true },
@@ -164,21 +164,36 @@ function Library() {
           {error ? <div className="space-y-2 p-4 text-sm">
             <p role="alert">Dokumentet nuk u ngarkuan.</p>
             <Button variant="outline" size="sm" onClick={() => { setError(false); setReload((value) => value + 1) }}>Provo përsëri</Button>
-          </div> : !catalog ? <p role="status" className="p-4 text-sm text-muted-foreground">Po ngarkohet biblioteka…</p>
+          </div> : !catalog ? <p role="status" className="p-4 text-sm text-muted-foreground">Po ngarkohet knowledge-i…</p>
             : catalog.documents.length ? (
-              <ul className="divide-y">
-                {catalog.documents.map((doc) => (
-                  <li key={doc.id}>
-                    <button type="button" onClick={() => setSelected(doc)}
-                      className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring">
-                      <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                      <span className="min-w-0 flex-1 wrap-anywhere text-sm font-medium">{doc.title}</span>
-                      <span className="shrink-0 text-xs text-muted-foreground">{dates.format(new Date(doc.approval_date))}</span>
-                      <Eye className="size-4 shrink-0" aria-hidden />
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[520px] text-left text-sm">
+                  <thead className="border-b bg-muted/40 text-muted-foreground">
+                    <tr>
+                      <th scope="col" className="w-12 px-3 py-2.5 text-right font-medium">NR</th>
+                      <th scope="col" className="px-4 py-2.5 font-medium">Dokumenti</th>
+                      <th scope="col" className="w-24 px-4 py-2.5 font-medium">Versioni</th>
+                      <th scope="col" className="w-36 px-4 py-2.5 font-medium">Miratuar më</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {catalog.documents.map((doc, index) => (
+                      <tr key={doc.id} className="hover:bg-muted/40">
+                        <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{offset + index + 1}</td>
+                        <th scope="row" className="px-4 py-2.5 font-medium">
+                          <button type="button" onClick={() => setSelected(doc)}
+                            className="flex items-center gap-2 text-left wrap-anywhere hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+                            <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden /> {doc.title}
+                            <Eye className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                          </button>
+                        </th>
+                        <td className="px-4 py-2.5 tabular-nums">v{doc.version}</td>
+                        <td className="px-4 py-2.5 whitespace-nowrap text-muted-foreground">{dates.format(new Date(doc.approval_date))}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             ) : <p className="p-4 text-sm text-muted-foreground">Ende s’ka propozime të publikuara në këtë koleksion.</p>}
           {catalog && (offsets.length > 1 || catalog.next_offset !== null) && (
             <div className="flex justify-end gap-2 border-t p-3">
@@ -196,6 +211,25 @@ function Library() {
   )
 }
 
+/** How many proposals wait for review; read again whenever the view changes. */
+function usePendingTotal(reviewer: boolean, view: string) {
+  const { apiFetch } = useAuth()
+  const [total, setTotal] = useState(0)
+  useEffect(() => {
+    if (!reviewer) return
+    const controller = new AbortController()
+    void apiFetch("/knowledge/proposals?status=PENDING&offset=0", { cache: "no-store", signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) return
+        const body: { pending_total?: unknown } = await response.json()
+        if (!controller.signal.aborted && typeof body.pending_total === "number") setTotal(body.pending_total)
+      })
+      .catch(() => undefined)
+    return () => controller.abort()
+  }, [apiFetch, reviewer, view])
+  return reviewer ? total : 0
+}
+
 export function KnowledgeWorkspace() {
   const { user, loading } = useAuth()
   const params = useSearchParams()
@@ -203,6 +237,7 @@ export function KnowledgeWorkspace() {
   const visible = sections.filter((item) => !("reviewer" in item) || reviewer)
   const requested = params.get("pamja") || ""
   const selected = requested === "propozo" || visible.some((section) => section.id === requested) ? requested : ""
+  const pending = usePendingTotal(reviewer, selected)
 
   if (loading || !user) return <p role="status" className="text-sm text-muted-foreground">Po kontrollohet qasja…</p>
   return (
@@ -220,7 +255,11 @@ export function KnowledgeWorkspace() {
         {visible.map(({ id, label, icon: Icon }) => (
           <Link key={id} href={sectionHref(id)} aria-current={id === selected ? "page" : undefined}
             className={cn("-mb-px flex items-center gap-2 border-b-2 border-transparent px-1 py-3 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
-              id === selected && "border-primary text-foreground")}><Icon className="size-4" aria-hidden /> {label}</Link>
+              id === selected && "border-primary text-foreground")}><Icon className="size-4" aria-hidden /> {label}
+            {id === "shqyrtim" && pending ? (
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900 tabular-nums dark:bg-amber-900/50 dark:text-amber-100"
+                aria-label={`${pending} në pritje`}>{pending}</span>
+            ) : null}</Link>
         ))}
       </nav>
       {selected === "propozo" ? <div className="max-w-3xl"><IntakeForm key={user.id} /></div>

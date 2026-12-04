@@ -1,0 +1,163 @@
+﻿"""PX Notes for Knowledge PX proposals and the names shown in the review list."""
+
+import asyncio
+import os
+import uuid
+from unittest.mock import AsyncMock
+
+os.environ.setdefault("JWT_SECRET", "test-only-secret")
+os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://u:p@localhost/test")
+
+from app.api.routers import knowledge_proposals as api  # noqa: E402
+from app.services import knowledge_proposal_notes as notes  # noqa: E402
+
+ACCOUNT = uuid.UUID("3d878d99-72fb-46ef-9617-9ce254a49b6c")
+
+
+class Scalars(list):
+    def all(self):
+        return list(self)
+
+
+class Result:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def scalars(self):
+        return Scalars(self.rows)
+
+    def all(self):
+        return list(self.rows)
+
+    def __iter__(self):
+        return iter(self.rows)
+
+
+def proposal(**overrides):
+    return {
+        "id": "a" * 32, "revision": 1, "project_id": "AMAZON_FEINKOST", "title": "Kontrolli i etiketave",
+        "status": "PENDING", "submitted_by": str(ACCOUNT), "created_at": "2026-12-04T08:00:00+00:00",
+        "target_path": "02_PROJECTS/AMAZON_FEINKOST/01_Instructions/x.md", "kind": "ADD",
+        "proposed_by": "AB", "client_id": "client-chatgpt", "source": "ChatGPT",
+        **overrides,
+    }
+
+
+def test_note_title_is_upper_case_with_project_or_topic():
+    content = notes.proposal_note_content(proposal(), proposer="AB", channel="ChatGPT", account="Laurent Hoxha")
+    title, detail, hint = content.split("\n")
+    assert title == "PRP:KNOWLEDGE AMAZON_FEINKOST: KONTROLLI I ETIKETAVE"
+    assert detail == "Dokument i ri. Propozuar nga AB përmes ChatGPT (llogaria Laurent Hoxha)."
+    assert hint == "Shqyrtoje te Knowledge PX → Për shqyrtim."
+
+    general = proposal(project_id="PX_GLOBAL", target_path="00_PX_BASICS/KNOWLEDGE_GENERAL/x.md", title="Ngjyrat")
+    assert notes.proposal_note_content(general, proposer="AB", channel="AI", account=None).startswith(
+        "PRP:KNOWLEDGE KNOWLEDGE GENERAL: NGJYRAT")
+    ga = proposal(project_id="PX_GLOBAL", target_path="01_GA_KNOWLEDGE/x.md", title="Rregull")
+    assert notes.proposal_note_content(ga, proposer="GA", channel="Claude", account="GA").startswith(
+        "PRP:KNOWLEDGE GA KNOWLEDGE: RREGULL")
+
+
+def test_update_and_resubmission_are_described():
+    update = proposal(kind="UPDATE", target_path="02_PROJECTS/MST/01_Instructions/Udhezues.md", revision=2)
+    detail = notes.proposal_note_content(update, proposer="Laurent Hoxha", channel="PrimeFlow", account="Laurent Hoxha").split("\n")[1]
+    assert detail == "Ndryshim i Udhezues.md, ridërguar (versioni 2). Propozuar nga Laurent Hoxha përmes PrimeFlow."
+
+
+def test_each_revision_has_its_own_stable_note():
+    assert notes.proposal_note_id("a" * 32, 1) == notes.proposal_note_id("a" * 32, 1)
+    assert notes.proposal_note_id("a" * 32, 1) != notes.proposal_note_id("a" * 32, 2)
+
+
+def test_channel_names_the_ai_client_or_primeflow():
+    assert api.proposal_channel({"client_id": "c1"}, {"c1": "ChatGPT"}) == "ChatGPT"
+    assert api.proposal_channel({"client_id": "c2"}, {}) == "AI"
+    assert api.proposal_channel({"source": "Ngarkim PrimeFlow d1 | x.pdf"}, {}) == "PrimeFlow"
+    assert api.proposal_channel({"source": "Email"}, {}) == "AI"
+
+
+def test_people_shows_the_person_who_proposed_not_only_the_shared_account():
+    db = AsyncMock()
+    db.execute.side_effect = [Result([(ACCOUNT, "Laurent Hoxha", "lh")]), Result([("client-chatgpt", "ChatGPT")])]
+    upload = proposal(id="b" * 32, proposed_by=None, client_id=None, source="Ngarkim PrimeFlow d | f.pdf")
+    result = asyncio.run(api.with_people(db, {"proposals": [proposal(), upload]}))
+    shared, uploaded = result["proposals"]
+    assert (shared["proposer"], shared["account_name"], shared["channel"]) == ("AB", "Laurent Hoxha", "ChatGPT")
+    assert (uploaded["proposer"], uploaded["channel"]) == ("Laurent Hoxha", "PrimeFlow")
+
+
+def test_people_names_the_reviewer_in_details_and_history():
+    reviewer = uuid.uuid4()
+    db = AsyncMock()
+    db.execute.side_effect = [Result([(ACCOUNT, "Laurent Hoxha", "lh"), (reviewer, "Arta Krasniqi", "ak")]), Result([])]
+    detail = {**proposal(revision=2), "history": [proposal(status="REJECTED", decided_by=str(reviewer))]}
+    result = asyncio.run(api.with_people(db, detail))
+    assert result["history"][0]["decided_by_name"] == "Arta Krasniqi"
+    assert result["proposer"] == "AB"
+
+
+def test_sync_opens_notes_for_new_proposals_and_closes_decided_ones(monkeypatch):
+    pending = proposal()
+    decided_note = uuid.uuid4()
+    monkeypatch.setattr(notes, "_pending_proposals", AsyncMock(return_value=[pending]))
+    inserted = []
+
+    class FakeInsert:
+        def values(self, rows):
+            inserted.extend(rows)
+            return self
+
+        def on_conflict_do_nothing(self, **_):
+            return self
+
+    monkeypatch.setattr(notes, "insert", lambda _model: FakeInsert())
+    db = AsyncMock()
+    db.execute.side_effect = [
+        Result([]),                                   # no note yet
+        Result([(ACCOUNT, "Laurent Hoxha")]),         # account name
+        Result([("client-chatgpt", "ChatGPT")]),      # AI client name
+        None,                                         # insert
+        Result([decided_note]),                       # open proposal notes
+        None,                                         # close decided
+    ]
+    added = asyncio.run(notes.sync_knowledge_proposal_notes(db))
+
+    assert added == 1
+    row = inserted[0]
+    assert row["id"] == notes.proposal_note_id(pending["id"], 1)
+    assert row["content"].startswith("PRP:KNOWLEDGE AMAZON_FEINKOST: KONTROLLI I ETIKETAVE\n")
+    assert "Propozuar nga AB përmes ChatGPT (llogaria Laurent Hoxha)" in row["content"]
+    assert row["created_by"] == ACCOUNT and row["knowledge_type"] == notes.KNOWLEDGE_PROPOSAL_NOTE_ORIGIN
+    close = db.execute.await_args_list[5].args[0]
+    assert "UPDATE ga_notes" in str(close)
+    db.commit.assert_awaited_once()
+
+
+def test_sync_keeps_existing_notes_and_closes_nothing_still_pending(monkeypatch):
+    pending = proposal()
+    note_id = notes.proposal_note_id(pending["id"], 1)
+    monkeypatch.setattr(notes, "_pending_proposals", AsyncMock(return_value=[pending]))
+    db = AsyncMock()
+    db.execute.side_effect = [Result([note_id]), Result([note_id])]
+    assert asyncio.run(notes.sync_knowledge_proposal_notes(db)) == 0
+    assert db.execute.await_count == 2
+    db.commit.assert_not_awaited()
+
+
+def test_sync_closes_nothing_when_the_list_cannot_be_read(monkeypatch):
+    monkeypatch.setattr(notes, "_pending_proposals", AsyncMock(return_value=None))
+    db = AsyncMock()
+    assert asyncio.run(notes.sync_knowledge_proposal_notes(db)) == 0
+    db.execute.assert_not_awaited()
+
+
+def test_pending_list_is_read_page_by_page(monkeypatch):
+    pages = [{"proposals": [proposal()], "next_offset": 20}, {"proposals": [proposal(id="c" * 32)], "next_offset": None}]
+    service = AsyncMock(side_effect=pages)
+    monkeypatch.setattr(api, "_service_json", service)
+    assert [item["id"] for item in asyncio.run(notes._pending_proposals())] == ["a" * 32, "c" * 32]
+    assert service.await_args_list[1].kwargs["params"] == {"status": "PENDING", "offset": 20}
+
+
+def test_unknown_account_is_not_used_as_note_author():
+    assert notes._uuid("not-a-uuid") is None

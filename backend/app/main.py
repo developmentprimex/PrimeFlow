@@ -16,6 +16,7 @@ from app.api.routers import api_router
 from app.api.routers.ga_caldav import router as ga_caldav_router
 from app.config import settings
 from app.jobs.recording_files_archive import run_recording_files_archive_forever
+from app.services.knowledge_proposal_notes import run_knowledge_proposal_notes_forever
 from app.services.meetings_report_scheduler import run_meetings_report_scheduler_forever
 from app.services.m3_reporting_points_scheduler import run_m3_reporting_points_scheduler_forever
 from app.services.reporting_points_auto_scheduler import run_reporting_points_auto_scheduler_forever
@@ -63,6 +64,7 @@ app.include_router(oauth_public_router)
 
 listener_task: asyncio.Task | None = None
 recording_files_archive_task: asyncio.Task | None = None
+knowledge_proposal_notes_task: asyncio.Task | None = None
 scheduler_task: asyncio.Task | None = None
 system_task_daily_reconciliation_task: asyncio.Task | None = None
 meetings_report_scheduler_task: asyncio.Task | None = None
@@ -98,6 +100,9 @@ async def _startup() -> None:
         ga_personal_generation_task = asyncio.create_task(run_ga_personal_generation_forever())
     global recording_files_archive_task
     recording_files_archive_task = asyncio.create_task(run_recording_files_archive_forever())
+    global knowledge_proposal_notes_task
+    if settings.KNOWLEDGE_PROPOSALS_INTERNAL_URL.strip():
+        knowledge_proposal_notes_task = asyncio.create_task(run_knowledge_proposal_notes_forever())
     global m3_reporting_points_scheduler_task
     global reporting_points_auto_scheduler_task
     global today_print_report_freeze_scheduler_task, tomorrow_plan_scheduler_task
@@ -165,6 +170,14 @@ async def _shutdown() -> None:
         except asyncio.CancelledError:
             pass
         recording_files_archive_task = None
+    global knowledge_proposal_notes_task
+    if knowledge_proposal_notes_task is not None:
+        knowledge_proposal_notes_task.cancel()
+        try:
+            await knowledge_proposal_notes_task
+        except asyncio.CancelledError:
+            pass
+        knowledge_proposal_notes_task = None
     global m3_reporting_points_scheduler_task
     global reporting_points_auto_scheduler_task
     global today_print_report_freeze_scheduler_task, tomorrow_plan_scheduler_task
