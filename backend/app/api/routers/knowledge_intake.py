@@ -7,7 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
 from python_multipart.exceptions import MultipartParseError
 from starlette.datastructures import UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,20 +44,10 @@ _intake_errors = {
 
 
 class DraftInput(BaseModel):
+    """The destination is not chosen: after approval the document lands in the folder of its type."""
+
     project_id: Annotated[str, StringConstraints(pattern=PROJECT_ID_PATTERN)]
     instruction: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
-    target_folder: Annotated[str, StringConstraints(min_length=1, max_length=1024)]
-
-    @field_validator("target_folder")
-    @classmethod
-    def relative_folder(cls, folder: str) -> str:
-        if (
-            not folder.isprintable()
-            or any(character in folder for character in '\\:*?"<>|')
-            or any(not part or part.endswith((".", " ")) for part in folder.split("/"))
-        ):
-            raise ValueError("Expected a relative folder path")
-        return folder
 
 
 class SubmitInput(BaseModel):
@@ -66,8 +56,8 @@ class SubmitInput(BaseModel):
     draft_id: UUID
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
     content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50_000)]
-    # DEF definim, RR rregullore, UDH udhëzues, CHK checklistë, TRJ trajnim, PRM prompt.
-    doc_type: Literal["DEF", "RR", "UDH", "CHK", "TRJ", "PRM"]
+    # DEF definim, RR rregullore, CHK checklistë (also the work steps and KO1/KO2), TRJ trajnim, PRM prompt.
+    doc_type: Literal["DEF", "RR", "CHK", "TRJ", "PRM"]
 
 
 class BodyTooLarge(MultiPartException):
@@ -93,11 +83,10 @@ async def _draft_files(request: Request) -> tuple[DraftInput, list[dict[str, str
     try:
         form = await parser.parse()
         try:
-            if set(form) != {"project_id", "instruction", "target_folder", "files"}:
+            # target_folder is still accepted from pages opened before the change, and ignored.
+            if set(form) - {"target_folder"} != {"project_id", "instruction", "files"}:
                 raise HTTPException(422, _draft_invalid)
-            fields = DraftInput(
-                project_id=form["project_id"], instruction=form["instruction"], target_folder=form["target_folder"],
-            )
+            fields = DraftInput(project_id=form["project_id"], instruction=form["instruction"])
             files: list[dict[str, str]] = []
             total = 0
             for upload in form.getlist("files"):

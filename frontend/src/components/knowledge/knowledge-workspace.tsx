@@ -23,7 +23,7 @@ const sections = [
 ] as const
 const base = "/knowledge/intake/library"
 const general = "PX_GLOBAL"
-const projectName = (id: string) => id === general ? "Knowledge General" : id
+const projectName = (id: string) => id === general ? "PX (për të gjithë)" : id
 const sectionHref = (id: string) => id ? `/knowledge?pamja=${id}` : "/knowledge"
 const dates = new Intl.DateTimeFormat("sq", { dateStyle: "medium" })
 

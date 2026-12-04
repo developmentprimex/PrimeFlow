@@ -28,10 +28,8 @@ class KnowledgeIntakeTests(IsolatedAsyncioTestCase):
         self.addCleanup(app.dependency_overrides.pop, get_current_user, None)
         self.path = "/api/knowledge/intake"
         self.draft_id = uuid4().hex
-        self.data = {
-            "project_id": "MST", "instruction": "Përmblidh specifikimet.",
-            "target_folder": "05_Source_Data/Për punë",
-        }
+        # No folder is chosen: the approved document lands in the folder of its type.
+        self.data = {"project_id": "MST", "instruction": "Përmblidh specifikimet."}
         self.uploads = [("files", ("Spec.PDF", b"%PDF-1.7", "application/pdf"))]
         self.service_url = "http://127.0.0.1:8771/internal/knowledge-proposals"
         self.secret = "intake-test-service-secret"
@@ -124,7 +122,7 @@ class KnowledgeIntakeTests(IsolatedAsyncioTestCase):
         draft = {
             "draft_id": self.draft_id, "title": "Specifikimet", "content": "Përmbajtja",
             "files": [{"name": "Spec.PDF", "sha256": "a" * 64}], "sources": [], "warnings": [],
-            "target_path": "02_PROJECTS/MST/05_Source_Data/Për punë",
+            "target_path": f"02_PROJECTS/MST/{self.draft_id}/README.md",
         }
 
         def handle(request):
@@ -142,23 +140,27 @@ class KnowledgeIntakeTests(IsolatedAsyncioTestCase):
         self.assertEqual(response.json(), draft)
         factory.assert_called_once_with(timeout=120, trust_env=False, follow_redirects=False)
 
+    async def test_draft_from_a_page_opened_before_the_type_folders_ignores_its_folder(self):
+        self.authenticate()
+
+        def handle(request):
+            self.assertNotIn("target_folder", json.loads(request.content))
+            return httpx.Response(200, json={"draft_id": self.draft_id})
+
+        self.mock_service(handle)
+        response = await self.client.post(f"{self.path}/draft", data={**self.data, "target_folder": "01_Instructions"},
+                                          files=self.uploads)
+        self.assertEqual(response.status_code, 200, response.text)
+
     async def test_invalid_draft_fields_files_and_size_are_rejected_locally(self):
         self.authenticate()
-        missing_target = {key: value for key, value in self.data.items() if key != "target_folder"}
+        missing_project = {key: value for key, value in self.data.items() if key != "project_id"}
         for data, uploads, status in (
-            (missing_target, self.uploads, 422),
+            (missing_project, self.uploads, 422),
             ({**self.data, "author_id": "someone-else"}, self.uploads, 422),
             ({**self.data, "instruction": "  "}, self.uploads, 422),
             ({**self.data, "instruction": "x" * 2001}, self.uploads, 422),
             ({**self.data, "project_id": "../MST"}, self.uploads, 422),
-            *(
-                ({**self.data, "target_folder": folder}, self.uploads, 422)
-                for folder in (
-                    "", " ", "/05_Source_Data", "../05_Source_Data", "05_Source_Data/../01_Instructions",
-                    "05_Source_Data/./Q4", "05_Source_Data//Q4", "05_Source_Data/Q4/",
-                    "C:/05_Source_Data", r"05_Source_Data\Q4", r"\\server\folder",
-                )
-            ),
             (self.data, [("files", ("malware.exe", b"x", "application/octet-stream"))], 422),
             (self.data, [("files", ("../Spec.pdf", b"x", "application/pdf"))], 422),
             (self.data, [("files", ("Spec.docx", b"", "application/octet-stream"))], 422),

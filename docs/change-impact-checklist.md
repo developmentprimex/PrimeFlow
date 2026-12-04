@@ -875,11 +875,16 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   dhe projektet/departamentet që duhen regjistruar në shërbim.
   Menaxherët dhe adminët shtojnë skedarë (deri 30 MB, kufiri i gateway-t) dhe i
   fshijnë; fshirja i zhvendos te dosja e fshehtë `.deleted` në rrënjë.
-  `00_START_HERE.txt`, `04_APPROVALS_AND_REGISTRY` dhe dosjet standarde të
-  njësive mbrohen. `01_GA_KNOWLEDGE` nuk merr ngarkime as fshirje nga PrimeFlow:
-  e shkruan vetëm GA me propozime `PX_GLOBAL` → `GA_KNOWLEDGE` (shërbimi i
-  pranon vetëm nga ID-të te `proposals.ga_authors`), një menaxher tjetër i
-  miraton dhe i lexon gjithë stafi. Dosja në server është vetëm-lexim për përdoruesit; shkruan
+  `00_START_HERE.txt` dhe dosjet standarde të njësive mbrohen. Pema ka tri
+  rrënjë: `00_PX_BASICS` (për të gjithë; edhe knowledge që dërgon GA shkon këtu),
+  `02_PROJECTS/<PROJEKTI>` dhe `07_DEPARTMENTS/<DEP>`. Çdo njësi, edhe
+  `00_PX_BASICS`, ka të njëjtat dosje: `01_DEFINIME` (DEF), `02_RREGULLORE` (RR),
+  `03_CHECKLISTA` (CHK, edhe hapat e punës dhe KO1/KO2), `04_TRAJNIME` (TRJ),
+  `05_PROMPTS` (PRM), `06_TEMPLATES` dhe `07_BURIME` (pa ID); VS/VL hapen brenda
+  dosjes së llojit. Ish-dosjet `01_GA_KNOWLEDGE`, `03_CONTROL_STANDARDS`,
+  `04_APPROVALS_AND_REGISTRY`, `05_TEST_CASES` dhe `KNOWLEDGE_GENERAL` u hoqën
+  (kopje në `D:\PrimeFlowKnowledge\backup-structure-20261204`). Dosja private e GA-së
+  nuk preket. Dosja në server është vetëm-lexim për përdoruesit; shkruan
   vetëm SYSTEM (PrimeFlow dhe shërbimi Knowledge).
 - Propozimet e Knowledge PX ruajnë `proposed_by` (personi që e thotë AI-ja, se
   disa njerëz mund të përdorin një llogari ChatGPT) dhe `client_id` (ChatGPT,
@@ -892,16 +897,19 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Notes dhe pikat e raporteve që lexojnë PX Notes të reja, por jo në faqen
   publike `watch/ga-notes`. Ndryshimet e dokumenteve dhe ridërgimet shfaqen anë
   për anë (`lib/text-diff.ts`, `knowledge-diff.tsx`).
-- Çdo dokument Knowledge ka lloj dhe ID: `DEF`, `RR`, `UDH`, `CHK`, `TRJ`, `PRM`
-  (`lib/knowledge-doc-types.ts`) dhe ID `NIVELI-LLOJI-NNN` (p.sh. `GA-RR-001`,
-  `PX-DEF-003`, `GD-CHK-002`). Numrin e jep shërbimi Knowledge (tabela
+- Çdo dokument Knowledge ka lloj dhe ID: `DEF`, `RR`, `CHK`, `TRJ`, `PRM`
+  (`lib/knowledge-doc-types.ts`; ish-`UDH` u bë `CHK` me numra të rinj) dhe ID
+  `NIVELI-LLOJI-NNN` (p.sh. `PX-DEF-003`, `GD-CHK-012`). Lloji vendos edhe dosjen:
+  shërbimi e publikon propozimin e miratuar te dosja e llojit të njësisë
+  (`proposal_directory`, `typed_target`), ndaj Propozo knowledge nuk pyet më për
+  dosje (`knowledgeFolder` tregon destinacionin). Numrin e jep shërbimi Knowledge (tabela
   `knowledge_ids` në `proposals.sqlite3`) kur miratohet propozimi; një ndryshim
   e ruan numrin, dhe numrat nuk ripërdoren. Dokumentet ekzistuese u numëruan sipas
   datës nga `knowledge-ids.json` pranë `config.json` (`proposals.id_baseline`).
   Lloji kërkohet te `propose_change` (connector), te Propozo knowledge dhe del te:
   Për shqyrtim, Propozimet e mia, detajet, Knowledge i miratuar, Dosjet e
   serverit (`/knowledge/proposals/ids`; stafi pa rol shqyrtuesi sheh vetëm
-  Knowledge General) dhe titulli i PX Note `PRP:KNOWLEDGE <TEMA>: <KODI> <TITULLI>`.
+  `00_PX_BASICS`) dhe titulli i PX Note `PRP:KNOWLEDGE <PX OSE PROJEKTI>: <KODI> <TITULLI>`.
 - Kopja në Files e një propozimi të miratuar quhet `ID TITULLI.md` dhe ka në krye
   ID-në, versionin, kush e propozoi, kush e miratoi dhe datat (shërbimi Knowledge,
   `file_header`; ndryshimet e miratuara e rifreskojnë skedarin). Emrat i dërgon
@@ -910,12 +918,13 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   `/knowledge/intake/library/document`. Dokumentet e importuara (Word/PDF) nuk
   ndryshohen; aty del vetëm data e importit.
 - Faqja Knowledge PX bashkon Knowledge-in e miratuar (ish-Biblioteka), Propozo knowledge, propozimet e
-  autorit dhe pamjet e menaxhimit. Knowledge i miratuar lexon Knowledge General dhe
-  publikimet sipas lejeve të projektit. Propozo knowledge zbulon destinacionet
-  nga pema e serverit dhe dërgon draftet me burime për shqyrtim. Pas miratimit,
+  autorit dhe pamjet e menaxhimit. Knowledge i miratuar lexon PX (për të gjithë),
+  pemën `00_PX_BASICS` (Burimet e përbashkëta) dhe publikimet sipas lejeve të
+  projektit. Propozo knowledge dërgon draftet me burime për shqyrtim; dosja
+  vendoset nga lloji. Pas miratimit,
   drafti dhe skedarët burimorë të ngarkimit ruhen në të njëjtën nëndosje private.
   Kontrollo lejen e autorit në projekt, skedarët PDF/DOCX/XLSX, burimet
-  në draft, folderin e propozuar, shkarkimin e origjinaleve nga shqyrtuesi
+  në draft, dosjen e llojit, shkarkimin e origjinaleve nga shqyrtuesi
   dhe leximin përmes connector-it pas miratimit. Raportet dhe eksportet
   nuk përdorin këtë API.
 - Asistentja e GA-së (MCP, `docs/mcp-assistant.md`): `app/services/ga_assistant.py` përsërit

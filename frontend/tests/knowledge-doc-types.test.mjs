@@ -14,10 +14,20 @@ function load() {
 
 const lib = load()
 
-test("the six types have short codes and Albanian names", () => {
-  assert.deepEqual(lib.DOC_TYPES.map((type) => type.code).join(","), "DEF,RR,UDH,CHK,TRJ,PRM")
+test("the five types have short codes, Albanian names and their own folder", () => {
+  assert.deepEqual(lib.DOC_TYPES.map((type) => type.code).join(","), "DEF,RR,CHK,TRJ,PRM")
+  assert.deepEqual(lib.DOC_TYPES.map((type) => type.folder).join(","),
+    "01_DEFINIME,02_RREGULLORE,03_CHECKLISTA,04_TRAJNIME,05_PROMPTS")
   assert.equal(lib.docType("RR").name, "Rregullore")
+  assert.equal(lib.docType("UDH"), undefined)  // work steps are a checklist now
   assert.equal(lib.docType("XYZ"), undefined)
+})
+
+test("an approved document is kept in the folder of its type", () => {
+  assert.equal(lib.knowledgeFolder("PX_GLOBAL", "DEF"), "00_PX_BASICS/01_DEFINIME")
+  assert.equal(lib.knowledgeFolder("MST", "CHK"), "02_PROJECTS/MST/03_CHECKLISTA")
+  assert.equal(lib.knowledgeFolder("GD", "PRM"), "07_DEPARTMENTS/GD/05_PROMPTS")
+  assert.equal(lib.knowledgeFolder("MST", null), "02_PROJECTS/MST")
 })
 
 test("a name shows the code first and the title in capitals", () => {

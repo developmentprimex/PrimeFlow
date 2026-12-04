@@ -37,8 +37,8 @@ def proposal(**overrides):
     return {
         "id": "a" * 32, "revision": 1, "project_id": "AMAZON_FEINKOST", "title": "Kontrolli i etiketave",
         "status": "PENDING", "submitted_by": str(ACCOUNT), "created_at": "2026-12-04T08:00:00+00:00",
-        "target_path": "02_PROJECTS/AMAZON_FEINKOST/01_Instructions/x.md", "kind": "ADD",
-        "proposed_by": "AB", "client_id": "client-chatgpt", "source": "ChatGPT", "doc_type": "UDH",
+        "target_path": "02_PROJECTS/AMAZON_FEINKOST/03_CHECKLISTA/x.md", "kind": "ADD",
+        "proposed_by": "AB", "client_id": "client-chatgpt", "source": "ChatGPT", "doc_type": "CHK",
         **overrides,
     }
 
@@ -46,18 +46,19 @@ def proposal(**overrides):
 def test_note_title_is_upper_case_with_project_or_topic():
     content = notes.proposal_note_content(proposal(), proposer="AB", channel="ChatGPT", account="Laurent Hoxha")
     title, detail, hint = content.split("\n")
-    assert title == "PRP:KNOWLEDGE AMAZON_FEINKOST: UDH KONTROLLI I ETIKETAVE"
-    assert detail == "Dokument i ri (udhëzues). Propozuar nga AB përmes ChatGPT (llogaria Laurent Hoxha)."
+    assert title == "PRP:KNOWLEDGE AMAZON_FEINKOST: CHK KONTROLLI I ETIKETAVE"
+    assert detail == "Dokument i ri (checklistë). Propozuar nga AB përmes ChatGPT (llogaria Laurent Hoxha)."
     assert hint == "Shqyrtoje te Knowledge PX → Për shqyrtim."
 
-    general = proposal(project_id="PX_GLOBAL", target_path="00_PX_BASICS/KNOWLEDGE_GENERAL/x.md", title="Ngjyrat",
+    general = proposal(project_id="PX_GLOBAL", target_path="00_PX_BASICS/01_DEFINIME/x.md", title="Ngjyrat",
                        doc_type="DEF")
     assert notes.proposal_note_content(general, proposer="AB", channel="AI", account=None).startswith(
-        "PRP:KNOWLEDGE KNOWLEDGE GENERAL: DEF NGJYRAT")
-    ga = proposal(project_id="PX_GLOBAL", target_path="01_GA_KNOWLEDGE/x.md", title="Barazimi kur GA është me Bordin",
-                  doc_type="RR")
+        "PRP:KNOWLEDGE PX: DEF NGJYRAT")
+    # What GA sends for everyone is PX knowledge too.
+    ga = proposal(project_id="PX_GLOBAL", target_path="00_PX_BASICS/02_RREGULLORE/x.md",
+                  title="Barazimi kur GA është me Bordin", doc_type="RR")
     ga_lines = notes.proposal_note_content(ga, proposer="GA", channel="Claude", account="GA").split("\n")
-    assert ga_lines[0] == "PRP:KNOWLEDGE GA KNOWLEDGE: RR BARAZIMI KUR GA ËSHTË ME BORDIN"
+    assert ga_lines[0] == "PRP:KNOWLEDGE PX: RR BARAZIMI KUR GA ËSHTË ME BORDIN"
     assert ga_lines[1].startswith("Dokument i ri (rregullore).")
     untyped = notes.proposal_note_content(proposal(doc_type=None), proposer="AB", channel="AI", account=None).split("\n")
     assert untyped[0] == "PRP:KNOWLEDGE AMAZON_FEINKOST: KONTROLLI I ETIKETAVE"
@@ -65,12 +66,13 @@ def test_note_title_is_upper_case_with_project_or_topic():
 
 
 def test_update_and_resubmission_are_described():
-    update = proposal(kind="UPDATE", target_path="02_PROJECTS/MST/01_Instructions/Udhezues.md", revision=2)
+    update = proposal(kind="UPDATE", target_path="02_PROJECTS/MST/03_CHECKLISTA/Udhezues.md", revision=2)
     detail = notes.proposal_note_content(update, proposer="Laurent Hoxha", channel="PrimeFlow", account="Laurent Hoxha").split("\n")[1]
     assert detail == "Ndryshim i Udhezues.md, ridërguar (versioni 2). Propozuar nga Laurent Hoxha përmes PrimeFlow."
-    numbered = proposal(kind="UPDATE", target_path="01_GA_KNOWLEDGE/a.md", knowledge_id="GA-RR-001", doc_type="RR")
+    numbered = proposal(kind="UPDATE", target_path="00_PX_BASICS/02_RREGULLORE/a.md", knowledge_id="PX-RR-005",
+                        doc_type="RR")
     lines = notes.proposal_note_content(numbered, proposer="GA", channel="Claude", account="GA").split("\n")
-    assert lines[1].startswith("Ndryshim i GA-RR-001. ")
+    assert lines[1].startswith("Ndryshim i PX-RR-005. ")
 
 
 def test_each_revision_has_its_own_stable_note():
@@ -134,7 +136,7 @@ def test_sync_opens_notes_for_new_proposals_and_closes_decided_ones(monkeypatch)
     assert added == 1
     row = inserted[0]
     assert row["id"] == notes.proposal_note_id(pending["id"], 1)
-    assert row["content"].startswith("PRP:KNOWLEDGE AMAZON_FEINKOST: UDH KONTROLLI I ETIKETAVE\n")
+    assert row["content"].startswith("PRP:KNOWLEDGE AMAZON_FEINKOST: CHK KONTROLLI I ETIKETAVE\n")
     assert "Propozuar nga AB përmes ChatGPT (llogaria Laurent Hoxha)" in row["content"]
     assert row["created_by"] == ACCOUNT and row["knowledge_type"] == notes.KNOWLEDGE_PROPOSAL_NOTE_ORIGIN
     close = db.execute.await_args_list[5].args[0]
@@ -179,9 +181,9 @@ def test_knowledge_ids_are_filtered_for_staff_who_are_not_reviewers(monkeypatch)
     from app.models.enums import UserRole
 
     ids = {"ids": [
-        {"knowledge_id": "PX-DEF-001", "doc_type": "DEF", "files_path": "00_PX_BASICS/KNOWLEDGE_GENERAL/a.docx", "secret": 1},
-        {"knowledge_id": "PX-DEF-009", "doc_type": "DEF", "files_path": "00_PX_BASICS/Knowledge_General/b.md"},
-        {"knowledge_id": "MST-CHK-001", "doc_type": "CHK", "files_path": "02_PROJECTS/MST/02_Checklists/c.xlsx"},
+        {"knowledge_id": "PX-DEF-001", "doc_type": "DEF", "files_path": "00_PX_BASICS/01_DEFINIME/a.docx", "secret": 1},
+        {"knowledge_id": "PX-DEF-009", "doc_type": "DEF", "files_path": "00_px_basics/01_Definime/b.md"},
+        {"knowledge_id": "MST-CHK-001", "doc_type": "CHK", "files_path": "02_PROJECTS/MST/03_CHECKLISTA/c.xlsx"},
     ]}
     monkeypatch.setattr(api, "_service_json", AsyncMock(return_value=ids))
 

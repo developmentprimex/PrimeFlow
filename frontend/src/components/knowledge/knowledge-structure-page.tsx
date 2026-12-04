@@ -20,26 +20,16 @@ type FolderFiles = {
 
 /** What each standard folder is for, shown next to its name so the tree explains itself. */
 const FOLDER_HINTS: Record<string, string> = {
-  "00_PX_BASICS": "Rregullat për gjithë PrimEx",
-  KNOWLEDGE_GENERAL: "Dokumentet e përbashkëta për të gjithë stafin",
-  "01_GA_KNOWLEDGE": "E shkruan vetëm GA, me propozime të miratuara; e lexon gjithë stafi",
-  "02_PROJECTS": "Klientët dhe projektet",
-  "03_CONTROL_STANDARDS": "KO1/KO2 të përbashkëta",
-  "04_APPROVALS_AND_REGISTRY": "Regjistri i sistemit (vetëm lexim)",
-  "05_TEST_CASES": "Materiale DEMO",
+  "00_PX_BASICS": "Knowledge PX për të gjithë stafin, edhe ai që dërgon GA",
+  "02_PROJECTS": "Një dosje për çdo projekt në PrimeFlow",
   "07_DEPARTMENTS": "Mjeshtëria e çdo departamenti",
-  "01_Instructions": "Trajnime, definime dhe rregullore",
-  "30_TRAJNIME": "Si bëhet puna hap pas hapi",
-  "40_DEFINIME": "Çfarë është diçka dhe si realizohet",
-  "50_RREGULLORE": "Rregulla të detyrueshme",
-  "02_Checklists": "Checklista model",
-  "03_Templates": "Modelet bazë",
-  "04_Calculations": "Llogaritje dhe formula",
-  "05_Source_Data": "Origjinalet burimore",
-  "06_Examples": "Shembuj të miratuar",
-  "07_Controls": "Kontrollet KO1/KO2",
-  "08_Prompts": "Prompts të miratuar",
-  "09_Source_Text": "Teksti i nxjerrë nga burimet",
+  "01_DEFINIME": "DEF · Çfarë është diçka dhe si funksionon",
+  "02_RREGULLORE": "RR · Rregulla që duhen ndjekur",
+  "03_CHECKLISTA": "CHK · Si punohet një detyrë hap pas hapi, edhe KO1/KO2",
+  "04_TRAJNIME": "TRJ · Materiale për të mësuar punën",
+  "05_PROMPTS": "PRM · Prompts të miratuar për AI",
+  "06_TEMPLATES": "Modelet bazë",
+  "07_BURIME": "Burime, të dhëna, llogaritje dhe shembuj",
 }
 
 const MAX_UPLOAD_BYTES = 30 * 1024 * 1024
@@ -189,9 +179,8 @@ function FolderEditor({ path, action, onClose, onSave }: {
           {unit && (
             <p id="knowledge-unit-hint" className="text-sm text-muted-foreground">
               Vetëm shkronja të mëdha, numra, _ ose -, p.sh. {unit === "Projekt" ? "AMAZON_FEINKOST" : "GD"}.
-              Krijohen automatikisht 00_START_HERE.txt dhe dosjet standarde: 01_Instructions (30_TRAJNIME,
-              40_DEFINIME, 50_RREGULLORE), 02_Checklists, 03_Templates, 04_Calculations, 05_Source_Data,
-              06_Examples, 07_Controls, 08_Prompts dhe 09_Source_Text.
+              Krijohen automatikisht 00_START_HERE.txt dhe dosjet standarde: 01_DEFINIME, 02_RREGULLORE,
+              03_CHECKLISTA, 04_TRAJNIME, 05_PROMPTS, 06_TEMPLATES dhe 07_BURIME.
             </p>
           )}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -463,9 +452,9 @@ export function StructureTree({ shared = false }: { shared?: boolean }) {
   const structurePath = shared ? "/knowledge/shared/structure" : "/knowledge/structure"
   const [state, setState] = useState<LoadState<Structure>>({ kind: "loading" })
   const [revision, setRevision] = useState(0)
-  const [selected, setSelected] = useState(shared ? "00_PX_BASICS/KNOWLEDGE_GENERAL" : "")
+  const [selected, setSelected] = useState(shared ? "00_PX_BASICS" : "")
   // Projects and departments are where most work happens, so their lists start open.
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(shared ? [] : ["02_PROJECTS", "07_DEPARTMENTS"]))
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(shared ? ["00_PX_BASICS"] : ["02_PROJECTS", "07_DEPARTMENTS"]))
   const [filesRevision, setFilesRevision] = useState(0)
   // Folder whose "Dosje e re" dialog opens as soon as it is shown (shortcuts in the empty panel).
   const [createIn, setCreateIn] = useState<string | null>(null)

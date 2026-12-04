@@ -28,7 +28,8 @@ class KnowledgeStructureTests(IsolatedAsyncioTestCase):
         self.url = "/api/knowledge/structure"
 
     async def test_manager_sees_ordinary_folders_without_files_or_private_tree(self):
-        for relative in ("02_PROJECTS/MST/05_Source_Data", "00_PX_BASICS/KNOWLEDGE_GENERAL",
+        # Old roots such as 05_TEST_CASES and the GA private folder are not shown.
+        for relative in ("02_PROJECTS/MST/07_BURIME", "00_PX_BASICS/01_DEFINIME",
                          "06_GA_PRIVATE/private", "05_TEST_CASES/DEMO"):
             (self.root / relative).mkdir(parents=True)
         (self.root / "02_PROJECTS" / "MST" / "document.txt").write_text("not for the folder tree")
@@ -36,11 +37,10 @@ class KnowledgeStructureTests(IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         self.assertEqual(response.json()["folders"], [
-            {"name": "00_PX_BASICS", "children": [{"name": "KNOWLEDGE_GENERAL", "children": []}]},
+            {"name": "00_PX_BASICS", "children": [{"name": "01_DEFINIME", "children": []}]},
             {"name": "02_PROJECTS", "children": [{"name": "MST", "children": [
-                {"name": "05_Source_Data", "children": []},
+                {"name": "07_BURIME", "children": []},
             ]}]},
-            {"name": "05_TEST_CASES", "children": [{"name": "DEMO", "children": []}]},
         ])
 
     async def test_staff_is_denied_and_unconfigured_service_is_unavailable(self):
@@ -80,11 +80,14 @@ class KnowledgeStructureTests(IsolatedAsyncioTestCase):
             self.assertEqual(created.status_code, 201, created.text)
             unit = self.root / root / name
             self.assertEqual(created.json()["path"], f"{root}/{name}")
-            for folder, _ in UNIT_FOLDERS:
-                self.assertTrue((unit / folder).is_dir(), folder)
+            self.assertEqual(sorted(p.name for p in unit.iterdir()), [
+                "00_START_HERE.txt", "01_DEFINIME", "02_RREGULLORE", "03_CHECKLISTA", "04_TRAJNIME", "05_PROMPTS",
+                "06_TEMPLATES", "07_BURIME",
+            ])
+            self.assertEqual(len(UNIT_FOLDERS), 7)
             start = (unit / "00_START_HERE.txt").read_text(encoding="utf-8")
             self.assertIn(f"# {name} — Knowledge", start)
-            self.assertIn("01_Instructions/40_DEFINIME", start)
+            self.assertIn("| 03_CHECKLISTA | CHK |", start)
             self.assertEqual([p.name for p in (self.root / root).iterdir()], [name])  # no staging left
             renamed = await self.client.patch(f"{self.url}/folders", json={"path": f"{root}/{name}", "name": "OTHER"})
             self.assertEqual(renamed.status_code, 409)
@@ -156,28 +159,30 @@ class KnowledgeStructureTests(IsolatedAsyncioTestCase):
             result = await self.client.get(f"{self.url}/{endpoint}", params={"path": project})
             self.assertEqual(result.status_code, 403)
 
-    async def test_staff_reads_shared_knowledge_general_only(self):
-        shared = "00_PX_BASICS/KNOWLEDGE_GENERAL"
-        for folder in (shared, "00_PX_BASICS/Restricted", "02_PROJECTS/MST"):
+    async def test_staff_reads_px_knowledge_only(self):
+        shared = "00_PX_BASICS/01_DEFINIME"
+        for folder in (shared, "00_PX_BASICS/02_RREGULLORE", "02_PROJECTS/MST", "07_DEPARTMENTS/GD"):
             (self.root / folder).mkdir(parents=True)
             (self.root / folder / "sample.txt").write_bytes(b"sample")
         self.user.role = UserRole.STAFF
         url = "/api/knowledge/shared/structure"
         tree = await self.client.get(url)
-        self.assertEqual(tree.json()["folders"], [{"name": "KNOWLEDGE_GENERAL", "children": []}])
+        self.assertEqual(tree.json()["folders"], [{"name": "00_PX_BASICS", "children": [
+            {"name": "01_DEFINIME", "children": []}, {"name": "02_RREGULLORE", "children": []},
+        ]}])
         files = await self.client.get(f"{url}/files", params={"path": shared})
         self.assertEqual(files.json()["files"][0]["name"], "sample.txt")
         self.assertFalse(files.json()["can_rename"])
-        for path, status in ((shared, 200), ("00_PX_BASICS/Restricted", 404),
-                             (f"{shared}/../Restricted", 404), ("02_PROJECTS/MST", 404)):
+        for path, status in ((shared, 200), ("00_PX_BASICS/02_RREGULLORE", 200), (f"{shared}/../../02_PROJECTS", 404),
+                             ("02_PROJECTS/MST", 404), ("07_DEPARTMENTS/GD", 404)):
             result = await self.client.get(f"{url}/file", params={"path": f"{path}/sample.txt", "preview": True})
             self.assertEqual(result.status_code, status)
 
     async def test_manager_uploads_and_soft_deletes_files_inside_units(self):
         project = "02_PROJECTS/MST"
-        (self.root / project / "05_Source_Data").mkdir(parents=True)
+        (self.root / project / "07_BURIME").mkdir(parents=True)
         (self.root / "04_APPROVALS_AND_REGISTRY").mkdir()
-        target = f"{project}/05_Source_Data"
+        target = f"{project}/07_BURIME"
         upload = {"path": target}
         created = await self.client.post(f"{self.url}/upload", data=upload,
                                          files={"file": ("Udhëzues.pdf", b"%PDF-1.7 body", "application/pdf")})
@@ -187,7 +192,7 @@ class KnowledgeStructureTests(IsolatedAsyncioTestCase):
         self.assertTrue(listing["can_upload"])
         self.assertEqual([(f["name"], f["can_delete"]) for f in listing["files"]], [("Udhëzues.pdf", True)])
         self.assertEqual((await self.client.get(f"{self.url}/files", params={"path": project})).json()["folders"],
-                         ["05_Source_Data"])
+                         ["07_BURIME"])
 
         same = await self.client.post(f"{self.url}/upload", data=upload,
                                       files={"file": ("UDHËZUES.PDF", b"other", "application/pdf")})
@@ -197,19 +202,11 @@ class KnowledgeStructureTests(IsolatedAsyncioTestCase):
             self.assertEqual(bad.status_code, status, name)
         empty = await self.client.post(f"{self.url}/upload", data=upload, files={"file": ("bosh.txt", b"")})
         self.assertEqual(empty.status_code, 422)
-        registry = await self.client.post(f"{self.url}/upload", data={"path": "04_APPROVALS_AND_REGISTRY"},
-                                          files={"file": ("x.json", b"{}")})
-        self.assertEqual(registry.status_code, 403)
-        (self.root / "01_GA_KNOWLEDGE" / "02_Checklists").mkdir(parents=True)
-        (self.root / "01_GA_KNOWLEDGE" / "02_Checklists" / "ga.md").write_text("GA")
-        ga = await self.client.post(f"{self.url}/upload", data={"path": "01_GA_KNOWLEDGE/02_Checklists"},
-                                    files={"file": ("x.pdf", b"%PDF")})
-        self.assertEqual(ga.status_code, 403)
-        ga_listing = (await self.client.get(f"{self.url}/files", params={"path": "01_GA_KNOWLEDGE/02_Checklists"})).json()
-        self.assertFalse(ga_listing["can_upload"])
-        self.assertEqual([f["can_delete"] for f in ga_listing["files"]], [False])
-        ga_delete = await self.client.delete(f"{self.url}/file", params={"path": "01_GA_KNOWLEDGE/02_Checklists/ga.md"})
-        self.assertEqual(ga_delete.status_code, 403)
+        # Removed roots (the old registry and GA Knowledge folders) are outside Knowledge PX now.
+        for removed in ("04_APPROVALS_AND_REGISTRY/registry", "01_GA_KNOWLEDGE/02_Checklists"):
+            (self.root / removed).mkdir(parents=True, exist_ok=True)
+            result = await self.client.post(f"{self.url}/upload", data={"path": removed}, files={"file": ("x.json", b"{}")})
+            self.assertEqual(result.status_code, 404, removed)
         self.assertEqual(sorted(p.name for p in (self.root / target).iterdir()), ["Udhëzues.pdf"])
 
         deleted = await self.client.delete(f"{self.url}/file", params={"path": f"{target}/Udhëzues.pdf"})
@@ -232,9 +229,10 @@ class KnowledgeStructureTests(IsolatedAsyncioTestCase):
         start = await self.client.delete(f"{self.url}/file", params={"path": "02_PROJECTS/NEW/00_START_HERE.txt"})
         self.assertEqual(start.status_code, 403)
         self.assertTrue((self.root / "02_PROJECTS/NEW/00_START_HERE.txt").exists())
-        for folder in ("02_Checklists", "01_Instructions/40_DEFINIME"):
+        (self.root / "00_PX_BASICS" / "01_DEFINIME").mkdir(parents=True)
+        for folder in ("02_PROJECTS/NEW/03_CHECKLISTA", "02_PROJECTS/NEW/01_DEFINIME", "00_PX_BASICS/01_DEFINIME"):
             renamed = await self.client.patch(f"{self.url}/folders",
-                                              json={"path": f"02_PROJECTS/NEW/{folder}", "name": "Tjeter"})
+                                              json={"path": folder, "name": "Tjeter"})
             self.assertEqual(renamed.status_code, 409, folder)
         listing = (await self.client.get(f"{self.url}/files", params={"path": "02_PROJECTS/NEW"})).json()
         self.assertEqual(listing["files"][0]["name"], "00_START_HERE.txt")

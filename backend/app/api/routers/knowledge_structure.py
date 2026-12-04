@@ -21,30 +21,24 @@ from app.config import settings
 from app.models.user import User
 
 router = APIRouter()
-VISIBLE_ROOTS = {
-    "00_PX_BASICS", "01_GA_KNOWLEDGE", "02_PROJECTS", "03_CONTROL_STANDARDS", "04_APPROVALS_AND_REGISTRY", "05_TEST_CASES",
-    "07_DEPARTMENTS",
-}
+# PX (for everyone), projects (one folder per PrimeFlow project) and departments.
+VISIBLE_ROOTS = {"00_PX_BASICS", "02_PROJECTS", "07_DEPARTMENTS"}
 # A new folder directly under one of these roots is a knowledge unit (project or
 # department). It is created with the standard folders, ready for approved proposals.
+# Every unit, 00_PX_BASICS included, keeps one folder per knowledge type; an approved
+# proposal lands in the folder of its type. VS/VL or other topics go inside a type folder.
 UNIT_ROOTS = {"02_projects": "Projekt", "07_departments": "Departament"}
 UNIT_ID = re.compile(r"[A-Z0-9][A-Z0-9_\-]{0,79}")
 UNIT_FOLDERS = (
-    ("01_Instructions/30_TRAJNIME", "Si bëhet puna hap pas hapi"),
-    ("01_Instructions/40_DEFINIME", "Çfarë është diçka dhe si realizohet"),
-    ("01_Instructions/50_RREGULLORE", "Rregulla të detyrueshme"),
-    ("02_Checklists", "Checklista model; plotësohet vetëm kopja"),
-    ("03_Templates", "Modelet bazë; nuk punohet mbi origjinalin"),
-    ("04_Calculations", "Llogaritjet dhe formulat, vetëm kur nevojiten"),
-    ("05_Source_Data", "Origjinalet burimore me indeksin e tyre"),
-    ("06_Examples", "Shembuj të miratuar të rezultatit"),
-    ("07_Controls", "Kontrollet specifike KO1/KO2"),
-    ("08_Prompts", "Prompts të miratuar"),
-    ("09_Source_Text", "Teksti i nxjerrë nga burimet"),
+    ("01_DEFINIME", "DEF", "Çfarë është diçka dhe si funksionon"),
+    ("02_RREGULLORE", "RR", "Rregulla që duhen ndjekur"),
+    ("03_CHECKLISTA", "CHK", "Si punohet një detyrë hap pas hapi, përfshirë KO1/KO2"),
+    ("04_TRAJNIME", "TRJ", "Materiale për të mësuar punën"),
+    ("05_PROMPTS", "PRM", "Prompts të miratuar për AI"),
+    ("06_TEMPLATES", "pa ID", "Modelet bazë; nuk punohet mbi origjinalin"),
+    ("07_BURIME", "pa ID", "Burime, të dhëna, llogaritje dhe shembuj"),
 )
-UNIT_FOLDER_KEYS = {
-    key for folder, _ in UNIT_FOLDERS for key in (folder.casefold(), folder.split("/")[0].casefold())
-}
+UNIT_FOLDER_KEYS = {folder.casefold() for folder, _, _ in UNIT_FOLDERS}
 # Files managers may add from PrimeFlow; the same formats the Knowledge service reads, plus images.
 UPLOAD_EXTENSIONS = {
     ".pdf", ".docx", ".xlsx", ".xlsm", ".pptx", ".md", ".txt", ".csv", ".json",
@@ -52,9 +46,8 @@ UPLOAD_EXTENSIONS = {
 }
 # The public gateway accepts request bodies of about 32 MiB.
 MAX_UPLOAD_BYTES = 30 * 1024 * 1024
-# Read-only places: GA Knowledge is written only by GA, through approved proposals; the registry
-# belongs to the Knowledge service and the index is maintained with it.
-NO_UPLOAD_ROOTS = {"01_ga_knowledge", "04_approvals_and_registry"}
+# Roots where PrimeFlow never adds or deletes files (none since the GA and registry folders left Files).
+NO_UPLOAD_ROOTS: frozenset[str] = frozenset()
 PROTECTED_FILES = {"00_start_here.txt"}
 TRASH = ".deleted"
 MAX_DEPTH = 20
@@ -73,7 +66,7 @@ WINDOWS_DEVICE = re.compile(r"(?i)(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT
 Reviewer = Annotated[User, Depends(require_manager_or_admin)]
 Reader = Annotated[User, Depends(get_current_user)]
 RelativePath = Annotated[str, Query(min_length=1, max_length=4096)]
-SHARED_PATH = "00_PX_BASICS/KNOWLEDGE_GENERAL"
+SHARED_PATH = "00_PX_BASICS"  # PX knowledge, readable by all staff
 _mutation_lock = Lock()
 
 
@@ -173,10 +166,10 @@ def protected_folder(path: str) -> bool:
     return (
         len(parts) == 1
         or (parts[0] in UNIT_ROOTS and len(parts) == 2)
-        or parts == ["00_px_basics", "knowledge_general"]
-        or parts[-1] in {"01_instructions", "approved"}
-        # The standard folders of a project or department keep their names.
-        or (parts[0] in UNIT_ROOTS and len(parts) >= 3 and "/".join(parts[2:]) in UNIT_FOLDER_KEYS)
+        or parts[-1] == "approved"
+        # The type folders of PX, a project or a department keep their names.
+        or (parts[0] == "00_px_basics" and len(parts) == 2 and parts[1] in UNIT_FOLDER_KEYS)
+        or (parts[0] in UNIT_ROOTS and len(parts) == 3 and parts[2] in UNIT_FOLDER_KEYS)
     )
 
 
@@ -186,16 +179,15 @@ def unit_kind(path: str) -> str | None:
 
 
 def start_here_text(name: str, kind: str) -> str:
-    rows = "\n".join(f"| {folder} | {purpose} |" for folder, purpose in UNIT_FOLDERS)
+    rows = "\n".join(f"| {folder} | {code} | {purpose} |" for folder, code, purpose in UNIT_FOLDERS)
     return (
         f"# {name} — Knowledge\n\n"
-        f"Lloji: {kind}. Struktura u krijua nga PrimeFlow → Knowledge PX → Dosjet e serverit.\n"
-        "Ky indeks plotësohet kur miratohen materialet e para. Knowledge shtohet përmes "
-        "Knowledge PX → Propozo knowledge dhe miratimit nga menaxheri.\n\n"
-        "| Folderi | Çfarë ruhet |\n| --- | --- |\n"
+        f"Lloji: {kind}. Knowledge shtohet përmes PrimeFlow → Knowledge PX → Propozo knowledge "
+        "dhe miratimit nga menaxheri. Dokumenti i miratuar ruhet vetë në dosjen e llojit të tij.\n\n"
+        "| Folderi | ID | Çfarë ruhet |\n| --- | --- | --- |\n"
         f"{rows}\n\n"
-        "Rregulli i projektit ka përparësi ndaj rregullit të departamentit; "
-        "rregulli i departamentit ka përparësi ndaj rregullit të përgjithshëm PX.\n"
+        "VS/VL ose nën-tema të tjera hapen brenda dosjes së llojit. AI lexon fillimisht PX, pastaj "
+        "departamentin, pastaj projektin; rregulli më specifik ka përparësi.\n"
         "Puna e kryer (raporte, outputet, fast tasks) ruhet në Files, jo këtu. "
         "Fjalëkalime, API keys dhe certifikata personale nuk ruhen kurrë në Knowledge.\n"
     )
@@ -206,8 +198,8 @@ def create_unit(parent: Path, name: str, kind: str) -> None:
     staging = parent / f".{name}.{uuid.uuid4().hex}.tmp"
     try:
         staging.mkdir()
-        for folder, _ in UNIT_FOLDERS:
-            (staging / folder).mkdir(parents=True)
+        for folder, _, _ in UNIT_FOLDERS:
+            (staging / folder).mkdir()
         (staging / "00_START_HERE.txt").write_text(start_here_text(name, kind), encoding="utf-8")
         staging.rename(parent / name)
     except BaseException:

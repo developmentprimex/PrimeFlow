@@ -42,7 +42,7 @@ type Proposal = {
   account_name?: string | null
   channel?: string | null
   decided_by_name?: string | null
-  // Knowledge type (DEF, RR, UDH, CHK, TRJ, PRM) and the ID given at approval, e.g. GA-RR-001.
+  // Knowledge type (DEF, RR, CHK, TRJ, PRM) and the ID given at approval, e.g. PX-RR-001.
   doc_type?: string | null
   knowledge_id?: string | null
 }

@@ -193,13 +193,13 @@ async def list_proposals(
     return await _people_response(db, "GET", params=params)
 
 
-SHARED_FILES_PREFIX = "00_px_basics/knowledge_general/"
+SHARED_FILES_PREFIX = "00_px_basics/"  # PX knowledge, readable by all staff
 ID_FIELDS = ("knowledge_id", "doc_type", "type_name", "title", "display_title", "files_path", "project_id", "source_date")
 
 
 @router.get("/ids")
 async def knowledge_ids(user: Annotated[User, Depends(get_current_user)]) -> JSONResponse:
-    """Knowledge IDs (e.g. GA-RR-001) by Files path. Staff who are not reviewers see Knowledge General only."""
+    """Knowledge IDs (e.g. PX-RR-001) by Files path. Staff who are not reviewers see PX knowledge only."""
     result = await _service_json("GET", "/ids", max_response_bytes=2 * 1024 * 1024)
     reviewer = user.role in {UserRole.ADMIN, UserRole.MANAGER}
     items = [

@@ -1,7 +1,7 @@
 """Show every Knowledge PX proposal that waits for review as a PX Note.
 
 Managers learn about a new proposal from PX Notes, where the note reads
-``PRP:KNOWLEDGE <PROJECT OR TOPIC>: <TYPE> <TITLE>`` (type DEF, RR, UDH, CHK, TRJ or PRM).
+``PRP:KNOWLEDGE <PX OR PROJECT>: <TYPE> <TITLE>`` (type DEF, RR, CHK, TRJ or PRM).
 They turn it into a task later, if they want.
 A note closes by itself once the proposal is approved or rejected, unless it became a task.
 Each revision (a resubmission after a rejection) opens its own note.
@@ -42,13 +42,10 @@ def _line(value: object) -> str:
 
 def proposal_topic(proposal: Mapping) -> str:
     project = _line(proposal.get("project_id"))
-    if project == "PX_GLOBAL":
-        return "GA KNOWLEDGE" if str(proposal.get("target_path") or "").startswith("01_GA_KNOWLEDGE/") else "KNOWLEDGE GENERAL"
-    return project
+    return "PX" if project == "PX_GLOBAL" else project
 
 
-DOC_TYPE_NAMES = {"DEF": "Definim", "RR": "Rregullore", "UDH": "Udhëzues", "CHK": "Checklistë",
-                  "TRJ": "Trajnim", "PRM": "Prompt"}
+DOC_TYPE_NAMES = {"DEF": "Definim", "RR": "Rregullore", "CHK": "Checklistë", "TRJ": "Trajnim", "PRM": "Prompt"}
 
 
 def proposal_note_content(proposal: Mapping, *, proposer: str | None, channel: str, account: str | None) -> str:
