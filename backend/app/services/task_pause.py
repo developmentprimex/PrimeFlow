@@ -35,10 +35,14 @@ def pause_label_on_day(periods: list[dict[str, str]] | None, day: date, *, inclu
     period = pause_on_day(periods, day)
     if period is None:
         return ""
-    details = [f"{label}: {' '.join(period[key].translate(_REPORT_TEXT_TRANSLATION).split())}"
-               for key, label in (("reason", "Arsyeja"), ("comment", "Komenti"))
-               if period.get(key) and (include_comment or key != "comment")]
-    return f"{TASK_PAUSE_LABEL} {' · '.join(details)}" if details else TASK_PAUSE_LABEL
+    first, last = (date.fromisoformat(period[key]) for key in ("from", "until"))
+    details = [f"{first:%d.%m.%Y} – {last:%d.%m.%Y}"]
+    details.extend(
+        f"{label}: {' '.join(period[key].translate(_REPORT_TEXT_TRANSLATION).split())}"
+        for key, label in (("reason", "Arsyeja"), ("comment", "Komenti"))
+        if period.get(key) and (include_comment or key != "comment")
+    )
+    return f"{TASK_PAUSE_LABEL} {' · '.join(details)}"
 
 
 def task_title_with_pause(title: str, periods: list[dict[str, str]] | None, day: date) -> str:
@@ -51,11 +55,17 @@ def validate_pause_explanation(days: int | None, comment: str | None) -> None:
         raise HTTPException(422, detail="Plotëso komentin e pauzës.")
 
 
+def pause_starts_today(days: int | None, start: date | None, today: date) -> bool:
+    return days is not None and (start is None or start == today)
+
+
 def update_pause_periods(
     periods: list[dict[str, str]] | None, day: date, days: int | None,
-    *, reason: str | None = None, comment: str | None = None,
+    *, start: date | None = None, reason: str | None = None, comment: str | None = None,
 ) -> list[dict[str, str]]:
     validate_pause_explanation(days, comment)
+    if start is not None and (days is None or start < day):
+        raise HTTPException(422, detail="Pauza mund të fillojë nga sot dhe duhet të ketë një datë mbarimi.")
     day_key = day.isoformat()
     previous_day = (day - timedelta(days=1)).isoformat()
     history = [
@@ -63,9 +73,14 @@ def update_pause_periods(
         for period in periods or [] if period["from"] < day_key
     ]
     if days is not None:
+        start = start or day
+        try:
+            until = start + timedelta(days=days - 1)
+        except OverflowError:
+            raise HTTPException(422, detail="Data e mbarimit të pauzës është e pavlefshme.") from None
         reason = (reason or "").strip()
         history.append({
-            "from": day_key, "until": (day + timedelta(days=days - 1)).isoformat(),
+            "from": start.isoformat(), "until": until.isoformat(),
             "comment": (comment or "").strip(),
             **({"reason": reason} if reason else {}),
         })

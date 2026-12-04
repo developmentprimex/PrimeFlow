@@ -734,13 +734,13 @@ async def update_plan_note_task_bundle(
                 matching_task = tasks_by_assignee.get(item.assignee_id)
                 if matching_task is None:
                     continue
-                if "pause_days" in item.model_fields_set or (
+                if "pause_days" in item.model_fields_set or item.pause_from is not None or (
                     matching_task.pause_periods and item.status == TaskStatus.DONE
                     and status_before_by_task_id.get(matching_task.id) != TaskStatus.DONE
                 ):
                     periods = update_pause_periods(
                         matching_task.pause_periods, today, item.pause_days,
-                        reason=item.pause_reason, comment=item.pause_comment,
+                        start=item.pause_from, reason=item.pause_reason, comment=item.pause_comment,
                     )
                     if periods != (matching_task.pause_periods or []):
                         matching_task.pause_periods = periods

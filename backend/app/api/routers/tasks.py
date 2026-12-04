@@ -54,7 +54,7 @@ from app.schemas.task import (
 from app.schemas.plan_note import PxJavPlanningBrief
 from pydantic import BaseModel, Field
 from app.services.audit import add_audit_log
-from app.services.task_pause import pause_until_on_day, update_pause_periods, validate_pause_explanation
+from app.services.task_pause import pause_starts_today, pause_until_on_day, update_pause_periods, validate_pause_explanation
 from app.services.notifications import add_notification, notification_task_preview, publish_notification
 from app.services.ko_task_assignee_sync import ensure_ko_user_is_task_assignee
 from app.services.task_daily_progress import (
@@ -2304,10 +2304,11 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
     completed_at = payload.completed_at
     pause_days = payload.pause_days or (1 if legacy_pause else None)
     _check_task_pause(pause_days, status_value)
+    pause_day = _realization_today()
     pause_periods = update_pause_periods(
-        None, _realization_today(), pause_days, reason=payload.pause_reason, comment=payload.pause_comment,
-    ) if pause_days is not None else None
-    if pause_days and payload.one_h_marker:
+        None, pause_day, pause_days, start=payload.pause_from, reason=payload.pause_reason, comment=payload.pause_comment,
+    ) if pause_days is not None or payload.pause_from is not None else None
+    if pause_starts_today(pause_days, payload.pause_from, pause_day) and payload.one_h_marker:
         payload = payload.model_copy(update={"one_h_marker": None})
     if status_value == TaskStatus.DONE:
         completed_at = completed_at or datetime.now(timezone.utc)
@@ -3028,7 +3029,9 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
     if legacy_pause:
         pause_days = payload.pause_days if _payload_has_field(payload, "pause_days") else 1
         payload = payload.model_copy(update={"status": None, "pause_days": pause_days})
-    pause_changed = _payload_has_field(payload, "pause_days")
+    pause_day = _realization_today()
+    pause_changed = _payload_has_field(payload, "pause_days") or payload.pause_from is not None
+    pause_today = pause_starts_today(payload.pause_days, payload.pause_from, pause_day)
     if pause_changed:
         validate_pause_explanation(payload.pause_days, payload.pause_comment)
 
@@ -3039,7 +3042,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
         reason_code=payload.postponement_reason_code, comment=payload.postponement_comment,
     )
     slot_set = _payload_has_field(payload, "one_h_report_slot")
-    marker_set = _payload_has_field(payload, "one_h_marker") and not (pause_changed and payload.pause_days)
+    marker_set = _payload_has_field(payload, "one_h_marker") and not pause_today
     task_type_edits = {
         field: getattr(payload, field) for field in reporting_choices.TASK_TYPE_FIELDS
         if _payload_has_field(payload, field)
@@ -4034,12 +4037,11 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
 
     if pause_changed or (task.pause_periods and task.status == TaskStatus.DONE and before["status"] != TaskStatus.DONE):
         _check_task_pause(payload.pause_days, task.status)
-        pause_day = _realization_today()
         task.pause_periods = update_pause_periods(
             task.pause_periods, pause_day, payload.pause_days,
-            reason=payload.pause_reason, comment=payload.pause_comment,
+            start=payload.pause_from, reason=payload.pause_reason, comment=payload.pause_comment,
         )
-        if payload.pause_days:
+        if pause_today:
             await reporting_choices.clear_marker_for_pause(db, task, user, pause_day, owner_id=report_subject_id)
 
     after = {

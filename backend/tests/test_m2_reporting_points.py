@@ -492,6 +492,7 @@ class ReportPersistenceTests(unittest.IsolatedAsyncioTestCase):
             ["1", "ER", "GD", "AM", "TODO", "DUE SOT", "PRJK", "ER: Detyre", "SOT", str(uuid.uuid4())],
             ["2", "EF", "DEV", "AM/PM", "IN_PROGRESS", "DEADLINE / 08:00", "1H", "08:00 EF: Test <task>", "SOT", str(uuid.uuid4())],
             ["3", "EF", "DEV", "AM", "TODO", "DUE SOT", "SYS", "System due today", "SOT", str(uuid.uuid4())],
+            ["4", "EF", "DEV", "AM", "TODO", "DUE SOT", "SYS", "Paused task [Pauzë] 02.12.2026 – 04.12.2026 · Komenti: Waiting", "SOT", str(uuid.uuid4())],
         ]
         db = AsyncMock()
         db.execute.return_value = MagicMock()
@@ -504,7 +505,9 @@ class ReportPersistenceTests(unittest.IsolatedAsyncioTestCase):
             data = await service.build_task_data(db, DAY)
         shared_rows.assert_awaited_once_with(db, DAY, include_task_id=True, include_morning_progress=False)
         assert data["delivery"] == data["postponed"] == []
-        assert [row["title"] for row in data["unfinished_priority"]] == [row[7] for row in rows]
+        assert [row["title"] for row in data["unfinished_priority"]] == [row[7] for row in rows[:3]] + ["Paused task"]
+        assert data["unfinished_priority"][3]["is_paused"]
+        assert data["unfinished_priority"][3]["pause_label"] == "[Pauzë] 02.12.2026 – 04.12.2026 · Komenti: Waiting"
         assert data["unfinished_priority"][0]["deadline_important"] is False
         priority = data["unfinished_priority"][1]
         assert priority["eight_am"] and priority["deadline_important"]
@@ -519,6 +522,7 @@ class ReportPersistenceTests(unittest.IsolatedAsyncioTestCase):
         html = service.render_html(value)
         assert "08:00 EF: Test &lt;task&gt;" in html
         assert "System due today" in html
+        assert "02.12.2026 – 04.12.2026" in html
         assert "DUE DATE: SOT" in service.render_plain_text(value)
         attachments = service.report_attachments(value)
         word = Document(io.BytesIO(attachments[0][1]))

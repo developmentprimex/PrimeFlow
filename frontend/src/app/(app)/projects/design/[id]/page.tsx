@@ -4,7 +4,7 @@ import { ProjectActivityControl } from "@/components/project-activity"
 
 import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
-import { currentTaskPauseDay, isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
+import { currentTaskPauseDay, isTaskPausedOnDay, taskPauseLabelOnDay, taskPausePayload, type TaskPauseRange } from "@/lib/task-pause"
 import { calendarMeetingTimeRange } from "@/lib/calendar-meeting-time"
 import { useParams, useRouter } from "next/navigation"
 
@@ -440,7 +440,7 @@ export default function DesignProjectPage() {
   const [newTitle, setNewTitle] = React.useState("")
   const [newDescription, setNewDescription] = React.useState("")
   const [newStatus, setNewStatus] = React.useState<(typeof TASK_STATUSES)[number]>("TODO")
-  const [newPauseDays, setNewPauseDays] = React.useState<number | null>()
+  const [newPauseRange, setNewPauseRange] = React.useState<TaskPauseRange | null>()
   const [newTaskType, setNewTaskType] = React.useState<(typeof PROJECT_TASK_TYPES)[number]>("NORMAL")
   const [newAssignees, setNewAssignees] = React.useState<string[]>([])
   const [newTaskPhase, setNewTaskPhase] = React.useState<string>("")
@@ -652,7 +652,7 @@ export default function DesignProjectPage() {
         department_id: project.department_id,
         assignees: newAssignees,
         status: newStatus,
-        pause_days: newStatus === "DONE" ? undefined : newPauseDays,
+        ...taskPausePayload(newStatus === "DONE" ? undefined : newPauseRange),
         priority: newTaskType === "HIGH" ? "HIGH" : "NORMAL",
         is_1h_report: newTaskType === "1H",
         phase: newTaskPhase || activePhase,
@@ -691,7 +691,7 @@ export default function DesignProjectPage() {
       setNewTitle("")
       setNewDescription("")
       setNewStatus("TODO")
-      setNewPauseDays(undefined)
+      setNewPauseRange(undefined)
       setNewTaskType("NORMAL")
       setNewAssignees([])
       setNewTaskPhase("")
@@ -3853,7 +3853,7 @@ export default function DesignProjectPage() {
                           </SelectContent>
                         </Select>
                       </div>
-                      {newStatus !== "DONE" && <TaskPauseField value={newPauseDays} onChange={setNewPauseDays} />}
+                      {newStatus !== "DONE" && <TaskPauseField value={newPauseRange} onChange={setNewPauseRange} />}
                       <div>
                         <Label>Type</Label>
                         <Select value={newTaskType} onValueChange={(v) => setNewTaskType(v as typeof newTaskType)}>

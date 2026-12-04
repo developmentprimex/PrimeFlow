@@ -6,10 +6,13 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.models.ga_note import GaNote
 from app.models.plan_note import PlanNote
 from app.models.task import Task
 from app.services.ga_identity import is_ga_email
+from app.services.task_pause import pause_starts_today
+
 ONE_H_MARKER_SYMBOLS = {
     "EXCLAMATION": "!",
     "DOUBLE_EXCLAM": "!!",
@@ -41,8 +44,6 @@ def effective_marker_date(view_date: date, now: datetime | None = None) -> date:
 
 def current_effective_marker_date(now: datetime | None = None) -> date:
     if now is None:
-        from app.config import settings
-
         now = datetime.now(ZoneInfo(settings.APP_TIMEZONE))
     return now.date()
 
@@ -164,6 +165,7 @@ async def _record_task_marker_edit(db, task, previous_comment, actor_email, prev
 
 async def sync_note_assignee_markers(db, tasks, states, *, actor_email=None):
     """Apply only explicitly edited per-assignee markers, with normal side effects."""
+    today = datetime.now(ZoneInfo(settings.REALIZATION_TIMEZONE)).date()
     by_assignee = {task.assigned_to: task for task in tasks if task.is_active}
     for state in states or []:
         task = by_assignee.get(state.assignee_id)
@@ -171,7 +173,8 @@ async def sync_note_assignee_markers(db, tasks, states, *, actor_email=None):
             continue
         fields = state.model_fields_set
         marker = state.one_h_marker if "one_h_marker" in fields else task.one_h_marker
-        if state.pause_days or state.status == "PAUSED":
+        pause_days = state.pause_days or (1 if state.status == "PAUSED" else None)
+        if pause_starts_today(pause_days, state.pause_from, today):
             marker = None
         comment = state.one_h_marker_comment if "one_h_marker_comment" in fields else task.one_h_marker_comment
         if (marker, normalize_marker_comment(marker, comment)) != (task.one_h_marker, task.one_h_marker_comment):

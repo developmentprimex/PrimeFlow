@@ -313,6 +313,8 @@ async def check_task_type_change(db, task, group, user, edits, day, confirmation
 async def check_note_reporting_choices(db, tasks, payload, user):
     from zoneinfo import ZoneInfo
 
+    from app.services.task_pause import pause_starts_today
+
     from app.config import settings
     from app.services.one_h_slots import current_effective_slot_date
     from app.services.task_marker import current_effective_marker_date
@@ -352,8 +354,9 @@ async def check_note_reporting_choices(db, tasks, payload, user):
                     proposed[owner] = edits.get("one_h_report_slot", previous[owner])
                 else:
                     previous[owner] = task.one_h_marker
+                    pause_days = edits.get("pause_days") or (1 if edits.get("status") == "PAUSED" else None)
                     proposed[owner] = (
-                        previous[owner] if edits.get("pause_days") or edits.get("status") == "PAUSED"
+                        previous[owner] if pause_starts_today(pause_days, edits.get("pause_from"), days["task_type"])
                         else edits.get("one_h_marker", previous[owner])
                     )
             for task in group:

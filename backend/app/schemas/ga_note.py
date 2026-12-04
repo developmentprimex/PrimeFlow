@@ -3,7 +3,7 @@ from __future__ import annotations
 from app.schemas.task_marker import TaskMarkerValue
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, Field
 from app.schemas.task_postponement import TaskPostponementExplanations
@@ -100,6 +100,7 @@ class GaNoteTaskAssigneeStateUpdate(BaseModel):
     assignee_id: uuid.UUID
     status: TaskStatus
     pause_days: int | None = Field(default=None, strict=True, ge=1, le=365)
+    pause_from: date | None = Field(default=None)
     pause_reason: str | None = Field(default=None, max_length=120)
     pause_comment: str | None = Field(default=None, max_length=500)
     confirmation_assignee_id: uuid.UUID | None = None

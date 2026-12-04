@@ -3,7 +3,7 @@
 import { ProjectActivityControl } from "@/components/project-activity"
 
 import * as React from "react"
-import { currentTaskPauseDay, isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
+import { currentTaskPauseDay, isTaskPausedOnDay, taskPauseLabelOnDay, taskPausePayload, type TaskPauseRange } from "@/lib/task-pause"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
 import { calendarMeetingTimeRange } from "@/lib/calendar-meeting-time"
 import { useParams, useRouter } from "next/navigation"
@@ -1286,7 +1286,7 @@ export default function PcmProjectPage() {
   const [vsVlTaskDeadlineImportant, setVsVlTaskDeadlineImportant] = React.useState(false)
   const [vsVlTaskPriority, setVsVlTaskPriority] = React.useState<TaskPriority>("NORMAL")
   const [vsVlTaskStatus, setVsVlTaskStatus] = React.useState<Task["status"]>("TODO")
-  const [vsVlTaskPauseDays, setVsVlTaskPauseDays] = React.useState<number | null>()
+  const [vsVlTaskPauseRange, setVsVlTaskPauseRange] = React.useState<TaskPauseRange | null>()
   const [vsVlTaskAssignees, setVsVlTaskAssignees] = React.useState<string[]>([])
   const [vsVlTaskDependencyId, setVsVlTaskDependencyId] = React.useState("__none__")
   const [vsVlTaskChecklist, setVsVlTaskChecklist] = React.useState("")
@@ -4810,7 +4810,7 @@ export default function PcmProjectPage() {
                           ))}
                         </SelectContent>
                       </Select>
-                      {vsVlTaskStatus !== "DONE" && <TaskPauseField value={vsVlTaskPauseDays} onChange={setVsVlTaskPauseDays} />}
+                      {vsVlTaskStatus !== "DONE" && <TaskPauseField value={vsVlTaskPauseRange} onChange={setVsVlTaskPauseRange} />}
                       <Button
                         size="sm"
                         className="h-8 px-3 text-xs"
@@ -4843,7 +4843,7 @@ export default function PcmProjectPage() {
                                 dependency_task_id:
                                   vsVlTaskDependencyId === "__none__" ? null : vsVlTaskDependencyId,
                                 status: vsVlTaskStatus || "TODO",
-                                pause_days: vsVlTaskStatus === "DONE" ? undefined : vsVlTaskPauseDays,
+                                ...taskPausePayload(vsVlTaskStatus === "DONE" ? undefined : vsVlTaskPauseRange),
                                 priority: vsVlTaskPriority,
                                 phase: vsVlPhase,
                                 due_date: vsVlTaskDate ? new Date(vsVlTaskDate).toISOString() : null,
@@ -4864,7 +4864,7 @@ export default function PcmProjectPage() {
                             setVsVlTaskDeadlineImportant(false)
                             setVsVlTaskPriority("NORMAL")
                             setVsVlTaskStatus("TODO")
-                            setVsVlTaskPauseDays(undefined)
+                            setVsVlTaskPauseRange(undefined)
                             setVsVlTaskAssignees([])
                             setVsVlTaskDependencyId("__none__")
                             setVsVlTaskChecklist("")

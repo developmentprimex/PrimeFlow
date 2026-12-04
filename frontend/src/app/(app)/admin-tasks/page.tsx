@@ -4,7 +4,7 @@ import { departmentRank, OTHER_DEPARTMENT_RANK } from "@/lib/department-name"
 import { NextWorkdayTaskFeedback } from "@/components/next-workday-task-feedback"
 
 import * as React from "react"
-import { isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
+import { isTaskPausedOnDay, taskPauseLabelOnDay, editableTaskPause, taskPausePayload, type TaskPauseRange } from "@/lib/task-pause"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
 import { createPortal } from "react-dom"
 import { toast } from "sonner"
@@ -2248,7 +2248,7 @@ export default function AdminTasksPage() {
   const [fastEditDueDate, setFastEditDueDate] = React.useState("")
   const [fastEditPriority, setFastEditPriority] = React.useState<TaskPriority>("NORMAL")
   const [fastEditStatus, setFastEditStatus] = React.useState("TODO")
-  const [fastEditPauseDays, setFastEditPauseDays] = React.useState<number | null>()
+  const [fastEditPauseRange, setFastEditPauseRange] = React.useState<TaskPauseRange | null>()
   const [fastEditConfirmationAssigneeId, setFastEditConfirmationAssigneeId] = React.useState("")
   const [fastEditOriginalIsBllok, setFastEditOriginalIsBllok] = React.useState(false)
   const [fastEditSaving, setFastEditSaving] = React.useState(false)
@@ -4091,7 +4091,7 @@ export default function AdminTasksPage() {
     setFastEditDueDate(toDateInputValue(task.due_date))
     setFastEditPriority((task.is_bllok ? "BLLOK" : (task.priority || "NORMAL")) as TaskPriority)
     setFastEditStatus(task.status || "TODO")
-    setFastEditPauseDays(undefined)
+    setFastEditPauseRange(undefined)
     setFastEditConfirmationAssigneeId(task.confirmation_assignee_id || "")
     setFastEditOriginalIsBllok(Boolean(task.is_bllok))
     setFastEditOpen(true)
@@ -4116,7 +4116,7 @@ export default function AdminTasksPage() {
         due_date: dueDateValue,
         priority: actualPriority,
         status: fastEditStatus,
-        pause_days: fastEditStatus === "DONE" ? undefined : fastEditPauseDays,
+        ...taskPausePayload(fastEditStatus === "DONE" ? undefined : fastEditPauseRange),
       }
       if (isWaitingConfirmation(fastEditStatus)) {
         payload.confirmation_assignee_id = fastEditConfirmationAssigneeId
@@ -9053,7 +9053,7 @@ export default function AdminTasksPage() {
                 </SelectContent>
               </Select>
             </div>
-            {!fastEditTask?.question_origin_id && fastEditStatus !== "DONE" && <TaskPauseField value={fastEditPauseDays} onChange={setFastEditPauseDays} until={fastEditTask?.pause_until} />}
+            {!fastEditTask?.question_origin_id && fastEditStatus !== "DONE" && <TaskPauseField value={fastEditPauseRange} onChange={setFastEditPauseRange} existing={editableTaskPause(fastEditTask)} />}
             {isWaitingConfirmation(fastEditStatus) ? (
               <div className="space-y-2">
                 <Label>Confirm by (Manager/Admin)</Label>

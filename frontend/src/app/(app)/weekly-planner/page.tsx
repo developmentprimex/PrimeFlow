@@ -3,6 +3,7 @@
 import { compareDepartments } from "@/lib/department-name"
 import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
+import { editableTaskPause, taskPausePayload, type TaskPauseRange } from "@/lib/task-pause"
 import { AddToWeeklyShortButton } from "@/components/weekly-planner-short-plan"
 import { weeklyPlannerStatusClasses as getStatusCardClasses } from "@/lib/weekly-planner-card-style"
 import Link from "next/link"
@@ -405,7 +406,7 @@ export default function WeeklyPlannerPage() {
   const [plannerTaskDialogOpen, setPlannerTaskDialogOpen] = React.useState(false)
   const [plannerTaskDialogMode, setPlannerTaskDialogMode] = React.useState<PlannerTaskDialogMode>("plan")
   const [plannerTask, setPlannerTask] = React.useState<Task | null>(null)
-  const [plannerTaskPauseDays, setPlannerTaskPauseDays] = React.useState<number | null>()
+  const [plannerTaskPauseRange, setPlannerTaskPauseRange] = React.useState<TaskPauseRange | null>()
   const [plannerTaskStartDate, setPlannerTaskStartDate] = React.useState("")
   const [plannerTaskDueDate, setPlannerTaskDueDate] = React.useState("")
   const [plannerTaskFinishPeriod, setPlannerTaskFinishPeriod] = React.useState<"AM" | "PM" | "__none__">("AM")
@@ -1196,7 +1197,7 @@ export default function WeeklyPlannerPage() {
     (task: Task, mode: PlannerTaskDialogMode) => {
       const defaultDay = nextWeekDefaultDay(data?.week_start)
       setPlannerTask(task)
-      setPlannerTaskPauseDays(undefined)
+      setPlannerTaskPauseRange(undefined)
       setPlannerTaskDialogMode(mode)
       setPlannerTaskStartDate(toDateInputValue(task.start_date) || defaultDay)
       setPlannerTaskDueDate(toDateInputValue(task.due_date) || defaultDay)
@@ -1224,7 +1225,7 @@ export default function WeeklyPlannerPage() {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          pause_days: plannerTaskPauseDays,
+          ...taskPausePayload(plannerTaskPauseRange),
           start_date: plannerTaskStartDate ? new Date(plannerTaskStartDate).toISOString() : null,
           due_date: new Date(plannerTaskDueDate).toISOString(),
           finish_period: plannerTaskFinishPeriod === "__none__" ? null : plannerTaskFinishPeriod,
@@ -1270,7 +1271,7 @@ export default function WeeklyPlannerPage() {
     plannerTaskDialogMode,
     plannerTaskDueDate,
     plannerTaskFinishPeriod,
-    plannerTaskPauseDays,
+    plannerTaskPauseRange,
     plannerTaskStartDate,
   ])
 
@@ -4366,7 +4367,7 @@ export default function WeeklyPlannerPage() {
             </div>
 
             {plannerTask && plannerTask.status !== "DONE" && !plannerTask.question_origin_id && (
-              <TaskPauseField value={plannerTaskPauseDays} onChange={setPlannerTaskPauseDays} until={plannerTask.pause_until} disabled={plannerTaskSaving} />
+              <TaskPauseField value={plannerTaskPauseRange} onChange={setPlannerTaskPauseRange} existing={editableTaskPause(plannerTask)} disabled={plannerTaskSaving} />
             )}
             {!(plannerTask?.ga_note_origin_id || plannerTask?.plan_note_origin_id) ? <div className="space-y-2">
               <Label>Members</Label>

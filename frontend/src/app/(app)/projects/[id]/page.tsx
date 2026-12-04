@@ -4,7 +4,7 @@ import { ProjectActivityControl } from "@/components/project-activity"
 
 import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
-import { currentTaskPauseDay, isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
+import { currentTaskPauseDay, isTaskPausedOnDay, taskPauseLabelOnDay, editableTaskPause, taskPausePayload, type TaskPauseRange } from "@/lib/task-pause"
 import { calendarMeetingTimeRange } from "@/lib/calendar-meeting-time"
 import { useParams, useRouter } from "next/navigation"
 
@@ -427,7 +427,7 @@ export default function ProjectPage() {
   const [newTitle, setNewTitle] = React.useState("")
   const [newDescription, setNewDescription] = React.useState("")
   const [newStatus, setNewStatus] = React.useState<(typeof TASK_STATUSES)[number]>("TODO")
-  const [newPauseDays, setNewPauseDays] = React.useState<number | null>()
+  const [newPauseRange, setNewPauseRange] = React.useState<TaskPauseRange | null>()
   const [newTaskType, setNewTaskType] = React.useState<(typeof PROJECT_TASK_TYPES)[number]>("NORMAL")
   const [newAssignees, setNewAssignees] = React.useState<string[]>([])
   const [newSkillCategory, setNewSkillCategory] = React.useState<SkillCategory | null>(null)
@@ -448,7 +448,7 @@ export default function ProjectPage() {
   const [viewingTaskTitle, setViewingTaskTitle] = React.useState("")
   const [viewingTaskDescription, setViewingTaskDescription] = React.useState("")
   const [editStatus, setEditStatus] = React.useState<(typeof TASK_STATUSES)[number]>("TODO")
-  const [editPauseDays, setEditPauseDays] = React.useState<number | null>()
+  const [editPauseRange, setEditPauseRange] = React.useState<TaskPauseRange | null>()
   const [editTaskType, setEditTaskType] = React.useState<(typeof PROJECT_TASK_TYPES)[number]>("NORMAL")
   const [editAssignees, setEditAssignees] = React.useState<string[]>([])
   const [editSkillCategory, setEditSkillCategory] = React.useState<SkillCategory | null>(null)
@@ -1011,7 +1011,7 @@ export default function ProjectPage() {
         assignees: newAssignees,
         skill_category: newSkillCategory,
         status: newStatus,
-        pause_days: newStatus === "DONE" ? undefined : newPauseDays,
+        ...taskPausePayload(newStatus === "DONE" ? undefined : newPauseRange),
         priority: newTaskType === "HIGH" ? "HIGH" : "NORMAL",
         is_1h_report: newTaskType === "1H",
         is_r1: newTaskType === "R1",
@@ -1045,7 +1045,7 @@ export default function ProjectPage() {
       setNewTitle("")
       setNewDescription("")
       setNewStatus("TODO")
-      setNewPauseDays(undefined)
+      setNewPauseRange(undefined)
       setNewTaskType("NORMAL")
       setNewAssignees([])
       setNewSkillCategory(null)
@@ -1351,7 +1351,7 @@ export default function ProjectPage() {
     setEditTitle(task.title || "")
     setEditDescription(task.description || "")
     setEditStatus(TASK_STATUSES.find((status) => status === task.status) || "TODO")
-    setEditPauseDays(undefined)
+    setEditPauseRange(undefined)
     setEditTaskType(getProjectTaskType(task))
     // Get assignees from assignees array, fallback to assigned_to for backward compatibility
     const assigneeIds = task.assignees && task.assignees.length > 0
@@ -1405,7 +1405,7 @@ export default function ProjectPage() {
         title: editTitle.trim(),
         description: editDescription.trim() || null,
         status: editStatus,
-        pause_days: editStatus === "DONE" ? undefined : editPauseDays,
+        ...taskPausePayload(editStatus === "DONE" ? undefined : editPauseRange),
         priority: editTaskType === "HIGH" ? "HIGH" : "NORMAL",
         is_1h_report: editTaskType === "1H",
         is_r1: editTaskType === "R1",
@@ -3502,7 +3502,7 @@ export default function ProjectPage() {
                         </SelectContent>
                       </Select>
                     </div>
-                    {newStatus !== "DONE" && <TaskPauseField value={newPauseDays} onChange={setNewPauseDays} />}
+                    {newStatus !== "DONE" && <TaskPauseField value={newPauseRange} onChange={setNewPauseRange} />}
                     <div className="space-y-2">
                       <Label>Type</Label>
                       <Select value={newTaskType} onValueChange={(v) => setNewTaskType(v as typeof newTaskType)}>
@@ -3687,7 +3687,7 @@ export default function ProjectPage() {
                         </SelectContent>
                       </Select>
                     </div>
-                    {!editingTask?.question_origin_id && editStatus !== "DONE" && <TaskPauseField value={editPauseDays} onChange={setEditPauseDays} until={editingTask?.pause_until} />}
+                    {!editingTask?.question_origin_id && editStatus !== "DONE" && <TaskPauseField value={editPauseRange} onChange={setEditPauseRange} existing={editableTaskPause(editingTask)} />}
                     <div className="space-y-2">
                       <Label>Type</Label>
                       <Select value={editTaskType} onValueChange={(v) => setEditTaskType(v as typeof editTaskType)}>

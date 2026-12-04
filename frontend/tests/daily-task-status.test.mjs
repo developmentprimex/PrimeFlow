@@ -33,7 +33,12 @@ const saveCode = ts.transpileModule(saveSource, {
   compilerOptions: { target: ts.ScriptTarget.ES2020 },
 }).outputText
 
-function setupSave(responses, detail = "", subjectUserId, pauseDays) {
+const pauseExports = {}
+new Function("exports", ts.transpileModule(readFileSync(new URL("../src/lib/task-pause.ts", import.meta.url), "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS },
+}).outputText)(pauseExports)
+
+function setupSave(responses, detail = "", subjectUserId, pauseRange) {
   const requests = [], fields = [], saved = [], errors = []
   const state = {
     apiFetch: async (url, options) => {
@@ -44,7 +49,8 @@ function setupSave(responses, detail = "", subjectUserId, pauseDays) {
     task: { id: "example", user_comment: "Previous result" },
     detail,
     subjectUserId,
-    pauseDays,
+    pauseRange,
+    taskPausePayload: pauseExports.taskPausePayload,
     setSaving: () => {},
     setRequiredField: (field) => fields.push(field),
     setDetail: () => {},
@@ -103,11 +109,13 @@ test("sends the selected confirmer with WFC INT", async () => {
   ])
 })
 
-test("pausing sends the duration and comment while preserving the work status", async () => {
-  const result = setupSave([[true, { id: "example", status: "IN_PROGRESS", pause_until: "2026-12-04" }]], " Waiting for a decision ", "colleague", 3)
+test("pausing sends the start date, inclusive duration and comment while preserving the work status", async () => {
+  const range = { from: "2026-12-02", until: "2026-12-04" }
+  const result = setupSave([[true, { id: "example", status: "IN_PROGRESS" }]], " Waiting for a decision ", "colleague", range)
   await result.save("PAUSE", "pause")
   assert.deepEqual(result.requests, [[
     "/tasks/example", "PATCH", {
+      pause_from: "2026-12-02",
       pause_days: 3,
       pause_comment: "Waiting for a decision",
       daily_report_user_id: "colleague",

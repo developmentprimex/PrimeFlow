@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { TaskPauseField } from "@/components/task-pause-field"
 import { useAuth } from "@/lib/auth"
 import { confirmerLabel, getConfirmerCandidates, getInlineTaskStatusOptions } from "@/lib/task-confirmation"
-import { currentTaskPauseDay, taskPauseOnDay } from "@/lib/task-pause"
+import { currentTaskPauseDay, editableTaskPause, taskPausePayload, type TaskPauseRange } from "@/lib/task-pause"
 import { weeklyPlanStatusBgClass } from "@/lib/weekly-plan-status"
 import type { Task, UserLookup } from "@/lib/types"
 
@@ -32,15 +32,14 @@ export function DailyTaskStatusEditor({ task, status, label, users, subjectUserI
   const [saving, setSaving] = React.useState(false)
   const [requiredField, setRequiredField] = React.useState<RequiredField | null>(null)
   const [detail, setDetail] = React.useState("")
-  const [pauseDays, setPauseDays] = React.useState<number | null>()
+  const [pauseRange, setPauseRange] = React.useState<TaskPauseRange | null>()
   const inputId = React.useId()
   const options = getInlineTaskStatusOptions(task, status)
   const today = currentTaskPauseDay()
-  const pauseUntil = taskPauseOnDay(task, today)?.until ?? task.pause_until
-  const hasActivePause = Boolean(pauseUntil && pauseUntil >= today)
+  const existingPause = editableTaskPause(task, today)
   const displayedStatus = status !== "DONE" && (pausedOnReportDay || status === "PAUSED") ? "PAUSED" : status
   const canSubmit = requiredField === "pause"
-    ? pauseDays !== undefined && (pauseDays === null || Boolean(detail.trim()))
+    ? pauseRange !== undefined && (pauseRange === null || Boolean(detail.trim()))
     : Boolean(detail.trim())
 
   async function saveStatus(nextStatus: string, field?: RequiredField) {
@@ -64,7 +63,7 @@ export function DailyTaskStatusEditor({ task, status, label, users, subjectUserI
         body: JSON.stringify({
           daily_report_user_id: subjectUserId,
           ...(field === "pause"
-            ? { pause_days: pauseDays, ...(pauseDays ? { pause_comment: detail.trim() } : {}) }
+            ? { ...taskPausePayload(pauseRange), ...(pauseRange ? { pause_comment: detail.trim() } : {}) }
             : {
               status: nextStatus,
               ...(field === "confirmer" ? { confirmation_assignee_id: detail } : {}),
@@ -95,7 +94,7 @@ export function DailyTaskStatusEditor({ task, status, label, users, subjectUserI
         toast.error("Statusi u ruajt. Rifresko faqen për ta parë.")
         return
       }
-      toast.success(field === "pause" ? (pauseDays === null ? "Pauza u hoq." : "Pauza u ruajt.") : "Statusi u ruajt.")
+      toast.success(field === "pause" ? (pauseRange === null ? "Pauza u hoq." : "Pauza u ruajt.") : "Statusi u ruajt.")
     } catch {
       toast.error("Statusi nuk u ruajt.")
     } finally {
@@ -109,7 +108,7 @@ export function DailyTaskStatusEditor({ task, status, label, users, subjectUserI
 
   const menuOptions: { value: string; label: string; disabled: boolean }[] = options.map(({ value, label }) => ({
     value,
-    label: value === "PAUSE" ? (hasActivePause ? "Ndrysho pauzën" : pauseLabel) : label,
+    label: value === "PAUSE" ? (existingPause ? "Ndrysho pauzën" : pauseLabel) : label,
     disabled: false,
   }))
   if (menuOptions.every(({ value }) => value !== displayedStatus)) {
@@ -121,7 +120,7 @@ export function DailyTaskStatusEditor({ task, status, label, users, subjectUserI
   function chooseStatus(nextStatus: string) {
     if (nextStatus === "PAUSE") {
       setDetail("")
-      setPauseDays(hasActivePause ? undefined : 1)
+      setPauseRange(existingPause ? undefined : { from: today, until: today })
       setRequiredField("pause")
       return
     }
@@ -191,8 +190,8 @@ export function DailyTaskStatusEditor({ task, status, label, users, subjectUserI
           }}>
             {requiredField === "pause" ? (
               <>
-                <TaskPauseField value={pauseDays} onChange={setPauseDays} until={pauseUntil} disabled={saving} />
-                {pauseDays && (
+                <TaskPauseField value={pauseRange} onChange={setPauseRange} existing={existingPause} disabled={saving} />
+                {pauseRange && (
                   <>
                     <label htmlFor={inputId} className="block text-sm font-medium">Komenti i pauzës</label>
                     <Textarea id={inputId} required maxLength={500} disabled={saving} value={detail} onChange={(event) => setDetail(event.target.value)} />

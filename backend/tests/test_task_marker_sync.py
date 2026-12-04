@@ -1,11 +1,13 @@
 from types import SimpleNamespace
-from datetime import date
+from datetime import date, datetime, timedelta
 from uuid import uuid4
 import asyncio
 from unittest.mock import AsyncMock, patch
+from zoneinfo import ZoneInfo
 
 import pytest
 
+from app.config import settings
 from app.schemas.ga_note import GaNoteTaskAssigneeStateUpdate, GaNoteTaskBundleUpdate
 from app.models.enums import TaskStatus
 from app.models.task import Task
@@ -28,19 +30,24 @@ def _task(assignee_id, marker):
     return SimpleNamespace(assigned_to=assignee_id, one_h_marker=marker, is_active=True)
 
 
-def test_pausing_a_note_task_clears_only_the_selected_assignees_symbol():
+@pytest.mark.parametrize("scheduled", [False, True])
+def test_pausing_a_note_task_only_clears_the_selected_assignees_symbol_when_starting_today(scheduled):
     first, second = uuid4(), uuid4()
     paused, peer = _task(first, "KA"), _task(second, "GENT")
     paused.one_h_marker_comment = "Keep the comment"
+    tomorrow = datetime.now(ZoneInfo(settings.REALIZATION_TIMEZONE)).date() + timedelta(days=1)
     state = GaNoteTaskAssigneeStateUpdate(
         assignee_id=first, status=TaskStatus.IN_PROGRESS, pause_days=1,
-        pause_comment="Waiting on documents", one_h_marker="KA",
+        pause_from=tomorrow if scheduled else None, pause_comment="Waiting on documents", one_h_marker="KA",
     )
     sync = AsyncMock()
     with patch("app.services.task_marker.sync_task_marker", sync):
         asyncio.run(sync_note_assignee_markers(None, [paused, peer], [state]))
 
-    sync.assert_awaited_once_with(None, paused, None, marker_comment="Keep the comment", actor_email=None)
+    if scheduled:
+        sync.assert_not_awaited()
+    else:
+        sync.assert_awaited_once_with(None, paused, None, marker_comment="Keep the comment", actor_email=None)
     assert peer.one_h_marker == "GENT"
 
 

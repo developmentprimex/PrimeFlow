@@ -6,7 +6,7 @@ import { taskMarkerLabel, splitTaskMarkers, type TaskMarkerValue } from "@/lib/t
 
 import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
-import { currentTaskPauseDay } from "@/lib/task-pause"
+import { currentTaskPauseDay, editableTaskPause, formatTaskPauseRange, isPauseRangeOnDay, taskPausePayload, type TaskPauseRange } from "@/lib/task-pause"
 import { updateTaskMarkersInTree, useTaskMarkerUpdates } from "@/lib/task-marker-updates"
 import { TaskMarkerSelect } from "@/components/task-marker-select"
 import { flushSync } from "react-dom"
@@ -165,8 +165,8 @@ type GaAssigneeTaskState = {
   taskId: string | null
   type: GaAssigneeTaskType
   status: GaAssigneeTaskStatus
-  pauseDays?: number | null
-  pauseUntil?: string | null
+  pauseRange?: TaskPauseRange | null
+  existingPause?: TaskPauseRange
   confirmationAssigneeId: string
   startDate: string
   dueDate: string
@@ -302,7 +302,8 @@ function sameGaAssigneeTaskState(
   return (
     left.type === right.type &&
     left.status === right.status &&
-    (left.status === "DONE" || left.pauseDays === right.pauseDays) &&
+    (left.status === "DONE" || (left.pauseRange === right.pauseRange || Boolean(left.pauseRange && right.pauseRange &&
+      left.pauseRange.from === right.pauseRange.from && left.pauseRange.until === right.pauseRange.until))) &&
     (isWaitingConfirmation(left.status) ? left.confirmationAssigneeId : "") ===
       (isWaitingConfirmation(right.status) ? right.confirmationAssigneeId : "") &&
     left.startDate === right.startDate &&
@@ -322,7 +323,7 @@ function serializeGaAssigneeTaskState(
   return {
     assignee_id: assigneeId,
     status: state.status,
-    pause_days: state.status === "DONE" ? undefined : state.pauseDays,
+    ...taskPausePayload(state.status === "DONE" ? undefined : state.pauseRange),
     confirmation_assignee_id: isWaitingConfirmation(state.status) ? state.confirmationAssigneeId : null,
     priority: state.type === "HIGH" ? "HIGH" : "NORMAL",
     is_bllok: state.type === "BLLOK",
@@ -1631,7 +1632,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
               status: normalizedStatus === "IN_PROGRESS" || normalizedStatus === "WAITING_CLIENT" || normalizedStatus === "WAITING_CONFIRMATION" || normalizedStatus === "DONE"
                 ? normalizedStatus
                 : "TODO",
-              pauseUntil: t.pause_until,
+              existingPause: editableTaskPause(t),
               confirmationAssigneeId: t.confirmation_assignee_id || "",
               startDate: taskDateKey(t.start_date) || "",
               dueDate: taskDateKey(t.due_date) || "",
@@ -3610,9 +3611,8 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                     {editTaskAssigneeIds.map((assigneeId) => {
                       const person = taskAssigneeOptions.find((item) => item.id === assigneeId)
                       const state = editTaskAssigneeStates[assigneeId] ?? createEmptyGaAssigneeTaskState()
-                      const paused = state.pauseDays === undefined
-                        ? Boolean(state.pauseUntil && state.pauseUntil >= currentTaskPauseDay())
-                        : Boolean(state.pauseDays)
+                      const pause = state.pauseRange === undefined ? state.existingPause : state.pauseRange
+                      const paused = isPauseRangeOnDay(pause, currentTaskPauseDay())
                       return (
                         <div key={assigneeId} role="group" aria-label={`Task for ${person?.full_name || person?.username || assigneeId}`} className="space-y-3 rounded-md border border-slate-200 bg-slate-50/60 p-3">
                           <div className="text-sm font-semibold text-slate-800">
@@ -3689,8 +3689,8 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                               </Select>
                             </div>
                             {state.status !== "DONE" && (
-                              <TaskPauseField value={state.pauseDays} until={state.pauseUntil}
-                                onChange={(pauseDays) => updateEditTaskAssigneeState(assigneeId, { pauseDays })} />
+                              <TaskPauseField value={state.pauseRange} existing={state.existingPause}
+                                onChange={(pauseRange) => updateEditTaskAssigneeState(assigneeId, { pauseRange })} />
                             )}
                             {isWaitingConfirmation(state.status) ? (
                               <div className="space-y-1">
@@ -4632,7 +4632,8 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                     const displayMarkers = noteDisplayMarkers(note, taskInfo)
                     const taskStates = Object.values(taskInfo?.assigneeStates ?? {})
                     const pauseDay = currentTaskPauseDay()
-                    const pausedCount = taskStates.filter((state) => state.pauseUntil && state.pauseUntil >= pauseDay).length
+                    const pausedRanges = taskStates.map((state) => state.existingPause)
+                      .filter((range) => isPauseRangeOnDay(range, pauseDay))
                     const taskDepartment = taskInfo?.taskDepartmentId
                       ? departmentMap.get(taskInfo.taskDepartmentId)
                       : null
@@ -4713,10 +4714,11 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                           <div className="flex flex-col gap-1">
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0 flex flex-wrap items-center gap-1">
-                                {pausedCount > 0 && (
+                                {pausedRanges.length > 0 && (
                                   <TaskPauseBadge
-                                    highlightTask={pausedCount === taskStates.length}
-                                    label={pausedCount === taskStates.length ? "Pauzë" : `Pauzë (${pausedCount}/${taskStates.length})`}
+                                    highlightTask={pausedRanges.length === taskStates.length}
+                                    label={pausedRanges.length === taskStates.length ? "Pauzë" : `Pauzë (${pausedRanges.length}/${taskStates.length})`}
+                                    reportLabel={[...new Set(pausedRanges.map(formatTaskPauseRange))].join(" · ")}
                                   />
                                 )}
                                 {note.from_mira ? (

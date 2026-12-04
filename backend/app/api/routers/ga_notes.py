@@ -750,12 +750,12 @@ async def update_ga_note_task_bundle(
                 matching_task = tasks_by_assignee.get(item.assignee_id)
                 if matching_task is None:
                     continue
-                if "pause_days" in item.model_fields_set or (
+                if "pause_days" in item.model_fields_set or item.pause_from is not None or (
                     item.status == TaskStatus.DONE and status_before_by_task_id.get(matching_task.id) != TaskStatus.DONE
                 ):
                     periods = update_pause_periods(
                         matching_task.pause_periods, today, item.pause_days,
-                        reason=item.pause_reason, comment=item.pause_comment,
+                        start=item.pause_from, reason=item.pause_reason, comment=item.pause_comment,
                     )
                     if periods != (matching_task.pause_periods or []):
                         matching_task.pause_periods = periods
@@ -877,7 +877,8 @@ async def update_ga_note_task_bundle(
                 {
                     "assignee_id": str(item.assignee_id),
                     "status": item.status.value,
-                    **({"pause_days": item.pause_days, "pause_reason": item.pause_reason,
+                    **({"pause_days": item.pause_days, "pause_from": item.pause_from.isoformat() if item.pause_from else None,
+                        "pause_reason": item.pause_reason,
                         "pause_comment": item.pause_comment} if "pause_days" in item.model_fields_set else {}),
                     "start_date": item.start_date.isoformat() if item.start_date else None,
                     "due_date": item.due_date.isoformat() if item.due_date else None,

@@ -124,7 +124,7 @@ def test_m3_pause_point_selects_the_interval_covering_the_next_reporting_day():
     title = columns.index("TITULLI")
     comment = columns.index("KOMENT")
     review = next(row for row in table[1:] if "Review" in row[title])
-    assert review[title].strip() == "Review ¦ documents [Pauzë] Arsyeja: Waiting"
+    assert review[title].strip() == "Review ¦ documents [Pauzë] 07.08.2026 – 10.08.2026 · Arsyeja: Waiting"
     assert review[comment].strip() == "Waiting for documents ¦ invoice"
     task_days = {row[title].strip(): row[duration].strip() for row in table[1:] if row[duration].strip()}
     assert section["title"] == PAUSED_TOMORROW_TITLE and count == 2

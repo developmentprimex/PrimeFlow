@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { currentTaskPauseDay, isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
+import { currentTaskPauseDay, isTaskPausedOnDay, taskPauseLabelOnDay, editableTaskPause, taskPausePayload, type TaskPauseRange } from "@/lib/task-pause"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
 import { MiraTaskUpdates } from "@/components/mira/task-updates"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
@@ -187,7 +187,7 @@ export default function TaskDetailsPage() {
   const [title, setTitle] = React.useState("")
   const [description, setDescription] = React.useState("")
   const [statusValue, setStatusValue] = React.useState<Task["status"] | "">("")
-  const [pauseDays, setPauseDays] = React.useState<number | null>()
+  const [pauseRange, setPauseRange] = React.useState<TaskPauseRange | null>()
   const [startDate, setStartDate] = React.useState("")
   const [dueDate, setDueDate] = React.useState("")
   const [deadlineImportant, setDeadlineImportant] = React.useState(false)
@@ -228,7 +228,7 @@ export default function TaskDetailsPage() {
 
   React.useEffect(() => {
     if (!task) return
-    setPauseDays(undefined)
+    setPauseRange(undefined)
     setTitle(task.title || "")
     setDescription(task.description || "")
     setStatusValue(task.status || "")
@@ -380,7 +380,7 @@ export default function TaskDetailsPage() {
           }
       let gaMembershipChanged = false
       let removedCurrentCopy = false
-      if (statusValue !== "DONE" && pauseDays !== undefined) payload.pause_days = pauseDays
+      if (statusValue !== "DONE") Object.assign(payload, taskPausePayload(pauseRange))
       if (statusValue && statusValue !== task.status) payload.status = statusValue
       if (isNoteOriginTask && statusValue && !["TODO", "IN_PROGRESS", "PAUSED", "WAITING_CLIENT", "WAITING_CONFIRMATION", "DONE"].includes(statusValue)) {
         toast.error("Note task status must be To Do, In Progress, WFE, WFC INT, or Done")
@@ -655,7 +655,7 @@ export default function TaskDetailsPage() {
                   </SelectContent>
                 </Select>
               </div>
-              {!task?.question_origin_id && statusValue !== "DONE" && <TaskPauseField value={pauseDays} onChange={setPauseDays} until={task?.pause_until} />}
+              {!task?.question_origin_id && statusValue !== "DONE" && <TaskPauseField value={pauseRange} onChange={setPauseRange} existing={editableTaskPause(task)} />}
               {requiresConfirmer ? (
                 <div className="space-y-2">
                   <Label>Confirm by (Manager/Admin)</Label>

@@ -7,7 +7,10 @@ from fastapi import HTTPException
 
 from app.schemas.task import TaskUpdate
 from app.services.primeflow_report import build_report_document, render_html, render_plain_text
-from app.services.task_pause import PAUSED_ROW_LABEL, TASK_PAUSE_BACKGROUND, pause_until_on_day, task_title_with_pause, update_pause_periods
+from app.services.task_pause import (
+    PAUSED_ROW_LABEL, TASK_PAUSE_BACKGROUND, pause_label_on_day, pause_until_on_day,
+    task_title_with_pause, update_pause_periods,
+)
 from app.services.tomorrow_print_report import build_today_print_report, render_marked_tomorrow_tasks
 
 EXPLANATION = {"reason": "Varësi", "comment": "Presim dokumentet."}
@@ -83,6 +86,22 @@ def test_changing_the_duration_preserves_prior_days():
     assert pause_until_on_day(updated, date(2026, 11, 28)) is None
 
 
+def test_scheduled_pause_applies_only_to_the_selected_dates_and_can_be_cancelled():
+    today, start, end = date(2026, 11, 25), date(2026, 11, 28), date(2026, 11, 30)
+    history = update_pause_periods(None, date(2026, 11, 23), 1, **EXPLANATION)
+    periods = update_pause_periods(history, today, 3, start=start, **EXPLANATION)
+
+    assert pause_until_on_day(periods, today) is None
+    assert pause_until_on_day(periods, start) == end
+    assert pause_until_on_day(periods, end) == end
+    assert pause_until_on_day(periods, date(2026, 12, 1)) is None
+    assert update_pause_periods(periods, today, None) == history
+    for days, invalid_start in ((3, date(2026, 11, 24)), (None, start), (2, date.max)):
+        with pytest.raises(HTTPException) as error:
+            update_pause_periods(history, today, days, start=invalid_start, **EXPLANATION)
+        assert error.value.status_code == 422
+
+
 def test_resuming_early_and_pausing_again_keeps_history():
     periods = update_pause_periods(None, date(2026, 11, 25), 4, **EXPLANATION)
     resumed = update_pause_periods(periods, date(2026, 11, 26), None)
@@ -115,8 +134,10 @@ def test_print_marks_only_the_paused_day_and_keeps_the_work_status():
         "one_h_report_slot": "10:00",
         "one_h_marker": "FLAG",
     }
+    day = date(2026, 11, 25)
+    periods = update_pause_periods(None, date(2026, 11, 23), 2, start=date(2026, 11, 24), **EXPLANATION)
     payload = {"items": {"oneH": [
-        {**common_task, "date": "2026-11-25", "is_paused": True},
+        {**common_task, "date": str(day), "is_paused": True, "pause_label": pause_label_on_day(periods, day)},
         {**common_task, "date": "2026-11-26", "is_paused": False},
     ]}}
 
@@ -124,7 +145,7 @@ def test_print_marks_only_the_paused_day_and_keeps_the_work_status():
     resumed, resumed_html = render_marked_tomorrow_tasks(payload, date(2026, 11, 26))
 
     assert "IN_PROGRESS" in paused and "IN_PROGRESS" in resumed
-    assert "[Pauzë]" in paused
+    assert "[Pauzë] 24.11.2026 – 25.11.2026" in paused
     assert "[Pauzë]" not in resumed
     assert f"background-color:{TASK_PAUSE_BACKGROUND}" in paused_html
     assert f"background-color:{TASK_PAUSE_BACKGROUND}" not in resumed_html
@@ -138,10 +159,10 @@ def test_pause_requires_comment_and_keeps_historical_reasons():
         assert error.value.status_code == 422
     initial = update_pause_periods(None, first, 4, reason="  Varësi  ", comment="Presim dokumentet.")
     updated = update_pause_periods(initial, second, 1, comment=" Verifikojmë listën. ")
-    assert task_title_with_pause("Detyra", updated, first) == "Detyra [Pauzë] Arsyeja: Varësi · Komenti: Presim dokumentet."
-    assert task_title_with_pause("Detyra", updated, second) == "Detyra [Pauzë] Komenti: Verifikojmë listën."
+    assert task_title_with_pause("Detyra", updated, first) == "Detyra [Pauzë] 25.11.2026 – 25.11.2026 · Arsyeja: Varësi · Komenti: Presim dokumentet."
+    assert task_title_with_pause("Detyra", updated, second) == "Detyra [Pauzë] 26.11.2026 – 26.11.2026 · Komenti: Verifikojmë listën."
     assert task_title_with_pause("Detyra", updated, date(2026, 11, 27)) == "Detyra"
-    assert task_title_with_pause("Detyra", [{"from": str(first), "until": str(first)}], first) == "Detyra [Pauzë]"
+    assert task_title_with_pause("Detyra", [{"from": str(first), "until": str(first)}], first) == "Detyra [Pauzë] 25.11.2026 – 25.11.2026"
 
 
 @pytest.mark.parametrize("slot", ["10:00", "11:00", "11:50", "14:10", "14:20", "16:00"])

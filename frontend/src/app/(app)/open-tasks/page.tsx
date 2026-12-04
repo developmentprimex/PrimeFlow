@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
-import { currentTaskPauseDay, isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
+import { currentTaskPauseDay, isTaskPausedOnDay, taskPauseLabelOnDay, editableTaskPause, taskPausePayload, type TaskPauseRange } from "@/lib/task-pause"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
@@ -249,7 +249,7 @@ export default function OpenTasksPage() {
   const [taskDescription, setTaskDescription] = React.useState("")
   const [taskType, setTaskType] = React.useState<OpenTaskEditType>("normal")
   const [taskStatus, setTaskStatus] = React.useState("TODO")
-  const [pauseDays, setPauseDays] = React.useState<number | null>()
+  const [pauseRange, setPauseRange] = React.useState<TaskPauseRange | null>()
   const [taskDepartmentId, setTaskDepartmentId] = React.useState(ALL_VALUE)
   const [taskProjectId, setTaskProjectId] = React.useState(PROJECT_NONE_VALUE)
   const [deadlineImportant, setDeadlineImportant] = React.useState(false)
@@ -469,7 +469,7 @@ export default function OpenTasksPage() {
     setTaskDescription(task.description || "")
     setTaskType(taskEditType(task))
     setTaskStatus(task.status || "TODO")
-    setPauseDays(undefined)
+    setPauseRange(undefined)
     setTaskDepartmentId(task.department_id || ALL_VALUE)
     setTaskProjectId(task.project_id || PROJECT_NONE_VALUE)
     setDeadlineImportant(Boolean(task.is_deadline_important))
@@ -617,7 +617,7 @@ export default function OpenTasksPage() {
             // Shared note definition and membership are controlled from GA Notes / PX JAV.
             // Execution status and scheduling belong to this person's copy.
             status: taskStatus !== selectedTask.status ? taskStatus : undefined,
-            pause_days: taskStatus === "DONE" ? undefined : pauseDays,
+            ...taskPausePayload(taskStatus === "DONE" ? undefined : pauseRange),
             start_date: startDate ? new Date(startDate).toISOString() : null,
             due_date: dueDate ? new Date(dueDate).toISOString() : null,
             finish_period: finishPeriod === NONE_VALUE ? null : finishPeriod,
@@ -632,7 +632,7 @@ export default function OpenTasksPage() {
             title: nextTitle,
             description: taskDescription,
             status: taskStatus !== selectedTask.status ? taskStatus : undefined,
-            pause_days: taskStatus === "DONE" ? undefined : pauseDays,
+            ...taskPausePayload(taskStatus === "DONE" ? undefined : pauseRange),
             priority: taskType === "high" ? "HIGH" : "NORMAL",
             is_bllok: taskType === "blocked",
             is_1h_report: taskType === "hourly",
@@ -974,7 +974,7 @@ export default function OpenTasksPage() {
                     </SelectContent>
                   </Select>
                 </div>
-                {!selectedTask?.question_origin_id && taskStatus !== "DONE" && <TaskPauseField value={pauseDays} onChange={setPauseDays} until={selectedTask?.pause_until} />}
+                {!selectedTask?.question_origin_id && taskStatus !== "DONE" && <TaskPauseField value={pauseRange} onChange={setPauseRange} existing={editableTaskPause(selectedTask)} />}
                 <div className="space-y-2">
                   <Label>Finish by</Label>
                   <Select value={finishPeriod} disabled={saving} onValueChange={(value) => setFinishPeriod(value as "AM" | "PM" | typeof NONE_VALUE)}>

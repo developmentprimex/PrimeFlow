@@ -5,52 +5,66 @@ import { Pause } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { currentTaskPauseDay } from "@/lib/task-pause"
+import { currentTaskPauseDay, formatTaskPauseRange, shiftTaskPauseDay, type TaskPauseRange } from "@/lib/task-pause"
 
-export function TaskPauseField({ value, onChange, until, disabled }: {
-  value: number | null | undefined
-  onChange: (days: number | null | undefined) => void
-  until?: string | null
+export function TaskPauseField({ value, onChange, existing, disabled }: {
+  value: TaskPauseRange | null | undefined
+  onChange: (range: TaskPauseRange | null | undefined) => void
+  existing?: TaskPauseRange
   disabled?: boolean
 }) {
   const id = React.useId()
   const today = currentTaskPauseDay()
-  const activeUntil = until && until >= today ? until : null
 
   return (
     <div className="flex flex-col gap-1.5">
-      <Label htmlFor={value ? id : undefined}>Pauza</Label>
+      <span className="text-sm font-medium">Pauza</span>
       <div className="flex flex-wrap items-center gap-2">
         {value ? (
           <>
-            <Input id={id} type="number" min={1} max={365} step={1} value={value} disabled={disabled}
-              className="w-20"
-              onFocus={(event) => event.currentTarget.select()}
-              onChange={(event) => onChange(Math.min(365, Math.max(1, Math.trunc(event.currentTarget.valueAsNumber || 1))))}
-            />
-            <span className="text-xs text-muted-foreground">{value === 1 ? "ditë · vetëm sot" : "ditë · duke përfshirë sot"}</span>
+            <div className="space-y-1">
+              <Label htmlFor={`${id}-from`}>Nga</Label>
+              <Input id={`${id}-from`} type="date" required min={today} max="9999-12-31" value={value.from} disabled={disabled}
+                onChange={(event) => {
+                  const from = event.currentTarget.value
+                  if (event.currentTarget.validity.valid) {
+                    const max = shiftTaskPauseDay(from, 364)
+                    onChange({ from, until: value.until < from ? from : value.until > max ? max : value.until })
+                  }
+                }}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor={`${id}-until`}>Deri</Label>
+              <Input id={`${id}-until`} type="date" required min={value.from} max={shiftTaskPauseDay(value.from, 364)}
+                value={value.until} disabled={disabled}
+                onChange={(event) => {
+                  if (event.currentTarget.validity.valid) onChange({ ...value, until: event.currentTarget.value })
+                }}
+              />
+            </div>
           </>
-        ) : value === undefined && activeUntil ? (
-          <span className="text-sm">Në pauzë deri më {activeUntil.split("-").reverse().join(".")}</span>
+        ) : value === undefined && existing ? (
+          <span className="text-sm">{formatTaskPauseRange(existing)}</span>
         ) : null}
-        {!value && (value !== undefined || !activeUntil) && (
-          <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => onChange(1)}>
+        {!value && (value !== undefined || !existing) && (
+          <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => onChange({ from: today, until: today })}>
             <Pause className="size-3.5" /> Vendos në pauzë
           </Button>
         )}
-        {value === undefined && activeUntil && (
+        {value === undefined && existing && (
           <Button type="button" variant="outline" size="sm" disabled={disabled}
-            onClick={() => onChange(Math.round((Date.parse(activeUntil) - Date.parse(today)) / 86_400_000) + 1)}>
-            Ndrysho ditët
+            onClick={() => onChange({ from: existing.from < today ? today : existing.from, until: existing.until })}>
+            Ndrysho datat
           </Button>
         )}
-        {(value || (value === undefined && activeUntil)) && (
+        {(value || (value === undefined && existing)) && (
           <Button type="button" variant="ghost" size="sm" disabled={disabled}
-            onClick={() => onChange(activeUntil ? null : undefined)}>
+            onClick={() => onChange(existing ? null : undefined)}>
             Hiq pauzën
           </Button>
         )}
-        {value === null && activeUntil && (
+        {value === null && existing && (
           <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={() => onChange(undefined)}>
             Mbaj pauzën ekzistuese
           </Button>

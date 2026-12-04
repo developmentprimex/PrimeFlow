@@ -43,10 +43,11 @@ class TestNoteTaskFinishPeriodSync(unittest.IsolatedAsyncioTestCase):
 
     async def test_task_and_note_editors_persist_the_pause_explanation(self):
         for source, editor in (("GA_KA", "department"), ("GA_KA", "note"), ("PX_JAV", "note")):
-            with self.subTest(source=source, editor=editor):
-                await self._edit_and_check(source, editor, TaskStatus.TODO, pause={
-                    "pause_days": 2, "pause_comment": "Presim dokumentet.",
-                })
+            for start in (None, tasks._realization_today() + timedelta(days=2)):
+                with self.subTest(source=source, editor=editor, start=start):
+                    await self._edit_and_check(source, editor, TaskStatus.TODO, pause={
+                        "pause_from": start, "pause_days": 2, "pause_comment": "Presim dokumentet.",
+                    })
 
     async def _edit_and_check(self, source, editor, next_status, pause=None):
         note_id, owner_id = uuid.uuid4(), uuid.uuid4()
@@ -126,8 +127,9 @@ class TestNoteTaskFinishPeriodSync(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(requested_days)
         db.commit.assert_awaited_once()
         if pause:
+            start = pause["pause_from"] or requested_days[0]
             self.assertEqual(task.pause_periods, [{
-                "from": requested_days[0].isoformat(),
-                "until": (requested_days[0] + timedelta(days=1)).isoformat(),
+                "from": start.isoformat(),
+                "until": (start + timedelta(days=1)).isoformat(),
                 "comment": pause["pause_comment"],
             }])

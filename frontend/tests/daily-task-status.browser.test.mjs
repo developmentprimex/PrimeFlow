@@ -45,9 +45,11 @@ test("the STATUSI menu starts a dated pause and can remove it again", async () =
         apiFetch: async (path, options) => {
           const body = JSON.parse(options.body)
           window.requests.push({ path, ...body })
-          const today = modules["@/lib/task-pause"].currentTaskPauseDay()
+          const { shiftTaskPauseDay } = modules["@/lib/task-pause"]
           return { ok: true, json: async () => ({
-            ...task, pause_periods: body.pause_days ? [{ from: today, until: today }] : [],
+            ...task, pause_periods: body.pause_days ? [{
+              from: body.pause_from, until: shiftTaskPauseDay(body.pause_from, body.pause_days - 1),
+            }] : [],
           }) }
         },
       }) }
@@ -56,7 +58,8 @@ test("the STATUSI menu starts a dated pause and can remove it again", async () =
         const [current, setCurrent] = useState(task)
         return h(modules.editor.DailyTaskStatusEditor, {
           task: current, status: current.status, label: "IN PROGRESS", users: [],
-          pausedOnReportDay: Boolean(current.pause_periods?.length), onSaved: setCurrent,
+          pausedOnReportDay: modules["@/lib/task-pause"].isTaskPausedOnDay(current, modules["@/lib/task-pause"].currentTaskPauseDay()),
+          onSaved: setCurrent,
         })
       }
       modules["react-dom/client"].createRoot(document.querySelector("#root")).render(h(Fixture))
@@ -81,18 +84,27 @@ test("the STATUSI menu starts a dated pause and can remove it again", async () =
     await dialog.getByRole("button", { name: "Anulo" }).click()
     assert.equal(await page.evaluate(() => window.requests.length), 0)
     await status.selectOption({ label: "Pauzë" })
-    await dialog.getByRole("spinbutton", { name: "Pauza" }).fill("3")
+    const from = dialog.getByLabel("Nga", { exact: true })
+    const until = dialog.getByLabel("Deri", { exact: true })
+    const today = await from.inputValue()
+    const dayAfter = (days) => new Date(Date.parse(today) + days * 86_400_000).toISOString().slice(0, 10)
+    await from.fill(dayAfter(1))
+    await until.fill(dayAfter(3))
+    assert.equal(await until.inputValue(), dayAfter(3))
     await dialog.getByLabel("Komenti i pauzës").fill("Presim dokumentet")
     await dialog.getByRole("button", { name: "Ruaj", exact: true }).click()
     await dialog.waitFor({ state: "hidden" })
-    assert.equal(await status.inputValue(), "PAUSED")
+    assert.equal(await status.inputValue(), "IN_PROGRESS")
     await status.selectOption({ label: "Ndrysho pauzën" })
+    await dialog.getByRole("button", { name: "Ndrysho datat" }).click()
+    assert.equal(await from.inputValue(), dayAfter(1))
+    assert.equal(await until.inputValue(), dayAfter(3))
     await dialog.getByRole("button", { name: "Hiq pauzën" }).click()
     await dialog.getByRole("button", { name: "Ruaj", exact: true }).click()
     await dialog.waitFor({ state: "hidden" })
     assert.equal(await status.inputValue(), "IN_PROGRESS")
     assert.deepEqual(await page.evaluate(() => window.requests), [
-      { path: "/tasks/task-1", pause_days: 3, pause_comment: "Presim dokumentet" },
+      { path: "/tasks/task-1", pause_from: dayAfter(1), pause_days: 3, pause_comment: "Presim dokumentet" },
       { path: "/tasks/task-1", pause_days: null },
     ])
   } finally {

@@ -133,6 +133,7 @@ class PlanNoteTaskAssigneeStateUpdate(BaseModel):
     assignee_id: uuid.UUID
     status: TaskStatus
     pause_days: int | None = Field(default=None, strict=True, ge=1, le=365)
+    pause_from: date | None = Field(default=None)
     pause_reason: str | None = Field(default=None, max_length=120)
     pause_comment: str | None = Field(default=None, max_length=500)
     confirmation_assignee_id: uuid.UUID | None = None

@@ -5,7 +5,7 @@ import { TaskReportSlotField } from "@/components/task-report-slot-field"
 import { DailyProjectCoverageNotices } from "@/components/daily-project-coverage-notices"
 import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
-import { dailyReportTaskOrderRank, isTaskPausedOnDay, orderDailyReportTasks, taskPauseLabelOnDay } from "@/lib/task-pause"
+import { dailyReportTaskOrderRank, isTaskPausedOnDay, orderDailyReportTasks, taskPauseLabelOnDay, editableTaskPause, taskPausePayload, type TaskPauseRange } from "@/lib/task-pause"
 import { taskResponseError, updateTaskWithCompletion } from "@/lib/task-completion"
 import { MyViewTaskColumns } from "@/components/my-view-task-columns"
 import { CollapsibleTaskTitle } from "@/components/collapsible-task-title"
@@ -1482,7 +1482,7 @@ export default function DepartmentKanban() {
   const [editTaskDescription, setEditTaskDescription] = React.useState("")
   const [editTaskType, setEditTaskType] = React.useState<(typeof NO_PROJECT_TYPES)[number]["id"]>("normal")
   const [editTaskStatus, setEditTaskStatus] = React.useState<string>("TODO")
-  const [editTaskPauseDays, setEditTaskPauseDays] = React.useState<number | null>()
+  const [editTaskPauseRange, setEditTaskPauseRange] = React.useState<TaskPauseRange | null>()
   const [editTaskConfirmationAssigneeId, setEditTaskConfirmationAssigneeId] = React.useState("")
   const [editTaskStartDate, setEditTaskStartDate] = React.useState("")
   const [editTaskDueDate, setEditTaskDueDate] = React.useState("")
@@ -1503,7 +1503,7 @@ export default function DepartmentKanban() {
   const [allTodayEditType, setAllTodayEditType] = React.useState<AllTodayEditTypeId>("normal")
   const [allTodayEditSlot, setAllTodayEditSlot] = React.useState<OneHReportSlot | null>()
   const [allTodayEditStatus, setAllTodayEditStatus] = React.useState<string>("TODO")
-  const [allTodayPauseDays, setAllTodayPauseDays] = React.useState<number | null>()
+  const [allTodayPauseRange, setAllTodayPauseRange] = React.useState<TaskPauseRange | null>()
   const [allTodayEditConfirmationAssigneeId, setAllTodayEditConfirmationAssigneeId] = React.useState("")
   const [allTodayEditStartDate, setAllTodayEditStartDate] = React.useState("")
   const [allTodayEditDueDate, setAllTodayEditDueDate] = React.useState("")
@@ -5683,7 +5683,7 @@ export default function DepartmentKanban() {
       return
     }
     setEditingTaskId(task.id)
-    setEditTaskPauseDays(undefined)
+    setEditTaskPauseRange(undefined)
     setEditTaskTitle(task.title || "")
     setEditTaskDescription(task.description || "")
     setEditTaskType(
@@ -5767,7 +5767,7 @@ export default function DepartmentKanban() {
       const payload: Record<string, unknown> = (editingTask?.ga_note_origin_id || editingTask?.plan_note_origin_id)
         ? {
             status: editTaskStatus,
-            pause_days: editTaskStatus === "DONE" ? undefined : editTaskPauseDays,
+            ...taskPausePayload(editTaskStatus === "DONE" ? undefined : editTaskPauseRange),
             start_date: startDateValue,
             due_date: dueDateValue,
             finish_period: editTaskFinishPeriod === FINISH_PERIOD_NONE_VALUE ? null : editTaskFinishPeriod,
@@ -5789,7 +5789,7 @@ export default function DepartmentKanban() {
             is_r1: editTaskType === "r1",
             is_personal: editTaskType === "personal",
             status: editTaskStatus,
-            pause_days: editTaskStatus === "DONE" ? undefined : editTaskPauseDays,
+            ...taskPausePayload(editTaskStatus === "DONE" ? undefined : editTaskPauseRange),
             start_date: startDateValue,
             due_date: dueDateValue,
             finish_period: editTaskFinishPeriod === FINISH_PERIOD_NONE_VALUE ? null : editTaskFinishPeriod,
@@ -5872,7 +5872,7 @@ export default function DepartmentKanban() {
       return
     }
     setAllTodayEditingTaskId(task.id)
-    setAllTodayPauseDays(undefined)
+    setAllTodayPauseRange(undefined)
     setAllTodayPlanningDetail({
       taskId: task.id,
       brief: task.planning_brief ?? null,
@@ -5961,7 +5961,7 @@ export default function DepartmentKanban() {
       const updated = await updateTaskWithCompletion(
         apiFetch, editingTask, user?.id, isNoteOriginTask ? {
           status: allTodayEditStatus,
-          pause_days: allTodayEditStatus === "DONE" ? undefined : allTodayPauseDays,
+          ...taskPausePayload(allTodayEditStatus === "DONE" ? undefined : allTodayPauseRange),
           start_date: startDateValue,
           due_date: dueDateValue,
           finish_period: allTodayEditFinishPeriod === FINISH_PERIOD_NONE_VALUE ? null : allTodayEditFinishPeriod,
@@ -5992,7 +5992,7 @@ export default function DepartmentKanban() {
                 is_personal: allTodayEditType === "personal",
               }),
           status: allTodayEditStatus,
-          pause_days: allTodayEditStatus === "DONE" ? undefined : allTodayPauseDays,
+          ...taskPausePayload(allTodayEditStatus === "DONE" ? undefined : allTodayPauseRange),
           start_date: startDateValue,
           due_date: dueDateValue,
           finish_period: allTodayEditFinishPeriod === FINISH_PERIOD_NONE_VALUE ? null : allTodayEditFinishPeriod,
@@ -8254,7 +8254,7 @@ export default function DepartmentKanban() {
                           disabled={allTodayUpdating}
                         />
                       )}
-                      {!allTodayEditingTask?.question_origin_id && allTodayEditStatus !== "DONE" && <TaskPauseField value={allTodayPauseDays} onChange={setAllTodayPauseDays} until={allTodayEditingTask?.pause_until} />}
+                      {!allTodayEditingTask?.question_origin_id && allTodayEditStatus !== "DONE" && <TaskPauseField value={allTodayPauseRange} onChange={setAllTodayPauseRange} existing={editableTaskPause(allTodayEditingTask)} />}
 
                         {isWaitingConfirmation(allTodayEditStatus) ? (
                           <div className="space-y-2">
@@ -8952,7 +8952,7 @@ export default function DepartmentKanban() {
                         </Select>
                       </div>
                       {noProjectTasks.filter((task) => task.id === editingTaskId && !task.question_origin_id).map((task) => (
-                          editTaskStatus !== "DONE" && <TaskPauseField key={task.id} value={editTaskPauseDays} onChange={setEditTaskPauseDays} until={task.pause_until} />
+                          editTaskStatus !== "DONE" && <TaskPauseField key={task.id} value={editTaskPauseRange} onChange={setEditTaskPauseRange} existing={editableTaskPause(task)} />
                         ))}
                       <div className="space-y-2">
                         <Label className="text-slate-700">Start date</Label>

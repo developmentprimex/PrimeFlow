@@ -757,9 +757,13 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Heqja e pauzës ruan sqarimin e ditëve të mëparshme. Raportet dhe eksportet
   shfaqin komentin e intervalit që mbulon datën e raportit dhe arsyen kur
   ajo është ruajtur.
-  Formularët ruajnë `pause_days` veç statusit. Weekly
-  Planner, Common View, 1H Reports dhe 1H SHTYPI Today/Tomorrow e lexojnë pauzën për
-  datën e rreshtit. Monthly Planner, pamjet ditore të departamenteve dhe
+  Formularët «Nga» dhe «Deri» ruajnë `pause_from` dhe kohëzgjatjen përfshirëse
+  `pause_days` veç statusit. Kërkesat e vjetra pa `pause_from` fillojnë sot.
+  Një pauzë e planifikuar mund të ndryshohet ose të hiqet para fillimit.
+  Weekly Planner, Common View dhe 1H SHTYPI Today/Tomorrow shfaqin intervalin te
+  rreshti i pauzuar për datën e zgjedhur. 1H Reports përdor datën e raportit
+  për të përjashtuar detyrat në pauzë nga listat e slotit.
+  Monthly Planner, pamjet ditore të departamenteve dhe
   Realization përdorin të njëjtin interval. Open Tasks dhe eksporti i tij
   kontrollojnë datën aktuale. Tabelat ditore M1, M2 dhe M3 përdorin datën e
   raportit për treguesin e pauzës.
@@ -774,11 +778,14 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   së ardhshme në Finance dhe Admin Tasks. Në PX Notes dhe PX JAV, një shënim
   me disa detyra shfaq numrin e detyrave në pauzë kur pauza vlen vetëm për
   një pjesë të tyre. Raportet 1H, M1/M2/M3 dhe M1/M2/M3 PIKAT, si edhe eksportet,
-  përdorin paletën e printimit dhe e mbajnë etiketën në formatin tekst.
+  përdorin paletën e printimit dhe paraqesin intervalin me etiketën e pauzës
+  në seksionet ku ajo shfaqet. Kontrollo edhe intervalet e detyrave te
+  PX Notes, PX JAV dhe Discord Task Deliveries.
   Kontrollo një ditë, disa ditë, heqjen para
   kohe dhe një pauzë të dytë, që ditët e pauzës së parë të mbeten të dukshme.
-  Vendosja në pauzë heq simbolin e përgjegjësit duke ruajtur komentin dhe
-  simbolet e kolegëve. Për detyrat me disa përgjegjës në të njëjtin rresht,
+  Pauza që fillon sot heq simbolin e përgjegjësit duke ruajtur komentin dhe
+  simbolet e kolegëve. Pauza e planifikuar ruan simbolin aktual dhe raportet
+  e trajtojnë detyrën sipas intervalit. Për detyrat me disa përgjegjës në të njëjtin rresht,
   `task_reporting_choices.py` ruan heqjen si zgjedhje individuale. Paketa
   e PX Notes/PX JAV përdor kopjen e veçantë të përgjegjësit.
   Zgjedhësi 1H/R1 i raportit ditor fshihet gjatë pauzës. Sloti i ruajtur

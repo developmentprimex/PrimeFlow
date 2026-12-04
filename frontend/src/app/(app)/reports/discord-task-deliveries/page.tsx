@@ -22,6 +22,7 @@ type Row = {
   task_type: string
   title: string
   is_paused?: boolean
+  pause_label?: string
   symbol: string
   fill: string
   foreground: string
@@ -195,7 +196,7 @@ function DeliveryTable({ group, rows, deadlines, formatTime, commentsAvailable, 
                     <th scope="row" className={`${cell} min-w-48 break-words font-medium`}>
                       {row.eight_am && !/\b08:00\b/.test(title) && <strong className="mr-1.5">08:00</strong>}
                       {title}
-                      {row.is_paused && <TaskPauseBadge highlightTask={false} />}
+                      {row.is_paused && <TaskPauseBadge highlightTask={false} reportLabel={row.pause_label} />}
                     </th>
                     {group.slots.map((slot) => <DeliveryCell key={slot} className={cell} delivery={row.deliveries[slot]}
                       formatTime={formatTime} label={`${slot} · ${row.title} · ${row.person}`} />)}

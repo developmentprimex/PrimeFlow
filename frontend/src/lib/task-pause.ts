@@ -1,4 +1,7 @@
 export type TaskPausePeriod = { from: string; until: string; reason?: string; comment?: string }
+export type TaskPauseRange = Pick<TaskPausePeriod, "from" | "until">
+type TaskPauseState = { pause_periods?: TaskPausePeriod[]; pause_until?: string | null }
+const DAY_MS = 86_400_000
 
 const pauseDayFormatter = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Europe/Tirane",
@@ -11,8 +14,35 @@ export function currentTaskPauseDay(): string {
   return pauseDayFormatter.format(new Date())
 }
 
+export function shiftTaskPauseDay(day: string, days: number): string {
+  const shifted = new Date(Date.parse(day) + days * DAY_MS).toISOString()
+  return shifted.startsWith("+") ? "9999-12-31" : shifted.slice(0, 10)
+}
+
+export function taskPausePayload(range: TaskPauseRange | null | undefined) {
+  if (range === undefined) return {}
+  if (range === null) return { pause_days: null }
+  return {
+    pause_from: range.from,
+    pause_days: Math.round((Date.parse(range.until) - Date.parse(range.from)) / DAY_MS) + 1,
+  }
+}
+
+export function editableTaskPause(task: TaskPauseState | null | undefined, day = currentTaskPauseDay()): TaskPauseRange | undefined {
+  return task?.pause_periods?.find((period) => period.until >= day)
+    ?? (task?.pause_until && task.pause_until >= day ? { from: day, until: task.pause_until } : undefined)
+}
+
+export function formatTaskPauseRange({ from, until }: TaskPauseRange): string {
+  return `${from.split("-").reverse().join(".")} – ${until.split("-").reverse().join(".")}`
+}
+
+export function isPauseRangeOnDay(range: TaskPauseRange | null | undefined, day: string): range is TaskPauseRange {
+  return Boolean(range && range.from <= day && day <= range.until)
+}
+
 export function taskPauseOnDay(task: { pause_periods?: TaskPausePeriod[] }, day: string): TaskPausePeriod | undefined {
-  return task.pause_periods?.find((period) => period.from <= day && day <= period.until)
+  return task.pause_periods?.find((period) => isPauseRangeOnDay(period, day))
 }
 
 export function isTaskPausedOnDay(task: { pause_periods?: TaskPausePeriod[] }, day: string): boolean {
@@ -40,7 +70,7 @@ export function orderDailyReportTasks<T extends DailyReportTaskOrder>(rows: read
 export function taskPauseLabelOnDay(task: { pause_periods?: TaskPausePeriod[] }, day: string): string | undefined {
   const period = taskPauseOnDay(task, day)
   if (!period) return undefined
-  const details = [period.reason && `Arsyeja: ${period.reason}`, period.comment && `Komenti: ${period.comment}`]
+  const details = [formatTaskPauseRange(period), period.reason && `Arsyeja: ${period.reason}`, period.comment && `Komenti: ${period.comment}`]
     .filter(Boolean).join(" · ")
-  return details ? `[Pauzë] ${details}` : "[Pauzë]"
+  return `[Pauzë] ${details}`
 }

@@ -5,7 +5,7 @@ import * as React from "react"
 import { TaskTitleStrikeEditor } from "@/components/task-title-strike-editor"
 import { getPlainMarkedText } from "@/lib/note-markup"
 import { TaskPauseField } from "@/components/task-pause-field"
-import { currentTaskPauseDay } from "@/lib/task-pause"
+import { currentTaskPauseDay, editableTaskPause, isPauseRangeOnDay, taskPausePayload, type TaskPauseRange } from "@/lib/task-pause"
 import { PromptLinkButton } from "@/components/knowledge/prompt-link"
 import { toast } from "sonner"
 
@@ -133,7 +133,7 @@ export function TaskEditDialog({
   const [title, setTitle] = React.useState("")
   const [description, setDescription] = React.useState("")
   const [statusValue, setStatusValue] = React.useState<TaskStatusValue>("TODO")
-  const [pauseDays, setPauseDays] = React.useState<number | null>()
+  const [pauseRange, setPauseRange] = React.useState<TaskPauseRange | null>()
   const [fastTaskType, setFastTaskType] = React.useState<FastTaskTypeValue>("N")
   const [projectTaskType, setProjectTaskType] = React.useState<ProjectTaskTypeValue>("NORMAL")
   const [startDate, setStartDate] = React.useState("")
@@ -148,7 +148,7 @@ export function TaskEditDialog({
 
   React.useEffect(() => {
     if (!task) return
-    setPauseDays(undefined)
+    setPauseRange(undefined)
     setTitle(task.title || "")
     setDescription(task.description || "")
     setStatusValue((task.status as TaskStatusValue | undefined) || "TODO")
@@ -250,7 +250,7 @@ export function TaskEditDialog({
         ...(showDescriptionField && description !== (task.description || "")
           ? { description: nextDescription }
           : {}),
-        ...(statusValue !== "DONE" && pauseDays !== undefined ? { pause_days: pauseDays } : {}),
+        ...taskPausePayload(statusValue === "DONE" ? undefined : pauseRange),
         ...(statusValue !== task.status ? { status: statusValue } : {}),
         ...(waitingNeedsConfirmer ? { confirmation_assignee_id: confirmationAssigneeId } : {}),
         ...(nextStartDate !== currentStartDate ? { start_date: nextStartDate } : {}),
@@ -307,7 +307,7 @@ export function TaskEditDialog({
     oneHReportSlot,
     onOpenChange,
     onUpdated,
-    pauseDays,
+    pauseRange,
     projectTaskType,
     showDescriptionField,
     skillCategory,
@@ -320,9 +320,9 @@ export function TaskEditDialog({
 
   if (!task) return null
 
-  const paused = statusValue !== "DONE" && (pauseDays === undefined
-    ? Boolean(task.pause_until && task.pause_until >= currentTaskPauseDay())
-    : Boolean(pauseDays))
+  const today = currentTaskPauseDay()
+  const existingPause = editableTaskPause(task, today)
+  const paused = statusValue !== "DONE" && isPauseRangeOnDay(pauseRange === undefined ? existingPause : pauseRange, today)
 
   const content = (
     <>
@@ -436,7 +436,7 @@ export function TaskEditDialog({
                   </SelectContent>
                 </Select>
               </div>
-              {!task?.question_origin_id && statusValue !== "DONE" && <TaskPauseField value={pauseDays} onChange={setPauseDays} until={task?.pause_until} />}
+              {!task?.question_origin_id && statusValue !== "DONE" && <TaskPauseField value={pauseRange} onChange={setPauseRange} existing={existingPause} />}
 
               {waitingNeedsConfirmer ? (
                 <div className="space-y-2">

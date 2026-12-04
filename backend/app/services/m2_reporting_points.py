@@ -176,7 +176,10 @@ async def build_task_data(db: AsyncSession, day: date, *, include_discord_mornin
         if row[4] not in {"TODO", "IN_PROGRESS"}:
             continue
         title, pause_marker, pause_text = row[7].rpartition(f" {TASK_PAUSE_LABEL}")
-        paused = bool(pause_marker) and (not pause_text or pause_text.startswith(" Arsyeja: "))
+        paused = bool(pause_marker) and (
+            not pause_text or pause_text.startswith((" Arsyeja: ", " Komenti: "))
+            or bool(re.match(r" \d{2}\.\d{2}\.\d{4} – \d{2}\.\d{2}\.\d{4}(?: · |$)", pause_text))
+        )
         unfinished.append({
             "task_id": row[-1], "assignees": row[1], "department": row[2], "am_pm": row[3], "status": row[4],
             "priority": row[5], "task_type": row[6], "title": title if paused else row[7], "due_label": row[8],
