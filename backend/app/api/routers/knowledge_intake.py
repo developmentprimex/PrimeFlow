@@ -2,7 +2,7 @@
 
 import base64
 from collections.abc import AsyncIterator
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
@@ -66,6 +66,8 @@ class SubmitInput(BaseModel):
     draft_id: UUID
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
     content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50_000)]
+    # DEF definim, RR rregullore, UDH udhëzues, CHK checklistë, TRJ trajnim, PRM prompt.
+    doc_type: Literal["DEF", "RR", "UDH", "CHK", "TRJ", "PRM"]
 
 
 class BodyTooLarge(MultiPartException):
@@ -151,11 +153,11 @@ async def submit_intake_draft(request: Request, author: Author) -> JSONResponse:
     except BodyTooLarge:
         raise HTTPException(413, "Teksti i draftit është shumë i gjatë.") from None
     except (ValidationError, ValueError):
-        raise HTTPException(422, "Kontrollo draftin, titullin dhe përmbajtjen e propozimit.") from None
+        raise HTTPException(422, "Kontrollo draftin, llojin, titullin dhe përmbajtjen e propozimit.") from None
     response = await _service_request(
         "POST", "/intake/submit", errors=_intake_errors, json={
             "draft_id": payload.draft_id.hex, "title": payload.title, "content": payload.content,
-            "author_id": str(author.id),
+            "author_id": str(author.id), "doc_type": payload.doc_type,
         },
     )
     # Managers see the PX Note at once instead of after the next sync.

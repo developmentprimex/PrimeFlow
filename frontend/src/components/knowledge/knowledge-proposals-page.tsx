@@ -5,11 +5,13 @@ import { Check, Download, FileText, Loader2, RotateCw, X } from "lucide-react"
 
 import { KnowledgeDestination } from "@/components/knowledge/knowledge-destination"
 import { KnowledgeDiff } from "@/components/knowledge/knowledge-diff"
+import { KnowledgeName } from "@/components/knowledge/knowledge-name"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { useAuth } from "@/lib/auth"
+import { docType, knowledgeTitle } from "@/lib/knowledge-doc-types"
 
 const proposalsPath = "/knowledge/proposals"
 const statusLabels = { PENDING: "Në pritje", PUBLISHED: "Të publikuara", REJECTED: "Të refuzuara" } as const
@@ -40,6 +42,9 @@ type Proposal = {
   account_name?: string | null
   channel?: string | null
   decided_by_name?: string | null
+  // Knowledge type (DEF, RR, UDH, CHK, TRJ, PRM) and the ID given at approval, e.g. GA-RR-001.
+  doc_type?: string | null
+  knowledge_id?: string | null
 }
 
 type ProposalAttachment = { name: string; sha256: string }
@@ -106,7 +111,10 @@ function ProposalFacts({ proposal }: { proposal: Proposal }) {
         <div className="min-w-0"><dt className="text-muted-foreground">Projekti</dt><dd className="break-words font-medium">{proposal.project_id}</dd></div>
         <div className="min-w-0"><dt className="text-muted-foreground">Propozuar nga</dt><dd><ProposerLabel proposal={proposal} /></dd></div>
         <div><dt className="text-muted-foreground">Data e dërgimit</dt><dd>{dateLabel(proposal.created_at)}</dd></div>
-        <div><dt className="text-muted-foreground">Lloji · versioni</dt><dd className="flex flex-wrap items-center gap-2"><KindBadge proposal={proposal} /> v{proposal.revision}</dd></div>
+        <div><dt className="text-muted-foreground">Veprimi · versioni</dt><dd className="flex flex-wrap items-center gap-2"><KindBadge proposal={proposal} /> v{proposal.revision}</dd></div>
+        <div><dt className="text-muted-foreground">Lloji i dokumentit</dt><dd>{docType(proposal.doc_type)?.name ?? "Pa lloj"}</dd></div>
+        <div><dt className="text-muted-foreground">ID</dt><dd className="font-mono">{proposal.knowledge_id
+          ?? (proposal.doc_type ? <span className="font-sans text-muted-foreground">Jepet pas miratimit</span> : "—")}</dd></div>
       </dl>
       {proposal.target_path ? <KnowledgeDestination path={proposal.target_path} /> : null}
     </div>
@@ -317,7 +325,10 @@ function ProposalReview({ summary, onClose, onDecision, mine }: {
     <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose() }}>
       <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-6xl" showCloseButton={!saving}>
         <DialogHeader>
-          <DialogTitle className="pr-5 wrap-anywhere">{proposal?.title ?? summary.title}</DialogTitle>
+          <DialogTitle className="pr-5 wrap-anywhere">
+            {knowledgeTitle(proposal?.title ?? summary.title, proposal?.doc_type ?? summary.doc_type)}
+            {(proposal?.knowledge_id ?? summary.knowledge_id) ? <span className="ml-2 font-mono text-sm font-normal text-muted-foreground">{proposal?.knowledge_id ?? summary.knowledge_id}</span> : null}
+          </DialogTitle>
           <DialogDescription>{mine ? "Detajet e propozimit tënd" : "Shqyrtimi i propozimit për Knowledge PX"}</DialogDescription>
         </DialogHeader>
         {result?.ok === false ? (
@@ -349,7 +360,7 @@ function ProposalReview({ summary, onClose, onDecision, mine }: {
                 <div className="mt-3 space-y-3">
                   {proposal.history.map((version) => (
                     <details key={version.revision} className="border-t pt-3">
-                      <summary className="cursor-pointer font-medium wrap-anywhere">Versioni {version.revision} · {version.title}</summary>
+                      <summary className="cursor-pointer font-medium wrap-anywhere">Versioni {version.revision} · {knowledgeTitle(version.title, version.doc_type ?? proposal.doc_type)}</summary>
                       <div className="mt-3 space-y-3">
                         <ProposalText proposal={version} />
                         <ProposalOutcome proposal={version} />
@@ -453,7 +464,7 @@ export function ProposalList({ mine = false }: { mine?: boolean }) {
               <tr>
                 <th scope="col" className="w-12 px-3 py-3 text-right font-medium">NR</th>
                 <th scope="col" className="px-4 py-3 font-medium">Propozimi</th>
-                <th scope="col" className="px-4 py-3 font-medium">Lloji</th>
+                <th scope="col" className="px-4 py-3 font-medium">Lloji · veprimi</th>
                 <th scope="col" className="px-4 py-3 font-medium">Projekti</th>
                 <th scope="col" className="px-4 py-3 font-medium">Propozuar nga</th>
                 <th scope="col" className="px-4 py-3 font-medium">Dërguar më</th>
@@ -466,17 +477,19 @@ export function ProposalList({ mine = false }: { mine?: boolean }) {
                 <tr key={proposal.id} className="hover:bg-muted/30">
                   <td className="px-3 py-3 text-right align-top tabular-nums text-muted-foreground">{offset + index + 1}</td>
                   <th scope="row" className="max-w-96 px-4 py-3 align-top font-medium">
-                    <button type="button" className="flex items-start gap-2 text-left wrap-anywhere hover:underline" onClick={() => setSelected(proposal)}>
+                    <button type="button" className="flex items-start gap-2 text-left hover:underline" onClick={() => setSelected(proposal)}>
                       <FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      <span>
-                        {proposal.title}
-                        {proposal.kind === "UPDATE" && proposal.target_path ? (
-                          <span className="block text-xs font-normal text-muted-foreground">{fileName(proposal.target_path)}</span>
-                        ) : null}
-                      </span>
+                      <KnowledgeName title={proposal.title} code={proposal.doc_type} knowledgeId={proposal.knowledge_id}
+                        pendingId={proposal.status === "PENDING"}
+                        detail={proposal.kind === "UPDATE" && !proposal.knowledge_id && proposal.target_path ? fileName(proposal.target_path) : undefined} />
                     </button>
                   </th>
-                  <td className="px-4 py-3 align-top"><KindBadge proposal={proposal} /></td>
+                  <td className="px-4 py-3 align-top">
+                    <span className="flex flex-col items-start gap-1">
+                      {docType(proposal.doc_type) ? <span>{docType(proposal.doc_type)?.name}</span> : null}
+                      <KindBadge proposal={proposal} />
+                    </span>
+                  </td>
                   <td className="px-4 py-3 align-top wrap-anywhere">{proposal.project_id}</td>
                   <td className="max-w-56 px-4 py-3 align-top"><ProposerLabel proposal={proposal} /></td>
                   <td className="px-4 py-3 align-top whitespace-nowrap">{dateLabel(proposal.created_at)}</td>

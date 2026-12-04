@@ -882,6 +882,16 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Notes dhe pikat e raporteve që lexojnë PX Notes të reja, por jo në faqen
   publike `watch/ga-notes`. Ndryshimet e dokumenteve dhe ridërgimet shfaqen anë
   për anë (`lib/text-diff.ts`, `knowledge-diff.tsx`).
+- Çdo dokument Knowledge ka lloj dhe ID: `DEF`, `RR`, `UDH`, `CHK`, `TRJ`, `PRM`
+  (`lib/knowledge-doc-types.ts`) dhe ID `NIVELI-LLOJI-NNN` (p.sh. `GA-RR-001`,
+  `PX-DEF-003`, `GD-CHK-002`). Numrin e jep shërbimi Knowledge (tabela
+  `knowledge_ids` në `proposals.sqlite3`) kur miratohet propozimi; një ndryshim
+  e ruan numrin, dhe numrat nuk ripërdoren. Dokumentet ekzistuese u numëruan sipas
+  datës nga `knowledge-ids.json` pranë `config.json` (`proposals.id_baseline`).
+  Lloji kërkohet te `propose_change` (connector), te Propozo knowledge dhe del te:
+  Për shqyrtim, Propozimet e mia, detajet, Knowledge i miratuar, Dosjet e
+  serverit (`/knowledge/proposals/ids`; stafi pa rol shqyrtuesi sheh vetëm
+  Knowledge General) dhe titulli i PX Note `PRP:KNOWLEDGE <TEMA>: <KODI> <TITULLI>`.
 - Faqja Knowledge PX bashkon Knowledge-in e miratuar (ish-Biblioteka), Propozo knowledge, propozimet e
   autorit dhe pamjet e menaxhimit. Knowledge i miratuar lexon Knowledge General dhe
   publikimet sipas lejeve të projektit. Propozo knowledge zbulon destinacionet

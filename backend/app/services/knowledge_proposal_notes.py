@@ -1,7 +1,8 @@
 """Show every Knowledge PX proposal that waits for review as a PX Note.
 
 Managers learn about a new proposal from PX Notes, where the note reads
-``PRP:KNOWLEDGE <PROJECT OR TOPIC>: <TITLE>``. They turn it into a task later, if they want.
+``PRP:KNOWLEDGE <PROJECT OR TOPIC>: <TYPE> <TITLE>`` (type DEF, RR, UDH, CHK, TRJ or PRM).
+They turn it into a task later, if they want.
 A note closes by itself once the proposal is approved or rejected, unless it became a task.
 Each revision (a resubmission after a rejection) opens its own note.
 """
@@ -46,13 +47,21 @@ def proposal_topic(proposal: Mapping) -> str:
     return project
 
 
+DOC_TYPE_NAMES = {"DEF": "Definim", "RR": "Rregullore", "UDH": "Udhëzues", "CHK": "Checklistë",
+                  "TRJ": "Trajnim", "PRM": "Prompt"}
+
+
 def proposal_note_content(proposal: Mapping, *, proposer: str | None, channel: str, account: str | None) -> str:
-    title = f"PRP:KNOWLEDGE {proposal_topic(proposal)}: {_line(proposal.get('title'))}".upper()[:TITLE_LIMIT]
+    code = _line(proposal.get("doc_type")).upper()
+    code = code if code in DOC_TYPE_NAMES else ""
+    name = f"{code} {_line(proposal.get('title'))}" if code else _line(proposal.get("title"))
+    title = f"PRP:KNOWLEDGE {proposal_topic(proposal)}: {name}".upper()[:TITLE_LIMIT]
     if proposal.get("kind") == "UPDATE":
-        document = _line(str(proposal.get("target_path") or "").rsplit("/", 1)[-1]) or "dokumentit"
+        document = (_line(proposal.get("knowledge_id"))
+                    or _line(str(proposal.get("target_path") or "").rsplit("/", 1)[-1]) or "dokumentit")
         kind = f"Ndryshim i {document}"
     else:
-        kind = "Dokument i ri"
+        kind = f"Dokument i ri ({DOC_TYPE_NAMES[code].lower()})" if code else "Dokument i ri"
     revision = int(proposal.get("revision") or 1)
     if revision > 1:
         kind += f", ridërguar (versioni {revision})"

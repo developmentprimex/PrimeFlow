@@ -3,6 +3,8 @@
 import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from "react"
 import { ChevronRight, Download, Eye, FileText, Folder, FolderOpen, FolderPlus, Pencil, RotateCw, Trash2, Upload } from "lucide-react"
 
+import { DocTypeBadge } from "@/components/knowledge/knowledge-name"
+import { useKnowledgeIds } from "@/components/knowledge/use-knowledge-ids"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -217,6 +219,7 @@ function FolderContents({ path, revision, onSaved, onNavigate, onChanged, struct
   const [uploading, setUploading] = useState(false)
   const [removing, setRemoving] = useState<StoredFile | null>(null)
   const uploadInput = useRef<HTMLInputElement>(null)
+  const knowledgeId = useKnowledgeIds(revision)
 
   async function failure(response: Response, fallback: string) {
     const body = await response.json().catch(() => null)
@@ -380,7 +383,19 @@ function FolderContents({ path, revision, onSaved, onNavigate, onChanged, struct
                     <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                     <div className="min-w-0">
                       <p className="break-words text-sm font-medium">{file.name}</p>
-                      <p className="text-xs text-muted-foreground">{formatSize(file.size)}</p>
+                      <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+                        {(() => {
+                          const known = knowledgeId(`${path}/${file.name}`)
+                          return known ? (
+                            <>
+                              <DocTypeBadge code={known.doc_type} />
+                              <span className="font-mono text-foreground">{known.knowledge_id}</span>
+                              <span aria-hidden>·</span>
+                            </>
+                          ) : null
+                        })()}
+                        <span>{formatSize(file.size)}</span>
+                      </p>
                     </div>
                   </div>
                   <div className="flex shrink-0 gap-1">

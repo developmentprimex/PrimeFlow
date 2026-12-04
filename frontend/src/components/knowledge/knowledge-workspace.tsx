@@ -6,11 +6,13 @@ import { useEffect, useState } from "react"
 import { BookOpen, ClipboardCheck, Download, Eye, FileText, FolderTree, History, Plus } from "lucide-react"
 
 import { IntakeForm } from "@/components/knowledge/knowledge-intake-page"
+import { KnowledgeName } from "@/components/knowledge/knowledge-name"
 import { ProposalList } from "@/components/knowledge/knowledge-proposals-page"
 import { StructureTree } from "@/components/knowledge/knowledge-structure-page"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useAuth } from "@/lib/auth"
+import { knowledgeTitle } from "@/lib/knowledge-doc-types"
 import { cn } from "@/lib/utils"
 
 const sections = [
@@ -25,7 +27,14 @@ const projectName = (id: string) => id === general ? "Knowledge General" : id
 const sectionHref = (id: string) => id ? `/knowledge?pamja=${id}` : "/knowledge"
 const dates = new Intl.DateTimeFormat("sq", { dateStyle: "medium" })
 
-type DocumentItem = { id: string; title: string; approval_date: string; version: number }
+type DocumentItem = {
+  id: string
+  title: string
+  approval_date: string
+  version: number
+  knowledge_id?: string | null
+  doc_type?: string | null
+}
 type Attachment = { name: string; sha256: string }
 type LibraryPage = { projects: string[]; documents: DocumentItem[]; next_offset: number | null }
 type LibraryDocument = DocumentItem & { text: string; attachments: Attachment[] }
@@ -76,8 +85,8 @@ function PublishedDocument({ project, item, onClose }: { project: string; item: 
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
       <DialogContent className="max-h-[90dvh] overflow-auto sm:max-w-4xl">
         <DialogHeader>
-          <DialogTitle className="pr-5 wrap-anywhere">{pdf?.name ?? item.title}</DialogTitle>
-          <DialogDescription>{projectName(project)} · Versioni {item.version}</DialogDescription>
+          <DialogTitle className="pr-5 wrap-anywhere">{pdf?.name ?? knowledgeTitle(item.title, item.doc_type)}</DialogTitle>
+          <DialogDescription>{item.knowledge_id ? <span className="font-mono">{item.knowledge_id} · </span> : null}{projectName(project)} · Versioni {item.version}</DialogDescription>
         </DialogHeader>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {pdf ? (
@@ -167,10 +176,11 @@ function Library() {
           </div> : !catalog ? <p role="status" className="p-4 text-sm text-muted-foreground">Po ngarkohet knowledge-i…</p>
             : catalog.documents.length ? (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[520px] text-left text-sm">
+                <table className="w-full min-w-[680px] text-left text-sm">
                   <thead className="border-b bg-muted/40 text-muted-foreground">
                     <tr>
                       <th scope="col" className="w-12 px-3 py-2.5 text-right font-medium">NR</th>
+                      <th scope="col" className="w-44 px-4 py-2.5 font-medium">ID</th>
                       <th scope="col" className="px-4 py-2.5 font-medium">Dokumenti</th>
                       <th scope="col" className="w-24 px-4 py-2.5 font-medium">Versioni</th>
                       <th scope="col" className="w-36 px-4 py-2.5 font-medium">Miratuar më</th>
@@ -180,11 +190,13 @@ function Library() {
                     {catalog.documents.map((doc, index) => (
                       <tr key={doc.id} className="hover:bg-muted/40">
                         <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{offset + index + 1}</td>
+                        <td className="px-4 py-2.5 font-mono text-xs whitespace-nowrap">{doc.knowledge_id ?? <span className="font-sans text-muted-foreground">—</span>}</td>
                         <th scope="row" className="px-4 py-2.5 font-medium">
                           <button type="button" onClick={() => setSelected(doc)}
-                            className="flex items-center gap-2 text-left wrap-anywhere hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-                            <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden /> {doc.title}
-                            <Eye className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                            className="flex items-start gap-2 text-left hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+                            <FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+                            <KnowledgeName title={doc.title} code={doc.doc_type} />
+                            <Eye className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
                           </button>
                         </th>
                         <td className="px-4 py-2.5 tabular-nums">v{doc.version}</td>
