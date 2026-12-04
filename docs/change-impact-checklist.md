@@ -942,6 +942,14 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   ruhen gjatë një importi të përsëritur. Pas konfirmimit, tabela ditore
   dhe eksportet lexojnë `is_completed` si për kryerjet nga iPhone.
 
+- iPhone Notes të GA-së: Shortcut-i përdor token-in e çiftimit të Reminders
+  te `/api/ga/iphone-notes/sync`. Shënimet ruhen në skemën private
+  `ga_iphone_notes` dhe lexohen nga mjeti MCP `ga_iphone_notes` me identitetin e
+  GA-së. Kontrollo token-in e revokuar, llogaritë e tjera ADMIN dhe STAFF,
+  snapshot-in bosh, rikthimin e shënimit dhe ruajtjen e statusit pas importit.
+  GA Time Table, PX Notes, Common View, raportet dhe eksportet përdorin
+  burimet e tyre ekzistuese.
+
 - M1 dhe M2: kur leximi i Discord vonohet, shfaq mesazhet e verifikuara me orën
   e leximit të fundit. Një lexim i mëvonshëm mund të plotësojë tabelën brenda
   kufirit të gjenerimit. Kontrollo faqet, preview dhe emailin për të dy raportet.

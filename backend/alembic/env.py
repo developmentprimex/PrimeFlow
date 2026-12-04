@@ -19,7 +19,7 @@ target_metadata = Base.metadata
 
 
 def _application_schema(name, type_, parent_names):
-    return type_ != "schema" or name in (None, "ga_personal")
+    return type_ != "schema" or name in (None, "ga_personal", "ga_iphone_notes")
 
 
 def _sync_database_url() -> str:

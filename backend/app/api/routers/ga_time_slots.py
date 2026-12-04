@@ -1,5 +1,4 @@
 import uuid
-import hmac
 from datetime import date, datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
@@ -7,6 +6,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
+from app.api.ga_icloud_auth import connection_from_sync_token as _connection_from_sync_token
 from app.db import get_db
 from app.models.enums import UserRole
 from app.models.ga_icloud_sync_connection import GaIcloudSyncConnection
@@ -51,9 +51,7 @@ from app.services.ga_calendar_feed import build_ga_calendar, caldav_password, fe
 from app.services.ga_identity import is_ga_username, resolve_ga_user
 from app.services.ga_icloud_sync import (
     TimeRow,
-    connection_id_from_token,
     generate_connection_token,
-    hash_connection_token,
     prepare_calendar_item,
     prepare_reminder_item,
     resolve_timezone,
@@ -173,29 +171,6 @@ def _connection_out(connection: GaIcloudSyncConnection) -> GaIcloudSyncConnectio
         last_imported_count=connection.last_imported_count,
         created_at=connection.created_at,
     )
-
-
-async def _connection_from_sync_token(
-    db: AsyncSession,
-    raw_token: str | None,
-    *,
-    lock: bool = False,
-) -> GaIcloudSyncConnection:
-    token = (raw_token or "").strip()
-    connection_id = connection_id_from_token(token)
-    if connection_id is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid sync token")
-
-    statement = select(GaIcloudSyncConnection).where(
-        GaIcloudSyncConnection.id == connection_id,
-        GaIcloudSyncConnection.revoked_at.is_(None),
-    )
-    if lock:
-        statement = statement.with_for_update()
-    connection = (await db.execute(statement)).scalar_one_or_none()
-    if connection is None or not hmac.compare_digest(connection.token_hash, hash_connection_token(token)):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid sync token")
-    return connection
 
 
 def _replace_row_comments(

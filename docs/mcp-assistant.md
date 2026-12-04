@@ -97,6 +97,8 @@ Koha është në `GA_TIMEZONE` (`Europe/Belgrade`).
 | `ga_add_comment(item_id, text)` | Detyrë → shtohet te komenti i GA-së; To Do → te shënimet |
 | `todo_list / todo_create / todo_update / todo_complete / todo_set_steps` | Microsoft To Do i `info@` |
 | `ga_time_table(week_start?)` | GA Time Table e javës (H–P), me shënimet, hyrjet e template-it, taskat e GA-së nga PrimeFlow dhe hyrjet e iPhone Sync (“R: …”, “CALENDAR …”). Taskat shfaqen te dita e planifikuar, sipas orës nga `ga_item_set_time` ose nga vetë tasku. Për takimet dhe pjesën tjetër të agjendës përdor `ga_agenda`. |
+| `ga_iphone_notes(since?, folder?, include_deleted=false)` | Lexon shënimet private të GA-së nga iPhone. `since` filtron ndryshimet e importit pas një timestamp-i ISO 8601 me zonë kohore. |
+| `ga_iphone_note_mark(id, status)` | Ruan `SEEN` ose `DONE` në PrimeFlow për një shënim aktiv, me ID-në nga `ga_iphone_notes`. |
 | `ga_discord_mentions(since?, until?, only_open=true)` | Mesazhet në kanalet e serverit që e përmendin GA-në, një rol të saj, ose i përgjigjen asaj: kush (emri + inicialet), kanali, koha, teksti, linku, bashkëngjitjet, statusi |
 | `ga_discord_mentions_feed(before?, limit=25)` | Lista vetëm për lexim për Claude Artifact, me përmendjet direkte të GA-së nga `#det-nga-stafi-per-ga` dhe reagimet e tyre aktuale |
 | `ga_discord_mention_attachments(id)` | Linket e freskëta të bashkëngjitjeve nga një mesazh i listës, me emër dhe lloj skedari |
@@ -130,6 +132,41 @@ ose `null`, ndërsa `by` dhe `at` jepen kur përgjigjja mund të lidhet me një 
 Për rifreskimin çdo dy minuta, përdor `include_live_microsoft=false` te agjenda,
 `since` te komentet e shënimet dhe faqen e parë të feed-it Discord. Takimet e
 sinkronizuara, iPhone Sync dhe Discord vazhdojnë të lexohen nga PrimeFlow.
+
+## iPhone Notes të GA-së
+
+Dërgo `POST https://api-flow.primexeu.com/api/ga/iphone-notes/sync` me
+`Content-Type: application/json` dhe header-in `X-PrimeFlow-Sync-Token`.
+Vlera është token-i aktual i Reminders nga **Admin Tasks → GA Time Table →
+iPhone Sync**. Çiftimi i ri e revokon token-in e mëparshëm për të dy Shortcut-et.
+
+```json
+{
+  "device": "GA iPhone",
+  "folder": "ASISTENTI",
+  "notes": [
+    {
+      "folder": "ASISTENTI",
+      "title": "Shënim",
+      "body": "Tekst i thjeshtë",
+      "created_at": "2026-12-04T10:40:00+01:00",
+      "modified_at": "2026-12-04T10:45:00+01:00"
+    }
+  ]
+}
+```
+
+Çdo kërkesë përmban listën e plotë të një dosjeje, deri në 500 shënime.
+Emri i dosjes në krye mund të mungojë kur lista ka shënime. Për një dosje
+bosh dërgo `"folder": "ASISTENTI", "notes": []`. Titulli dhe trupi së bashku
+lejohen deri në 20 KiB UTF-8. Çelësi është dosja, titulli dhe çasti i krijimit.
+Ndryshimi i titullit krijon një identitet të ri sipas këtij çelësi.
+
+MCP kthen `id`, `folder`, `title`, `body`, `created_at`, `modified_at`,
+`last_sync_at`, `deleted_at` dhe `status`. Vetëm llogaria GA mund t'i lexojë
+dhe t'i shënojë. `since` përfshin shënimet e reja, të ndryshuara ose të
+rikthyera nga importi, si dhe fshirjet kur `include_deleted=true`.
+`last_sync_at` tregon dërgimin e fundit që e përmbante shënimin.
 
 ## Reminders “R:” të iPhone-it (GA Time Table)
 

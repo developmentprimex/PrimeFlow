@@ -15,6 +15,7 @@ from app.api.routers.ga_notes import router as ga_notes_router
 from app.api.routers.plan_notes import router as plan_notes_router
 from app.api.routers.weekly_planner_short import router as weekly_planner_short_router
 from app.api.routers.ga_time_slots import router as ga_time_slots_router
+from app.api.routers.ga_iphone_notes import router as ga_iphone_notes_router
 from app.api.routers.internal_meeting_sessions import router as internal_meeting_sessions_router
 from app.api.routers.internal_notes import router as internal_notes_router
 from app.api.routers.microsoft import router as microsoft_router
@@ -98,6 +99,7 @@ api_router.include_router(departments_router, prefix="/departments", tags=["depa
 api_router.include_router(ga_notes_router, prefix="/ga-notes", tags=["ga-notes"])
 api_router.include_router(plan_notes_router, prefix="/plan-notes", tags=["plan-notes"])
 api_router.include_router(ga_time_slots_router, prefix="/ga-time-slots", tags=["ga-time-slots"])
+api_router.include_router(ga_iphone_notes_router, prefix="/ga/iphone-notes", tags=["ga-iphone-notes"])
 api_router.include_router(internal_meeting_sessions_router, prefix="/internal-meeting-sessions", tags=["internal-meeting-sessions"])
 api_router.include_router(internal_notes_router, prefix="/internal-notes", tags=["internal-notes"])
 api_router.include_router(microsoft_router, prefix="/microsoft", tags=["microsoft"])
