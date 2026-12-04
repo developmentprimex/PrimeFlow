@@ -22,7 +22,7 @@ def test_coverage_counts_distinct_tasks_and_requires_an_answer_or_linked_transcr
     monkeypatch.setattr(report, "load_report_attendance", AsyncMock(return_value=ReportAttendance()))
     monkeypatch.setattr(report, "load_morning_task_rows", AsyncMock(return_value=[]))
     monkeypatch.setattr(report, "load_common_view", AsyncMock(return_value={"items": {"tasks": tasks}}))
-    monkeypatch.setattr(report, "_reminders", AsyncMock(return_value=[(reminder, "123", "Ana", "ana")]))
+    monkeypatch.setattr(report, "_reminders", AsyncMock(return_value=[(reminder, "123", "Ana Gashi", "ana")]))
     ana = report.ReportSource("Transkript", "Përditësim nga biseda", "Ana Gashi", "Foli")
     besa = report.ReportSource("Transkript", "Përditësim nga biseda", "Besa Krasniqi", "Foli")
     monkeypatch.setattr(report, "_voice_evidence", AsyncMock(return_value=(
@@ -36,21 +36,29 @@ def test_coverage_counts_distinct_tasks_and_requires_an_answer_or_linked_transcr
          report.ReportIssue("KEY_POINT", "U miratua afati i ri.", besa, "Citim nga burimi", ("Arta Berisha",)),
          report.ReportIssue("KEY_POINT", "Kontrolli kaloi për nesër.", besa, "Citim tjetër")], {1}, True,
     )))
-    db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [("123", "Ana")])))
+    for task in tasks:
+        task["assignees"] = ["Ana Gashi"]
+    for task in reminder["tasks"]:
+        task["assignees"] = ["Ana Gashi"]
+    db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [("123", "Ana Gashi")])))
     brief, body = asyncio.run(report.build_summary(
         db, "1H", cutoff.date(), "11:00", cutoff, [], None, include_brief=True,
     ))
     assert brief.splitlines() == [
         "Urgjenca",
-        "• Dorëzimi kërkohet sot. · Raportoi AG (Ana Gashi) · Detyra «Porosia HOME24»",
+        "• Dorëzimi kërkohet sot. · Raportoi AG · Detyra «Porosia HOME24»",
         "Probleme",
-        "• Webi i klientit nuk punon. · Foli AG (Ana Gashi)",
+        "• Webi i klientit nuk punon. · Foli AG",
         "Pika kryesore",
-        "• U miratua afati i ri. · Foli BK (Besa Krasniqi) · Përmendur AB (Arta Berisha)",
-        "• Kontrolli kaloi për nesër. · Foli BK (Besa Krasniqi)",
-        "Prania — 3 persona hynë në takim.",
-        "Raportuan — 2/3 nga të pranishmit.",
-        "Hyrje pa raportim të verifikuar — 1.",
+        "• U miratua afati i ri. · Foli BK · Përmendur AB",
+        "• Kontrolli kaloi për nesër. · Foli BK",
+        "Hynë në takim — 3 · AG, BK, 1 pa iniciale të verifikuara.",
+        "Raportuan nga të pranishmit — 2/3 · AG, BK.",
+        "Hynë pa raportim të verifikuar — 1 · 1 pa iniciale të verifikuara.",
+        "Priteshin pa hyrje të vërejtur — 0.",
+        "Raportuan gjithsej — 2 · AG, BK.",
+        "Raportuan nga të priturit — 1/1 · AG.",
+        "Pa raportim individual të verifikuar — 0.",
         "Detyrat — 4/10 të raportuara.",
         "",
         "Raporti i plotë është bashkëngjitur.",
@@ -58,9 +66,8 @@ def test_coverage_counts_distinct_tasks_and_requires_an_answer_or_linked_transcr
     assert '“Citim nga burimi”' in body
     assert "4/10 detyra të raportuara" in body
     assert body.count("Pa raportim ·") == 6
-    assert "Pa raportim · Detyra 2" in body
+    assert "Pa raportim · Detyra 2 · AG" in body
     assert "Pa raportim · Detyra 3" in body
-    assert "Prania e vërejtur në Discord · 1/1" in body
 
 
 def test_issues_require_exact_evidence(monkeypatch):
@@ -85,19 +92,21 @@ def test_issues_require_exact_evidence(monkeypatch):
         report.ReportIssue("BLOCKER", "Webi i klientit nuk punon", voice, quote, ("BK",), "Porosia HOME24"),
         report.ReportIssue("KEY_POINT", "Raportim me shkrim", written, "e shkrova në formular"),
     ]
-    assert "Foli AG (Ana Gashi) · Përmendur BK · Detyra «Porosia HOME24»" in found[0].describe()
+    assert "Foli AG · Përmendur BK · Detyra «Porosia HOME24»" in found[0].describe()
     assert "Detyra «Porosia PURIS»" in found[1].describe()
     assert spoken == {0}
 
 
 def test_participation_distinguishes_missing_roster_from_a_written_response():
-    assert report._participation_lines(None, {"123", "456"}, {"123"}, {"123"}) == [
-        "Prania — 2 folës · hyrjet të paverifikuara.",
-        "Raportues të verifikuar — 1.",
+    ana, besa = {"ana": "Ana Gashi"}, {"besa": "Besa Krasniqi"}
+    assert report._participation_lines(None, ana | besa, ana, ana | besa) == [
+        "Prania në takim — e paverifikuar.",
+        "Folën — 2 · AG, BK.",
+        "Raportuan gjithsej — 1 · AG.",
+        "Raportuan nga të priturit — 1/2 · AG.",
+        "Pa raportim individual të verifikuar — 1 · BK.",
     ]
-    assert "1 me përgjigje të ruajtur e pa hyrje të vërejtur" in report._participation_lines(
-        {"123"}, {"123"}, {"123"}, {"789"},
-    )[1]
+    assert "Raportuan pa hyrje të vërejtur — 1 · BK." in report._participation_lines(ana, ana, ana | besa, {})
 
 
 def test_1h_waits_for_a_closed_meeting_then_has_a_grace_period():
@@ -152,16 +161,37 @@ def test_m1_and_m2_keep_recorded_urgency_and_author_if_analysis_is_unavailable(m
             SimpleNamespace(scalar=AsyncMock(return_value=None)), kind, cutoff.date(), slot,
             cutoff, [], draft, include_brief=True,
         ))
-        detail = f"{question.comment} · Raportoi AG (Ana Gashi) · Detyra «Porosia HOME24»"
+        detail = f"{question.comment} · Raportoi AG · Detyra «Porosia HOME24»"
         assert brief.startswith("Urgjenca\n• ")
         assert detail in brief and detail in full
         assert f"“{question.comment}”" in full
         assert "Analiza automatike e burimeve mbeti e pjesshme." in full
+        assert "Raportuan gjithsej — 1 · AG." in brief
+
+
+def test_m3_lists_initials_for_answered_and_unanswered_people(monkeypatch):
+    cutoff = datetime(2026, 12, 2, 16, 35, tzinfo=report.report_timezone())
+    answered = SimpleNamespace(task_id=None, kind="meeting", answered_at=cutoff, comment=None)
+    unanswered = SimpleNamespace(task_id=uuid4(), kind="untouched", answered_at=None)
+    monkeypatch.setattr(report, "load_report_attendance", AsyncMock(return_value=ReportAttendance()))
+    monkeypatch.setattr(report, "load_morning_task_rows", AsyncMock(return_value=[]))
+    monkeypatch.setattr(report, "approved_for_day", AsyncMock(return_value={}))
+    monkeypatch.setattr(report, "_personal_questions", AsyncMock(return_value=[
+        (answered, None, "Ana Gashi", "ana"), (unanswered, "Porosia", "Haris Shaqiri", "haris"),
+    ]))
+    brief, full = asyncio.run(report.build_summary(
+        SimpleNamespace(scalar=AsyncMock(return_value=None)), "M3", cutoff.date(), "16:30",
+        cutoff, [], None, include_brief=True,
+    ))
+    assert "Raportuan nga të priturit — 1/2 · AG." in brief
+    assert "Pa raportim individual të verifikuar — 1 · HSH." in brief
+    assert "Pa raportim · Porosia · HSH" in full
 
 
 def test_delivery_preserves_email_and_attachment_for_archive_and_retry(monkeypatch):
     cutoff = datetime(2026, 12, 2, 9, 1, tzinfo=report.report_timezone())
-    run = SimpleNamespace(id=uuid4(), status="PENDING", attempt_count=0, started_at=None, subject="Asistenti GA")
+    run = SimpleNamespace(id=uuid4(), status="FAILED", attempt_count=4,
+                          started_at=cutoff - timedelta(minutes=15), subject="Asistenti GA")
     snapshots = []
 
     @asynccontextmanager
@@ -184,17 +214,38 @@ def test_delivery_preserves_email_and_attachment_for_archive_and_retry(monkeypat
     db.scalar.side_effect = [True, run, None]
     asyncio.run(report._deliver("M1", cutoff.date(), "09:00", [meeting], None, cutoff))
     assert run.status == "FAILED"
+    assert run.error_message == "SMTP offline"
     snapshot = snapshots[0]
     assert snapshot.normalized_report_json["meeting_ids"] == [str(meeting.id)]
     db.scalar.side_effect = [True, run, snapshot]
-    asyncio.run(report._deliver("M1", cutoff.date(), "09:00", [], None, cutoff + timedelta(minutes=6)))
+    asyncio.run(report._deliver("M1", cutoff.date(), "09:00", [], None, cutoff + timedelta(minutes=30), recover=True))
     assert run.status == "SENT"
+    assert run.error_message is None
     assert run.gmail_message_id == "sent-id"
     build.assert_awaited_once()
     assert send.await_args_list[0] == send.await_args_list[1]
     args, kwargs = send.await_args
     assert args[2:4] == (snapshot.plain_text_body, snapshot.html_body)
     assert kwargs["attachments"][0][1].decode("utf-8") == snapshot.normalized_report_json["attachment_html"]
+
+
+def test_recovery_retries_due_snapshots_after_midnight(monkeypatch):
+    now = datetime(2026, 12, 5, 0, 2, tzinfo=report.report_timezone())
+    failed = SimpleNamespace(report_type="ga_meeting_m2", report_date=now.date() - timedelta(days=1),
+                             report_slot="12:00", status="FAILED", attempt_count=5,
+                             started_at=now - timedelta(minutes=35))
+    too_early = SimpleNamespace(**{**vars(failed), "started_at": now - timedelta(minutes=10)})
+    db = SimpleNamespace(scalars=AsyncMock(return_value=SimpleNamespace(all=lambda: [failed, too_early])))
+
+    @asynccontextmanager
+    async def session():
+        yield db
+
+    monkeypatch.setattr(report, "SessionLocal", session)
+    deliver = AsyncMock()
+    monkeypatch.setattr(report, "_deliver", deliver)
+    asyncio.run(report.run_once(now))
+    deliver.assert_awaited_once_with("M2", failed.report_date, "12:00", [], None, now, recover=True)
 
 
 def test_signed_in_staff_can_read_ga_report_and_download_original_attachment():

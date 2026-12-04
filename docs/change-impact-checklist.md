@@ -2526,6 +2526,15 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   problemet dhe pikat kryesore dallojnë folësin ose autorin nga personat e
   përmendur dhe tregojnë detyrën kur lidhet me burimin. Emrat e lidhur të
   folësve 1H/M1 lexohen nga llogaritë Discord në PrimeFlow për inicialet.
+  Për 1H, M1, M2 dhe M3 kontrollo listat me iniciale të raportuesve dhe atyre
+  pa raportim individual të verifikuar, si dhe praninë kur ka regjistrim.
+  Përgjigjet e përbashkëta në PIKAT mbulojnë detyrën. Për inicialet e një
+  raportuesi individual kërkohet burim me autor të identifikueshëm.
+  Historiku i dërgimit GA ruan edhe mesazhin e gabimit për diagnostikim.
+  Dërgesat GA riprovohen me intervale progresive nga një minutë deri në një
+  orë. Planifikuesi rikuperon dërgesat e dështuara me snapshot nga 24 orët
+  e fundit edhe pas mesnatës ose rinisjes, me të njëjtin email, bashkëngjitje
+  dhe Message-ID. Kontrollo kapërcimin e dërgesave të konfirmuara.
   Kontrollo kontekstin në trupin e emailit dhe në arkiv, citimin burimor në
   raportin e plotë, si dhe rastet me folës ose detyrë të paidentifikuar.
   Mira → Raportet e Ganës dhe API-ja `/ga-assistant/reports`

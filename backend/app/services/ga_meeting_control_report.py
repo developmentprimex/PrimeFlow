@@ -44,6 +44,8 @@ from app.services.report_reorganization_reasons import REORGANIZATION_REASONS
 
 logger = logging.getLogger(__name__)
 FINISHED = {"READY", "SAVED", "FAILED", "DISCARDED"}
+DELIVERY_RETRY_MINUTES = (1, 3, 5, 15, 30, 60)
+DELIVERY_RECOVERY_WINDOW = timedelta(hours=24)
 FOLLOW_UP_KINDS = {"TECHNICAL_PROBLEM": "BLOCKER", "WAITING_CLIENT": "BLOCKER",
                    "MISSING_INFORMATION": "BLOCKER", "OTHER_URGENCY": "URGENT"}
 KINDS_BY_REASON_LABEL = {REASON_LABELS[code]: kind for code, kind in FOLLOW_UP_KINDS.items()}
@@ -77,10 +79,26 @@ class ReportSource:
 
 def _person_label(name):
     name = " ".join((name or "").split())
-    if len(name.split()) < 2 or (len(name) <= 5 and name.replace(" ", "").isupper()):
+    if not name or re.fullmatch(r"Discord \d+", name, re.IGNORECASE):
+        return ""
+    if re.fullmatch(r"[^\W\d_]{1,5}", name, re.UNICODE) and name.isupper():
         return name
-    initials = employee_initials(name)
-    return f"{initials} ({name})" if initials else name
+    return "HSH" if name.casefold() == "haris shaqiri" else employee_initials(name)
+
+
+def _initial_list(people):
+    labels = [_person_label(person) for person in people]
+    unknown = labels.count("")
+    result = sorted(filter(None, labels))
+    if unknown:
+        result.append(f"{unknown} pa iniciale të verifikuara")
+    return ", ".join(result)
+
+
+def _people_line(label, people, *, total=None):
+    count = f"{len(people)}/{total}" if total is not None else str(len(people))
+    initials = _initial_list(people)
+    return f"{label} — {count}" + (f" · {initials}." if initials else ".")
 
 
 @dataclass(frozen=True)
@@ -92,17 +110,24 @@ class ReportIssue:
     people: tuple[str, ...] = ()
     task: str = ""
 
+    def with_initials(self, text):
+        people = {self.source.author, *self.people, *self.source.owners}
+        for name in sorted(people, key=len, reverse=True):
+            if len(name.split()) > 1 and (initials := _person_label(name)):
+                text = re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", initials, text, flags=re.IGNORECASE)
+        return text
+
     def describe(self):
         context = []
-        if self.source.author:
-            context.append(f"{self.source.role} {_person_label(self.source.author)}")
+        if author := _person_label(self.source.author):
+            context.append(f"{self.source.role} {author}")
         if self.people:
-            context.append("Përmendur " + ", ".join(map(_person_label, self.people)))
+            context.append("Përmendur " + _initial_list(self.people))
         if task := self.source.task or self.task:
             context.append(f"Detyra «{task}»")
         if self.source.owners:
-            context.append("Përgjegjës " + ", ".join(map(_person_label, self.source.owners)))
-        return " · ".join([self.summary, *context])
+            context.append("Përgjegjës " + _initial_list(self.source.owners))
+        return self.with_initials(" · ".join([self.summary, *context]))
 
 
 def _verbatim_detail(value, quote):
@@ -253,8 +278,8 @@ async def _personal_questions(db, model, day, cutoff):
     query = (select(model, Task.title, User.full_name, User.username)
         .join(DiscordLink, DiscordLink.id == model.link_id)
         .join(User, User.id == DiscordLink.user_id)
-        .join(Task, Task.id == model.task_id)
-        .where(model.day == day, model.sent_at <= cutoff, model.task_id.is_not(None),
+        .outerjoin(Task, Task.id == model.task_id)
+        .where(model.day == day, model.sent_at <= cutoff,
                DiscordLink.guild_id == settings.DISCORD_GUILD_ID)
         .order_by(model.sent_at, model.id))
     if model is DiscordM3Question:
@@ -301,9 +326,13 @@ async def _reporting_points(db, kind, day, cutoff, policy, expected, covered, so
 
 def _add_expected(expected, task_id, title, owners=()):
     entry = expected.setdefault(str(task_id), {"title": _label(title), "owners": set()})
+    entry["owners"].update(_owner_names(owners))
+
+
+def _owner_names(owners):
     if isinstance(owners, str):
-        owners = [owner.strip() for owner in owners.split(",")]
-    entry["owners"].update(name for name in owners if name and name not in {"-", "ALL", "Unknown"})
+        owners = re.split(r"\s*[,/|]\s*", owners)
+    return {name.strip() for name in owners if name and name.strip() not in {"", "-", "—", "ALL", "Unknown", "Të pranishmit"}}
 
 
 async def _priority_report(db, day, start, cutoff, tracked, covered, *, attention=None):
@@ -326,7 +355,7 @@ async def _priority_report(db, day, start, cutoff, tracked, covered, *, attentio
                and after["progress_percentage"] > before["progress_percentage"]}
     tasks = {str(task.id): task for task in (await db.scalars(select(Task).where(Task.id.in_(ids)))).all()}
     lines = ["08:00 dhe Deadline AM"]
-    for task_id, (title, groups) in tracked.items():
+    for task_id, (title, groups, owners) in tracked.items():
         key = UUID(task_id)
         task = tasks.get(task_id)
         completed = task.completed_at if task else None
@@ -346,6 +375,8 @@ async def _priority_report(db, day, start, cutoff, tracked, covered, *, attentio
         elif task and task.updated_at <= cutoff and task.progress_percentage:
             state += f" · {task.progress_percentage}% i regjistruar"
         label = " / ".join(sorted(groups))
+        if owners:
+            label += f" · {_initial_list(owners)}"
         report = "u raportua" if task_id in covered else "pa raportim të lidhur"
         reopened = counts.get((key, "UNSTRUCK"), 0)
         reopens = f" · {reopened} rihapje" if reopened else ""
@@ -357,25 +388,26 @@ async def _priority_report(db, day, start, cutoff, tracked, covered, *, attentio
     return lines
 
 
-def _participation_lines(members, speakers, spoken_reporters, written_reporters):
-    reporters = spoken_reporters | written_reporters
+def _participation_lines(members, speakers, reporters, expected):
+    lines = []
     if members is None:
-        presence = f"{len(speakers)} {'folës' if len(speakers) > 1 else 'folës i identifikuar'} · " if speakers else ""
-        return [
-            f"Prania — {presence}hyrjet të paverifikuara.",
-            f"Raportues të verifikuar — {len(reporters)}.",
-        ]
-    present = members | speakers
-    joined_and_reported = present & reporters
-    outside = len(written_reporters - present)
-    report_line = (f"Raportuan — {len(joined_and_reported)}/{len(present)} nga të pranishmit"
-                   if present else "Raportuan — 0 nga takimi")
-    if outside:
-        report_line += f" · {outside} me përgjigje të ruajtur e pa hyrje të vërejtur"
-    presence = "1 person hyri në takim" if len(present) == 1 else f"{len(present)} persona hynë në takim"
-    lines = [f"Prania — {presence}.", report_line + "."]
-    if without_report := len(present - reporters):
-        lines.append(f"Hyrje pa raportim të verifikuar — {without_report}.")
+        lines.append("Prania në takim — e paverifikuar.")
+        if speakers:
+            lines.append(_people_line("Folën", speakers.values()))
+    else:
+        present = members | speakers
+        lines.append(_people_line("Hynë në takim", present.values()))
+        joined_and_reported = present.keys() & reporters.keys()
+        lines.append(_people_line("Raportuan nga të pranishmit", [present[key] for key in joined_and_reported], total=len(present)))
+        lines.append(_people_line("Hynë pa raportim të verifikuar", [name for key, name in present.items() if key not in reporters]))
+        if outside := [name for key, name in reporters.items() if key not in present]:
+            lines.append(_people_line("Raportuan pa hyrje të vërejtur", outside))
+        if expected:
+            lines.append(_people_line("Priteshin pa hyrje të vërejtur", [name for key, name in expected.items() if key not in present]))
+    lines.append(_people_line("Raportuan gjithsej", reporters.values()))
+    if expected:
+        lines.append(_people_line("Raportuan nga të priturit", [name for key, name in expected.items() if key in reporters], total=len(expected)))
+        lines.append(_people_line("Pa raportim individual të verifikuar", [name for key, name in expected.items() if key not in reporters]))
     return lines
 
 
@@ -407,7 +439,7 @@ def _email_html(subject, body):
 
 async def build_summary(db, kind, day, slot, cutoff, meetings, report_snapshot, *, include_brief=False):
     expected, sources, reported_people = {}, [], set()
-    expected_people = {}
+    expected_people, written_names = set(), set()
     start = strike_interval_start(day, slot) if kind == "1H" else datetime.combine(day, time.min, report_timezone())
     policy = await load_report_attendance(db, day)
     names = {}
@@ -430,9 +462,10 @@ async def build_summary(db, kind, day, slot, cutoff, meetings, report_snapshot, 
         if not groups:
             continue
         task_id = row["task_id"]
-        tracked[task_id] = (_label(row["title"]), groups)
+        owners = _owner_names(eligible.get("assignees") or [eligible.get("person")])
+        tracked[task_id] = (_label(row["title"]), groups, owners)
         if kind == "M1":
-            _add_expected(expected, task_id, row["title"], eligible["assignees"])
+            _add_expected(expected, task_id, row["title"], owners)
 
     if kind == "1H":
         data = await load_common_view(day, db=db)
@@ -455,8 +488,9 @@ async def build_summary(db, kind, day, slot, cutoff, meetings, report_snapshot, 
             name = name or username
             if not name or policy.excludes(name=name):
                 continue
+            names.setdefault(discord_id, name)
             if slot not in discord_one_h.FOLLOW_UP_ONLY_SLOTS:
-                expected_people[discord_id] = name
+                expected_people.add(name)
             next_answer = _answer_at(report.get("next") or {}, cutoff)
             if next_answer:
                 reported_people.add(discord_id)
@@ -465,7 +499,7 @@ async def build_summary(db, kind, day, slot, cutoff, meetings, report_snapshot, 
                 if not (answer or discord_one_h.item_question(item, day)):
                     continue
                 task_id = item["id"]
-                expected_people[discord_id] = name
+                expected_people.add(name)
                 _add_expected(expected, task_id, item["title"], [name])
                 if answer:
                     covered.add(task_id)
@@ -478,13 +512,18 @@ async def build_summary(db, kind, day, slot, cutoff, meetings, report_snapshot, 
             name = name or username
             if policy.excludes(name=name):
                 continue
-            task_id = str(question.task_id)
-            _add_expected(expected, task_id, title, [name])
+            if name:
+                expected_people.add(name)
+            task_id = str(question.task_id) if question.task_id is not None else None
+            if task_id:
+                _add_expected(expected, task_id, title, [name])
+            task_title = _label(title) if title else ""
             platform = getattr(question, "platform_answer", None)
             if question.answered_at and question.answered_at <= cutoff:
-                covered.add(task_id)
+                if task_id:
+                    covered.add(task_id)
                 answer = question.comment
-                source = ReportSource(f"Discord {kind}", answer or "", name, task=_label(title))
+                source = ReportSource(f"Discord {kind}", answer or "", name, task=task_title)
                 choice = getattr(question, "choice", None) or (getattr(question, "answer", None) or {}).get("action")
                 if question.kind == "delivery" and choice == "JO":
                     reasons.append(ReportIssue("BLOCKER", "U raportua si e padorëzuar.", source, answer or ""))
@@ -492,12 +531,13 @@ async def build_summary(db, kind, day, slot, cutoff, meetings, report_snapshot, 
                 if category := FOLLOW_UP_KINDS.get(code):
                     summary = f"{REASON_LABELS[code]} — {answer}" if answer else REASON_LABELS[code]
                     reasons.append(ReportIssue(category, summary, source, answer or ""))
-                reported_people.add(question.link_id)
+                if name:
+                    written_names.add(name)
             elif platform and question.platform_answered_at and question.platform_answered_at <= cutoff:
-                covered.add(task_id)
+                if task_id:
+                    covered.add(task_id)
                 answer = platform.get("comment")
-                source = ReportSource(f"{kind} PIKAT", answer or "", task=_label(title))
-                reported_people.add(question.link_id)
+                source = ReportSource(f"{kind} PIKAT", answer or "", task=task_title)
             else:
                 continue
             if answer:
@@ -509,18 +549,24 @@ async def build_summary(db, kind, day, slot, cutoff, meetings, report_snapshot, 
             source = ReportSource(kind, f"{reason}. {comment}".strip(), row.get("person") or "",
                                   task=_label(row["title"]) if row.get("title") else "")
             sources.append(source)
+            if source.author:
+                written_names.add(source.author)
             if category := KINDS_BY_REASON_LABEL.get(reason):
                 summary = f"{reason} — {comment}" if comment else reason
                 reasons.append(ReportIssue(category, summary, source, comment))
 
     if kind != "1H" and (task_ids := expected.keys() | tracked.keys()):
-        approved = await approved_for_day(db, [UUID(task_id) for task_id in task_ids], day, sent_at=cutoff)
+        approved = await approved_for_day(db, [UUID(task_id) for task_id in task_ids], day, sent_at=cutoff,
+                                          include_speaker=True)
         for task_id, update in approved.items():
             key = str(task_id)
             covered.add(key)
             title = expected[key]["title"] if key in expected else tracked[key][0]
-            source = ReportSource("Mira, koment i aprovuar", update["comment"], task=title)
+            speaker = names.get(update.get("speaker_id")) or update.get("speaker") or ""
+            source = ReportSource("Mira, koment i aprovuar", update["comment"], speaker, "Foli", title)
             sources.append(source)
+            if source.author:
+                written_names.add(source.author)
             code = update.get("reason")
             if category := FOLLOW_UP_KINDS.get(code):
                 reasons.append(ReportIssue(category, f"{REASON_LABELS[code]} — {source.text}", source, source.text))
@@ -529,23 +575,33 @@ async def build_summary(db, kind, day, slot, cutoff, meetings, report_snapshot, 
     issues, report_segments, analyzed = await _analyze_issues(sources, spoken_count=len(texts))
     issues.extend(reasons)
     spoken_reporters.update(texts[index][1] for index in report_segments)
-    if kind in {"1H", "M1"}:
-        participation = _participation_lines(members, speakers, spoken_reporters, reported_people)
-    else:
-        participation = [
-            "Prania në takim — e paverifikuar.",
-            f"Raportues me përgjigje individuale të verifikuar — {len(reported_people)}.",
-        ]
+    for source, discord_id in texts:
+        if source.author:
+            names.setdefault(discord_id, source.author)
+    expected_people.update(name for item in expected.values() for name in item["owners"])
+    name_index = defaultdict(set)
+    for name in set(names.values()) | written_names | expected_people:
+        if initials := _person_label(name):
+            name_index[initials].add(name.strip().casefold())
+
+    def person_key(name):
+        initials = _person_label(name)
+        matches = name_index[initials] - {initials.casefold()}
+        return next(iter(matches)) if name == initials and len(matches) == 1 else name.strip().casefold()
+
+    def discord_people(ids):
+        people = {}
+        for identity in ids:
+            name = names.get(identity, "")
+            people[person_key(name) if _person_label(name) else f"discord:{identity}"] = name
+        return people
+
+    reporters = discord_people(spoken_reporters | reported_people) | {person_key(name): name for name in written_names}
+    participation = _participation_lines(
+        None if members is None else discord_people(members), discord_people(speakers), reporters,
+        {person_key(name): name for name in expected_people},
+    )
     lines = list(participation)
-    if kind == "1H":
-        owner_names = {name for item in expected.values() for name in item["owners"]}
-        expected_names = set(expected_people.values()) | owner_names
-        observed_names = {names.get(member) or expected_people.get(member) for member in (members or set()) | speakers} - {None}
-        if members is not None:
-            if expected_names:
-                lines.append(f"Prania e vërejtur në Discord · {len(expected_names & observed_names)}/{len(expected_names)} nga personat e pritur.")
-            if unseen := expected_names - observed_names:
-                lines.append("Pa hyrje të verifikuar · " + ", ".join(sorted(unseen)))
 
     scope = {"M1": "detyrat e mëngjesit 08:00/DL AM", "M2": "detyrat në M2 PIKAT dhe Discord",
              "M3": "detyrat në M3 PIKAT dhe Discord", "1H": "detyrat e këtij sloti"}[kind]
@@ -559,7 +615,9 @@ async def build_summary(db, kind, day, slot, cutoff, meetings, report_snapshot, 
                 if issue.kind == category:
                     citation = f" · {issue.source.label}"
                     if issue.quote:
-                        citation += f" “{' '.join(issue.quote.split())}”"
+                        quote = " ".join(issue.quote.split())
+                        rendered = issue.with_initials(quote)
+                        citation += f" “{rendered}”" + (" (me iniciale)" if rendered != quote else "")
                     details.append(f"• {issue.describe()}{citation}")
             if details:
                 lines.extend([label, *dict.fromkeys(details)])
@@ -575,7 +633,7 @@ async def build_summary(db, kind, day, slot, cutoff, meetings, report_snapshot, 
         lines.append("Analiza automatike e burimeve mbeti e pjesshme.")
     for task_id in missing:
         row = expected[task_id]
-        owners = ", ".join(sorted(row["owners"]))
+        owners = _initial_list(row["owners"])
         lines.append(f"• Pa raportim · {row['title']}" + (f" · {owners}" if owners else ""))
     priorities = []
     lines.extend(await _priority_report(db, day, start, cutoff, tracked, covered, attention=priorities))
@@ -585,7 +643,14 @@ async def build_summary(db, kind, day, slot, cutoff, meetings, report_snapshot, 
     return _brief_summary(issues, analyzed, participation, len(expected), count, priorities), full
 
 
-async def _deliver(kind, day, slot, meetings, report_snapshot, now):
+def _delivery_due(run, now):
+    if run.status in TERMINAL:
+        return False
+    delay = DELIVERY_RETRY_MINUTES[min(max(run.attempt_count - 1, 0), len(DELIVERY_RETRY_MINUTES) - 1)]
+    return run.started_at is None or now >= run.started_at + timedelta(minutes=delay)
+
+
+async def _deliver(kind, day, slot, meetings, report_snapshot, now, *, recover=False):
     report_type = GA_MEETING_REPORT_TYPES[kind]
     title = f"{kind} {slot}" if kind == "1H" else kind
     subject = f"Asistenti GA · {title} · {day:%d.%m.%Y}"
@@ -600,8 +665,9 @@ async def _deliver(kind, day, slot, meetings, report_snapshot, now):
             PrimeFlowReportDeliveryRun.report_slot == slot,
             PrimeFlowReportDeliveryRun.recipient_group == "ga",
         ))
-        if run and (run.status in TERMINAL or (run.attempt_count >= 4) or
-                    (run.started_at and run.started_at > now - timedelta(minutes=5))):
+        if recover and (run is None or run.status != "FAILED"):
+            return
+        if run and not _delivery_due(run, now):
             return
         if run is None:
             run = PrimeFlowReportDeliveryRun(
@@ -610,12 +676,14 @@ async def _deliver(kind, day, slot, meetings, report_snapshot, now):
             )
             db.add(run)
             await db.flush()
+        snapshot = await db.scalar(select(PrimeFlowReportSnapshot).where(
+            PrimeFlowReportSnapshot.delivery_run_id == run.id,
+        ))
+        if recover and snapshot is None:
+            return
         run.started_at = now
         run.attempt_count += 1
         try:
-            snapshot = await db.scalar(select(PrimeFlowReportSnapshot).where(
-                PrimeFlowReportSnapshot.delivery_run_id == run.id,
-            ))
             if snapshot is None:
                 async with db.begin_nested():
                     body, full = await build_summary(
@@ -640,15 +708,32 @@ async def _deliver(kind, day, slot, meetings, report_snapshot, now):
                     attachments=[(content["attachment_name"], content["attachment_html"].encode("utf-8"), "text/html")],
                     message_id=f"ga-meeting-{run.id}@primexeu.com",
                 )
+                if not result.get("id"):
+                    raise RuntimeError("No delivery confirmation from report mail transport")
         except Exception as exc:
             run.status = "FAILED"
             run.error_code = type(exc).__name__
+            run.error_message = str(exc)[:2000]
             logger.exception("ga_meeting_control_send_failed report=%s day=%s", title, day)
         else:
-            run.status, run.error_code = "SENT", None
+            run.status, run.error_code, run.error_message = "SENT", None, None
             run.gmail_message_id = result.get("id")
             run.gmail_thread_id = result.get("threadId")
         run.finished_at = datetime.now(report_timezone())
+
+
+async def _recover_failed_deliveries(now):
+    run = PrimeFlowReportDeliveryRun
+    kinds = {report_type: kind for kind, report_type in GA_MEETING_REPORT_TYPES.items()}
+    async with SessionLocal() as db:
+        rows = (await db.scalars(select(run).where(
+            run.report_type.in_(kinds), run.recipient_group == "ga", run.status == "FAILED",
+            run.data_generated_at >= now - DELIVERY_RECOVERY_WINDOW,
+            run.report_date <= now.date(),
+        ).order_by(run.report_date, run.report_slot))).all()
+    for row in rows:
+        if _delivery_due(row, now):
+            await _deliver(kinds[row.report_type], row.report_date, row.report_slot, [], None, now, recover=True)
 
 
 def _closed_meetings(meetings, now, scheduled):
@@ -666,6 +751,7 @@ def _closed_meetings(meetings, now, scheduled):
 async def run_once(now=None):
     zone = report_timezone()
     now = (now or datetime.now(zone)).astimezone(zone)
+    await _recover_failed_deliveries(now)
     day = now.date()
     if now.weekday() >= 5 or now.hour < 8:
         return

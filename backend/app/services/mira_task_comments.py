@@ -388,7 +388,8 @@ async def point_destinations(db, days):
     return result
 
 
-async def comments_for_tasks(db, task_ids, first_day: date | None = None, last_day: date | None = None):
+async def comments_for_tasks(db, task_ids, first_day: date | None = None, last_day: date | None = None, *,
+                             include_speaker=False):
     if not task_ids:
         return {}
     table, data = proposal_rows()
@@ -418,6 +419,7 @@ async def comments_for_tasks(db, task_ids, first_day: date | None = None, last_d
             'source_url': source_url(meeting_id, proposal),
             'reason': proposal.get('reason', ''), 'continuation': proposal.get('continuation', ''),
             'one_h': proposal.get('one_h', False), 'approved_at': proposal.get('approved_at'),
+            **({'speaker': proposal.get('speaker'), 'speaker_id': proposal.get('speaker_id')} if include_speaker else {}),
         })
     return comments
 
@@ -434,8 +436,10 @@ def export_comment(existing, updates):
     )]).strip()
 
 
-async def approved_for_day(db, task_ids, day, *, sent_at=None):
-    updates = await comments_for_tasks(db, task_ids, day, day)
+async def approved_for_day(db, task_ids, day, *, sent_at=None, include_speaker=False):
+    updates = await comments_for_tasks(db, task_ids, day, day, include_speaker=True) if include_speaker else (
+        await comments_for_tasks(db, task_ids, day, day)
+    )
     return {task_id: eligible[0] for task_id, items in updates.items() if (eligible := [
         item for item in items if item['one_h'] and item['approved_at'] and (
             sent_at is None or datetime.fromisoformat(item['approved_at']) <= sent_at)
