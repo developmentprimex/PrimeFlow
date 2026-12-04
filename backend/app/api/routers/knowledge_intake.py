@@ -208,8 +208,10 @@ async def knowledge_library(author: Author, project_id: Project = "PX_GLOBAL",
 
 
 @router.get("/library/document")
-async def library_document(author: Author, project_id: Project, document_id: Document) -> JSONResponse:
-    return await _service_request("POST", "/intake/library/document", errors=_intake_errors,
+async def library_document(author: Author, project_id: Project, document_id: Document,
+                           db: AsyncSession = Depends(get_db)) -> JSONResponse:
+    """The approved document with its history: who proposed and approved each version, and when."""
+    return await _people_response(db, "POST", "/intake/library/document", errors=_intake_errors,
                                   json={**library_identity(author, project_id), "document_id": document_id})
 
 

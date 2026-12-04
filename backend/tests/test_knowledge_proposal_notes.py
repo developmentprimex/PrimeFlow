@@ -206,3 +206,46 @@ def test_primeflow_upload_requires_a_document_type():
     for wrong in ({}, {"doc_type": "XYZ"}, {"doc_type": "chk"}):
         with pytest.raises(ValidationError):
             SubmitInput.model_validate({**draft, **wrong})
+
+
+def test_approval_sends_the_names_written_into_the_files_copy(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.services import knowledge_proposal_notes as note_service
+
+    service = AsyncMock(side_effect=[proposal(), proposal(status="PUBLISHED")])
+    monkeypatch.setattr(api, "_service_json", service)
+    monkeypatch.setattr(note_service, "sync_knowledge_proposal_notes_safely", AsyncMock())
+    db = AsyncMock()
+    db.execute.side_effect = [Result([(ACCOUNT, "Laurent Hoxha", "lh")]), Result([("client-chatgpt", "ChatGPT")])] * 2
+    reviewer = SimpleNamespace(id=uuid.uuid4(), full_name="Diellza Veliu", username="dv")
+    payload = api.DecisionRequest(decision="APPROVE", revision=1)
+    asyncio.run(api.decide_proposal(uuid.UUID("a" * 32), payload, reviewer, db))
+    sent = service.await_args_list[1].kwargs["json"]
+    assert (sent["reviewer_name"], sent["proposer_name"]) == ("Diellza Veliu", "AB")
+    assert sent["reviewer_id"] == str(reviewer.id)
+
+
+def test_opened_document_names_who_proposed_and_approved_each_version(monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    from app.api.routers import knowledge_intake as intake
+    from app.models.enums import UserRole
+
+    reviewer = uuid.uuid4()
+    document = {"id": "doc", "title": "Ngjyrat", "version": 2, "text": "x", "history": [
+        {"version": 2, "submitted_by": str(ACCOUNT), "proposed_by": "GA", "client_id": "client-chatgpt",
+         "decided_by": str(reviewer), "decided_at": "2026-12-04T09:00:00+00:00"},
+        {"version": 1, "submitted_by": str(ACCOUNT), "proposed_by": None, "client_id": None,
+         "source": "Ngarkim PrimeFlow d | f.pdf", "decided_by": str(reviewer), "decided_at": "2026-12-02T09:00:00+00:00"},
+    ]}
+    monkeypatch.setattr(api, "_service_json", AsyncMock(return_value=document))
+    db = AsyncMock()
+    db.execute.side_effect = [Result([(ACCOUNT, "Laurent Hoxha", "lh"), (reviewer, "Diellza Veliu", "dv")]),
+                              Result([("client-chatgpt", "ChatGPT")])]
+    author = SimpleNamespace(id=uuid.uuid4(), role=UserRole.STAFF)
+    response = asyncio.run(intake.library_document(author, "PX_GLOBAL", "doc", db))
+    latest, first = json.loads(response.body)["history"]
+    assert (latest["proposer"], latest["channel"], latest["decided_by_name"]) == ("GA", "ChatGPT", "Diellza Veliu")
+    assert (first["proposer"], first["channel"]) == ("Laurent Hoxha", "PrimeFlow")

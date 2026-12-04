@@ -902,6 +902,13 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Për shqyrtim, Propozimet e mia, detajet, Knowledge i miratuar, Dosjet e
   serverit (`/knowledge/proposals/ids`; stafi pa rol shqyrtuesi sheh vetëm
   Knowledge General) dhe titulli i PX Note `PRP:KNOWLEDGE <TEMA>: <KODI> <TITULLI>`.
+- Kopja në Files e një propozimi të miratuar quhet `ID TITULLI.md` dhe ka në krye
+  ID-në, versionin, kush e propozoi, kush e miratoi dhe datat (shërbimi Knowledge,
+  `file_header`; ndryshimet e miratuara e rifreskojnë skedarin). Emrat i dërgon
+  PrimeFlow te vendimi (`reviewer_name`, `proposer_name`). Knowledge i miratuar e
+  tregon të njëjtën gjë mbi tekstin e dokumentit, nga `history` te
+  `/knowledge/intake/library/document`. Dokumentet e importuara (Word/PDF) nuk
+  ndryshohen; aty del vetëm data e importit.
 - Faqja Knowledge PX bashkon Knowledge-in e miratuar (ish-Biblioteka), Propozo knowledge, propozimet e
   autorit dhe pamjet e menaxhimit. Knowledge i miratuar lexon Knowledge General dhe
   publikimet sipas lejeve të projektit. Propozo knowledge zbulon destinacionet

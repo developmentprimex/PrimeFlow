@@ -93,6 +93,8 @@ class KnowledgeProposalReviewTests(IsolatedAsyncioTestCase):
         client_factory.assert_called_once_with(timeout=6, trust_env=False, follow_redirects=False)
 
     async def test_manager_decision_is_signed_with_current_user_and_reviewed_revision(self):
+        self.user.full_name, self.user.username = "Diellza Veliu", "dv"
+
         def handle(request):
             self.assertEqual(request.method, "POST")
             self.assertEqual(str(request.url), f"{self.service_url}/{self.proposal_id.hex}/decision")
@@ -102,6 +104,8 @@ class KnowledgeProposalReviewTests(IsolatedAsyncioTestCase):
                 httpx.Request("POST", self.service_url, json={
                     "decision": "REJECT", "revision": 2, "comment": "Duhen burimet.",
                     "reviewer_id": str(self.user.id),
+                    "reviewer_name": "Diellza Veliu",
+                    "proposer_name": None,
                 }).content,
             )
             return httpx.Response(200, json={"id": self.proposal_id.hex, "status": "REJECTED"})

@@ -259,6 +259,10 @@ async def decide_proposal(
     comment = payload.comment.strip()
     if payload.decision == "REJECT" and not comment:
         raise HTTPException(status_code=422, detail="Shkruaj arsyen e refuzimit.")
+    # The names are written at the top of the approved document in Files.
+    proposer = None
+    if payload.decision == "APPROVE":
+        proposer = (await with_people(db, await _service_json("GET", f"/{proposal_id.hex}"))).get("proposer")
     result = await with_people(db, await _service_json(
         "POST",
         f"/{proposal_id.hex}/decision",
@@ -267,6 +271,8 @@ async def decide_proposal(
             "revision": payload.revision,
             "comment": comment,
             "reviewer_id": str(reviewer.id),
+            "reviewer_name": (reviewer.full_name or reviewer.username or "")[:200] or None,
+            "proposer_name": (proposer or "")[:200] or None,
         },
     ))
     # Close the proposal's PX Note at once instead of waiting for the next sync.

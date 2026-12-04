@@ -37,7 +37,51 @@ type DocumentItem = {
 }
 type Attachment = { name: string; sha256: string }
 type LibraryPage = { projects: string[]; documents: DocumentItem[]; next_offset: number | null }
-type LibraryDocument = DocumentItem & { text: string; attachments: Attachment[] }
+type VersionRecord = {
+  version: number
+  imported?: boolean
+  proposer?: string | null
+  channel?: string | null
+  decided_by_name?: string | null
+  created_at?: string | null
+  decided_at?: string | null
+}
+type LibraryDocument = DocumentItem & { text: string; attachments: Attachment[]; history?: VersionRecord[] }
+
+const day = (value?: string | null) => value ? dates.format(new Date(value)) : "—"
+const person = (value?: string | null) => value?.trim() || "I panjohur"
+
+/** Who proposed and approved the document, and every later change. */
+function DocumentRecord({ history }: { history: VersionRecord[] }) {
+  const first = history.at(-1)
+  if (!first) return null
+  const changes = history.slice(0, -1)
+  return (
+    <section aria-label="Të dhënat e dokumentit" className="space-y-1.5 rounded-md border bg-muted/20 px-3 py-2.5 text-sm">
+      {first.imported ? (
+        <p><span className="text-muted-foreground">Importuar para Knowledge PX:</span> {day(first.decided_at)}</p>
+      ) : (
+        <>
+          <p><span className="text-muted-foreground">Propozuar nga:</span> {person(first.proposer)}
+            {first.channel ? <span className="text-muted-foreground"> përmes {first.channel}</span> : null} · {day(first.created_at)}</p>
+          <p><span className="text-muted-foreground">Miratuar nga:</span> {person(first.decided_by_name)} · {day(first.decided_at)}</p>
+        </>
+      )}
+      {changes.length > 0 && (
+        <div className="pt-1">
+          <p className="text-muted-foreground">Ndryshimet:</p>
+          <ul className="list-disc space-y-0.5 pl-5">
+            {changes.map((change) => (
+              <li key={change.version}>
+                v{change.version}: propozuar nga {person(change.proposer)}, miratuar nga {person(change.decided_by_name)} · {day(change.decided_at)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  )
+}
 
 function PublishedDocument({ project, item, onClose }: { project: string; item: DocumentItem; onClose: () => void }) {
   const { apiFetch } = useAuth()
@@ -96,6 +140,7 @@ function PublishedDocument({ project, item, onClose }: { project: string; item: 
           </>
         ) : document ? (
           <>
+            {document.history && <DocumentRecord history={document.history} />}
             <div className="max-h-[50dvh] overflow-auto whitespace-pre-wrap wrap-anywhere rounded-md border bg-muted/30 p-4 text-sm leading-relaxed">{document.text}</div>
             {document.attachments.length > 0 && (
               <section className="space-y-2">
