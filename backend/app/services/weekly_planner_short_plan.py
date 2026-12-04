@@ -57,6 +57,7 @@ class Slot(BaseModel):
 
 class SlotRange(Slot):
     through: Slot | None = None
+    excluded: list[Slot] = Field(default_factory=list)
 
 
 class Placement(BaseModel):
@@ -67,7 +68,9 @@ class Placement(BaseModel):
     automatic_only: bool = False
 
 
-class MoveAssignment(SlotRange):
+class MoveAssignment(Slot):
+    through: Slot | None = None
+    remove_slot: bool = False
     task_id: UUID
     user_id: UUID | None = None
 

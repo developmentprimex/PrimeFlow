@@ -253,7 +253,16 @@ async def move_assignment(
         if row is None:
             raise HTTPException(409, "Plani u ndryshua ndërkohë. Provo përsëri.")
         placement = plan.Placement.model_validate(row.placement or {})
-    placement.overrides[key] = plan.SlotRange(day=payload.day, period=payload.period, through=payload.through)
+    if payload.remove_slot:
+        current = placement.overrides.get(key) or plan.SlotRange(day=week_start, period="am")
+        slot = plan.Slot(day=payload.day, period=payload.period)
+        last = current.through or current
+        position = (slot.day, slot.period)
+        if (current.day, current.period) <= position <= (last.day, last.period) and slot not in current.excluded:
+            current.excluded.append(slot)
+            placement.overrides[key] = current
+    else:
+        placement.overrides[key] = plan.SlotRange(day=payload.day, period=payload.period, through=payload.through)
     row.placement = placement.model_dump(mode="json")
     await db.commit()
     return placement

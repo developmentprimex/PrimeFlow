@@ -949,6 +949,14 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   ruhen gjatë një importi të përsëritur. Pas konfirmimit, tabela ditore
   dhe eksportet lexojnë `is_completed` si për kryerjet nga iPhone.
 
+- iPhone Notes të GA-së: Shortcut-i përdor token-in e çiftimit të Reminders
+  te `/api/ga/iphone-notes/sync`. Shënimet ruhen në skemën private
+  `ga_iphone_notes` dhe lexohen nga mjeti MCP `ga_iphone_notes` me identitetin e
+  GA-së. Kontrollo token-in e revokuar, llogaritë e tjera ADMIN dhe STAFF,
+  snapshot-in bosh, rikthimin e shënimit dhe ruajtjen e statusit pas importit.
+  GA Time Table, PX Notes, Common View, raportet dhe eksportet përdorin
+  burimet e tyre ekzistuese.
+
 - M1 dhe M2: kur leximi i Discord vonohet, shfaq mesazhet e verifikuara me orën
   e leximit të fundit. Një lexim i mëvonshëm mund të plotësojë tabelën brenda
   kufirit të gjenerimit. Kontrollo faqet, preview dhe emailin për të dy raportet.
@@ -1335,6 +1343,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   në gjerësinë e panelit.
   Paneli ngarkon automatikisht të gjitha faqet e detyrave dhe zgjatet me
   përmbajtjen, me lëvizje në nivel faqeje.
+  Zgjedhja e personit vendos tabelën e departamentit të tij pranë panelit.
+  Kontrollo një departament poshtë në listë, lëvizjen në një listë të gjatë
+  dhe kthimin te “Të gjitha departamentet”.
+  Në laptop, kontrollo gjerësinë e kolonave të personave, mbështjelljen e
+  titujve të detyrave dhe takimeve dhe kreun ngjitës të agjendës gjatë lëvizjes.
   Paneli dhe kërkimi “Shto detyrë ekzistuese” përjashtojnë detyrat e sistemit.
   Kontrollo kalimin mes personave, listat me mbi një faqe, vendosjen nga paneli te dita dhe
   AM/PM e zgjedhur dhe ruajtjen vetëm për përgjegjësin e zgjedhur në Short.
@@ -1344,8 +1357,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   tjerë të së njëjtës detyrë të ruajnë vendosjet e tyre. Kopjet me origjinë të përbashkët
   shfaqen sipas vendosjes së secilit përgjegjës. Detyrat ose përgjegjësit
   që mungojnë në tabelën e javës mbeten te “Pa vendosje në tabelë”.
-  Heqja nga Short fshin vetëm
-  lidhjen. My View, pamjet e departamenteve, Finance, Common View, 1H dhe
+  Butoni × te një kartë heq vetëm qelizën AM/PM të atij përgjegjësi.
+  Kontrollo një qelizë në mes dhe në fund të intervalit, si dhe ruajtjen pas
+  rifreskimit. My View, pamjet e departamenteve, Finance, Common View, 1H dhe
   M1/M2/M3 vazhdojnë të lexojnë detyrat origjinale.
   Plani i konfirmuar lexon takimet externe dhe statuset nga `/meetings` dhe
   `/meetings/occurrence-statuses` për javën e zgjedhur. Kontrollo që takimi shfaqet
@@ -1356,6 +1370,8 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   të PrimeFlow kur Microsoft nuk përgjigjet. Pika 2 lexon PRJK nga Common View
   për të hënën deri të premten, bashkon projektet e përsëritura sipas ID-së
   dhe shfaq gjithë listën menjëherë.
+  Klikimi te projekti në pikën 2 hap listën e plotë të detyrave aktive
+  të hapura për atë projekt, me lidhje te detyra dhe projekti.
   PRJK në Common View dhe pika 2 shfaqin projektin për ditët me të paktën një
   detyrë të hapur. API-ja shënon emrat e detyrave të hapura me `openAssignees`
   dhe përdor `null` për ditët pa detyrë të hapur. Mbulimi 1H dhe Admin Tasks
@@ -1363,7 +1379,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Pika 4 është kontroll manual. Pika 12 lexon Weekly Planner dhe Projects.
   Pikat 6 dhe 7 paraqiten
   bashkë me listën e plotë të takimeve externe të javës pasuese, me datën
-  dhe orën e fillimit në zonën kohore të PrimeFlow për secilin takim. Vendimet
+  dhe orën e fillimit në zonën kohore të PrimeFlow për secilin takim. Klikimi
+  te titulli hap detajet në Short. Lidhja te shënimet hap datën e seancës së
+  zgjedhur, edhe për takimet periodike. Vendimet
   dhe komentet ruhen sipas numrit të secilës pikë. Butoni “Anulo” përdor API-në
   e statusit për datën e takimit, me të njëjtat efekte te detyrat e gjeneruara,
   takimet e lidhura dhe raportet si anulimi nga Common View dhe M1. Takimet e
@@ -1379,6 +1397,8 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Pikat 8 dhe 9 shfaqin rreshtin e parë të secilit
   shënim ose task si titull, i cili mbështillet sipas gjerësisë së kolonës.
   Shigjeta hap pjesën tjetër të tekstit dhe detajet direkt poshtë titullit.
+  Te pika 8, titulli dhe vazhdimi i shënimit të hapur theksohen bashkë në
+  një kartë të vetme. Lidhja çon te shënimi në PX JAV.
   Shenjat e ruajtura `[[added]]` dhe `[[done]]` nuk shfaqen si tekst.
   Butonat DISK dhe Close shfaqen pranë titullit te pika 8 dhe ruajnë
   statusin me PATCH të PX JAV.
@@ -2478,7 +2498,11 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   bashkëngjitur. Për 1H/M1 dallon hyrjet e vërejtura nga raportuesit e
   verifikuar në transkript ose formular. Kur mungon lista e hyrjeve, shfaq
   folësit e identifikuar. M2/M3 përdorin përgjigjet individuale. Urgjencat,
-  problemet dhe pikat kryesore kanë citim burimor në raportin e plotë.
+  problemet dhe pikat kryesore dallojnë folësin ose autorin nga personat e
+  përmendur dhe tregojnë detyrën kur lidhet me burimin. Emrat e lidhur të
+  folësve 1H/M1 lexohen nga llogaritë Discord në PrimeFlow për inicialet.
+  Kontrollo kontekstin në trupin e emailit dhe në arkiv, citimin burimor në
+  raportin e plotë, si dhe rastet me folës ose detyrë të paidentifikuar.
   Mira → Raportet e Ganës dhe API-ja `/ga-assistant/reports`
   lexojnë dërgesat sipas llojit, ditës dhe slotit. Mira → Takimet lidh
   regjistrimin me raportin përkatës sipas ID-së së ruajtur në dërgesë.

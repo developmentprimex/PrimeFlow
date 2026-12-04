@@ -65,6 +65,17 @@ class AssistantProfileTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(tools["update_task"].annotations.readOnlyHint)
         self.assertTrue(tools["ga_item_remove_from_day"].annotations.destructiveHint)
         self.assertFalse(tools["ga_item_postpone"].annotations.destructiveHint)
+        self.assertTrue(tools["ga_iphone_notes"].annotations.readOnlyHint)
+        self.assertFalse(tools["ga_iphone_note_mark"].annotations.readOnlyHint)
+
+    async def test_private_iphone_notes_tools_use_the_private_api(self) -> None:
+        with patch.object(self.server, "_request", new_callable=AsyncMock) as request:
+            await self.server.ga_iphone_notes(since="2026-12-04T10:00:00Z", folder="ASISTENTI", include_deleted=True)
+            request.assert_awaited_once_with("GET", "/api/ga/iphone-notes", params={
+                "since": "2026-12-04T10:00:00Z", "folder": "ASISTENTI", "include_deleted": True,
+            })
+            await self.server.ga_iphone_note_mark("note-id", "SEEN")
+            request.assert_awaited_with("POST", "/api/ga/iphone-notes/mark", json={"id": "note-id", "status": "SEEN"})
 
     async def test_tasks_today_keeps_attributed_comments_in_person_groups(self) -> None:
         task_id = "11111111-1111-1111-1111-111111111111"

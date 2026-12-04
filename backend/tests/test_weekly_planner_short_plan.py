@@ -111,6 +111,13 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             ), db, None)
             saved, = await get_plan(week, db, None)
             self.assertEqual(saved.placement.overrides[f"{note_id}:{self.uid}"].through, through)
+            await move_assignment(week, "px_jav", note_id, MoveAssignment(
+                day=date(2026, 12, 1), period="am", remove_slot=True, task_id=note_id, user_id=self.uid,
+            ), db, None)
+            updated, = await get_plan(week, db, None)
+            updated_range = updated.placement.overrides[f"{note_id}:{self.uid}"]
+            self.assertEqual((updated_range.day, updated_range.period, updated_range.through), (week, "pm", through))
+            self.assertEqual(updated_range.excluded, [Slot(day=date(2026, 12, 1), period="am")])
 
     async def test_create_px_jav_selection_groups_live_assignments_and_can_remove_only_the_link(self):
         first_week = date(2026, 11, 30)

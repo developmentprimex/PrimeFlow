@@ -47,7 +47,7 @@ type PlacedTask = { task: ShortTask; assignments: Assignment[]; taskId: string; 
 const periods = ["am", "pm"] as const
 type Period = typeof periods[number]
 type Slot = { day: string; period: Period }
-type SlotRange = Slot & { through?: Slot | null }
+type SlotRange = Slot & { through?: Slot | null; excluded?: Slot[] }
 type MoveTarget = { task: ShortTask; assignment: Assignment; column: string; slot: Slot; range: SlotRange; fill?: boolean }
 type SidebarTask = { taskId: string; ownerId: string; column: string }
 type CurrentTask = { id: string; title: string }
@@ -57,6 +57,11 @@ type DayRow = { day: string; periods: Record<Period, Map<string, CellGroup[]>> }
 
 const assignmentKey = (entry: Assignment) => `${entry.task_id}:${entry.user_id ?? ""}`
 const slotKey = (slot: Slot) => `${slot.day}:${slot.period}`
+const slotIsIncluded = (range: SlotRange, slot: Slot) => {
+  const key = slotKey(slot)
+  return key >= slotKey(range) && key <= slotKey(range.through ?? range) &&
+    !range.excluded?.some((excluded) => slotKey(excluded) === key)
+}
 const noteSection = "px-jav-notes"
 
 const userName = (user: UserLookup) => user.full_name || user.username || user.email
@@ -110,8 +115,7 @@ function arrangeWeek(week: string, cards: ShortTask[], roster: UserLookup[], dep
       const row: DayRow = { day: date, periods: { am: new Map(), pm: new Map() } }
       for (const item of manual.get(department) ?? []) {
         for (const period of periods) {
-          const key = slotKey({ day: date, period })
-          if (key < slotKey(item.range) || key > slotKey(item.range.through ?? item.range)) continue
+          if (!slotIsIncluded(item.range, { day: date, period })) continue
           const cells = row.periods[period]
           const groups = cells.get(item.column) ?? []
           const groupId = item.entry.task.project_id ?? "standalone"
@@ -155,7 +159,7 @@ function ExternalMeetingCard({ meeting }: { meeting: ShortExternalMeeting }) {
         <span className="block font-medium tabular-nums">
           {meeting.startTime ?? "Pa orë"} · TAK EXT{meeting.occurrence?.status === "held" ? " · Mbajtur" : ""}
         </span>
-        <span className="block truncate">{meeting.title}</span>
+        <span className="block whitespace-normal [overflow-wrap:anywhere]">{meeting.title}</span>
       </span>
     </Link>
   )
@@ -342,10 +346,10 @@ function ShortCard({ entry: { task, assignments, taskId, status }, busy, onRemov
         onDragStart(moveTarget)
       }}
       onDragEnd={onDragEnd}>
-      <div className="flex items-center gap-1">
-        <Link draggable={false} className="min-w-0 flex-1 truncate font-semibold hover:underline" title={heading}
+      <div className="space-y-0.5">
+        <Link draggable={false} className="block font-semibold [overflow-wrap:anywhere] hover:underline" title={heading}
           href={task.is_note ? `/next-week-plan#ga-note-content-${task.reference_id}` : `/tasks/${taskId}`}>{heading}</Link>
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="flex flex-wrap items-center gap-0.5">
           {flags.map(([enabled, label, style]) => enabled && <span key={label}
             className={cn("rounded-full border px-1 text-[10px] font-medium", style)}>{label}</span>)}
           {moveTarget && <DropdownMenu>
@@ -368,12 +372,12 @@ function ShortCard({ entry: { task, assignments, taskId, status }, busy, onRemov
             </DropdownMenuContent>
           </DropdownMenu>}
           {!assignments.every((entry) => entry.automatic) && <button type="button" className="inline-flex size-5 items-center justify-center rounded hover:bg-black/10 disabled:opacity-50"
-            aria-label={`Hiqe nga plani Short: ${heading}`} title="Hiqe nga parashikimi" disabled={busy} onClick={onRemove}>
+            aria-label={`Hiqe nga plani Short: ${heading}`} title={moveTarget ? "Hiqe vetëm nga kjo qelizë" : "Hiqe nga parashikimi"} disabled={busy} onClick={onRemove}>
             <X className="size-3.5" aria-hidden="true" />
           </button>}
         </div>
       </div>
-      {showOwner && task.project_title && <p className="truncate">{task.project_title}</p>}
+      {showOwner && task.project_title && <p className="[overflow-wrap:anywhere]">{task.project_title}</p>}
       {assignments.length > 0 && <ul className="space-y-0.5">
         {assignments.map((entry) => {
           const displayedStatus = showOwner ? entry.status : status
@@ -387,7 +391,10 @@ function ShortCard({ entry: { task, assignments, taskId, status }, busy, onRemov
           )
         })}
       </ul>}
-      {moveTarget && slotKey(moveTarget.slot) === slotKey(moveTarget.range.through ?? moveTarget.range) && (
+      {moveTarget && !days.some((day) => periods.some((period) => {
+        const slot = { day, period }
+        return slotKey(slot) > slotKey(moveTarget.slot) && slotIsIncluded(moveTarget.range, slot)
+      })) && (
         <span draggable={!busy} title="Tërhiq për ta shtrirë në disa qeliza"
           className="absolute -bottom-px -right-px grid size-5 cursor-crosshair place-items-end p-0.5"
           onDragStart={(event) => {
@@ -423,6 +430,10 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
   const [searchError, setSearchError] = useState(false)
   const [pending, setPending] = useState<string | null>(null)
   const [taskOwnerId, setTaskOwnerId] = useState("")
+  const planRef = useRef<HTMLElement>(null)
+  const tableAreaRef = useRef<HTMLDivElement>(null)
+  const revealPlan = useRef(false)
+  const [tableFitsViewport, setTableFitsViewport] = useState(false)
   const [dragged, setDragged] = useState<DragTarget | null>(null)
   const dragTarget = useRef<DragTarget | null>(null)
   function markDrag(target: DragTarget | null) {
@@ -506,10 +517,10 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
     }
   }
 
-  async function move(target: MoveTarget, slot: Slot) {
-    if (pending || (target.slot.day === slot.day && target.slot.period === slot.period)) return
+  async function move(target: MoveTarget, slot: Slot, removeSlot = false) {
+    if (pending || (!removeSlot && slotKey(target.slot) === slotKey(slot))) return
     const anchor = { day: target.range.day, period: target.range.period }
-    const range = target.fill
+    const range = !removeSlot && target.fill
       ? (slotKey(slot) < slotKey(anchor) ? { ...slot, through: anchor } : { ...anchor, through: slot })
       : slot
     const key = selectionKey(target.task)
@@ -517,7 +528,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
     try {
       const response = await apiFetch(`${root(week)}/plan/${key}/placement`, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...range, task_id: target.assignment.task_id, user_id: target.assignment.user_id }),
+        body: JSON.stringify({ ...range, task_id: target.assignment.task_id, user_id: target.assignment.user_id, ...(removeSlot ? { remove_slot: true } : {}) }),
       })
       if (response.status === 503) {
         const error = await response.json().catch(() => null)
@@ -530,7 +541,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
       const placement = await response.json() as ShortTask["placement"]
       setCards((items) => items.map((item) => selectionKey(item) === key ? { ...item, placement } : item))
     } catch {
-      toast.error("Zhvendosja nuk u ruajt.")
+      toast.error(removeSlot ? "Detyra nuk u hoq nga kjo qelizë." : "Zhvendosja nuk u ruajt.")
     } finally {
       setPending(null)
     }
@@ -587,24 +598,66 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
   const showMeetingSidebar = sharedMeetings.length > 0 || (outsideMeetings.length > 0 && !loading)
   const pickedOwner = roster.find((entry) => entry.id === taskOwnerId && entry.is_active !== false &&
     !entry.weekly_planner_hidden && entry.department_id)
+  const ownerDepartmentId = pickedOwner?.department_id
+  const visibleSections = ownerDepartmentId ? sections.filter((department) => department.id === ownerDepartmentId) : sections
+
+  function selectTaskOwner(id: string) {
+    if (id === taskOwnerId) return
+    const nextDepartment = roster.find((entry) => entry.id === id)?.department_id
+    revealPlan.current = ownerDepartmentId !== nextDepartment
+    setTaskOwnerId(id)
+  }
+
+  useEffect(() => {
+    const plan = planRef.current
+    if (!revealPlan.current || !plan) return
+    revealPlan.current = false
+    const { top, width } = plan.getBoundingClientRect()
+    if (width >= 928 && (top < 0 || top > window.innerHeight / 2)) plan.scrollIntoView({ block: "start" })
+  }, [ownerDepartmentId])
+
+  useEffect(() => {
+    const area = tableAreaRef.current
+    if (!ownerDepartmentId || !area) return
+    const measure = () => setTableFitsViewport(area.getBoundingClientRect().height + 24 <= window.innerHeight)
+    const observer = new ResizeObserver(measure)
+    observer.observe(area)
+    window.addEventListener("resize", measure)
+    measure()
+    return () => {
+      observer.disconnect()
+      window.removeEventListener("resize", measure)
+    }
+  }, [ownerDepartmentId])
+
   const plannedTaskIds = new Set(cards.flatMap((card) => card.assignments
-    .filter((entry) => entry.user_id === pickedOwner?.id).map((entry) => entry.task_id)))
+    .filter((entry) => {
+      if (entry.user_id !== pickedOwner?.id) return false
+      const range = card.placement?.overrides[assignmentKey(entry)]
+      return !range || days.some((day) => periods.some((period) => slotIsIncluded(range, { day, period })))
+    }).map((entry) => entry.task_id)))
   const renderTask = (entry: PlacedTask, cell?: { column: string; slot: Slot }) => {
     const assignment = entry.assignments.length === 1 ? entry.assignments[0] : null
+    const target = assignment && cell && entry.range ? { task: entry.task, assignment, range: entry.range, ...cell } : null
     return <ShortCard key={`${selectionKey(entry.task)}:${entry.taskId}:${assignment?.user_id ?? ""}`} entry={entry} showOwner={!cell}
-      busy={pending !== null} days={days} moveTarget={assignment && cell && entry.range
-        ? { task: entry.task, assignment, range: entry.range, ...cell } : null}
+      busy={pending !== null} days={days} moveTarget={target}
       onDragStart={markDrag} onDragEnd={() => markDrag(null)}
-      onMove={(target, slot) => void move(target, slot)} onRemove={() => void update(entry.task, false)} />
+      onMove={(target, slot) => void move(target, slot)}
+      onRemove={() => target ? void move(target, target.slot, true) : void update(entry.task, false)} />
   }
 
   return (
-    <section id="confirmed-week-plan" className="scroll-mt-5 space-y-3 border-t pt-5" aria-labelledby="confirmed-week-plan-title">
+    <section ref={planRef} id="confirmed-week-plan" className="scroll-mt-5 space-y-3 border-t pt-5" aria-labelledby="confirmed-week-plan-title">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="confirmed-week-plan-title" className="text-lg font-semibold">Plani i konfirmuar i javës</h2>
-        <Button type="button" size="sm" onClick={() => { setQuery(""); setResults(null); setSearchError(false); setOpen(true) }}>
-          <Plus aria-hidden="true" /> Shto detyrë ekzistuese
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {pickedOwner && <Button type="button" size="sm" variant="outline" onClick={() => selectTaskOwner("")}>
+            Të gjitha departamentet
+          </Button>}
+          <Button type="button" size="sm" onClick={() => { setQuery(""); setResults(null); setSearchError(false); setOpen(true) }}>
+            <Plus aria-hidden="true" /> Shto detyrë ekzistuese
+          </Button>
+        </div>
       </div>
       <p className="text-sm text-muted-foreground">Detyrat nisin të hënën AM. Tërhiqe kartën për ta lëvizur ose kap këndin blu për ta shtrirë në disa qeliza.</p>
       {loading && <p role="status" className="text-sm text-muted-foreground">Duke ngarkuar planin…</p>}
@@ -617,9 +670,10 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
         <Button type="button" size="sm" variant="outline" onClick={() => setRevision((value) => value + 1)}>Provo përsëri</Button>
       </div>}
       {externalMeetings === "error" && <p role="alert" className="text-sm text-destructive">Takimet externe nuk u ngarkuan.</p>}
-      <div className="grid min-w-0 items-start gap-4 @min-[58rem]:grid-cols-[minmax(0,1fr)_17rem]">
-        <div className="min-w-0 space-y-3">
-          {sections.map((department) => {
+      <div className="grid min-w-0 items-start gap-4 @min-[58rem]:grid-cols-[minmax(0,1fr)_clamp(13rem,23cqw,17rem)]">
+        <div ref={tableAreaRef} className={cn("min-w-0 space-y-3", ownerDepartmentId && tableFitsViewport &&
+          "@min-[58rem]:sticky @min-[58rem]:top-3")}>
+          {visibleSections.map((department) => {
             const representedDays = new Set(department.rows.map((row) => row.day))
             const extraDays = [...new Set(department.columns.flatMap(([id]) => [...(meetingDaysByUser.get(id) ?? [])]))]
               .filter((day) => !representedDays.has(day)).sort()
@@ -628,16 +682,16 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
                 <div key={department.id} className="min-w-0 space-y-2">
                   <h3 className="font-semibold">{department.name}</h3>
                   <div className="max-w-full overflow-x-auto rounded-lg border">
-                    <table className="w-full table-fixed border-collapse text-sm" style={{ minWidth: 150 + department.columns.length * 208 }}
+                    <table className="w-full table-fixed border-collapse text-sm" style={{ minWidth: 116 + department.columns.length * 128 }}
                       aria-label={`Plani Short · ${department.name}`}>
                       <thead className="bg-muted/50">
                         <tr>
-                          <th scope="col" className="sticky left-0 z-10 w-24 border-b bg-muted px-2 py-2 text-left">Dita</th>
-                          <th scope="col" className="w-14 border-b px-2 py-2 text-left">Koha</th>
+                          <th scope="col" className="sticky left-0 z-10 w-[4.5rem] border-b bg-muted px-2 py-2 text-left">Dita</th>
+                          <th scope="col" className="w-11 border-b px-1.5 py-2 text-left">Koha</th>
                           {department.columns.map(([id, name]) => <th key={id} scope="col" className="border-b px-2 py-2 text-left">
-                            {id ? <button type="button" className={cn("rounded px-1 text-left hover:underline", pickedOwner?.id === id && "bg-primary/10")}
+                            {id ? <button type="button" className={cn("rounded px-1 text-left [overflow-wrap:anywhere] hover:underline", pickedOwner?.id === id && "bg-primary/10")}
                               aria-pressed={pickedOwner?.id === id} title="Shfaq detyrat aktuale"
-                              onClick={() => setTaskOwnerId(id)}>{name}</button> : name}
+                              onClick={() => selectTaskOwner(id)}>{name}</button> : name}
                           </th>)}
                         </tr>
                       </thead>
@@ -667,7 +721,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
                                   )}
                                     onClick={id ? (event) => {
                                       if (dragTarget.current || (event.target as Element).closest("a, button, [role='menuitem'], [draggable='true']")) return
-                                      setTaskOwnerId(id)
+                                      selectTaskOwner(id)
                                     } : undefined}
                                     onDragOver={(event) => {
                                       const target = dragTarget.current
@@ -687,7 +741,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
                                     {meetings.map((meeting) => <ExternalMeetingCard key={meeting.id} meeting={meeting} />)}
                                     {groups.map((group) => group.title ? (
                                       <div key={group.id} className="min-w-0 rounded-md border bg-muted/60 p-1">
-                                        <p className="mb-0.5 truncate px-0.5 text-xs font-semibold" title={group.title}>{group.title}</p>
+                                        <p className="mb-0.5 px-0.5 text-xs font-semibold [overflow-wrap:anywhere]">{group.title}</p>
                                         <ul className="space-y-0.5">{group.entries.map((entry) => renderTask(entry, { column, slot }))}</ul>
                                       </div>
                                     ) : <ul key={group.id} className="space-y-0.5">{group.entries.map((entry) => renderTask(entry, { column, slot }))}</ul>)}
@@ -704,7 +758,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
                 </div>
             )
           })}
-          {unplaced.length > 0 && <div className="space-y-2">
+          {!ownerDepartmentId && unplaced.length > 0 && <div className="space-y-2">
             <h3 className="font-semibold">{tableFailed ? "Detyrat e përzgjedhura" : "Pa vendosje në tabelë"}</h3>
             <ul className="grid gap-2 @min-[44rem]:grid-cols-2 @min-[68rem]:grid-cols-3">
               {unplaced.map((entry) => renderTask(entry))}
@@ -713,17 +767,19 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
         </div>
         <aside className="min-w-0 space-y-3">
           <section aria-labelledby="short-current-tasks-title" className="space-y-2 rounded-lg border bg-muted/30 p-3">
-            <h3 id="short-current-tasks-title" className="text-sm font-semibold">Detyrat aktuale</h3>
-            <select aria-label="Zgjidh personin për detyrat aktuale" value={pickedOwner?.id ?? ""}
-              className="w-full rounded border bg-background px-2 py-1.5 text-sm"
-              onChange={(event) => setTaskOwnerId(event.target.value)}>
-              <option value="">Zgjidh personin</option>
-              {sections.filter((department) => department.columns.some(([id]) => id)).map((department) => (
-                <optgroup key={department.id} label={department.name}>
-                  {department.columns.filter(([id]) => id).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-                </optgroup>
-              ))}
-            </select>
+            <div className={cn("space-y-2", pickedOwner && "@min-[58rem]:sticky @min-[58rem]:top-0 @min-[58rem]:z-20 @min-[58rem]:bg-background @min-[58rem]:py-2")}>
+              <h3 id="short-current-tasks-title" className="text-sm font-semibold">Detyrat aktuale</h3>
+              <select aria-label="Zgjidh personin për detyrat aktuale" value={pickedOwner?.id ?? ""}
+                className="w-full rounded border bg-background px-2 py-1.5 text-sm"
+                onChange={(event) => selectTaskOwner(event.target.value)}>
+                <option value="">Zgjidh personin</option>
+                {sections.filter((department) => department.columns.some(([id]) => id)).map((department) => (
+                  <optgroup key={department.id} label={department.name}>
+                    {department.columns.filter(([id]) => id).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
             {pickedOwner && <CurrentTaskList key={pickedOwner.id} apiFetch={apiFetch} owner={pickedOwner} week={week}
               days={days} planned={plannedTaskIds} busy={pending !== null} onDrag={markDrag}
               onPlace={(target, slot) => void placeCurrentTask(target, slot)} />}

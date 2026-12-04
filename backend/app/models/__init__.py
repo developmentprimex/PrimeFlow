@@ -15,6 +15,7 @@ from app.models.ga_note import GaNote
 from app.models.ga_note_attachment import GaNoteAttachment
 from app.models.knowledge_prompt import KnowledgePrompt
 from app.models.ga_icloud_sync_connection import GaIcloudSyncConnection
+from app.models.ga_iphone_note import GaIphoneNote
 from app.models.plan_note import PlanNote
 from app.models.plan_note_attachment import PlanNoteAttachment
 from app.models.ga_time_slot_entry import GaTimeSlotEntry

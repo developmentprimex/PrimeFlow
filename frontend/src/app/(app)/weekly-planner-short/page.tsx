@@ -9,6 +9,7 @@ import { toast } from "sonner"
 import { InternalMeetingCreateDialog } from "@/components/internal-meeting-create-dialog"
 import { useConfirm } from "@/components/providers/confirm-dialog-provider"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { WeeklyPlannerShortPlan, type ShortExternalMeeting } from "@/components/weekly-planner-short-plan"
 import { useAuth } from "@/lib/auth"
 import { getPersonalTaskGroup } from "@/lib/common-personal-task"
@@ -30,11 +31,12 @@ type RecordedDiscussion = {
   status: "processing" | "available" | "unavailable"
   items: { point: number; summary: string; segment_id: string }[]
 }
-type Finding = { id: string; label: string; href?: string; body?: string; comment?: string; planning?: string; discussed?: boolean; waitingFor?: string; personalGroup?: "KA" | "GT" }
+type Finding = { id: string; label: string; href?: string; body?: string; isPxJavNote?: boolean; comment?: string; planning?: string; discussed?: boolean; waitingFor?: string; personalGroup?: "KA" | "GT" }
 type NoteAction = "close" | "discuss" | "undiscuss"
 type NoteActions = { pendingId: string | null; run: (id: string, action: NoteAction) => Promise<void> }
 type MeetingFinding = ShortExternalMeeting & {
   detail: string
+  source: Meeting
 }
 type MeetingFindings = MeetingFinding[] | "error"
 type FindingResult = Finding[] | { items: Finding[]; source: "PrimeFlow" } | "error"
@@ -73,6 +75,9 @@ type CommonViewTasks = {
 
 const dateFormat = new Intl.DateTimeFormat("sq-AL", { dateStyle: "medium", timeZone: "UTC" })
 const timestampFormat = new Intl.DateTimeFormat("sq-AL", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Budapest" })
+const commentTimestampFormat = new Intl.DateTimeFormat("sq-AL", {
+  day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Europe/Budapest",
+})
 const meetingStartFormat = new Intl.DateTimeFormat("en-GB", {
   hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Europe/Budapest",
 })
@@ -204,6 +209,7 @@ async function noteFindings(apiFetch: ApiFetch, week: string, today: string): Pr
   return candidates.filter((note) => !linkedNoteIds.has(note.id)).map((note) => ({
     id: note.id,
     ...findingText(note.content, "Shënim PX JAV"),
+    isPxJavNote: true,
     href: `/next-week-plan#ga-note-content-${note.id}`,
     comment: findingPlainText(note.comment),
     discussed: Boolean(note.is_discussed),
@@ -332,6 +338,7 @@ async function externalMeetingFindings(apiFetch: ApiFetch, week: string, source:
         title: meeting.title.trim().replace(/^\.+$/, "") || "Takim pa titull",
         startTime: Number.isFinite(start) ? meetingStartFormat.format(start) : null,
         participantIds: meeting.participant_ids ?? [],
+        source: meeting,
         detail: meeting.platform?.toLowerCase().includes("teams") && !meeting.meeting_url ? "Pa lidhje Teams" : "",
         occurrence: occurrences.get(meeting.id),
       }
@@ -343,10 +350,13 @@ async function externalMeetingFindings(apiFetch: ApiFetch, week: string, source:
 function ExpandableFinding({ item, noteActions }: { item: Finding; noteActions?: NoteActions }) {
   const [open, setOpen] = useState(false)
   const detailId = useId()
-  const hasDetails = Boolean(item.body || item.planning || item.comment)
+  const hasDetails = Boolean(item.isPxJavNote || item.body || item.planning || item.comment)
+  const expandedNote = item.isPxJavNote && open
   const titleClass = "min-w-0 [overflow-wrap:anywhere]"
   return (
-    <li className="py-1.5">
+    <li className={item.isPxJavNote
+      ? `px-2 ${expandedNote ? "rounded-lg bg-primary/5 py-2.5 ring-1 ring-inset ring-primary/25" : "py-1.5"}`
+      : "py-1.5"}>
       <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
         <div className="flex min-w-0 flex-[1_1_12rem] items-start gap-1.5">
           {hasDetails ? (
@@ -370,7 +380,13 @@ function ExpandableFinding({ item, noteActions }: { item: Finding; noteActions?:
           {item.personalGroup && (
             <span className="shrink-0 rounded bg-muted px-1.5 text-xs font-semibold leading-5">{item.personalGroup}</span>
           )}
-          {item.href ? (
+          {item.isPxJavNote ? (
+            <button type="button" aria-expanded={open} aria-controls={detailId}
+              onClick={() => setOpen(!open)}
+              className={`${titleClass} text-left underline decoration-muted-foreground/50 underline-offset-2 hover:decoration-current ${expandedNote ? "font-semibold" : ""}`}>
+              {item.label}
+            </button>
+          ) : item.href ? (
             <Link href={item.href} className={`${titleClass} underline decoration-muted-foreground/50 underline-offset-2 hover:decoration-current`}>
               {item.label}
             </Link>
@@ -398,12 +414,15 @@ function ExpandableFinding({ item, noteActions }: { item: Finding; noteActions?:
         )}
       </div>
       {hasDetails && (
-        <div id={detailId} hidden={!open} className="ml-6.5 mt-1.5 space-y-1.5 rounded-md border bg-background px-2.5 py-2">
+        <div id={detailId} hidden={!open} className={item.isPxJavNote
+          ? "ml-6.5 mt-1.5 space-y-1.5"
+          : "ml-6.5 mt-1.5 space-y-1.5 rounded-md border bg-background px-2.5 py-2"}>
           {open && (
             <>
-              {item.body && <p className="whitespace-pre-wrap">{item.body}</p>}
+              {item.body && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{item.body}</p>}
               {item.planning && <p className="text-xs text-muted-foreground">{item.planning}</p>}
               {item.comment && <p className="whitespace-pre-wrap text-xs text-muted-foreground"><span className="font-semibold">Koment PX JAV</span> · {item.comment}</p>}
+              {item.isPxJavNote && item.href && <Link href={item.href} className="text-xs underline underline-offset-2">Hap në PX JAV</Link>}
             </>
           )}
         </div>
@@ -434,6 +453,78 @@ function FindingList({ items, previewCount }: { items: Finding[]; previewCount: 
         </details>
       )}
     </div>
+  )
+}
+
+function ProjectTasks({ project, apiFetch }: { project: Finding; apiFetch: ApiFetch }) {
+  const [tasks, setTasks] = useState<Task[] | "error" | null>(null)
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    void request<Task[]>(apiFetch, `/tasks?project_id=${encodeURIComponent(project.id)}&include_done=false`, {
+      signal: controller.signal,
+    }).then((result) => {
+      if (!controller.signal.aborted) setTasks(result)
+    }).catch(() => { if (!controller.signal.aborted) setTasks("error") })
+    return () => controller.abort()
+  }, [apiFetch, project.id, retry])
+
+  return (
+    <>
+      {tasks === null && <p role="status" className="text-sm text-muted-foreground">Duke ngarkuar detyrat…</p>}
+      {tasks === "error" && <div className="flex items-center gap-2">
+        <p role="alert" className="text-sm text-destructive">Detyrat nuk u ngarkuan.</p>
+        <Button variant="outline" size="sm" onClick={() => { setTasks(null); setRetry((value) => value + 1) }}>Provo përsëri</Button>
+      </div>}
+      {Array.isArray(tasks) && (tasks.length ? (
+        <ul className="divide-y rounded-lg border">
+          {tasks.map((task) => {
+            const { label } = findingText(task.title, "Detyrë pa titull")
+            const assignees = (task.assignees ?? []).map((person) => person.full_name || person.username || person.email).filter(Boolean)
+            const due = taskDateKey(task.due_date)
+            return (
+              <li key={task.id} className="space-y-1 px-3 py-2.5">
+                <Link href={`/tasks/${task.id}`} className="text-sm font-medium underline underline-offset-2 [overflow-wrap:anywhere]">{label}</Link>
+                {(assignees.length > 0 || due) && <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+                  {assignees.length > 0 && <span>{assignees.join(", ")}</span>}
+                  {due && <span>Afati <time dateTime={due}>{dateFormat.format(dateObject(due))}</time></span>}
+                </p>}
+              </li>
+            )
+          })}
+        </ul>
+      ) : <p className="text-sm text-muted-foreground">Ky projekt s’ka detyra të hapura.</p>)}
+    </>
+  )
+}
+
+function ProjectFindings({ items, apiFetch }: { items: Finding[]; apiFetch: ApiFetch }) {
+  const [project, setProject] = useState<Finding | null>(null)
+  const trigger = useRef<HTMLButtonElement | null>(null)
+  return (
+    <>
+      <ul className="list-disc space-y-1 pl-4">
+        {items.map((item) => (
+          <li key={item.id} className="pl-0.5 marker:text-muted-foreground">
+            <button type="button" className="text-left underline decoration-muted-foreground/50 underline-offset-2 hover:decoration-current"
+              onClick={(event) => { trigger.current = event.currentTarget; setProject(item) }}>
+              {item.label}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {project && <Dialog open onOpenChange={(open) => { if (!open) setProject(null) }}>
+        <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl"
+          onCloseAutoFocus={(event) => { event.preventDefault(); trigger.current?.focus() }}>
+          <DialogHeader>
+            <DialogTitle className="[overflow-wrap:anywhere]">{project.label}</DialogTitle>
+            <DialogDescription>Detyrat e hapura të projektit</DialogDescription>
+          </DialogHeader>
+          <ProjectTasks key={project.id} project={project} apiFetch={apiFetch} />
+          {project.href && <div><Button asChild size="sm" variant="outline"><Link href={project.href}>Hap projektin</Link></Button></div>}
+        </DialogContent>
+      </Dialog>}
+    </>
   )
 }
 
@@ -523,9 +614,15 @@ function PointComments({ point, comments, path, apiFetch }: {
   return (
     <>
       {[...comments, ...added].map((comment) => (
-        <article key={comment.id} className="mb-2 rounded-md border bg-muted/30 p-2">
-          <p className="text-xs text-muted-foreground"><strong>{comment.author_name}</strong> · <time dateTime={comment.created_at}>{timestampFormat.format(new Date(comment.created_at))}</time></p>
-          <p className="mt-1 whitespace-pre-wrap break-words">{comment.body}</p>
+        <article key={comment.id} className="mb-2 rounded-md border bg-muted/30 px-2.5 py-2">
+          <header className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
+            <abbr title={comment.author_name} className="font-semibold no-underline">{personInitials(comment.author_name)}</abbr>
+            <time className="whitespace-nowrap text-muted-foreground" dateTime={comment.created_at}
+              title={timestampFormat.format(new Date(comment.created_at))}>
+              {commentTimestampFormat.format(new Date(comment.created_at))}
+            </time>
+          </header>
+          <p className="mt-1.5 whitespace-pre-wrap leading-5 [overflow-wrap:anywhere]">{comment.body}</p>
         </article>
       ))}
       <form className="space-y-1.5" onSubmit={postComment}>
@@ -537,16 +634,86 @@ function PointComments({ point, comments, path, apiFetch }: {
   )
 }
 
-function MeetingList({ items, pending, onCancel }: {
+function MeetingPreview({ meeting, apiFetch, onClose, restoreFocus }: {
+  meeting: MeetingFinding; apiFetch: ApiFetch; onClose: () => void; restoreFocus: () => void
+}) {
+  const [people, setPeople] = useState<Map<string, string> | null>(null)
+  const [department, setDepartment] = useState("")
+  const { source, occurrence, startTime, date } = meeting
+  useEffect(() => {
+    const controller = new AbortController()
+    if (meeting.participantIds.length || source.created_by) {
+      void fetchUsersLookupCached(apiFetch).catch(() => null).then((rows) => {
+        if (controller.signal.aborted) return
+        setPeople(new Map(((rows ?? []) as User[]).map((user) => [user.id, user.full_name || user.username || user.email])))
+      })
+    }
+    if (source.department_id) {
+      void request<{ id: string; name: string }[]>(apiFetch, "/departments", { signal: controller.signal })
+        .then((rows) => { if (!controller.signal.aborted) setDepartment(rows.find((row) => row.id === source.department_id)?.name ?? "") })
+        .catch(() => {})
+    }
+    return () => controller.abort()
+  }, [apiFetch, meeting.participantIds, source.created_by, source.department_id])
+  const end = Date.parse(calendarTimestamp(source.ends_at ?? null) ?? "")
+  const recurrenceLabels: Record<string, string> = { weekly: "Çdo javë", monthly: "Çdo muaj", yearly: "Çdo vit", daily: "Çdo ditë" }
+  const meetingUrl = /^https?:\/\//i.test(source.meeting_url ?? "") ? source.meeting_url : null
+  const participants = meeting.participantIds.map((id) => people?.get(id)).filter(Boolean)
+  const fields: [string, ReactNode][] = [
+    ["Ora", startTime ? `${startTime}${Number.isFinite(end) ? ` – ${meetingStartFormat.format(end)}` : ""}` : "Pa orë të caktuar"],
+    ["Statusi", occurrence?.status === "canceled" ? "Anuluar" : occurrence?.status === "held" ? "Mbajtur" : "Planifikuar"],
+    ["Platforma", source.platform],
+    ["Klienti", source.client_name],
+    ["Departamenti", department],
+    ["Pjesëmarrësit", source.all_participants ? "Të gjithë" : !meeting.participantIds.length ? "Pa pjesëmarrës të caktuar"
+      : people === null ? "Duke ngarkuar…" : participants.join(", ") || `${meeting.participantIds.length} të caktuar`],
+    ["Krijuar nga", source.created_by && people?.get(source.created_by)],
+    ["Përsëritja", recurrenceLabels[source.recurrence_type ?? ""] ?? (source.recurrence_type === "none" || !source.recurrence_type ? "Një herë" : source.recurrence_type)],
+    ["Kujtesa", source.reminder_minutes_before === null ? "Pa kujtesë" : source.reminder_minutes_before === 0
+      ? "Në fillim" : source.reminder_minutes_before !== undefined ? `${source.reminder_minutes_before} min para fillimit` : null],
+    ["Burimi", source.calendar_imported ? "Outlook" : "PrimeFlow"],
+    ["Shënimi i seancës", occurrence?.note],
+  ]
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
+      <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-lg"
+        onCloseAutoFocus={(event) => { event.preventDefault(); restoreFocus() }}>
+        <DialogHeader>
+          <DialogTitle className="[overflow-wrap:anywhere]">{meeting.title}</DialogTitle>
+          <DialogDescription>Takim extern · {dateFormat.format(dateObject(date))}</DialogDescription>
+        </DialogHeader>
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
+          {fields.filter(([, value]) => value).map(([label, value]) => (
+            <div key={label} className="contents">
+              <dt className="font-medium text-muted-foreground">{label}</dt>
+              <dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild size="sm"><Link href={`/meetings/${meeting.id}?date=${date}`}>Hap seancën dhe shënimet</Link></Button>
+          {meetingUrl && <Button asChild size="sm" variant="outline"><a href={meetingUrl} target="_blank" rel="noopener noreferrer">Hap lidhjen e takimit</a></Button>}
+          {source.project_id && <Button asChild size="sm" variant="outline"><Link href={`/meetings/client/${source.project_id}`}>Historia e projektit</Link></Button>}
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function MeetingList({ items, pending, onCancel, apiFetch }: {
   items?: MeetingFindings
   pending: MeetingFinding | null
   onCancel: (meeting: MeetingFinding) => void
+  apiFetch: ApiFetch
 }) {
+  const [preview, setPreview] = useState<MeetingFinding | null>(null)
+  const previewTrigger = useRef<HTMLButtonElement | null>(null)
   if (items === "error") return <p role="status" className="text-destructive">Takimet nuk u ngarkuan.</p>
   if (!items) return <p role="status" className="text-muted-foreground">Duke ngarkuar takimet…</p>
   if (!items.length) return <p className="text-muted-foreground">S’ka takime externe për javën e ardhshme.</p>
 
   return (
+    <>
     <ul className="divide-y rounded-lg border bg-background">
       {items.map((meeting) => {
         const { id, date, title, startTime, detail, occurrence } = meeting
@@ -562,9 +729,10 @@ function MeetingList({ items, pending, onCancel }: {
                 {detail && <span> · {detail}</span>}
                 {occurrence?.status === "held" && <span> · Mbajtur</span>}
               </p>
-              <Link href={`/meetings/${id}?date=${date}`} className={canceled ? "font-medium text-muted-foreground line-through" : "font-medium hover:underline"}>
+              <button type="button" onClick={(event) => { previewTrigger.current = event.currentTarget; setPreview(meeting) }}
+                className={`text-left font-medium underline underline-offset-2 ${canceled ? "text-muted-foreground line-through" : ""}`}>
                 {title}
-              </Link>
+              </button>
             </div>
             {canceled ? (
               <span className="ml-auto rounded-md bg-muted px-2 py-1 text-xs font-medium text-muted-foreground">Anuluar</span>
@@ -585,6 +753,9 @@ function MeetingList({ items, pending, onCancel }: {
         )
       })}
     </ul>
+    {preview && <MeetingPreview meeting={preview} apiFetch={apiFetch}
+      onClose={() => setPreview(null)} restoreFocus={() => previewTrigger.current?.focus()} />}
+    </>
   )
 }
 
@@ -618,9 +789,9 @@ function PointRow({ entries, result, canDecide, path, apiFetch, meetingList, not
           <>
             {fallback && <p className="mb-1.5 text-xs text-muted-foreground" title="Kalendari Microsoft nuk u ngarkua">Burimi · {fallback.source}</p>}
             {findings === "error" ? <span role="status" className="text-destructive">{point.point === 1 ? "Kalendari nuk u ngarkua." : "Për kontroll · Burimi nuk u ngarkua."}</span> :
-              findings?.length ? [8, 9, 18].includes(point.point) ? (
+              findings?.length ? point.point === 2 ? <ProjectFindings items={findings} apiFetch={apiFetch} /> : [8, 9, 18].includes(point.point) ? (
                 <ul className="divide-y">{findings.map((item) => <ExpandableFinding key={item.id} item={item} noteActions={noteActions} />)}</ul>
-              ) : <FindingList items={findings} previewCount={point.point === 2 ? findings.length : point.point === 1 ? 1 : 3} /> :
+              ) : <FindingList items={findings} previewCount={point.point === 1 ? 1 : 3} /> :
               <span className="text-muted-foreground">{
                 findings ? point.point === 1 ? "S’ka festa/PV." : "S’ka gjetje në burimin e kontrolluar." :
                   automaticPoints.includes(point.point) ? "Duke kontrolluar…" : "Kontroll manual"
@@ -855,15 +1026,15 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
         </p>
       ))}
       {data && (
-        <div className="@min-[60rem]:overflow-hidden @min-[60rem]:rounded-lg @min-[60rem]:border">
+        <div className="@min-[60rem]:rounded-lg @min-[60rem]:border">
           <table role="table" aria-label="Pikat e Weekly Planner Short" className="block w-full text-sm @min-[60rem]:table @min-[60rem]:table-fixed">
-            <thead role="rowgroup" className="sr-only bg-muted text-left @min-[60rem]:not-sr-only">
+            <thead role="rowgroup" className="sr-only bg-muted text-left @min-[60rem]:not-sr-only @min-[60rem]:sticky @min-[60rem]:top-0 @min-[60rem]:z-20">
               <tr role="row">
-                <th role="columnheader" scope="col" className="w-[21%] px-4 py-2.5">Pyetja</th>
+                <th role="columnheader" scope="col" className="w-[21%] rounded-tl-lg border-b px-4 py-2.5">Pyetja</th>
                 <th role="columnheader" scope="col" className="w-[29%] px-4 py-2.5">Gjetjet</th>
-                <th role="columnheader" scope="col" className="w-[22%] px-4 py-2.5">Nga transkripti</th>
-                <th role="columnheader" scope="col" className="w-[15%] px-4 py-2.5">Komenti</th>
-                <th role="columnheader" scope="col" className="px-4 py-2.5">Vendimi · WHO · WHEN</th>
+                <th role="columnheader" scope="col" className={`px-4 py-2.5 ${discussions.some((meeting) => meeting.items.length > 0) ? "w-[18%]" : "w-[13%]"}`}>Nga transkripti</th>
+                <th role="columnheader" scope="col" className="w-[19%] px-4 py-2.5">Komenti</th>
+                <th role="columnheader" scope="col" className="rounded-tr-lg border-b px-4 py-2.5">Vendimi · WHO · WHEN</th>
               </tr>
             </thead>
             <tbody role="rowgroup" className="grid gap-3 @min-[60rem]:table-row-group">
@@ -884,7 +1055,7 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
                     path={path}
                     apiFetch={apiFetch}
                     discussions={discussions}
-                    meetingList={number === 6 ? <MeetingList items={meetings} pending={pendingMeeting} onCancel={cancelMeeting} /> :
+                    meetingList={number === 6 ? <MeetingList items={meetings} pending={pendingMeeting} onCancel={cancelMeeting} apiFetch={apiFetch} /> :
                       number === 16 ? (
                         <div className="space-y-2">
                           <InternalMeetingCreateDialog onCreated={(meeting) => {

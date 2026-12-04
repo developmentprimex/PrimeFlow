@@ -154,7 +154,7 @@ ASSISTANT_TOOLS = frozenset({
     "ga_discord_attachment_content",
     "ga_discord_reply", "ga_discord_react",
     "ga_report_links", "ga_m1_reorg_get", "ga_m1_reorg", "ga_1h_comments", "ga_1h_comment_mark",
-    "ga_devices", "ga_device_mark", "ga_px_tasks",
+    "ga_devices", "ga_device_mark", "ga_px_tasks", "ga_iphone_notes", "ga_iphone_note_mark",
     "mira_status", "mira_start", "mira_stop", "get_meeting_transcript",
 })
 # Tools that exist only in the assistant profile; the full profile stays as it was.
@@ -167,7 +167,7 @@ ASSISTANT_ONLY_TOOLS = frozenset({
     "ga_discord_attachment_content",
     "ga_discord_reply", "ga_discord_react",
     "ga_report_links", "ga_m1_reorg_get", "ga_m1_reorg", "ga_1h_comments", "ga_1h_comment_mark",
-    "ga_devices", "ga_device_mark", "ga_px_tasks",
+    "ga_devices", "ga_device_mark", "ga_px_tasks", "ga_iphone_notes", "ga_iphone_note_mark",
     "mira_status", "mira_start", "mira_stop", "get_meeting_transcript",
 })
 # Existing allowlisted tools that change data (everything else allowlisted only reads).
@@ -3326,6 +3326,22 @@ async def ga_devices(date: str) -> Any:
 async def ga_device_mark(id: str, status: Literal["reacted", "done"], comment: str | None = None) -> Any:
     """Acknowledge a GA Devices task, or close it as GA if assigned/confirming. Use comment for the closure result."""
     return await _request("POST", "/api/ga-assistant/devices/mark", json={"id": id, "status": status, "comment": comment})
+
+
+@_tool(read_only=True)
+async def ga_iphone_notes(
+    since: str | None = None, folder: str | None = None, include_deleted: bool = False,
+) -> Any:
+    """Read GA's private iPhone Notes. since is an ISO 8601 timestamp with offset and filters changes from iPhone sync."""
+    return await _request("GET", "/api/ga/iphone-notes", params={
+        "since": since, "folder": folder, "include_deleted": include_deleted,
+    })
+
+
+@_tool(read_only=False, idempotent=True)
+async def ga_iphone_note_mark(id: str, status: Literal["SEEN", "DONE"]) -> Any:
+    """Save SEEN or DONE in PrimeFlow for an active iPhone Note using the ID returned by ga_iphone_notes."""
+    return await _request("POST", "/api/ga/iphone-notes/mark", json={"id": id, "status": status})
 
 
 @_tool(read_only=True)

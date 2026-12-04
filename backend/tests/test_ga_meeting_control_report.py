@@ -23,24 +23,31 @@ def test_coverage_counts_distinct_tasks_and_requires_an_answer_or_linked_transcr
     monkeypatch.setattr(report, "load_morning_task_rows", AsyncMock(return_value=[]))
     monkeypatch.setattr(report, "load_common_view", AsyncMock(return_value={"items": {"tasks": tasks}}))
     monkeypatch.setattr(report, "_reminders", AsyncMock(return_value=[(reminder, "123", "Ana", "ana")]))
+    ana = report.ReportSource("Transkript", "Përditësim nga biseda", "Ana Gashi", "Foli")
+    besa = report.ReportSource("Transkript", "Përditësim nga biseda", "Besa Krasniqi", "Foli")
     monkeypatch.setattr(report, "_voice_evidence", AsyncMock(return_value=(
-        {"123", "456", "789"}, {"123", "456"}, [("Transkript, Ana", "Përditësim nga biseda", "123"),
-        ("Transkript, Besa", "Përditësim nga biseda", "456")],
+        {"123", "456", "789"}, {"123", "456"}, [(ana, "123"), (besa, "456")],
         {tasks[index]["task_id"]: ["Përditësim nga biseda"] for index in (1, 4, 5)}, [], {"123"},
     )))
+    delivery = report.ReportSource("Discord", "Dorëzimi duhet sot", "Ana Gashi", task="Porosia HOME24")
     monkeypatch.setattr(report, "_analyze_issues", AsyncMock(return_value=(
-        [("URGENT", "Dorëzimi kërkohet sot.", "Discord, Ana", "Citim nga burimi"),
-         ("BLOCKER", "Webi i klientit nuk punon.", "Transkript, Ana", "Citim nga burimi"),
-         ("KEY_POINT", "U miratua afati i ri.", "Transkript, Besa", "Citim nga burimi")], {1}, True,
+        [report.ReportIssue("URGENT", "Dorëzimi kërkohet sot.", delivery, "Citim nga burimi"),
+         report.ReportIssue("BLOCKER", "Webi i klientit nuk punon.", ana, "Citim nga burimi"),
+         report.ReportIssue("KEY_POINT", "U miratua afati i ri.", besa, "Citim nga burimi", ("Arta Berisha",)),
+         report.ReportIssue("KEY_POINT", "Kontrolli kaloi për nesër.", besa, "Citim tjetër")], {1}, True,
     )))
     db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [("123", "Ana")])))
     brief, body = asyncio.run(report.build_summary(
         db, "1H", cutoff.date(), "11:00", cutoff, [], None, include_brief=True,
     ))
     assert brief.splitlines() == [
-        "Urgjenca — Dorëzimi kërkohet sot.",
-        "Probleme — Webi i klientit nuk punon.",
-        "Pika kryesore — U miratua afati i ri.",
+        "Urgjenca",
+        "• Dorëzimi kërkohet sot. · Raportoi AG (Ana Gashi) · Detyra «Porosia HOME24»",
+        "Probleme",
+        "• Webi i klientit nuk punon. · Foli AG (Ana Gashi)",
+        "Pika kryesore",
+        "• U miratua afati i ri. · Foli BK (Besa Krasniqi) · Përmendur AB (Arta Berisha)",
+        "• Kontrolli kaloi për nesër. · Foli BK (Besa Krasniqi)",
         "Prania — 3 persona hynë në takim.",
         "Raportuan — 2/3 nga të pranishmit.",
         "Hyrje pa raportim të verifikuar — 1.",
@@ -57,17 +64,29 @@ def test_coverage_counts_distinct_tasks_and_requires_an_answer_or_linked_transcr
 
 
 def test_issues_require_exact_evidence(monkeypatch):
+    quote = "Për BK, webi nuk punon dhe s’mbyllim porosinë."
     issues = {"issues": [
-        {"index": 0, "summary": "Webi i klientit nuk punon", "quote": "webi nuk punon", "kind": "BLOCKER"},
-        {"index": 0, "summary": "Pretendim pa burim", "quote": "dështoi serveri", "kind": "URGENT"},
+        {"index": 0, "summary": "Webi i klientit nuk punon", "quote": quote, "kind": "BLOCKER",
+         "people": ["BK", "Besa Krasniqi", "B"], "task": "Përditësimi i serverit"},
+        {"index": 0, "summary": "Pretendim pa burim", "quote": "dështoi serveri", "kind": "URGENT",
+         "people": [], "task": ""},
+        {"index": 1, "summary": "Raportim me shkrim", "quote": "e shkrova në formular", "kind": "KEY_POINT",
+         "people": ["Besa Krasniqi"], "task": "Përditësimi i serverit"},
     ], "spoken_reports": [{"index": 0, "quote": "webi nuk punon"}, {"index": 1, "quote": "e shkrova në formular"}]}
     monkeypatch.setattr(report.discord_voice_openai, "with_retries", AsyncMock(return_value={}))
     monkeypatch.setattr(report.discord_voice_openai, "output_text", lambda _: json.dumps(issues))
-    found, spoken, complete = asyncio.run(report._analyze_issues(
-        [("Ana", "S’e vazhdova punën sepse webi nuk punon."), ("Formulari", "E shkrova në formular")], spoken_count=1,
+    voice = report.ReportSource("Transkript", quote, "Ana Gashi", "Foli", task_evidence=(
+        ("webi nuk punon", "Porosia HOME24"), ("përditësimi", "Detyrë tjetër"),
     ))
+    written = report.ReportSource("Formulari", "E shkrova në formular", task="Porosia PURIS")
+    found, spoken, complete = asyncio.run(report._analyze_issues([voice, written], spoken_count=1))
     assert complete
-    assert found == [("BLOCKER", "Webi i klientit nuk punon", "Ana", "webi nuk punon")]
+    assert found == [
+        report.ReportIssue("BLOCKER", "Webi i klientit nuk punon", voice, quote, ("BK",), "Porosia HOME24"),
+        report.ReportIssue("KEY_POINT", "Raportim me shkrim", written, "e shkrova në formular"),
+    ]
+    assert "Foli AG (Ana Gashi) · Përmendur BK · Detyra «Porosia HOME24»" in found[0].describe()
+    assert "Detyra «Porosia PURIS»" in found[1].describe()
     assert spoken == {0}
 
 
@@ -108,8 +127,36 @@ def test_m3_counts_report_rows_even_without_discord_and_preserves_failed_deliver
     ))
     assert set(expected) == {task_id, missing_id}
     assert covered == {task_id}
-    assert sources == [("M3 PIKAT · Porosia", "Presim klientin")]
-    assert reasons == ["Dorëzimi M3 · Porosia · u raportua si i padorëzuar"]
+    assert sources == [report.ReportSource("M3 PIKAT", "Presim klientin", task="Porosia")]
+    assert [reason.describe() for reason in reasons] == ["U raportua si e padorëzuar. · Detyra «Porosia»"]
+
+
+def test_m1_and_m2_keep_recorded_urgency_and_author_if_analysis_is_unavailable(monkeypatch):
+    cutoff = datetime(2026, 12, 2, 12, 10, tzinfo=report.report_timezone())
+    task_id = uuid4()
+    question = SimpleNamespace(task_id=task_id, kind="progress", answered_at=cutoff, link_id=uuid4(),
+                               comment="Klienti kërkoi dorëzim deri në 14:00.", reason_code="OTHER_URGENCY")
+    monkeypatch.setattr(report, "load_report_attendance", AsyncMock(return_value=ReportAttendance()))
+    monkeypatch.setattr(report, "load_morning_task_rows", AsyncMock(return_value=[]))
+    monkeypatch.setattr(report, "approved_for_day", AsyncMock(return_value={}))
+    monkeypatch.setattr(report, "_personal_questions", AsyncMock(return_value=[
+        (question, "Porosia HOME24", "Ana Gashi", "ana"),
+    ]))
+    monkeypatch.setattr(report.discord_voice_openai, "with_retries", AsyncMock(side_effect=ValueError("Unavailable")))
+    snapshot = {report.REORGANIZATION_REASONS: [{
+        "person": "Ana Gashi", "title": "Porosia HOME24", "reason": report.REASON_LABELS["OTHER_URGENCY"],
+        "comment": question.comment,
+    }]}
+    for kind, slot, draft in (("M1", "09:00", snapshot), ("M2", "12:00", None)):
+        brief, full = asyncio.run(report.build_summary(
+            SimpleNamespace(scalar=AsyncMock(return_value=None)), kind, cutoff.date(), slot,
+            cutoff, [], draft, include_brief=True,
+        ))
+        detail = f"{question.comment} · Raportoi AG (Ana Gashi) · Detyra «Porosia HOME24»"
+        assert brief.startswith("Urgjenca\n• ")
+        assert detail in brief and detail in full
+        assert f"“{question.comment}”" in full
+        assert "Analiza automatike e burimeve mbeti e pjesshme." in full
 
 
 def test_delivery_preserves_email_and_attachment_for_archive_and_retry(monkeypatch):
