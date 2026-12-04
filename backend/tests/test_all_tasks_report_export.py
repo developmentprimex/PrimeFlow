@@ -12,6 +12,7 @@ from app.api.routers.exports import (
     AllTasksReportExportIn, CommonViewExportIn, export_all_tasks_report_xlsx, export_common_view_xlsx,
 )
 from app.models.enums import UserRole
+from app.services.task_pause import PAUSED_ROW_LABEL, TASK_PAUSE_BACKGROUND
 
 
 class TestAllTasksReportExport(unittest.IsolatedAsyncioTestCase):
@@ -46,6 +47,20 @@ class TestAllTasksReportExport(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sheet["B5"].fill.fgColor.rgb, "00E2C15B")
         self.assertEqual(sheet["B6"].fill.fgColor.rgb, "0099F6E4")
         self.assertEqual(sheet["C6"].value, "[CON: HS] Internal approval")
+
+    async def test_common_view_shades_only_excel_cells_with_paused_tasks(self):
+        response = await export_common_view_xlsx(
+            CommonViewExportIn(
+                title="Common View",
+                columns=["NR", "LLOJI", "MON", "TUE", "WED"],
+                rows=[["1", PAUSED_ROW_LABEL, "", "1. Paused task", " "]],
+            ),
+            user=SimpleNamespace(role=UserRole.ADMIN, full_name="HS", username="hs"),
+        )
+        sheet = load_workbook(io.BytesIO(b"".join([chunk async for chunk in response.body_iterator]))).active
+        self.assertEqual(sheet["D5"].fill.fgColor.rgb, "00" + TASK_PAUSE_BACKGROUND[1:])
+        for coordinate in ("A5", "B5", "C5", "E5"):
+            self.assertIsNone(sheet[coordinate].fill.patternType)
 
     async def test_finance_places_user_after_compact_bz_column(self):
         for title, width in (("ALL FINANCE TASK REPORT", 10), ("ALL TASKS REPORT", 14)):

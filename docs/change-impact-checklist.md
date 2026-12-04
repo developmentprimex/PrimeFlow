@@ -771,7 +771,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   (Development, Graphic Design, Product Content), Finance, Common View,
   Weekly/Monthly Planner, Realization, Open Tasks, Admin Tasks dhe faqet e
   projekteve. Etiketa e përbashkët «PAUZË» ka tekst 13 px dhe sfond më të
-  theksuar. Paleta gri e rreshtit përdoret edhe në raportet dhe eksportet
+  theksuar. Në Weekly Planner etiketa nuk aktivizon stilin e përbashkët të
+  rreshtit: vetëm kutia e detyrës (projekt, sistemore ose e shpejtë) merr
+  sfond gri, ndërsa arsyeja dhe komenti shfaqen mbi etiketë me maus.
+  Paleta gri e rreshtit përdoret edhe në raportet dhe eksportet
   që marrin ngjyrat nga `task_pause.py`. Daily Report merr intervalet nga
   `reports.py`. Kontrollo ekranin, printimin dhe Excel-in për datën e
   raportit, si edhe pamjen e ditës
@@ -878,8 +881,29 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   pranon vetëm nga ID-të te `proposals.ga_authors`), një menaxher tjetër i
   miraton dhe i lexon gjithë stafi. Dosja në server është vetëm-lexim për përdoruesit; shkruan
   vetëm SYSTEM (PrimeFlow dhe shërbimi Knowledge).
-- Faqja Knowledge PX bashkon Bibliotekën, Propozo knowledge, propozimet e
-  autorit dhe pamjet e menaxhimit. Biblioteka lexon Knowledge General dhe
+- Propozimet e Knowledge PX ruajnë `proposed_by` (personi që e thotë AI-ja, se
+  disa njerëz mund të përdorin një llogari ChatGPT) dhe `client_id` (ChatGPT,
+  Claude). `with_people` në `knowledge_proposals.py` shton emrin e personit,
+  llogarinë, kanalin dhe shqyrtuesin te Për shqyrtim, Propozimet e mia dhe
+  detajet. Çdo propozim në pritje hap një PX Note `PRP:KNOWLEDGE <PROJEKTI OSE
+  TEMA>: <TITULLI>` (`services/knowledge_proposal_notes.py`, çdo 2 minuta, pas
+  dërgimit nga PrimeFlow dhe pas vendimit); shënimi mbyllet vetë pas vendimit,
+  përveç kur është bërë detyrë. Këto shënime dalin në PX Notes, Excel-in e PX
+  Notes dhe pikat e raporteve që lexojnë PX Notes të reja, por jo në faqen
+  publike `watch/ga-notes`. Ndryshimet e dokumenteve dhe ridërgimet shfaqen anë
+  për anë (`lib/text-diff.ts`, `knowledge-diff.tsx`).
+- Çdo dokument Knowledge ka lloj dhe ID: `DEF`, `RR`, `UDH`, `CHK`, `TRJ`, `PRM`
+  (`lib/knowledge-doc-types.ts`) dhe ID `NIVELI-LLOJI-NNN` (p.sh. `GA-RR-001`,
+  `PX-DEF-003`, `GD-CHK-002`). Numrin e jep shërbimi Knowledge (tabela
+  `knowledge_ids` në `proposals.sqlite3`) kur miratohet propozimi; një ndryshim
+  e ruan numrin, dhe numrat nuk ripërdoren. Dokumentet ekzistuese u numëruan sipas
+  datës nga `knowledge-ids.json` pranë `config.json` (`proposals.id_baseline`).
+  Lloji kërkohet te `propose_change` (connector), te Propozo knowledge dhe del te:
+  Për shqyrtim, Propozimet e mia, detajet, Knowledge i miratuar, Dosjet e
+  serverit (`/knowledge/proposals/ids`; stafi pa rol shqyrtuesi sheh vetëm
+  Knowledge General) dhe titulli i PX Note `PRP:KNOWLEDGE <TEMA>: <KODI> <TITULLI>`.
+- Faqja Knowledge PX bashkon Knowledge-in e miratuar (ish-Biblioteka), Propozo knowledge, propozimet e
+  autorit dhe pamjet e menaxhimit. Knowledge i miratuar lexon Knowledge General dhe
   publikimet sipas lejeve të projektit. Propozo knowledge zbulon destinacionet
   nga pema e serverit dhe dërgon draftet me burime për shqyrtim. Pas miratimit,
   drafti dhe skedarët burimorë të ngarkimit ruhen në të njëjtën nëndosje private.
@@ -1251,6 +1275,13 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   tërësisht nga printimi javor, edhe nga printimi i shfletuesit. Gjendja ndahet
   mes dy javëve gjatë qëndrimit në faqe. Eksporti Excel dhe raportet e veçanta
   1H SHTYPI Today/Tomorrow nuk përdorin këtë gjendje minimizimi.
+  Kartat e detyrave në të dyja javët, pamjet Short, printimin javor dhe
+  eksportin Excel javor përdorin rreshtin e parë jo bosh të titullit pa strike.
+  Në tabelën javore të Common View, sfondi i pauzës mbulon vetëm kartën e
+  detyrës, edhe në pamjet Short dhe printim. Eksporti Excel ngjyros vetëm
+  qelizat e ditëve që përmbajnë detyra në pauzë.
+  Admin Tasks dhe System Task Instances përdorin të njëjtën API për Excel,
+  me kolona ose kategori që nuk prodhojnë rreshtin `PAUZË` të Common View.
 
 - Common View Short filtron detyrat e tabelës javore për This Week dhe Next
   Week para grupimit të kartave. Kontrollo kolonat e hënë–e premte, përfshirjen
@@ -2288,6 +2319,12 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
 - Lapsi lart në qelizën TITULLI të Daily Report në My View dhe në raportin e
   filtruar sipas personit në Development, Graphic Design dhe Product Content
   hap `SourceNoteTaskEditDialog` për rreshtat e redaktueshëm me ID detyre.
+  Në raportin e filtruar të një kolegu, redaktuesi i detyrës përdor lejet e
+  API-së së detyrave edhe kur autori punon në departament tjetër. Finance e
+  hap redaktuesin nga kolona Actions. Kontrollet e raportimit për personin
+  vazhdojnë të përdorin lejet e tyre.
+  Listat e detyrave poshtë Daily Report përdorin gjithashtu lejen e Task API
+  për hapjen dhe ruajtjen e redaktuesit, përfshirë kur lista shfaq të gjithë.
   Rreshtat SYS e fshehin lapsin në këto pamje. Finance fsheh butonin Edit në
   kolonën Actions për rreshtat SYS. Për detyrat
   nga PX Notes ose PX JAV, dialogu hap shënimin burimor dhe ruan fushat e

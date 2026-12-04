@@ -3383,9 +3383,9 @@ async def export_common_view_xlsx(
             cell.alignment = Alignment(horizontal="left", vertical="bottom", wrap_text=True, readingOrder=1)
             if col_idx == 1:
                 cell.font = Font(bold=True)
-            if paused:
+            if paused and type_column is not None and col_idx > type_column and value.strip():
                 cell.fill = pause_fill
-                cell.font = Font(color=TASK_PAUSE_FOREGROUND[1:], bold=col_idx <= 2)
+                cell.font = Font(color=TASK_PAUSE_FOREGROUND[1:])
             elif col_idx == type_column:
                 _color_waiting_status_cell(cell, value)
         data_row += 1

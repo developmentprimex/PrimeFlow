@@ -7,8 +7,8 @@ const owners = ["First Owner", "Second Owner"].map((name, i) => ({
 }))
 const taskIds = ["55555555-5555-4555-8555-555555555555", "66666666-6666-4666-8666-666666666666"]
 
-async function fixture(page: Page, group: "oneH" | "personal" | "blocked" = "oneH", sharedRecord = false, email = owners[0].email) {
-  const user = { ...owners[0], role: "ADMIN", email }
+async function fixture(page: Page, group: "oneH" | "personal" | "blocked" = "oneH", sharedRecord = false, email = owners[0].email, actor?: { role: string; department_id: string }) {
+  const user = { ...owners[0], role: "ADMIN", email, ...actor }
   const tasks = owners.map((owner, i) => ({
     id: taskIds[i], task_id: taskIds[i], assigned_to: owner.id, assignees: [owner],
     title: group === "personal" ? "GA: Shared task" : "Shared task", task_title: "Shared task", status: "TODO", priority: "NORMAL",
@@ -120,6 +120,66 @@ for (const { slug, name, code } of [
     await expect(systemRow.getByRole("cell", { name: "SYS", exact: true }).first()).toBeVisible()
     await expect(systemRow.getByRole("button", { name: editName, exact: true })).toHaveCount(0)
     await expect(regularRow.getByRole("button", { name: editName, exact: true })).toBeVisible()
+  })
+
+  test(`${slug} saves a colleague's task from the Daily Report and department task list`, async ({ page }) => {
+    const { tasks, writes } = await fixture(page, "oneH", false, owners[0].email, {
+      role: "STAFF", department_id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+    })
+    const colleagueTask = Object.assign(tasks[1], {
+      title: "Colleague's task", start_date: "2026-11-30", due_date: "2026-11-30",
+    })
+    await page.route("**/api/departments", route => route.fulfill({ json: [{ ...department, name, code }] }))
+    await page.route(/\/api\/reports\/daily\?/, route => {
+      const subject = new URL(route.request().url()).searchParams.get("user_id")
+      return route.fulfill({ json: {
+        day: "2026-11-30", system_today: [], system_overdue: [], tasks_overdue: [],
+        tasks_today: subject === owners[1].id ? [{ task: colleagueTask }] : [],
+      } })
+    })
+    await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+    await page.goto(`/departments/${slug}?view=department`)
+    const selectorLabel = slug === "finance" ? "All people" : "All users"
+    await page.getByRole("combobox").filter({ hasText: selectorLabel }).first().click()
+    await page.getByRole("option", { name: owners[1].full_name, exact: true }).click()
+
+    const table = page.locator("table.daily-report-table:visible").first()
+    const editName = slug === "finance" ? "Edit" : "Edit task"
+    const taskRow = table.getByRole("row").filter({ hasText: "Colleague's task" })
+    await taskRow.getByRole("button", { name: editName, exact: true }).click()
+    const dialog = page.getByRole("dialog", { name: "Edit task", exact: true })
+    await dialog.locator("#task-edit-title").fill("Updated colleague task")
+    await dialog.getByRole("button", { name: "Save changes", exact: true }).click()
+
+    await expect(dialog).toBeHidden()
+    const savedTitle = slug === "finance" ? "[[added]]Updated colleague[[/added]] task" : "Updated colleague task"
+    expect(writes).toEqual([expect.objectContaining({
+      id: colleagueTask.id, body: expect.objectContaining({ title: savedTitle }),
+    })])
+    await expect(table.getByRole("row").filter({ hasText: "Updated colleague task" })).toBeVisible()
+
+    const isFinance = slug === "finance"
+    if (isFinance) {
+      await page.getByRole("combobox").filter({ hasText: owners[1].full_name }).first().click()
+      await page.getByRole("option", { name: selectorLabel, exact: true }).click()
+    }
+    const listEdit = isFinance
+      ? table.getByRole("row").filter({ hasText: "Updated colleague task" }).getByRole("button", { name: "Edit", exact: true })
+      : page.getByRole("button", { name: `Edit ${savedTitle}`, exact: true })
+    await listEdit.click()
+    const listDialog = page.getByRole("dialog", { name: /^Edit task$/i })
+    await listDialog.locator(isFinance ? "#task-edit-title" : 'textarea[aria-label="Title"]').fill("Updated colleague task from list")
+    await listDialog.getByRole("button", { name: isFinance ? "Save changes" : "Update", exact: true }).click()
+
+    await expect(listDialog).toBeHidden()
+    expect(writes).toHaveLength(2)
+    expect(writes[1].id).toBe(colleagueTask.id)
+    expect(String(writes[1].body.title).replace(/\[\[\/?added\]\]/g, "")).toBe("Updated colleague task from list")
+    if (isFinance) {
+      await expect(table.getByRole("row").filter({ hasText: "Updated colleague task from list" })).toBeVisible()
+    } else {
+      await expect(page.getByRole("button", { name: /^Edit Updated colleague task.*from list/ })).toBeVisible()
+    }
   })
 }
 
@@ -392,6 +452,45 @@ test("M3 opens the Tomorrow table by default and filters task cards by multiple 
   await expect(page.getByText("Genti task", { exact: true })).toBeVisible()
 })
 
+test("Weekly Planner shades only the paused cards and keeps long reasons inside the badge tooltip", async ({ page }) => {
+  const { tasks } = await fixture(page)
+  const pauseLabel = `[Pauzë] Arsyeja: ${"Pritet përfundimi i platformës dhe konfirmimi nga ekipi. ".repeat(8).trim()}`
+  const pausedTask = { ...tasks[0], status: "IN_PROGRESS", is_paused: true, pause_label: pauseLabel, is_deadline_important: true }
+  const activeTask = { ...tasks[1], title: "Active task", task_title: "Active task", status: "IN_PROGRESS" }
+  await page.route("**/api/planners/weekly-table?*", async route => {
+    const date = new URL(route.request().url()).searchParams.get("week_start") || "2026-11-16"
+    const slots = {
+      am_projects: [{ project_id: "project", project_title: "Project", task_count: 1, tasks: [pausedTask] }],
+      am_system_tasks: [{ ...pausedTask, task_id: "system-task", title: "Paused system task" }],
+      am_fast_tasks: [{ ...pausedTask, task_id: "fast-task", title: "Paused fast task" }],
+      pm_projects: [], pm_system_tasks: [], pm_fast_tasks: [],
+    }
+    await route.fulfill({ json: { week_start: date, week_end: date, departments: [{
+      department_id: department.id, department_name: department.name, days: [{ date, users: [
+        { user_id: owners[0].id, user_name: owners[0].full_name, ...slots },
+        { user_id: owners[1].id, user_name: owners[1].full_name, ...slots, am_projects: [], am_system_tasks: [], am_fast_tasks: [activeTask] },
+      ] }],
+    }] } })
+  })
+  await page.goto("/weekly-planner?week=next")
+
+  const paused = page.getByText("Pauzë", { exact: true })
+  await expect(paused).toHaveCount(3)
+  for (const badge of await paused.all()) {
+    const tooltip = badge.locator("..")
+    const card = badge.locator("xpath=ancestor::div[.//button[contains(@class, 'weekly-task-title')]][1]")
+    await expect(tooltip).toHaveAttribute("title", pauseLabel)
+    await expect(card).toHaveCSS("background-color", "rgb(203, 210, 218)")
+    await expect(card.locator("xpath=ancestor::td[1]")).not.toHaveCSS("background-color", "rgb(203, 210, 218)")
+    const cardBox = (await card.boundingBox())!
+    const badgeBox = (await badge.boundingBox())!
+    expect(badgeBox.x + badgeBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width)
+  }
+  const activeCard = page.getByRole("button", { name: /Active task/ }).locator("../..")
+  await expect(activeCard).toHaveCSS("background-color", "rgb(255, 255, 0)")
+  await expect(page.getByText(pauseLabel, { exact: true })).toHaveCount(0)
+})
+
 test("Weekly Planner saves only one owner's task and synchronizes all repeated cards", async ({ page }, info) => {
   const { tasks, writes } = await fixture(page)
   await page.goto("/weekly-planner?week=next")
@@ -455,6 +554,74 @@ test("Common View distinguishes WFC INT from WFE and shows the selected confirme
   await expect(page.locator(".week-table-row.personal .week-table-label").first()).toHaveCSS("background-color", "rgb(243, 232, 255)")
   await expect(confirmation.getByText("CON: HS", { exact: true })).toBeVisible()
   await expect(client.getByText("CON: HS", { exact: true })).toHaveCount(0)
+})
+
+test("Common View shows clean weekly titles and shades only paused cards in screen and print", async ({ page }) => {
+  await fixture(page)
+  const title = (name: string) => `[[done]]${name}[[/done]]\n[[done]]${name} completed step[[/done]]`
+  await page.route(/\/api\/common-view\?/, (route) => {
+    const params = new URL(route.request().url()).searchParams
+    const week = params.get("week_start")!
+    const included = params.get("include")!.split(",")
+    const task = (name: string, fields = {}) => ({
+      title: title(name), date: week, status: "IN_PROGRESS", userId: owners[0].id,
+      oneHMarker: "CLIENT_URGENT", ...fields,
+    })
+    return route.fulfill({ json: {
+      week_start: week, included, requested: included, missing: [], users: owners,
+      items: {
+        late: [], absent: [], leave: [], externalHoliday: [], waitingClient: [], waitingConfirmation: [],
+        r1: [], external: [], internal: [], bz: [], problems: [], feedback: [], priority: [], diamond: [],
+        blocked: [task("Blocked task")],
+        oneH: [task("Paused task", { is_paused: true, pause_label: "[Pauzë] Komenti: Në pritje", isDeadlineImportant: true }), task("Hourly task")],
+        personal: [task("GA: Personal task")],
+      },
+    } })
+  })
+  await page.route("**/api/exports/common-view.xlsx", route => route.fulfill({ status: 200, body: "" }))
+  await page.goto("/common")
+
+  const table = page.locator(".week-table-view")
+  const pausedTaskText = page.getByText("Paused task", { exact: true })
+  const pausedTitle = table.getByText("Paused task", { exact: true })
+  const pausedCard = table.locator(".week-table-entry").filter({ has: pausedTaskText })
+  const pausedRow = table.locator(".week-table-row").filter({ has: pausedTaskText })
+  const expectCardOnlyShading = async () => {
+    const pauseGray = "rgb(203, 210, 218)"
+    await expect(pausedCard).toHaveCSS("background-color", pauseGray)
+    await expect(pausedCard).toHaveCSS("background-image", "none")
+    await expect(pausedRow).not.toHaveCSS("background-color", pauseGray)
+    for (const cell of await pausedRow.locator("td").all()) {
+      await expect(cell).not.toHaveCSS("background-color", pauseGray)
+    }
+  }
+  const titles = ["Blocked task", "Paused task", "Hourly task", "GA: Personal task"]
+  for (const week of ["This Week", "Next Week", "This Week Short", "Next Week Short"]) {
+    await page.getByRole("button", { name: week, exact: true }).click()
+    await expect(pausedTitle).toBeVisible()
+    await expectCardOnlyShading()
+    for (const name of titles) {
+      const visibleTitle = table.getByText(name, { exact: true })
+      await expect(visibleTitle).toBeVisible()
+      await expect(visibleTitle).toHaveCSS("text-decoration-line", "none")
+    }
+    await expect(table.getByText(/completed step/)).toHaveCount(0)
+
+    await page.emulateMedia({ media: "print" })
+    await expect(pausedTitle).toBeVisible()
+    await expectCardOnlyShading()
+    await expect(table.getByText(/completed step/)).toHaveCount(0)
+    await page.emulateMedia({ media: "screen" })
+  }
+
+  await page.getByRole("button", { name: "Next Week", exact: true }).click()
+  const [request] = await Promise.all([
+    page.waitForRequest("**/api/exports/common-view.xlsx"),
+    page.getByRole("button", { name: "Export Excel", exact: true }).click(),
+  ])
+  const excelText = (request.postDataJSON().rows as string[][]).flat().join("\n")
+  for (const name of titles) expect(excelText).toContain(name)
+  expect(excelText).not.toMatch(/completed step|\[\[\/?done\]\]/)
 })
 
 test("Common View Short filters both workweeks and the weekly print", async ({ page }) => {

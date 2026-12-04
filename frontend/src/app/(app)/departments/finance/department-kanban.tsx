@@ -1097,7 +1097,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                               Description
                             </Button>
                             {row.kind !== "SYS" && (
-                              row.canEdit || canEditDepartmentReport ? (
+                              row.canEdit || (!mine && user?.id) ? (
                                 <Button size="sm" variant="outline" className="h-7 px-2" onClick={() => setEditingTask(row.task)}>
                                   Edit
                                 </Button>
@@ -1159,6 +1159,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
         onUpdated={(updatedTask) => {
           handleTaskUpdated(updatedTask)
           void loadData()
+          if (filteredDepartmentReport) void refreshDailyReport()
           if (updatedTask.title !== editingTask?.title) window.dispatchEvent(new Event("primex:tasks-changed"))
         }}
         showDescriptionField
