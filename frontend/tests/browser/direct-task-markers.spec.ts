@@ -7,8 +7,8 @@ const owners = ["First Owner", "Second Owner"].map((name, i) => ({
 }))
 const taskIds = ["55555555-5555-4555-8555-555555555555", "66666666-6666-4666-8666-666666666666"]
 
-async function fixture(page: Page, group: "oneH" | "personal" | "blocked" = "oneH", sharedRecord = false, email = owners[0].email) {
-  const user = { ...owners[0], role: "ADMIN", email }
+async function fixture(page: Page, group: "oneH" | "personal" | "blocked" = "oneH", sharedRecord = false, email = owners[0].email, actor?: { role: string; department_id: string }) {
+  const user = { ...owners[0], role: "ADMIN", email, ...actor }
   const tasks = owners.map((owner, i) => ({
     id: taskIds[i], task_id: taskIds[i], assigned_to: owner.id, assignees: [owner],
     title: group === "personal" ? "GA: Shared task" : "Shared task", task_title: "Shared task", status: "TODO", priority: "NORMAL",
@@ -120,6 +120,66 @@ for (const { slug, name, code } of [
     await expect(systemRow.getByRole("cell", { name: "SYS", exact: true }).first()).toBeVisible()
     await expect(systemRow.getByRole("button", { name: editName, exact: true })).toHaveCount(0)
     await expect(regularRow.getByRole("button", { name: editName, exact: true })).toBeVisible()
+  })
+
+  test(`${slug} saves a colleague's task from the Daily Report and department task list`, async ({ page }) => {
+    const { tasks, writes } = await fixture(page, "oneH", false, owners[0].email, {
+      role: "STAFF", department_id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+    })
+    const colleagueTask = Object.assign(tasks[1], {
+      title: "Colleague's task", start_date: "2026-11-30", due_date: "2026-11-30",
+    })
+    await page.route("**/api/departments", route => route.fulfill({ json: [{ ...department, name, code }] }))
+    await page.route(/\/api\/reports\/daily\?/, route => {
+      const subject = new URL(route.request().url()).searchParams.get("user_id")
+      return route.fulfill({ json: {
+        day: "2026-11-30", system_today: [], system_overdue: [], tasks_overdue: [],
+        tasks_today: subject === owners[1].id ? [{ task: colleagueTask }] : [],
+      } })
+    })
+    await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+    await page.goto(`/departments/${slug}?view=department`)
+    const selectorLabel = slug === "finance" ? "All people" : "All users"
+    await page.getByRole("combobox").filter({ hasText: selectorLabel }).first().click()
+    await page.getByRole("option", { name: owners[1].full_name, exact: true }).click()
+
+    const table = page.locator("table.daily-report-table:visible").first()
+    const editName = slug === "finance" ? "Edit" : "Edit task"
+    const taskRow = table.getByRole("row").filter({ hasText: "Colleague's task" })
+    await taskRow.getByRole("button", { name: editName, exact: true }).click()
+    const dialog = page.getByRole("dialog", { name: "Edit task", exact: true })
+    await dialog.locator("#task-edit-title").fill("Updated colleague task")
+    await dialog.getByRole("button", { name: "Save changes", exact: true }).click()
+
+    await expect(dialog).toBeHidden()
+    const savedTitle = slug === "finance" ? "[[added]]Updated colleague[[/added]] task" : "Updated colleague task"
+    expect(writes).toEqual([expect.objectContaining({
+      id: colleagueTask.id, body: expect.objectContaining({ title: savedTitle }),
+    })])
+    await expect(table.getByRole("row").filter({ hasText: "Updated colleague task" })).toBeVisible()
+
+    const isFinance = slug === "finance"
+    if (isFinance) {
+      await page.getByRole("combobox").filter({ hasText: owners[1].full_name }).first().click()
+      await page.getByRole("option", { name: selectorLabel, exact: true }).click()
+    }
+    const listEdit = isFinance
+      ? table.getByRole("row").filter({ hasText: "Updated colleague task" }).getByRole("button", { name: "Edit", exact: true })
+      : page.getByRole("button", { name: `Edit ${savedTitle}`, exact: true })
+    await listEdit.click()
+    const listDialog = page.getByRole("dialog", { name: /^Edit task$/i })
+    await listDialog.locator(isFinance ? "#task-edit-title" : 'textarea[aria-label="Title"]').fill("Updated colleague task from list")
+    await listDialog.getByRole("button", { name: isFinance ? "Save changes" : "Update", exact: true }).click()
+
+    await expect(listDialog).toBeHidden()
+    expect(writes).toHaveLength(2)
+    expect(writes[1].id).toBe(colleagueTask.id)
+    expect(String(writes[1].body.title).replace(/\[\[\/?added\]\]/g, "")).toBe("Updated colleague task from list")
+    if (isFinance) {
+      await expect(table.getByRole("row").filter({ hasText: "Updated colleague task from list" })).toBeVisible()
+    } else {
+      await expect(page.getByRole("button", { name: /^Edit Updated colleague task.*from list/ })).toBeVisible()
+    }
   })
 }
 

@@ -2312,6 +2312,12 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
 - Lapsi lart në qelizën TITULLI të Daily Report në My View dhe në raportin e
   filtruar sipas personit në Development, Graphic Design dhe Product Content
   hap `SourceNoteTaskEditDialog` për rreshtat e redaktueshëm me ID detyre.
+  Në raportin e filtruar të një kolegu, redaktuesi i detyrës përdor lejet e
+  API-së së detyrave edhe kur autori punon në departament tjetër. Finance e
+  hap redaktuesin nga kolona Actions. Kontrollet e raportimit për personin
+  vazhdojnë të përdorin lejet e tyre.
+  Listat e detyrave poshtë Daily Report përdorin gjithashtu lejen e Task API
+  për hapjen dhe ruajtjen e redaktuesit, përfshirë kur lista shfaq të gjithë.
   Rreshtat SYS e fshehin lapsin në këto pamje. Finance fsheh butonin Edit në
   kolonën Actions për rreshtat SYS. Për detyrat
   nga PX Notes ose PX JAV, dialogu hap shënimin burimor dhe ruan fushat e

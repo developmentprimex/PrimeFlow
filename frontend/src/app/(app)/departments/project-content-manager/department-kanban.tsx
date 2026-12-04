@@ -4972,16 +4972,7 @@ export default function DepartmentKanban() {
   const canCreate = user?.role === "ADMIN" || user?.role === "MANAGER" || user?.role === "STAFF"
   const isReadOnly = viewMode === "mine"
   const canCreateNoProjectTask = canCreate
-  const canEditAllTodayTask = React.useCallback(
-    (task?: Task | null) => {
-      if (!task || !user?.id) return false
-      if (viewMode === "mine") return true
-      if (viewMode !== "department") return false
-      if (user.role === "ADMIN" || user.role === "MANAGER") return true
-      return isTaskOwnedByViewUser(task, user.id)
-    },
-    [isTaskOwnedByViewUser, user?.id, user?.role, viewMode]
-  )
+  const canEditAllTodayTask = (task?: Task | null) => Boolean(task?.id && user?.id)
   const canManage = canCreate && !isReadOnly
   const canManageDepartmentSystemDateEdit = user?.role === "ADMIN" || user?.role === "MANAGER"
   const showSystemActions = viewMode === "mine"
@@ -7401,7 +7392,7 @@ export default function DepartmentKanban() {
                               />
                               <DailyTaskTitleCell
                                 allowTaskEdit={canEditDepartmentReport && row.typeLabel !== "SYS"}
-                                editAction={row.typeLabel !== "SYS" && taskId && (!filteredDepartmentReport || canEditDepartmentReport) && (
+                                editAction={row.typeLabel !== "SYS" && taskId && user?.id && (
                                   <Button
                                     type="button"
                                     variant="outline"
