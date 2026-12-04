@@ -2479,7 +2479,11 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   bashkëngjitur. Për 1H/M1 dallon hyrjet e vërejtura nga raportuesit e
   verifikuar në transkript ose formular. Kur mungon lista e hyrjeve, shfaq
   folësit e identifikuar. M2/M3 përdorin përgjigjet individuale. Urgjencat,
-  problemet dhe pikat kryesore kanë citim burimor në raportin e plotë.
+  problemet dhe pikat kryesore dallojnë folësin ose autorin nga personat e
+  përmendur dhe tregojnë detyrën kur lidhet me burimin. Emrat e lidhur të
+  folësve 1H/M1 lexohen nga llogaritë Discord në PrimeFlow për inicialet.
+  Kontrollo kontekstin në trupin e emailit dhe në arkiv, citimin burimor në
+  raportin e plotë, si dhe rastet me folës ose detyrë të paidentifikuar.
   Mira → Raportet e Ganës dhe API-ja `/ga-assistant/reports`
   lexojnë dërgesat sipas llojit, ditës dhe slotit. Mira → Takimet lidh
   regjistrimin me raportin përkatës sipas ID-së së ruajtur në dërgesë.
