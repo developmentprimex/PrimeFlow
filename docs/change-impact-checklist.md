@@ -767,7 +767,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   (Development, Graphic Design, Product Content), Finance, Common View,
   Weekly/Monthly Planner, Realization, Open Tasks, Admin Tasks dhe faqet e
   projekteve. Etiketa e përbashkët «PAUZË» ka tekst 13 px dhe sfond më të
-  theksuar. Paleta gri e rreshtit përdoret edhe në raportet dhe eksportet
+  theksuar. Në Weekly Planner etiketa nuk aktivizon stilin e përbashkët të
+  rreshtit: vetëm kutia e detyrës (projekt, sistemore ose e shpejtë) merr
+  sfond gri, ndërsa arsyeja dhe komenti shfaqen mbi etiketë me maus.
+  Paleta gri e rreshtit përdoret edhe në raportet dhe eksportet
   që marrin ngjyrat nga `task_pause.py`. Daily Report merr intervalet nga
   `reports.py`. Kontrollo ekranin, printimin dhe Excel-in për datën e
   raportit, si edhe pamjen e ditës
@@ -1244,6 +1247,13 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   tërësisht nga printimi javor, edhe nga printimi i shfletuesit. Gjendja ndahet
   mes dy javëve gjatë qëndrimit në faqe. Eksporti Excel dhe raportet e veçanta
   1H SHTYPI Today/Tomorrow nuk përdorin këtë gjendje minimizimi.
+  Kartat e detyrave në të dyja javët, pamjet Short, printimin javor dhe
+  eksportin Excel javor përdorin rreshtin e parë jo bosh të titullit pa strike.
+  Në tabelën javore të Common View, sfondi i pauzës mbulon vetëm kartën e
+  detyrës, edhe në pamjet Short dhe printim. Eksporti Excel ngjyros vetëm
+  qelizat e ditëve që përmbajnë detyra në pauzë.
+  Admin Tasks dhe System Task Instances përdorin të njëjtën API për Excel,
+  me kolona ose kategori që nuk prodhojnë rreshtin `PAUZË` të Common View.
 
 - Common View Short filtron detyrat e tabelës javore për This Week dhe Next
   Week para grupimit të kartave. Kontrollo kolonat e hënë–e premte, përfshirjen

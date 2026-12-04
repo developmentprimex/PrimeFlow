@@ -43,7 +43,7 @@
 }
 
 :is(.task-pause-surface, .week-table-entry, .swimlane-cell):has([data-task-pause-badge]),
-tr:has(> td [data-task-pause-badge]):not(:has(> td tr [data-task-pause-badge])) > td {
+tr:where(:not([data-task-pause-cards] > tbody > tr)):has(> td [data-task-pause-badge]):not(:has(> td tr [data-task-pause-badge])) > td {
   background-color: var(--task-pause-background) !important;
   color: var(--task-pause-foreground) !important;
   print-color-adjust: exact;
@@ -51,7 +51,7 @@ tr:has(> td [data-task-pause-badge]):not(:has(> td tr [data-task-pause-badge])) 
 }
 
 :is(.task-pause-surface, .week-table-entry, .swimlane-cell):has([data-task-pause-badge]) :not(.task-pause-badge, .task-pause-badge *),
-tr:has(> td [data-task-pause-badge]):not(:has(> td tr [data-task-pause-badge])) > td :not(td tr *, .task-pause-badge, .task-pause-badge *) {
+tr:where(:not([data-task-pause-cards] > tbody > tr)):has(> td [data-task-pause-badge]):not(:has(> td tr [data-task-pause-badge])) > td :not(td tr *, .task-pause-badge, .task-pause-badge *) {
   color: var(--task-pause-foreground) !important;
 }
 

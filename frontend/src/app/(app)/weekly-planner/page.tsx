@@ -338,6 +338,14 @@ const SortableUserHeader = ({ user, isOrdering }: SortableUserHeaderProps) => {
   )
 }
 
+function WeeklyPlannerPauseBadge({ reportLabel }: { reportLabel?: string }) {
+  return (
+    <span className="inline-flex" title={reportLabel}>
+      <TaskPauseBadge highlightTask={false} />
+    </span>
+  )
+}
+
 export default function WeeklyPlannerPage() {
   const { apiFetch, user } = useAuth()
   const confirm = useConfirm()
@@ -1607,8 +1615,12 @@ export default function WeeklyPlannerPage() {
       dayDate?: string | null,
       dailyStatus?: string | null,
       createdAt?: string | null,
-      isDeadlineImportant?: boolean
+      isDeadlineImportant?: boolean,
+      isPaused?: boolean
     ) => {
+      if (isPaused) {
+        return "border-[#64748B] bg-[var(--task-pause-background)] text-[color:var(--task-pause-foreground)]"
+      }
       const statusValue = getStatusValueForDay(status, completedAt, dayDate, dailyStatus)
       if (isDeadlineImportant) {
         if (statusValue === "DONE") {
@@ -4801,13 +4813,13 @@ export default function WeeklyPlannerPage() {
                                               const displayTitle = getPlannerTaskDisplayTitle(task)
                                               const fullTitle = getPlannerTaskFullTitle(task)
                                               const taskStatusValue = getStatusValueForDay(task.status, task.completed_at, dayDate, task.daily_status)
-                                              const titleColorClass = task.is_deadline_important && taskStatusValue !== "DONE" ? "text-white" : "text-slate-900"
+                                              const titleColorClass = task.is_paused ? "text-inherit" : task.is_deadline_important && taskStatusValue !== "DONE" ? "text-white" : "text-slate-900"
                                               return (
                                                 <div
                                                   key={task.task_id}
                                                 className={[
-                                                  "text-[11px] flex items-center gap-1 rounded border pl-1.5 pr-0.5 py-0.5 group/task task-pause-surface",
-                                                  getTaskCardClassesForDay(task.status, task.completed_at, dayDate, task.daily_status, task.created_at, task.is_deadline_important),
+                                                  "text-[11px] flex items-center gap-1 rounded border pl-1.5 pr-0.5 py-0.5 group/task",
+                                                  getTaskCardClassesForDay(task.status, task.completed_at, dayDate, task.daily_status, task.created_at, task.is_deadline_important, task.is_paused),
                                                   repeatedTaskCardClassName(task),
                                                 ].join(" ")}
                                               >
@@ -4834,7 +4846,7 @@ export default function WeeklyPlannerPage() {
                                                     </button>
                                                   </span>
                                                 <div className="flex shrink-0 items-center gap-1">
-                                                  {task.is_paused && <TaskPauseBadge reportLabel={task.pause_label} />}
+                                                  {task.is_paused && <WeeklyPlannerPauseBadge reportLabel={task.pause_label} />}
                                                   {isNewTask && (
                                                     <span className="inline-flex h-4 items-center justify-center rounded-full border border-blue-300 bg-blue-100 px-1 text-[9px] font-semibold tracking-tight text-blue-700">
                                                       NEW
@@ -4899,13 +4911,13 @@ export default function WeeklyPlannerPage() {
                                         const displayTitle = getPlannerTaskDisplayTitle(task)
                                         const fullTitle = getPlannerTaskFullTitle(task)
                                         const taskStatusValue = getStatusValueForDay(task.status, task.completed_at, dayDate, task.daily_status)
-                                        const titleColorClass = task.is_deadline_important && taskStatusValue !== "DONE" ? "text-white" : "text-slate-900"
+                                        const titleColorClass = task.is_paused ? "text-inherit" : task.is_deadline_important && taskStatusValue !== "DONE" ? "text-white" : "text-slate-900"
                                         return (
                                           <div
                                             key={task.task_id || idx}
                                           className={[
-                                            "pl-1 pr-0.5 py-0.5 rounded border text-[11px] flex items-center gap-1 group/task task-pause-surface",
-                                            getTaskCardClassesForDay(task.status, task.completed_at, dayDate, task.daily_status, task.created_at, task.is_deadline_important),
+                                            "pl-1 pr-0.5 py-0.5 rounded border text-[11px] flex items-center gap-1 group/task",
+                                            getTaskCardClassesForDay(task.status, task.completed_at, dayDate, task.daily_status, task.created_at, task.is_deadline_important, task.is_paused),
                                             repeatedTaskCardClassName(task),
                                           ].join(" ")}
                                         >
@@ -4932,7 +4944,7 @@ export default function WeeklyPlannerPage() {
                                               </button>
                                             </span>
                                           <div className="flex shrink-0 items-center gap-1">
-                                            {task.is_paused && <TaskPauseBadge reportLabel={task.pause_label} />}
+                                            {task.is_paused && <WeeklyPlannerPauseBadge reportLabel={task.pause_label} />}
                                             {isNewTask && (
                                               <span className="inline-flex h-4 items-center justify-center rounded-full border border-blue-300 bg-blue-100 px-1 text-[9px] font-semibold tracking-tight text-blue-700">
                                                 NEW
@@ -4979,13 +4991,13 @@ export default function WeeklyPlannerPage() {
                                     const displayTitle = getPlannerTaskDisplayTitle(task)
                                     const fullTitle = getPlannerTaskFullTitle(task)
                                     const taskStatusValue = getStatusValueForDay(task.status, task.completed_at, dayDate, task.daily_status)
-                                    const titleColorClass = task.is_deadline_important && taskStatusValue !== "DONE" ? "text-white" : "text-slate-900"
+                                    const titleColorClass = task.is_paused ? "text-inherit" : task.is_deadline_important && taskStatusValue !== "DONE" ? "text-white" : "text-slate-900"
                                     return (
                                       <div
                                         key={task.task_id || idx}
                                           className={[
-                                            "pl-1 pr-0.5 py-0.5 rounded border text-[11px] flex items-center gap-1 group/task task-pause-surface",
-                                            getTaskCardClassesForDay(task.status, task.completed_at, dayDate, task.daily_status, task.created_at, task.is_deadline_important),
+                                            "pl-1 pr-0.5 py-0.5 rounded border text-[11px] flex items-center gap-1 group/task",
+                                            getTaskCardClassesForDay(task.status, task.completed_at, dayDate, task.daily_status, task.created_at, task.is_deadline_important, task.is_paused),
                                             repeatedTaskCardClassName(task),
                                           ].join(" ")}
                                         >
@@ -5012,7 +5024,7 @@ export default function WeeklyPlannerPage() {
                                           </button>
                                         </span>
                                           <div className="flex shrink-0 items-center gap-1">
-                                            {task.is_paused && <TaskPauseBadge reportLabel={task.pause_label} />}
+                                            {task.is_paused && <WeeklyPlannerPauseBadge reportLabel={task.pause_label} />}
                                             {isNewTask && (
                                               <span className="inline-flex h-4 items-center justify-center rounded-full border border-blue-300 bg-blue-100 px-1 text-[9px] font-semibold tracking-tight text-blue-700">
                                                 NEW

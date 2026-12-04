@@ -5903,6 +5903,7 @@ export default function CommonViewPage() {
   const buildCommonViewExportPayload = () => {
     const exportISOsBase = allDaysSelected ? weekISOs : weekISOs.filter((iso) => selectedDates.has(iso))
     const exportISOs = exportISOsBase.length ? exportISOsBase : weekISOs
+    const exportTaskTitle = allDaysSelected ? commonPrintTitleLine : commonMarkedTaskTitle
 
     const dailyFeedback = filtered.feedback.filter((x) => x.everyday)
     const dailyProblems = filtered.problems.filter((x) => x.everyday)
@@ -6031,7 +6032,7 @@ export default function CommonViewPage() {
       if (!dayData) return []
       if (rowId === "waitingConfirmation") {
         return dayData.waitingConfirmation.map((entry, index) =>
-          `${index + 1}. [${confirmationAssigneeLabel(entry)}] ${commonMarkedTaskTitle(entry.title)}${assigneesSuffix(entry)}`
+          `${index + 1}. [${confirmationAssigneeLabel(entry)}] ${exportTaskTitle(entry.title)}${assigneesSuffix(entry)}`
         )
       }
       const entries =
@@ -6094,12 +6095,12 @@ export default function CommonViewPage() {
       }
       if (rowId === "waitingClient" || rowId === "paused") {
         return (entries as FastTaskEntry[]).map(
-          (e, idx: number) => `${markerCommentPrefix(e)}${idx + 1}. ${commonMarkedTaskTitle(e.title)}${e.pauseLabel ? ` ${e.pauseLabel}` : ""}${assigneesSuffix(e)}`
+          (e, idx: number) => `${markerCommentPrefix(e)}${idx + 1}. ${exportTaskTitle(e.title)}${e.pauseLabel ? ` ${e.pauseLabel}` : ""}${assigneesSuffix(e)}`
         )
       }
       if (rowId === "blocked") {
         return (entries as BlockedItem[]).map(
-          (e) => `${markerCommentPrefix(e)}${getFastTaskDisplayNumber(entries as FastTaskEntry[], e)}. ${commonMarkedTaskTitle(e.title)}${assigneesSuffix(e)}`
+          (e) => `${markerCommentPrefix(e)}${getFastTaskDisplayNumber(entries as FastTaskEntry[], e)}. ${exportTaskTitle(e.title)}${assigneesSuffix(e)}`
         )
       }
       if (isOneHSlotRowId(rowId) || rowId === "r1") {
@@ -6113,14 +6114,14 @@ export default function CommonViewPage() {
                     ? `(${getOneHMarkerLabel((e as OneHItem).oneHMarker)})`
                     : `[${getOneHMarkerLabel((e as OneHItem).oneHMarker)}]`} `
                 : ""
-            }${commonMarkedTaskTitle(e.title)}${assigneesSuffix(e)}`
+            }${exportTaskTitle(e.title)}${assigneesSuffix(e)}`
         )
       }
       if (isPersonalRowId(rowId)) {
         return (entries as PersonalItem[]).map(
           (e) => `${markerCommentPrefix(e)}${getFastTaskDisplayNumber(entries as FastTaskEntry[], e)}. `
             + `[${getCommonTaskPeriodLabel(e.finishPeriod)}] ${isWaitingConfirmationTask(e) ? "[WFC INT] " : ""}`
-            + `${commonMarkedTaskTitle(e.title)}${assigneesSuffix(e)}`
+            + `${exportTaskTitle(e.title)}${assigneesSuffix(e)}`
         )
       }
       if (rowId === "external") {
@@ -12412,6 +12413,9 @@ export default function CommonViewPage() {
         .week-table-view.neutral-all-days .week-table-entry.deadline-important.task-state-done {
           background: #d4ffe1 !important;
         }
+        .week-table-view.neutral-all-days .week-table .week-table-entry:has([data-task-pause-badge]) {
+          background: var(--task-pause-background) !important;
+        }
         .week-table-entry.repeat-task-muted,
         .week-table-view.neutral-all-days .week-table-entry.repeat-task-muted,
         .week-table-view.neutral-all-days .week-table-entry.repeat-task-muted.task-state-done,
@@ -16590,7 +16594,7 @@ export default function CommonViewPage() {
                 {formatDateTimeDMY(printedAt)}
               </div>
             </div>
-            <table className="week-table">
+            <table className="week-table" data-task-pause-cards>
               <thead>
                 <tr>
                   <th rowSpan={2} style={{ width: "40px" }}>NR</th>
@@ -16648,7 +16652,6 @@ export default function CommonViewPage() {
                       if (rowId === "leave") return "leave"
                       if (rowId === "externalHoliday") return "externalHoliday"
                       if (rowId === "waitingClient") return "waiting-client"
-                      if (rowId === "paused") return "common-paused-group"
                       if (rowId === "waitingConfirmation") return "waiting-confirmation"
                       if (rowId === "blocked") return "blocked"
                       if (isOneHSlotRowId(rowId as CommonType)) return "oneh"
@@ -16827,9 +16830,7 @@ export default function CommonViewPage() {
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
                                     <span className="whitespace-pre-line">
-                                      {parseMarkedNoteContent(e.title).doneRanges.length
-                                        ? highlightWfcReactNode(renderMarkedNoteContent(commonMarkedTaskTitle(e.title)))
-                                        : renderWfcText(commonPrintTaskTitle(e))}
+                                      {renderWfcText(commonPrintTaskTitle(e))}
                                     </span>
                                     {e.mira_dictation_source && <span className="text-xs text-muted-foreground">{miraDictationLabel(e.mira_dictation_source)}</span>}
                                   </span>
@@ -16903,7 +16904,7 @@ export default function CommonViewPage() {
                                   {renderCommonTaskStatusIndicator(e)}
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
-                                    <span className="whitespace-pre-line">{highlightWfcReactNode(renderMarkedNoteContent(commonMarkedTaskTitle(e.title)))}</span>
+                                    <span>{renderWfcText(commonPrintTitleLine(e.title))}</span>
                                   </span>
                                 </span>
                               </div>
@@ -16951,7 +16952,7 @@ export default function CommonViewPage() {
                                   {renderCommonTaskStatusIndicator(e, true)}
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
-                                    <span className="whitespace-pre-line">{highlightWfcReactNode(renderMarkedNoteContent(commonMarkedTaskTitle(e.title)))}</span>
+                                    <span>{renderWfcText(commonPrintTitleLine(e.title))}</span>
                                   </span>
                                 </span>
                               </div>
