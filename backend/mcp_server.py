@@ -1294,6 +1294,8 @@ async def list_tasks(
 
     Use assignee_name for names/initials like "Endi Hyseni" or "EH"; the MCP server resolves it to assigned_to UUID.
     Date filters should be ISO datetime strings. window_from/window_to is better for "tasks for this day" because it considers due/start/created planner windows.
+    Tasks with system_template_origin_id also carry the template's frequency (DAILY, WEEKLY, MONTHLY, QUARTERLY,
+    HALF_YEARLY, YEARLY) and days (weekdays such as ["FRI"], or null).
     """
     resolved_department = department_id or await _resolve_department_id(department_ref)
     resolved_project = project_id or await _resolve_project_id(project_ref, department_ref)
@@ -1982,7 +1984,7 @@ async def list_system_task_templates() -> Any:
 
 @_tool()
 async def get_task(task_id: str) -> Any:
-    """Get a Primeflow task by ID."""
+    """Get a Primeflow task by ID. System tasks include the template's frequency and days (e.g. "WEEKLY", ["FRI"])."""
     return await _request("GET", f"/api/tasks/{task_id}")
 
 

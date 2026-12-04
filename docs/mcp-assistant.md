@@ -397,3 +397,12 @@ autorizimin e GA-së ose të administratorit.
 Çdo hyrje ka `author: {name, initials}`, `at` në ISO 8601, `text` dhe
 `source` nga `ga`, `m1`, `m2`, `m3`, `1h` ose `task`. Kur burimi nuk
 ka ruajtur autorin ose kohën, fusha përkatëse kthehet `null`.
+
+# Shpeshtësia e detyrave sistemore
+
+`list_tasks` dhe `get_task` kthejnë `frequency` dhe `days` për detyrat me
+`system_template_origin_id`, të lexuara nga shablloni. `frequency` është
+`DAILY`, `WEEKLY`, `MONTHLY`, `QUARTERLY` (në shabllon `3_MONTHS`),
+`HALF_YEARLY` (`6_MONTHS`) ose `YEARLY`. `days` jep ditët e javës të shabllonit
+si `MON` … `SUN`, p.sh. `["FRI"]`; kur shablloni nuk ka ditë, kthehet `null`.
+Detyrat pa shabllon i kanë të dyja `null`. Faqja ASISTENTI GA i lexon direkt.

@@ -47,6 +47,9 @@ class TaskOut(BaseModel):
     planning_brief: PxJavPlanningBrief | None = None
     question_origin_id: uuid.UUID | None = None
     system_template_origin_id: uuid.UUID | None = None
+    # Only for tasks from a system task template: its frequency and weekdays (e.g. "WEEKLY", ["FRI"]).
+    frequency: str | None = None
+    days: list[str] | None = None
     origin_run_at: datetime | None = None
     system_task_slot_id: uuid.UUID | None = None
     meeting_origin_id: uuid.UUID | None = None

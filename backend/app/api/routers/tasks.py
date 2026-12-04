@@ -21,6 +21,7 @@ from sqlalchemy.orm import aliased, load_only
 from app.api.access import daily_report_subject_id, ensure_department_access, ensure_manager_or_admin, ensure_task_editor
 from app.api.deps import get_current_user
 from app.config import settings
+from app.services.task_template_schedule import attach_template_schedules
 from app.db import get_db
 from app.models.enums import GaNoteStatus, NotificationType, ProjectPhaseStatus, TaskPriority, TaskSkillCategory, TaskStatus, UserRole
 from app.models.department import Department
@@ -1663,6 +1664,7 @@ async def list_tasks(
         dto.alignment_user_ids = alignment_map.get(t.id)
         dto.shared_assignee_ids = shared_assignee_ids.get(t.id)
         out.append(reporting_choices.apply_personal_choices(dto, choices, user.id, t))
+    await attach_template_schedules(db, out)
     return out
 
 
@@ -1940,6 +1942,7 @@ async def get_task(
 
     saved_updates = await comments_for_tasks(db, [task.id])
     dto.mira_updates = [MiraTaskUpdate.model_validate(update) for update in saved_updates.get(task.id, ())]
+    await attach_template_schedules(db, [dto])
     return dto
 
 

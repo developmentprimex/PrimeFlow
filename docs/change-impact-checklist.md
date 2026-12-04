@@ -1875,6 +1875,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   të redaktuara si të reja. Njoftimet dhe konfirmimet e përgjegjësve përdorin
   `task_marker_comment_inbox`. M1 «A KA KOMENTE NE PF?» përdor historikun
   `task_symbol_comment_events`. SHTYPI lexon komentin e detyrës.
+- `GET /api/tasks` dhe `GET /api/tasks/{id}` (edhe MCP `list_tasks` dhe
+  `get_task`) kthejnë `frequency` dhe `days` të shabllonit për detyrat sistemore
+  (`task_template_schedule.py`); `3_MONTHS` del `QUARTERLY`, `6_MONTHS`
+  `HALF_YEARLY`. Faqja ASISTENTI GA i lexon. Kontrollo që shablloni i ndryshuar
+  të shfaqet menjëherë te detyrat e tij.
 - `ga_agenda` dhe `get_tasks_today` lexojnë komente me autor dhe kohë nga
   detyrat, GA, M1/M2/M3 dhe Discord 1H. Kontrollo që kopjet e komenteve të
   raporteve në komentin personal të mos shfaqen dy herë. Verifiko të njëjtat
