@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from urllib.parse import quote, urlencode
@@ -25,6 +26,7 @@ IT_NOTE_ORIGIN = "IT_MAIL"
 
 
 MailboxKey = Literal["info-px", "it"]
+MessageFilter = Callable[[str | None, str | None], bool]
 
 
 @dataclass(frozen=True)
@@ -111,17 +113,18 @@ async def _collection(client: httpx.AsyncClient, url: str, token: str, params: d
         params = {}
 
 
-async def read_inbox(
+async def _inbox_headers(
     client: httpx.AsyncClient, token: str, report_day: date, tz: ZoneInfo, *,
     window: tuple[datetime, datetime] | None = None,
-) -> list[dict]:
+    include_message: MessageFilter | None = None,
+) -> AsyncIterator[dict]:
     start, end = window or (
         datetime.combine(report_day, time.min, tz),
         datetime.combine(report_day + timedelta(days=1), time.min, tz),
     )
     start, end = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
     if end < start:
-        return []
+        return
     start_query, end_query = (limit.isoformat().replace("+00:00", "Z") for limit in (start, end))
     end_operator = "le" if window is not None else "lt"
     filter_by_date = f"receivedDateTime ge {start_query} and receivedDateTime {end_operator} {end_query}"
@@ -131,6 +134,36 @@ async def read_inbox(
         "$orderby": "receivedDateTime desc",
         "$top": "50",
     }
+    url = f"{GRAPH_URL}/me/mailFolders/inbox/messages"
+    async for message in _collection(client, url, token, params):
+        sender = (message.get("from") or {}).get("emailAddress") or {}
+        sender_name, sender_address = sender.get("name"), sender.get("address")
+        subject = message.get("subject")
+        if is_discord_mention_email(subject, sender_address):
+            continue
+        if include_message is not None and not include_message(sender_address, subject):
+            continue
+        received_at = datetime.fromisoformat(message["receivedDateTime"]).astimezone(tz)
+        if not start <= received_at <= end or (window is None and received_at == end):
+            continue
+        yield {
+            "id": message["id"],
+            "subject": subject or "(Pa subjekt)",
+            "sender": f"{sender_name} <{sender_address}>" if sender_name and sender_address else (
+                sender_name or sender_address or "-"
+            ),
+            "received_at": received_at.strftime("%H:%M"),
+            "received_datetime": received_at.isoformat(),
+            **({"original_email_url": message["webLink"]} if message.get("webLink") else {}),
+            **({"internet_message_id": message["internetMessageId"]} if message.get("internetMessageId") else {}),
+        }
+
+
+async def read_inbox(
+    client: httpx.AsyncClient, token: str, report_day: date, tz: ZoneInfo, *,
+    window: tuple[datetime, datetime] | None = None,
+    include_message: MessageFilter | None = None,
+) -> list[dict]:
     rows: list[dict] = []
     pending: list[dict] = []
 
@@ -146,29 +179,22 @@ async def read_inbox(
             content = soup.get_text("\n", strip=True)
         return {**row, "body": content}
 
-    url = f"{GRAPH_URL}/me/mailFolders/inbox/messages"
-    async for message in _collection(client, url, token, params):
-        sender = (message.get("from") or {}).get("emailAddress") or {}
-        sender_name, sender_address = sender.get("name"), sender.get("address")
-        subject = message.get("subject") or "(Pa subjekt)"
-        if is_discord_mention_email(subject, sender_address):
-            continue
-        received_at = datetime.fromisoformat(message["receivedDateTime"]).astimezone(tz)
-        if not start <= received_at <= end or (window is None and received_at == end):
-            continue
-        pending.append({
-            "id": message["id"],
-            "subject": subject,
-            "sender": f"{sender_name} <{sender_address}>" if sender_name and sender_address else (
-                sender_name or sender_address or "-"
-            ),
-            "received_at": received_at.strftime("%H:%M"),
-            "received_datetime": received_at.isoformat(),
-            **({"original_email_url": message["webLink"]} if message.get("webLink") else {}),
-            **({"internet_message_id": message["internetMessageId"]} if message.get("internetMessageId") else {}),
-        })
+    async for row in _inbox_headers(client, token, report_day, tz, window=window, include_message=include_message):
+        pending.append(row)
         if len(pending) == 8:
             rows.extend(await asyncio.gather(*(with_body(row) for row in pending)))
             pending.clear()
     rows.extend(await asyncio.gather(*(with_body(row) for row in pending)))
+    return rows
+
+
+async def preview_inbox(
+    client: httpx.AsyncClient, token: str, tz: ZoneInfo, *,
+    window: tuple[datetime, datetime], matches: MessageFilter, limit: int,
+) -> list[dict]:
+    rows = []
+    async for header in _inbox_headers(client, token, window[1].date(), tz, window=window, include_message=matches):
+        rows.append(header)
+        if len(rows) == limit:
+            break
     return rows

@@ -55,6 +55,7 @@ from app.models.meeting_occurrence_status import MeetingOccurrenceStatus
 from app.models.meeting_note import MeetingNote, MeetingNoteAttachment
 from app.models.microsoft_token import MicrosoftToken
 from app.models.microsoft_mail_token import MicrosoftMailToken
+from app.models.mailbox_email_rule import MailboxEmailRule
 from app.models.mailbox_sync_checkpoint import MailboxSyncCheckpoint
 from app.models.notification import Notification
 from app.models.one_h_print_report_snapshot import OneHPrintReportSnapshot
