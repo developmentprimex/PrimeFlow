@@ -75,10 +75,10 @@ test("microphone-only recording falls back from screen capture and saves after r
   await expect(page.getByRole("option", { name: "Ekran", exact: true })).toBeDisabled()
   await page.getByLabel("Titulli", { exact: true }).fill("Takim fizik")
   await page.getByLabel("Konfirmoj se kam njoftuar", { exact: false }).check()
+  await context.setOffline(true)
   await page.getByRole("button", { name: "Nis regjistrimin audio" }).click()
   await expect(page.getByRole("button", { name: "Pauzë", exact: true })).toBeVisible()
 
-  await context.setOffline(true)
   await expect(page.getByText(/0\/[1-9]\d* fragmente/)).toBeVisible()
   await page.getByRole("button", { name: "Ndalo", exact: true }).click()
   await expect(page.getByText("Ngarkimi do të riprovohet automatikisht.", { exact: true })).toBeVisible()

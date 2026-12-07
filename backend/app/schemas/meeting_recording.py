@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class RecordingCreate(BaseModel):
@@ -31,6 +31,10 @@ class RecordingCreate(BaseModel):
         if not value.strip():
             raise ValueError("Title is required")
         return value.strip()
+
+
+class LocalRecordingCreate(RecordingCreate):
+    recording_started_at: AwareDatetime
 
 
 class RecordingUpdate(BaseModel):

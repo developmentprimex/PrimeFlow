@@ -1,6 +1,13 @@
+export type RecordingRegistration = {
+  title: string; description: string | null; meeting_id: string | null; project_id: string | null
+  capture_source_type: string; mime_type: string; has_microphone_audio: boolean; has_system_audio: boolean
+  consent_acknowledged: true; recording_started_at: string
+}
+
 export type RecordingManifest = {
   id: string; userId: string; title: string; count: number; acknowledged: number
   bytes: number; uploadedBytes: number; stopped: boolean; fatal?: string; partial?: boolean
+  registration?: RecordingRegistration
 }
 const MAX_PENDING_BYTES = 512 * 1024 * 1024
 export const MAX_CHUNK_BYTES = 32 * 1024 * 1024
@@ -89,6 +96,7 @@ export async function recordingJson(response: Response) {
 
 export class RecordingUploader {
   private running?: Promise<void>
+  private registered = false
   error: string | null = null
   constructor(readonly id: string, private outbox: RecordingOutbox, private apiFetch: RecordingApiFetch,
               private change: () => void, private sleep = (ms: number) => new Promise(r => setTimeout(r, ms))) {}
@@ -103,6 +111,7 @@ export class RecordingUploader {
     for (;;) {
       const m = await this.outbox.get(this.id)
       if (m.acknowledged >= m.count) return
+      if (m.registration && !this.registered) await this.register(m.registration)
       const blob = await this.outbox.next(this.id)
       if (!blob) throw new Error("Mungon një fragment lokal. Regjistrimi nuk mund të shënohet si i plotë.")
       // Only one fragment is in RAM at a time, bounded by MAX_CHUNK_BYTES.
@@ -132,6 +141,24 @@ export class RecordingUploader {
       }
     }
   }
+  private async register(registration: RecordingRegistration) {
+    let response: Response
+    try {
+      response = await this.apiFetch(`/meeting-recordings/${this.id}/session`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(registration),
+        signal: AbortSignal.timeout(15_000),
+      })
+    } catch {
+      throw new RetryableRecordingUploadError("Regjistrimi ruhet lokalisht. Lidhja me serverin është në pritje.")
+    }
+    if (isRetryable(response) || response.status === 405) {
+      throw new RetryableRecordingUploadError("Regjistrimi ruhet lokalisht. Serveri nuk e ka konfirmuar ende sesionin.")
+    }
+    const session = await recordingJson(response)
+    if (session.id !== this.id) throw new Error("Konfirmimi i sesionit nuk përputhet. Fragmentet mbeten në shfletues.")
+    this.registered = true
+  }
+
   async complete() {
     const initial = await this.outbox.get(this.id)
     if (!initial.stopped || initial.fatal || !initial.count) throw new Error(initial.fatal || "Regjistrimi është i paplotë.")

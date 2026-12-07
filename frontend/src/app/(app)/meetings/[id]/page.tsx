@@ -16,6 +16,7 @@ import {
 import { NotesTable } from "@/components/meeting-notes/notes-table"
 import { MeetingClientPicker, type MeetingClientSelection } from "@/components/meeting-notes/client-picker"
 import { TakIntRecording } from "@/components/meeting-notes/tak-int-recording"
+import { RelatedRecordingStatus } from "@/components/meeting-recordings/related-recording-status"
 import { PendingThumb } from "@/components/meeting-notes/attachment-thumb"
 import { StatusLegend } from "@/components/meeting-notes/status-legend"
 import { useUsersMap } from "@/components/meeting-notes/use-lookups"
@@ -239,6 +240,9 @@ export default function MeetingPage() {
         </Link>) : <Button asChild size="sm" className="h-9 px-3 font-semibold shadow-sm"><Link href={`/meeting-recordings?meeting_id=${detail.meeting.id}`}><Mic className="size-4" aria-hidden="true" />{t("Nis regjistrimin")}</Link></Button>}
       </div>
     </div>
+
+    <RelatedRecordingStatus meetingId={detail.meeting.id} english={english ?? false}
+      onSaved={() => void loadDetail().catch((e) => setError(e instanceof Error ? e.message : String(e)))} />
 
     {detail.meeting.meeting_type === "internal" && session && (
       <TakIntRecording key={`${id}:${session}`} detail={detail} day={session} onLinkChanged={loadDetail} />

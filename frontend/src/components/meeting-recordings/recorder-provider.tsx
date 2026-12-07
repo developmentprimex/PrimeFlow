@@ -4,7 +4,7 @@ import * as React from "react"
 import Link from "next/link"
 import { useAuth } from "@/lib/auth"
 import { RecordingCapture, type CaptureInfo, type CaptureState } from "@/lib/recording-capture"
-import { IndexedRecordingOutbox, MAX_CHUNK_BYTES, RecordingUploader, RetryableRecordingUploadError, recordingJson, type RecordingManifest } from "@/lib/recording-outbox"
+import { IndexedRecordingOutbox, MAX_CHUNK_BYTES, RecordingUploader, RetryableRecordingUploadError, recordingJson, type RecordingManifest, type RecordingRegistration } from "@/lib/recording-outbox"
 import { recordingTime } from "@/lib/recording-types"
 import { Button } from "@/components/ui/button"
 
@@ -233,33 +233,30 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
     r.starting = true
     setView(v => ({ ...v, busy: true, error: null }))
     try {
-      const session = await recordingJson(await api.current("/meeting-recordings", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
-          title, description: description || null, meeting_id: meetingId || null, project_id: projectId || null, capture_source_type: r.capture.info.source,
-          mime_type: r.capture.info.mime.split(";")[0], has_microphone_audio: r.capture.info.microphone,
-          has_system_audio: r.capture.info.system, consent_acknowledged: true,
-        }), signal: AbortSignal.timeout(30_000),
-      }))
-      r.id = session.id
+      const id = crypto.randomUUID()
+      const registration: RecordingRegistration = {
+        title, description: description || null, meeting_id: meetingId || null, project_id: projectId || null,
+        capture_source_type: r.capture.info.source, mime_type: r.capture.info.mime.split(";")[0],
+        has_microphone_audio: r.capture.info.microphone, has_system_audio: r.capture.info.system,
+        consent_acknowledged: true, recording_started_at: new Date().toISOString(),
+      }
+      r.id = id
       r.interruption = undefined
       r.writeFailed = r.dropChunks = r.uploadBlocked = false
-      await r.outbox.create({ id: session.id, userId: user.id, title, count: 0, acknowledged: 0, bytes: 0, uploadedBytes: 0, stopped: false })
-      r.uploader = new RecordingUploader(session.id, r.outbox, (...args) => api.current(...args), () => { void refresh() })
+      await r.outbox.create({ id, userId: user.id, title, count: 0, acknowledged: 0, bytes: 0, uploadedBytes: 0, stopped: false, registration })
+      r.uploader = new RecordingUploader(id, r.outbox, (...args) => api.current(...args), () => { void refresh() })
       await r.capture.start()
       await refresh()
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       r.capture.cancel()
       if (r.id) {
-        await r.outbox.stop(r.id, message).catch(() => {})
-        await api.current(`/meeting-recordings/${r.id}/fail`, {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason: "start_failed" }),
-        }).catch(() => {})
+        await r.outbox.remove(r.id).catch(() => {})
         r.id = undefined
         r.uploader = undefined
       }
       r.lockRelease?.(); r.lockRelease = undefined
-      setView(v => ({ ...v, error: message }))
+      setView(v => ({ ...v, error: `Regjistrimi nuk filloi. ${message}` }))
       await refresh()
     } finally { r.starting = false; setView(v => ({ ...v, busy: false })) }
   }
@@ -312,10 +309,13 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
     const retryWasPending = ownsSession && r.retryTimer !== undefined
     if (ownsSession) clearUploadRetry(r)
     const discardSession = async () => {
+      const manifest = await r.outbox.get(id)
       const response = await api.current(`/meeting-recordings/${id}/fail`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason: "discarded" }),
       })
-      if (!response.ok) throw new Error("Serveri nuk konfirmoi mbylljen e sesionit.")
+      if (!response.ok && !(response.status === 404 && manifest.registration && manifest.acknowledged === 0)) {
+        throw new Error("Serveri nuk konfirmoi mbylljen e sesionit.")
+      }
       await r.outbox.remove(id)
       if (r.id === id) {
         r.id = undefined
@@ -371,7 +371,7 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
     resume: () => runtime.current?.capture.resume(),
     toggle: input => runtime.current?.capture.toggle(input),
   }
-  const active = ["recording", "paused", "stopping", "prepared", "selecting"].includes(view.state) || view.saving || view.uploadWaiting || (!!view.interruption && !view.savedId)
+  const active = ["recording", "paused", "stopping", "prepared", "selecting"].includes(view.state) || view.saving || view.uploadWaiting || !!view.uploadError || (!!view.interruption && !view.savedId)
   const capturing = view.state === "recording" || view.state === "paused"
   React.useEffect(() => {
     const wakeLock = navigator.wakeLock
@@ -403,12 +403,13 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
   const audioOnly = view.info.source === "microphone"
   return <RecorderContext.Provider value={value}>
     {active && <div role="status" aria-live="polite" className="sticky top-0 z-50 flex flex-wrap items-center gap-3 border-b border-red-300 bg-red-50 px-4 py-2 text-sm text-red-950 dark:bg-red-950 dark:text-red-100">
-      <span className="h-3 w-3 rounded-full bg-red-600 motion-safe:animate-pulse" />
-      <Link href="/meeting-recordings" className="font-semibold underline">{view.state === "recording" ? audioOnly ? "Duke regjistruar audio" : "Duke regjistruar" : view.state === "paused" ? "Regjistrimi në pauzë" : view.saving || view.state === "stopping" ? "Duke ruajtur regjistrimin" : view.interruption ? "Regjistrimi u ndërpre" : view.uploadWaiting ? "Ngarkimi në pritje" : "Duke përgatitur regjistrimin"}</Link>
+      {view.state === "recording" && <span aria-hidden="true" className="h-3 w-3 rounded-full bg-red-600 motion-safe:animate-pulse" />}
+      <Link href="/meeting-recordings" className="font-semibold underline">{view.state === "recording" ? audioOnly ? "Duke regjistruar audio" : "Duke regjistruar" : view.state === "paused" ? "Regjistrimi në pauzë" : view.saving || view.state === "stopping" ? "Duke ruajtur regjistrimin" : view.interruption ? "Regjistrimi u ndërpre" : view.uploadError ? "Ruajtja e regjistrimit dështoi" : view.uploadWaiting ? "Ngarkimi në pritje" : "Përgatitje · Regjistrimi ende nuk ka nisur"}</Link>
       <span className="tabular-nums">{recordingTime(view.seconds)}</span>
       {view.sharingError && <span role="alert">Ndarja e ekranit dështoi: {view.sharingError}</span>}
       {view.interruption && <span role="alert">{view.interruption}</span>}
       {capturing && view.uploadWaiting && <span>Ngarkimi në pritje</span>}
+      {view.uploadError && <span role="alert">Ruajtja në server kërkon vëmendje. {view.uploadError}</span>}
       {capturing && !audioOnly && !view.screenSharing && <>
         <span>{view.state === "paused" ? "Ekrani nuk po ndahet. Regjistrimi është në pauzë." : "Regjistrimi vazhdon — ekrani nuk po ndahet."}</span>
         {view.inputs.microphone !== "on" && <span role="alert">Mikrofoni nuk është aktiv; biseda nuk po regjistrohet.</span>}

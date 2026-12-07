@@ -5,7 +5,7 @@ import { test } from "node:test"
 import ts from "typescript"
 
 function harness({ system = true, state = "prepared", locked = false, fragmentLimit = Infinity } = {}) {
-  const requests = [], captures = [], completed = []
+  const requests = [], captures = [], completed = [], localSessions = []
   const react = {
     createContext: () => ({ Provider: "provider" }),
     useRef: current => ({ current }),
@@ -25,7 +25,7 @@ function harness({ system = true, state = "prepared", locked = false, fragmentLi
   class Outbox {
     fragments = []
     async list() { return this.manifest ? [this.manifest] : [] }
-    async create(manifest) { this.manifest = manifest }
+    async create(manifest) { this.manifest = manifest; localSessions.push(manifest) }
     async get() { return this.manifest }
     async append(_id, blob) {
       if (this.fragments.length >= fragmentLimit) throw new Error("Quota exceeded")
@@ -63,26 +63,27 @@ function harness({ system = true, state = "prepared", locked = false, fragmentLi
     exports, require: name => { assert.ok(modules[name], name); return modules[name] },
     navigator: { locks: { request: async (_name, _options, callback) => callback(locked ? null : {}) } },
     window: { addEventListener() {}, removeEventListener() {} },
-    setInterval() {}, clearInterval() {}, AbortSignal,
+    setInterval() {}, clearInterval() {}, AbortSignal, crypto: { randomUUID: () => "session-id" },
   })
   const recorder = exports.RecorderProvider({ children: null }).props.value
-  return { recorder, requests, captures, completed }
+  return { recorder, requests, captures, completed, localSessions }
 }
 
 const details = { title: "Takimi", meetingId: "meeting-id", description: "Përshkrimi" }
 
-test("sharing with system audio starts once automatically with the entered details", async () => {
-  const { recorder, requests, captures } = harness()
+test("sharing with system audio starts locally before any network request", async () => {
+  const { recorder, requests, captures, localSessions } = harness()
   await recorder.prepare("", "monitor", details)
   assert.equal(captures[0].state, "recording")
   assert.equal(captures[0].starts, 1)
-  assert.equal(requests.length, 1)
-  assert.equal(requests[0].body.title, details.title)
-  assert.equal(requests[0].body.meeting_id, details.meetingId)
-  assert.equal(requests[0].body.description, details.description)
-  assert.equal(requests[0].body.has_system_audio, true)
+  assert.equal(requests.length, 0)
+  assert.equal(localSessions.length, 1)
+  assert.equal(localSessions[0].registration.title, details.title)
+  assert.equal(localSessions[0].registration.meeting_id, details.meetingId)
+  assert.equal(localSessions[0].registration.description, details.description)
+  assert.equal(localSessions[0].registration.has_system_audio, true)
   await recorder.start(details.title, details.meetingId, details.description)
-  assert.equal(requests.length, 1)
+  assert.equal(localSessions.length, 1)
 })
 
 test("missing system audio waits for explicit continuation", async () => {
@@ -96,11 +97,11 @@ test("missing system audio waits for explicit continuation", async () => {
 
 test("project association reaches creation for automatic and explicit start", async () => {
   for (const system of [true, false]) {
-    const { recorder, requests } = harness({ system })
+    const { recorder, localSessions } = harness({ system })
     await recorder.prepare("", "monitor", { ...details, projectId: "project-id" })
     if (!system) await recorder.start(details.title, details.meetingId, details.description, "project-id")
-    assert.equal(requests.length, 1)
-    assert.equal(requests[0].body.project_id, "project-id")
+    assert.equal(localSessions.length, 1)
+    assert.equal(localSessions[0].registration.project_id, "project-id")
   }
 })
 
@@ -118,8 +119,9 @@ test("exhausting local storage saves only the contiguous prefix and marks it par
 
 for (const options of [{ state: "error" }, { state: "idle" }, { locked: true }]) {
   test(`failed or cancelled sharing never starts a session: ${JSON.stringify(options)}`, async () => {
-    const { recorder, requests } = harness(options)
+    const { recorder, requests, localSessions } = harness(options)
     await recorder.prepare("", "monitor", details)
     assert.equal(requests.length, 0)
+    assert.equal(localSessions.length, 0)
   })
 }

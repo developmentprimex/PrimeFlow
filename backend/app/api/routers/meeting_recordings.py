@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from jose import jwt
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, http_bearer
@@ -21,7 +22,7 @@ from app.models.meeting import Meeting
 from app.models.meeting_recording import MeetingRecording as Recording, MeetingRecordingChunk as Chunk
 from app.models.user import User
 from app.models.project import Project
-from app.schemas.meeting_recording import RecordingComplete, RecordingCreate, RecordingFailure, RecordingOut, RecordingUpdate
+from app.schemas.meeting_recording import LocalRecordingCreate, RecordingComplete, RecordingCreate, RecordingFailure, RecordingOut, RecordingUpdate
 from app.services.audit import add_audit_log
 from app.services.meeting_recording_storage import LocalMeetingStorage, StorageBusy, StorageError, durable_replace, recording_extension
 
@@ -70,12 +71,29 @@ async def validate_project(db, project_id):
 
 @router.post("", response_model=RecordingOut, status_code=201)
 async def create_recording(payload: RecordingCreate, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    return await create_recording_session(payload, db, user)
+
+
+@router.put("/{recording_id}/session", response_model=RecordingOut, status_code=201)
+async def register_local_recording(recording_id: uuid.UUID, payload: LocalRecordingCreate,
+                                   db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    return await create_recording_session(payload, db, user, recording_id=recording_id)
+
+
+async def create_recording_session(payload: RecordingCreate, db: AsyncSession, user: User, *,
+                                   recording_id: uuid.UUID | None = None):
+    # Serialize open-session quota checks and retried registration for this account.
+    await db.execute(select(User.id).where(User.id == user.id).with_for_update())
+    if recording_id is not None:
+        existing = await db.get(Recording, recording_id)
+        if existing is not None:
+            if existing.created_by != user.id or existing.deleted_at is not None:
+                raise HTTPException(409, "Recording identifier unavailable")
+            return existing
     try:
         storage().check_tools(settings.MEETING_RECORDINGS_FFMPEG, settings.MEETING_RECORDINGS_FFPROBE)
     except StorageError:
         raise HTTPException(503, "Recording encoder is not configured")
-    # Serialize open-session quota checks for this account across API processes.
-    await db.execute(select(User.id).where(User.id == user.id).with_for_update())
     count = await db.scalar(select(func.count()).select_from(Recording).where(
         Recording.created_by == user.id, Recording.status.in_(["CREATED", "RECORDING", "UPLOADING", "FINALIZING"])))
     if count >= settings.MEETING_RECORDINGS_MAX_OPEN_SESSIONS:
@@ -85,13 +103,22 @@ async def create_recording(payload: RecordingCreate, db: AsyncSession = Depends(
         stmt = select(Meeting).where(Meeting.id == payload.meeting_id)
         if (await db.execute(stmt)).scalar_one_or_none() is None:
             raise HTTPException(404, "Meeting not found")
-    now, recording_id = datetime.now(timezone.utc), uuid.uuid4()
+    now = datetime.now(timezone.utc)
+    started_at = min(payload.recording_started_at, now) if isinstance(payload, LocalRecordingCreate) else now
+    session_id = recording_id or uuid.uuid4()
     await validate_project(db, payload.project_id)
-    row = Recording(id=recording_id, created_by=user.id, **payload.model_dump(exclude={"consent_acknowledged"}),
-                    storage_key=f"{now:%Y/%m}/{recording_id}", status="CREATED")
+    row = Recording(id=session_id, created_by=user.id, recording_started_at=started_at,
+                    **payload.model_dump(exclude={"consent_acknowledged", "recording_started_at"}),
+                    storage_key=f"{now:%Y/%m}/{session_id}", status="CREATED")
     db.add(row)
     audit(db, user, row, "recording_created", consent_acknowledged=True)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        if recording_id is not None and await db.get(Recording, recording_id) is not None:
+            raise HTTPException(409, "Recording identifier unavailable")
+        raise
     await db.refresh(row)
     return row
 

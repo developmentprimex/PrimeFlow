@@ -166,6 +166,9 @@ export function RecorderPanel() {
         <span>Konfirmoj se kam njoftuar pjesëmarrësit dhe kam autorizim për regjistrimin.</span>
       </label>
       {mode === "audio" && (canPrepare || audioCapture) && <p className="text-sm text-muted-foreground">Mikrofoni regjistron bisedën në sallë. Mbajeni këtë faqe hapur dhe ekranin të zhbllokuar gjatë regjistrimit.</p>}
+      {recorder.state === "prepared" && <p role="status" className="text-sm font-semibold">
+        {recorder.busy ? "Po përgatitet ruajtja lokale. Regjistrimi ende nuk ka nisur." : "Regjistrimi ende nuk ka nisur."}
+      </p>}
       {recorder.state === "prepared" && !audioCapture && !recorder.info.system && <div role="alert" className="rounded-md border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100">
         <p className="font-semibold">Audio e sistemit nuk është e disponueshme për këtë burim. Zërat e pjesëmarrësve të tjerë mund të mos regjistrohen.</p>
         <p className="mt-1">Mund të anuloni, të ndryshoni burimin ose të vazhdoni shprehimisht me hyrjet e disponueshme.</p>

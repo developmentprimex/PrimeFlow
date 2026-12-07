@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import unittest
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -77,6 +78,28 @@ class RecordingApiTests(unittest.TestCase):
         self.assertGreater(response.json()["duration_seconds"], 0)
         self.assertEqual(response.json()["video_width"], 160)
         return id
+
+    def test_local_session_registration_replays_for_owner_and_keeps_capture_time(self):
+        id = str(uuid.uuid4())
+        started_at = datetime.now(timezone.utc) - timedelta(minutes=20)
+        url = f"/api/meeting-recordings/{id}/session"
+        payload = {
+            "title": "Captured offline", "capture_source_type": "browser", "mime_type": "video/webm",
+            "consent_acknowledged": True, "recording_started_at": started_at.isoformat(),
+        }
+        try:
+            for _ in range(2):
+                response = self.client.put(url, headers=self.auth(), json=payload)
+                self.assertEqual(response.status_code, 201, response.text)
+                self.assertEqual(response.json()["id"], id)
+                self.assertEqual(datetime.fromisoformat(response.json()["recording_started_at"]), started_at)
+            self.assertEqual(self.client.put(url, headers=self.auth("other"), json=payload).status_code, 409)
+            self.assertEqual(self.upload(id, 0, self.media).status_code, 200)
+            complete = self.client.post(f"/api/meeting-recordings/{id}/complete", headers=self.auth(), json={"chunks": 1})
+            self.assertEqual(complete.status_code, 200, complete.text)
+            self.assertEqual(self.client.put(url, headers=self.auth(), json=payload).json()["status"], "READY")
+        finally:
+            self.abandon(id)
 
     def test_duplicate_order_hash_and_incomplete_upload(self):
         id = self.create()

@@ -11,6 +11,7 @@ import { clock, dmy, isoDate, KIND_LABEL, readError, type MeetingKind, type Meet
 import { NotesTable } from "@/components/meeting-notes/notes-table"
 import { StatusLegend } from "@/components/meeting-notes/status-legend"
 import { useUsersMap } from "@/components/meeting-notes/use-lookups"
+import { RelatedRecordingStatus } from "@/components/meeting-recordings/related-recording-status"
 
 type Period = "week" | "month" | "quarter"
 type Source = "all" | "manual" | "recording"
@@ -62,6 +63,8 @@ export default function ClientHistoryPage() {
   const all = data?.sessions.flatMap((s) => s.notes) ?? []
   const pass = (note: MeetingNote) => source === "all" || (source === "recording" ? note.source === "RECORDING" : note.source === "MANUAL")
   const shown = all.filter(pass)
+  const showRecordings = source !== "manual"
+  const hasVisibleRecordings = showRecordings && data?.sessions.some((s) => s.recordings.length > 0)
   const recN = all.filter((n) => n.source === "RECORDING").length
   const held = data?.sessions.filter((s) => s.status !== "canceled").length ?? 0
   const canceled = data?.sessions.filter((s) => s.status === "canceled").length ?? 0
@@ -83,6 +86,9 @@ export default function ClientHistoryPage() {
       <p className="text-muted-foreground">{t("Shënimet dhe detyrat nga të gjitha takimet me këtë klient, sipas seancës.")}</p>
     </div>
 
+    <RelatedRecordingStatus projectId={projectId} meetingIds={data?.meetings.map(meeting => meeting.id)}
+      english={english} onSaved={() => void load()} />
+
     <div className="flex flex-wrap items-center gap-3">
       <div role="tablist" aria-label={t("Periudha")} className="inline-flex flex-wrap gap-0.5 rounded-xl bg-muted p-[3px]">
         {PERIODS.map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={period === key} onClick={() => setPeriod(key)}
@@ -103,7 +109,7 @@ export default function ClientHistoryPage() {
       {data?.sessions.map((s) => {
         const notes = s.notes.filter(pass)
         const sessionText = meetingTranslator(s.meeting.kind === "EXTERNAL")
-        if (!notes.length && s.status !== "canceled") return null
+        if (!notes.length && s.status !== "canceled" && !(showRecordings && s.recordings.length)) return null
         return <section key={`${s.meeting.id}-${s.date}`} className="space-y-2">
           <div className={`flex flex-wrap items-center gap-x-3.5 gap-y-1 rounded-md border px-3 py-2 ${s.status === "canceled" ? "bg-muted text-muted-foreground" : "bg-slate-50"}`}>
             <strong className="tabular-nums">{dmy(s.date)}</strong>
@@ -115,7 +121,7 @@ export default function ClientHistoryPage() {
           {notes.length > 0 && <NotesTable notes={notes} kind={s.meeting.kind} users={users} onChanged={replaceNote} onRemoved={removeNote} onTasksChanged={() => void load()} />}
         </section>
       })}
-      {!shown.length && <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">{t("Nuk ka shënime për këtë periudhë.")}</p>}
+      {!shown.length && !hasVisibleRecordings && <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">{t("Nuk ka shënime për këtë periudhë.")}</p>}
     </div>}
     <StatusLegend english={english} />
   </div>

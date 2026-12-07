@@ -292,6 +292,34 @@ class MemoryOutbox {
 }
 const { RecordingUploader, RetryableRecordingUploadError } = load("recording-outbox")
 function receipt(index, options) { return Response.json({ index, sha256: options.headers["X-Chunk-SHA256"], size_bytes: options.body.size }) }
+test("a lost session registration response preserves local data and retries the same ID after reload", async () => {
+  const outbox = new MemoryOutbox()
+  const registration = { title: "Takimi", recording_started_at: "2026-12-07T09:15:00Z" }
+  Object.assign(outbox.manifest, { registration, stopped: true })
+  await outbox.append("session", new Blob(["offline capture"]))
+  const requests = []
+  const api = async (path, init) => {
+    requests.push(path)
+    if (path.endsWith("/session")) {
+      assert.equal(init.method, "PUT")
+      assert.deepEqual(JSON.parse(init.body), registration)
+      if (requests.length === 1) throw new TypeError("Response lost")
+      return Response.json({ id: "session" })
+    }
+    if (path.endsWith("/complete")) return Response.json({ status: "READY" })
+    return receipt(0, init)
+  }
+  await assert.rejects(new RecordingUploader("session", outbox, api, () => {}).complete(), RetryableRecordingUploadError)
+  assert.equal(await outbox.chunks[0].text(), "offline capture")
+  assert.equal(outbox.removed, undefined)
+  await new RecordingUploader("session", outbox, api, () => {}).complete()
+  assert.deepEqual(requests, [
+    "/meeting-recordings/session/session", "/meeting-recordings/session/session",
+    "/meeting-recordings/session/chunks/0", "/meeting-recordings/session/complete",
+  ])
+  assert.equal(outbox.removed, true)
+})
+
 test("chunk retry uses exponential backoff and identical sequential index/hash", async () => {
   const outbox = new MemoryOutbox(), attempts = [], delays = []
   await outbox.append("session", new Blob(["chunk"]))

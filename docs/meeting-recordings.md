@@ -178,6 +178,11 @@ MediaRecorder requests a 4-second timeslice; actual browser timing can be much
 longer. Fragments belong to **one continuous MediaRecorder instance**, not to a
 series of independently playable videos. They are persisted to IndexedDB before
 upload and uploaded sequentially with SHA-256, index and byte-count receipts.
+Capture creates a local manifest before starting, so it can begin while the API
+is unavailable. The first fragment triggers registration with the manifest's
+stable identifier and original capture time. If the registration response is
+lost, the same authenticated creator can send it again without creating another
+recording.
 Same-index/same-content retry is idempotent; a conflicting digest or missing index
 is rejected. PostgreSQL row locks coordinate all API workers. Request streaming
 does not load a full upload in server memory; temporary writes are fsynced and
@@ -269,6 +274,7 @@ All paths below have `/api/meeting-recordings` as their base:
 | Method | Suffix | Behavior |
 | --- | --- | --- |
 | POST | empty | Explicit consent; create session, optionally link meeting |
+| PUT | `/{id}/session` | Register an offline-capable capture with explicit consent and replay safely as the creator |
 | GET | empty | Authorized history, `offset`/`limit` pagination |
 | GET | `/{id}` | Authorized metadata and creator/meeting labels |
 | PUT | `/{id}/chunks/{index}` | Owner-only binary fragment, `X-Chunk-SHA256` |

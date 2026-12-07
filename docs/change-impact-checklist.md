@@ -1648,7 +1648,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   ON/OFF pas ndryshimit të mikrofonit në panel.
 
 - Radha IndexedDB dhe shiriti i regjistruesit në krye të aplikacionit përdoren
-  nga Ekran dhe Vetëm audio. Ngarkimi i vonuar mbetet në sfond dhe riprovohet
+  nga Ekran dhe Vetëm audio. Kapja nis pas krijimit të sesionit lokal. Kontrollo
+  nisjen pa rrjet, riprovimin e regjistrimit në API me të njëjtin ID pa kopje,
+  datën origjinale dhe lidhjet pas ruajtjes te Takimet e Historia e klientit.
+  Këto dy faqe shfaqin edhe statusin lokal për regjistrimet e lidhura dhe
+  rifreskojnë të dhënat kur regjistrimi ruhet.
+  Ngarkimi i vonuar mbetet në sfond dhe riprovohet
   pas rilidhjes, edhe pas “Ndalo”, sa kohë skeda që nisi regjistrimin është hapur.
   Kontrollo që “Pauzë” / “Vazhdo” të veprojnë vetëm me kërkesë të përdoruesit
   dhe që historiku e detajet të dallojnë skedarin e plotë nga pjesa e ruajtur
