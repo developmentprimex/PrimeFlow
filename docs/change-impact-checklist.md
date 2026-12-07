@@ -768,6 +768,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   intervaleve aktive ose të planifikuara nga `/tasks/by-ga-notes/summary`.
   Kontrollo rihapjen e formularit pasi të zgjatet një pauzë, fillimin e
   ruajtur të një pauze aktive dhe shfaqjen e një pauze të ardhshme në formular.
+  Kontrolli i përbashkët i pauzës merr datat ISO të vlefshme nga `DateInput`.
+  Provo shkrimin e datave dhe kalendarin, pastaj kontrollo `pause_days` në
+  kërkesë dhe intervalin pas rihapjes. Përfshi edhe formularët e detyrave në
+  My View, Development, Graphic Design, Product Content, Finance, Weekly
+  Planner, Open Tasks, Admin Tasks, Task Details, System Task Instances dhe Projects.
   Weekly Planner, Common View dhe 1H SHTYPI Today/Tomorrow shfaqin intervalin te
   rreshti i pauzuar për datën e zgjedhur. 1H Reports përdor datën e raportit
   për të përjashtuar detyrat në pauzë nga listat e slotit.

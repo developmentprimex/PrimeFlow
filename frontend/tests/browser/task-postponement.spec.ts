@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test"
+import { currentTaskPauseDay, formatTaskPauseRange, shiftTaskPauseDay } from "../../src/lib/task-pause"
 
 const taskId = "11111111-1111-4111-8111-111111111111"
 const owner = "22222222-2222-4222-8222-222222222222"
@@ -135,7 +136,7 @@ test("canceling the explanation keeps the edit form and does not retry the date 
 })
 
 for (const source of ["ga-notes", "plan-notes"]) {
-  test(`${source}: editing the task dates from Notes opens the mandatory explanation dialog`, async ({ page }) => {
+  async function openNote(page: Page, change: "due date" | "pause") {
     const noteId = "44444444-4444-4444-8444-444444444444"
     let note = { id: noteId, content: "EF: Notes postponement test", created_at: `${day()}T08:00:00Z`, updated_at: `${day()}T08:00:00Z`,
       created_by: owner, department_id: department, project_id: null, status: "OPEN", note_type: "GENERAL", priority: "NORMAL",
@@ -143,7 +144,8 @@ for (const source of ["ga-notes", "plan-notes"]) {
     let task = { id: taskId, title: note.content, description: "Task description", status: "IN_PROGRESS", priority: "NORMAL", progress_percentage: 50,
       assigned_to: owner, assignees: [user], is_active: true, department_id: department, created_at: note.created_at,
       start_date: `${day()}T10:00:00Z`, due_date: `${day(14)}T10:00:00Z`,
-      ga_note_origin_id: source === "ga-notes" ? noteId : null, plan_note_origin_id: source === "plan-notes" ? noteId : null }
+      ga_note_origin_id: source === "ga-notes" ? noteId : null, plan_note_origin_id: source === "plan-notes" ? noteId : null,
+      pause_periods: change === "pause" ? [{ from: currentTaskPauseDay(), until: currentTaskPauseDay() }] : [] }
     const writes: Record<string, unknown>[] = []
     await page.addInitScript(({ user }) => {
       localStorage.setItem("primex_access_token", "test-only-browser-token")
@@ -165,6 +167,12 @@ for (const source of ["ga-notes", "plan-notes"]) {
       if (path === `/api/${source}/${noteId}/task-bundle`) {
         const body = request.postDataJSON()
         writes.push(body)
+        if (change === "pause") {
+          const state = body.assignee_states?.[0]
+          if (!state?.pause_comment) return route.fulfill({ status: 422, json: { detail: "Missing pause comment" } })
+          task.pause_periods = [{ from: state.pause_from, until: shiftTaskPauseDay(state.pause_from, state.pause_days - 1) }]
+          return route.fulfill({ json: { note, active_task_ids: [taskId], assignee_ids: [owner] } })
+        }
         if (!body.postponement_explanations?.[taskId]?.postponement_comment) return route.fulfill({ status: 409, json: {
           detail: { code: "TASK_POSTPONEMENT_EXPLANATION_REQUIRED", postponements: [{ task_id: taskId, task_title: task.title,
             assignee_name: user.full_name, changes: [{ field: "due_date", from: day(14), to: day(21) }] }] },
@@ -177,9 +185,15 @@ for (const source of ["ga-notes", "plan-notes"]) {
     })
     await page.goto("/ga-ka-notes")
     const row = page.getByRole("row").filter({ hasText: note.content }).last()
-    await row.getByRole("cell", { name: "Edit", exact: true }).getByRole("button", { name: "Edit", exact: true }).click()
-    const edit = page.getByRole("dialog").filter({ hasText: "Save changes" })
+    const open = () => row.getByRole("cell", { name: "Edit", exact: true }).getByRole("button", { name: "Edit", exact: true }).click()
+    await open()
+    const edit = page.getByRole("dialog", { name: "Edit Note" })
     await expect(edit).toBeVisible()
+    return { edit, open, writes }
+  }
+
+  test(`${source}: editing the task dates from Notes opens the mandatory explanation dialog`, async ({ page }) => {
+    const { edit, writes } = await openNote(page, "due date")
     const dates = edit.locator('input[placeholder="dd/mm/yyyy"]')
     await dates.nth(1).fill(inputDay(21))
     await edit.getByRole("button", { name: "Save changes", exact: true }).click()
@@ -196,5 +210,22 @@ for (const source of ["ga-notes", "plan-notes"]) {
     expect(writes[1].postponement_explanations).toEqual({ [taskId]: {
       postponement_reason_code: "WAITING_CLIENT", postponement_comment: "Presim përgjigjjen nga Notes.",
     } })
+  })
+
+  test(`${source}: extending an active pause keeps its new end date when the note is reopened`, async ({ page }) => {
+    const { edit, open, writes } = await openNote(page, "pause")
+    const from = currentTaskPauseDay()
+    const until = shiftTaskPauseDay(from, 2)
+    await edit.getByRole("button", { name: "Ndrysho datat" }).click()
+    await edit.getByLabel("Deri", { exact: true }).fill(until.split("-").reverse().join("/"))
+    await edit.getByRole("button", { name: "Save changes", exact: true }).click()
+    const comment = page.getByRole("dialog", { name: "Vendos detyrën në pauzë" })
+    await comment.getByLabel("Komenti", { exact: true }).fill("Kontrolli i pauzës")
+    await comment.getByRole("button", { name: "Ruaj pauzën" }).click()
+    await expect(edit).toHaveCount(0)
+    expect(writes).toHaveLength(1)
+    expect(writes[0].assignee_states).toMatchObject([{ pause_from: from, pause_days: 3, pause_comment: "Kontrolli i pauzës" }])
+    await open()
+    await expect(edit.getByText(formatTaskPauseRange({ from, until }), { exact: true })).toBeVisible()
   })
 }

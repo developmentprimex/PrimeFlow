@@ -31,9 +31,9 @@ test("the STATUSI menu starts a dated pause and can remove it again", async () =
       const task = { id: "task-1", title: "Review the documents", status: "IN_PROGRESS" }
       window.requests = []
       modules.sonner = { toast: { success() {}, error(message) { throw new Error(message) } } }
-      modules["lucide-react"] = { Pause: () => null }
+      modules["lucide-react"] = { Calendar: () => null, Pause: () => null }
+      modules["@/lib/utils"] = { cn: (...classes) => classes.filter(Boolean).join(" ") }
       modules["@/components/ui/button"] = { Button: ({ variant, size, ...props }) => h("button", props) }
-      modules["@/components/ui/input"] = { Input: "input" }
       modules["@/components/ui/label"] = { Label: "label" }
       modules["@/components/ui/textarea"] = { Textarea: "textarea" }
       modules["@/components/ui/dialog"] = {
@@ -71,6 +71,8 @@ test("the STATUSI menu starts a dated pause and can remove it again", async () =
         ["react-dom/client", runtime("react-dom", "react-dom-client.production.js")],
       ],
       sources: [
+        ["@/components/ui/date-input", compile("../src/components/ui/date-input.tsx")],
+        ["@/components/ui/input", compile("../src/components/ui/input.tsx")],
         ["@/lib/task-pause", compile("../src/lib/task-pause.ts")],
         ["@/lib/task-confirmation", compile("../src/lib/task-confirmation.ts")],
         ["@/components/task-pause-field", compile("../src/components/task-pause-field.tsx")],
@@ -86,19 +88,20 @@ test("the STATUSI menu starts a dated pause and can remove it again", async () =
     await status.selectOption({ label: "Pauzë" })
     const from = dialog.getByLabel("Nga", { exact: true })
     const until = dialog.getByLabel("Deri", { exact: true })
-    const today = await from.inputValue()
+    const today = (await from.inputValue()).split("/").reverse().join("-")
     const dayAfter = (days) => new Date(Date.parse(today) + days * 86_400_000).toISOString().slice(0, 10)
-    await from.fill(dayAfter(1))
-    await until.fill(dayAfter(3))
-    assert.equal(await until.inputValue(), dayAfter(3))
+    const displayDay = (days) => dayAfter(days).split("-").reverse().join("/")
+    await from.fill(displayDay(1))
+    await until.fill(displayDay(3))
+    assert.equal(await until.inputValue(), displayDay(3))
     await dialog.getByLabel("Komenti i pauzës").fill("Presim dokumentet")
     await dialog.getByRole("button", { name: "Ruaj", exact: true }).click()
     await dialog.waitFor({ state: "hidden" })
     assert.equal(await status.inputValue(), "IN_PROGRESS")
     await status.selectOption({ label: "Ndrysho pauzën" })
     await dialog.getByRole("button", { name: "Ndrysho datat" }).click()
-    assert.equal(await from.inputValue(), dayAfter(1))
-    assert.equal(await until.inputValue(), dayAfter(3))
+    assert.equal(await from.inputValue(), displayDay(1))
+    assert.equal(await until.inputValue(), displayDay(3))
     await dialog.getByRole("button", { name: "Hiq pauzën" }).click()
     await dialog.getByRole("button", { name: "Ruaj", exact: true }).click()
     await dialog.waitFor({ state: "hidden" })

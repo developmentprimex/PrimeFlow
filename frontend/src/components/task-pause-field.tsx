@@ -27,10 +27,11 @@ export function TaskPauseField({ value, onChange, existing, disabled }: {
               <Input id={`${id}-from`} type="date" required min={today} max="9999-12-31" value={value.from} disabled={disabled}
                 onChange={(event) => {
                   const from = event.currentTarget.value
-                  if (event.currentTarget.validity.valid) {
-                    const max = shiftTaskPauseDay(from, 364)
-                    onChange({ from, until: value.until < from ? from : value.until > max ? max : value.until })
-                  }
+                  // DateInput only emits in-range ISO dates or an empty value.
+                  if (!from) return
+                  const max = shiftTaskPauseDay(from, 364)
+                  const until = value.until < from ? from : value.until > max ? max : value.until
+                  onChange({ from, until })
                 }}
               />
             </div>
@@ -39,7 +40,8 @@ export function TaskPauseField({ value, onChange, existing, disabled }: {
               <Input id={`${id}-until`} type="date" required min={value.from} max={shiftTaskPauseDay(value.from, 364)}
                 value={value.until} disabled={disabled}
                 onChange={(event) => {
-                  if (event.currentTarget.validity.valid) onChange({ ...value, until: event.currentTarget.value })
+                  const until = event.currentTarget.value
+                  if (until) onChange({ ...value, until })
                 }}
               />
             </div>
