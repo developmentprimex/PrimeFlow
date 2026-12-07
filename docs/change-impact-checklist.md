@@ -1573,6 +1573,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   `DISCORD_1H_AUTO_JOIN_TIMES` dhe `APP_TIMEZONE`. Kontrollo hyrjen në Discord,
   gjendjen te `mira-kontrolli` dhe ruajtjen te Mira → Shënimet dhe PX Notes.
   Mira Host dhe Mira Zhvillim kanë orare të veçanta.
+  `DISCORD_1H_AUTO_OWNER_DISCORD_ID` cakton organizatorin e regjistrimit
+  automatik 1H dhe përdoruesin me të cilin Mira Host krijon PX Notes dhe detyra
+  nga ato shënime. Kur ndryshon organizatori, kontrollo lidhjen aktive me Discord,
+  departamentin dhe ruajtjen e shënimeve, si dhe autorësinë e detyrave të reja 1H.
 
 - Hyrja automatike e Mira Zhvillim dërgon `request_id=autoai-YYYYMMDDHHMM`
   (tentativat pasuese shtojnë `-2` / `-3`). Skema `VoiceStart` te
