@@ -117,7 +117,10 @@ class TestGaNoteTaskInstances(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(by_id[active.id].pause_until, date(2026, 12, 8))
                 self.assertEqual(by_id[active.id].pause_periods, [{"from": "2026-12-07", "until": "2026-12-08"}])
                 self.assertIsNone(by_id[scheduled.id].pause_until)
-                self.assertEqual(by_id[scheduled.id].pause_periods, [{"from": "2026-12-09", "until": "2026-12-10"}])
+                self.assertEqual(by_id[scheduled.id].pause_periods, [
+                    {"from": "2026-12-06", "until": "2026-12-06"},
+                    {"from": "2026-12-09", "until": "2026-12-10"},
+                ])
 
     async def test_note_editor_reload_returns_saved_slots_and_active_symbols(self) -> None:
         day = date(2026, 9, 16)

@@ -22,15 +22,29 @@ export function shiftTaskPauseDay(day: string, days: number): string {
 export function taskPausePayload(range: TaskPauseRange | null | undefined) {
   if (range === undefined) return {}
   if (range === null) return { pause_days: null }
+  const today = currentTaskPauseDay()
+  const from = range.from < today && today <= range.until ? today : range.from
   return {
-    pause_from: range.from,
-    pause_days: Math.round((Date.parse(range.until) - Date.parse(range.from)) / DAY_MS) + 1,
+    pause_from: from,
+    pause_days: Math.round((Date.parse(range.until) - Date.parse(from)) / DAY_MS) + 1,
   }
 }
 
 export function editableTaskPause(task: TaskPauseState | null | undefined, day = currentTaskPauseDay()): TaskPauseRange | undefined {
-  return task?.pause_periods?.find((period) => period.until >= day)
-    ?? (task?.pause_until && task.pause_until >= day ? { from: day, until: task.pause_until } : undefined)
+  const periods = task?.pause_periods ?? []
+  const index = periods.findIndex((period) => period.until >= day)
+  if (index < 0) {
+    return task?.pause_until && task.pause_until >= day ? { from: day, until: task.pause_until } : undefined
+  }
+  const { until } = periods[index]
+  let { from } = periods[index]
+  // Editing an active pause can split its past days into separate records.
+  // Adjacent records still describe consecutive paused days in the editor.
+  for (let previous = index - 1; previous >= 0; previous--) {
+    if (shiftTaskPauseDay(periods[previous].until, 1) !== from) break
+    from = periods[previous].from
+  }
+  return { from, until }
 }
 
 export function formatTaskPauseRange({ from, until }: TaskPauseRange): string {

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test"
-import { currentTaskPauseDay, formatTaskPauseRange, shiftTaskPauseDay } from "../../src/lib/task-pause"
+import { currentTaskPauseDay, formatTaskPauseRange, shiftTaskPauseDay, type TaskPauseRange } from "../../src/lib/task-pause"
 
 const taskId = "11111111-1111-4111-8111-111111111111"
 const owner = "22222222-2222-4222-8222-222222222222"
@@ -136,7 +136,7 @@ test("canceling the explanation keeps the edit form and does not retry the date 
 })
 
 for (const source of ["ga-notes", "plan-notes"]) {
-  async function openNote(page: Page, change: "due date" | "pause") {
+  async function openNote(page: Page, pause?: TaskPauseRange) {
     const noteId = "44444444-4444-4444-8444-444444444444"
     let note = { id: noteId, content: "EF: Notes postponement test", created_at: `${day()}T08:00:00Z`, updated_at: `${day()}T08:00:00Z`,
       created_by: owner, department_id: department, project_id: null, status: "OPEN", note_type: "GENERAL", priority: "NORMAL",
@@ -145,7 +145,7 @@ for (const source of ["ga-notes", "plan-notes"]) {
       assigned_to: owner, assignees: [user], is_active: true, department_id: department, created_at: note.created_at,
       start_date: `${day()}T10:00:00Z`, due_date: `${day(14)}T10:00:00Z`,
       ga_note_origin_id: source === "ga-notes" ? noteId : null, plan_note_origin_id: source === "plan-notes" ? noteId : null,
-      pause_periods: change === "pause" ? [{ from: currentTaskPauseDay(), until: currentTaskPauseDay() }] : [] }
+      pause_periods: pause ? [pause] : [] }
     const writes: Record<string, unknown>[] = []
     await page.addInitScript(({ user }) => {
       localStorage.setItem("primex_access_token", "test-only-browser-token")
@@ -167,10 +167,18 @@ for (const source of ["ga-notes", "plan-notes"]) {
       if (path === `/api/${source}/${noteId}/task-bundle`) {
         const body = request.postDataJSON()
         writes.push(body)
-        if (change === "pause") {
+        if (pause) {
           const state = body.assignee_states?.[0]
           if (!state?.pause_comment) return route.fulfill({ status: 422, json: { detail: "Missing pause comment" } })
-          task.pause_periods = [{ from: state.pause_from, until: shiftTaskPauseDay(state.pause_from, state.pause_days - 1) }]
+          const today = currentTaskPauseDay()
+          if (state.pause_from < today) return route.fulfill({ status: 422, json: { detail: "Pause starts in the past" } })
+          const yesterday = shiftTaskPauseDay(today, -1)
+          task.pause_periods = [
+            ...task.pause_periods.filter(range => range.from < today).map(range => ({
+              ...range, until: range.until < today ? range.until : yesterday,
+            })),
+            { from: state.pause_from, until: shiftTaskPauseDay(state.pause_from, state.pause_days - 1) },
+          ]
           return route.fulfill({ json: { note, active_task_ids: [taskId], assignee_ids: [owner] } })
         }
         if (!body.postponement_explanations?.[taskId]?.postponement_comment) return route.fulfill({ status: 409, json: {
@@ -193,7 +201,7 @@ for (const source of ["ga-notes", "plan-notes"]) {
   }
 
   test(`${source}: editing the task dates from Notes opens the mandatory explanation dialog`, async ({ page }) => {
-    const { edit, writes } = await openNote(page, "due date")
+    const { edit, writes } = await openNote(page)
     const dates = edit.locator('input[placeholder="dd/mm/yyyy"]')
     await dates.nth(1).fill(inputDay(21))
     await edit.getByRole("button", { name: "Save changes", exact: true }).click()
@@ -212,20 +220,39 @@ for (const source of ["ga-notes", "plan-notes"]) {
     } })
   })
 
-  test(`${source}: extending an active pause keeps its new end date when the note is reopened`, async ({ page }) => {
-    const { edit, open, writes } = await openNote(page, "pause")
-    const from = currentTaskPauseDay()
-    const until = shiftTaskPauseDay(from, 2)
-    await edit.getByRole("button", { name: "Ndrysho datat" }).click()
-    await edit.getByLabel("Deri", { exact: true }).fill(until.split("-").reverse().join("/"))
-    await edit.getByRole("button", { name: "Save changes", exact: true }).click()
-    const comment = page.getByRole("dialog", { name: "Vendos detyrën në pauzë" })
-    await comment.getByLabel("Komenti", { exact: true }).fill("Kontrolli i pauzës")
-    await comment.getByRole("button", { name: "Ruaj pauzën" }).click()
-    await expect(edit).toHaveCount(0)
-    expect(writes).toHaveLength(1)
-    expect(writes[0].assignee_states).toMatchObject([{ pause_from: from, pause_days: 3, pause_comment: "Kontrolli i pauzës" }])
-    await open()
-    await expect(edit.getByText(formatTaskPauseRange({ from, until }), { exact: true })).toBeVisible()
-  })
+  for (const { label, start, end } of [
+    { label: "starts today", start: 0, end: 2 },
+    { label: "already started", start: -1, end: 3 },
+    { label: "starts in the future", start: 2, end: 6 },
+  ]) {
+    test(`${source}: Edit Note keeps both dates when a pause ${label}`, async ({ page }) => {
+      const today = currentTaskPauseDay()
+      const from = shiftTaskPauseDay(today, start)
+      const previousUntil = shiftTaskPauseDay(today, Math.max(0, start))
+      const until = shiftTaskPauseDay(today, end)
+      const { edit, open, writes } = await openNote(page, { from, until: previousUntil })
+      const startField = edit.getByLabel("Nga", { exact: true })
+      const endField = edit.getByLabel("Deri", { exact: true })
+      const displayDate = (date: string) => date.split("-").reverse().join("/")
+      await edit.getByRole("button", { name: "Ndrysho datat" }).click()
+      await expect(startField).toHaveValue(displayDate(from))
+      await endField.fill(displayDate(until))
+      await edit.getByRole("button", { name: "Save changes", exact: true }).click()
+      const comment = page.getByRole("dialog", { name: "Vendos detyrën në pauzë" })
+      await comment.getByLabel("Komenti", { exact: true }).fill("Kontrolli i pauzës")
+      await comment.getByRole("button", { name: "Ruaj pauzën" }).click()
+      await expect(edit).toHaveCount(0)
+      expect(writes).toHaveLength(1)
+      const effectiveStart = Math.max(0, start)
+      expect(writes[0].assignee_states).toMatchObject([{
+        pause_from: shiftTaskPauseDay(today, effectiveStart), pause_days: end - effectiveStart + 1,
+        pause_comment: "Kontrolli i pauzës",
+      }])
+      await open()
+      await expect(edit.getByText(formatTaskPauseRange({ from, until }), { exact: true })).toBeVisible()
+      await edit.getByRole("button", { name: "Ndrysho datat" }).click()
+      await expect(startField).toHaveValue(displayDate(from))
+      await expect(endField).toHaveValue(displayDate(until))
+    })
+  }
 }

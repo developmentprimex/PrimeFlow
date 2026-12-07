@@ -15,6 +15,7 @@ export function TaskPauseField({ value, onChange, existing, disabled }: {
 }) {
   const id = React.useId()
   const today = currentTaskPauseDay()
+  const editableFrom = value && value.from > today ? value.from : today
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -37,7 +38,7 @@ export function TaskPauseField({ value, onChange, existing, disabled }: {
             </div>
             <div className="space-y-1">
               <Label htmlFor={`${id}-until`}>Deri</Label>
-              <Input id={`${id}-until`} type="date" required min={value.from} max={shiftTaskPauseDay(value.from, 364)}
+              <Input id={`${id}-until`} type="date" required min={editableFrom} max={shiftTaskPauseDay(editableFrom, 364)}
                 value={value.until} disabled={disabled}
                 onChange={(event) => {
                   const until = event.currentTarget.value
@@ -56,7 +57,7 @@ export function TaskPauseField({ value, onChange, existing, disabled }: {
         )}
         {value === undefined && existing && (
           <Button type="button" variant="outline" size="sm" disabled={disabled}
-            onClick={() => onChange({ from: existing.from < today ? today : existing.from, until: existing.until })}>
+            onClick={() => onChange({ from: existing.from, until: existing.until })}>
             Ndrysho datat
           </Button>
         )}

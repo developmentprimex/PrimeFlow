@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 import asyncio
 
 import pytest
@@ -75,6 +75,18 @@ def test_single_day_pause_expires_tomorrow():
     assert pause_until_on_day(periods, date(2026, 11, 24)) is None
     assert pause_until_on_day(periods, today) == today
     assert pause_until_on_day(periods, date(2026, 11, 26)) is None
+
+
+@pytest.mark.parametrize(("start", "end"), [
+    (date(2026, 12, 7), date(2026, 12, 9)),
+    (date(2026, 12, 29), date(2027, 1, 2)),
+])
+def test_pause_includes_every_day_between_its_saved_dates(start, end):
+    periods = update_pause_periods(None, start, (end - start).days + 1, **EXPLANATION)
+    assert pause_until_on_day(periods, start - timedelta(days=1)) is None
+    for offset in range((end - start).days + 1):
+        assert pause_until_on_day(periods, start + timedelta(days=offset)) == end
+    assert pause_until_on_day(periods, end + timedelta(days=1)) is None
 
 
 def test_changing_the_duration_preserves_prior_days():

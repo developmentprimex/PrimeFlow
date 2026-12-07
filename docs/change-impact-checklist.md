@@ -764,8 +764,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Formularët «Nga» dhe «Deri» ruajnë `pause_from` dhe kohëzgjatjen përfshirëse
   `pause_days` veç statusit. Kërkesat e vjetra pa `pause_from` fillojnë sot.
   Një pauzë e planifikuar mund të ndryshohet ose të hiqet para fillimit.
-  PX Notes, PX JAV dhe Edit Note nga raportet lexojnë të dyja datat e
-  intervaleve aktive ose të planifikuara nga `/tasks/by-ga-notes/summary`.
+  PX Notes, PX JAV dhe Edit Note nga raportet lexojnë datat e pauzave nga
+  `/tasks/by-ga-notes/summary`. Editori paraqet bashkë datat e njëpasnjëshme
+  të pauzës edhe kur një ndryshim e ka ndarë historikun në disa intervale.
+  Fusha «Nga» shfaq fillimin e ruajtur, ndërsa ruajtja ndryshon nga sot e tutje.
   Kontrollo rihapjen e formularit pasi të zgjatet një pauzë, fillimin e
   ruajtur të një pauze aktive dhe shfaqjen e një pauze të ardhshme në formular.
   Kontrolli i përbashkët i pauzës merr datat ISO të vlefshme nga `DateInput`.
