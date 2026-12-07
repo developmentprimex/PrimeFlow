@@ -911,22 +911,29 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   e ruan numrin, dhe numrat nuk ripërdoren. Dokumentet ekzistuese u numëruan sipas
   datës nga `knowledge-ids.json` pranë `config.json` (`proposals.id_baseline`).
   Lloji kërkohet te `propose_change` (connector), te Propozo knowledge dhe del te:
-  Për shqyrtim, Propozimet e mia, detajet, Knowledge i miratuar, Dosjet e
-  serverit (`/knowledge/proposals/ids`; stafi pa rol shqyrtuesi sheh vetëm
-  `00_PX_BASICS`) dhe titulli i PX Note `PRP:KNOWLEDGE <PX OSE PROJEKTI>: <KODI> <TITULLI>`.
-- Kopja në Files e një propozimi të miratuar quhet `ID TITULLI.md` dhe ka në krye
-  ID-në, versionin, kush e propozoi, kush e miratoi dhe datat (shërbimi Knowledge,
-  `file_header`; ndryshimet e miratuara e rifreskojnë skedarin). Emrat i dërgon
-  PrimeFlow te vendimi (`reviewer_name`, `proposer_name`). Knowledge i miratuar e
-  tregon të njëjtën gjë mbi tekstin e dokumentit, nga `history` te
-  `/knowledge/intake/library/document`. Dokumentet e importuara (Word/PDF) nuk
+  Për shqyrtim, Propozimet e mia, detajet, Knowledge, Dosjet e
+  serverit (`/knowledge/proposals/ids`, për çdo përdorues) dhe titulli i PX Note `PRP:KNOWLEDGE <PX OSE PROJEKTI>: <KODI> <TITULLI>`.
+- Kopja në Files e një propozimi të miratuar quhet `ID TITULLI.md`: fillon me tekstin
+  dhe poshtë ka "Të dhënat e dokumentit" (ID, versioni, kush e propozoi dhe kush e
+  miratoi me datë e orë, ndryshimi i fundit dhe çdo ndryshim i mëparshëm) dhe
+  "Nga propozimi" (rreshtat `**Burimi:**`, `**Data:**` … nën titull; shërbimi
+  Knowledge, `file_header`, `split_details`, `files_text`; ndryshimet e miratuara e
+  rifreskojnë skedarin, kopjet me renditjen e vjetër kthehen në nisje). Emrat i dërgon
+  PrimeFlow te vendimi (`reviewer_name`, `proposer_name`). Faqja Knowledge e
+  tregon njësoj: teksti sipër, të dhënat poshtë (`history` te
+  `/knowledge/intake/library/document`, `lib/knowledge-document.ts`). Dokumentet e importuara (Word/PDF) nuk
   ndryshohen; aty del vetëm data e importit.
-- Faqja Knowledge PX bashkon Knowledge-in e miratuar (ish-Biblioteka), Propozo knowledge, propozimet e
-  autorit dhe pamjet e menaxhimit. Knowledge i miratuar lexon PX (për të gjithë),
-  pemën `00_PX_BASICS` (Burimet e përbashkëta) dhe publikimet sipas lejeve të
-  projektit. Propozo knowledge dërgon draftet me burime për shqyrtim; dosja
+- Faqja Knowledge PX bashkon Knowledge (ish-Knowledge i miratuar, ish-Biblioteka), Propozo knowledge, propozimet e
+  autorit dhe pamjet e menaxhimit. Çdo përdorues aktiv i PrimeFlow lexon
+  Knowledge-in e PX-it, të çdo projekti dhe departamenti: Knowledge,
+  Burimet e përbashkëta (gjithë pema `00_PX_BASICS`, `02_PROJECTS`,
+  `07_DEPARTMENTS`, vetëm lexim) dhe konektori Knowledge (OAuth pa listë
+  email-esh; shërbimi Knowledge jep qasjen me hyrjen `"*"` në `access.json`).
+  Personi që e propozoi një dokument mund ta miratojë edhe vetë. Propozo knowledge dërgon draftet me burime për shqyrtim; dosja
   vendoset nga lloji. Pas miratimit,
   drafti dhe skedarët burimorë të ngarkimit ruhen në të njëjtën nëndosje private.
+  Për shqyrtim dhe Propozimet e mia tregojnë emrin e skedarit në Files (`files_path`
+  nga shërbimi; para miratimit pa ID), jo shtegun e brendshëm të propozimit.
   Kontrollo lejen e autorit në projekt, skedarët PDF/DOCX/XLSX, burimet
   në draft, dosjen e llojit, shkarkimin e origjinaleve nga shqyrtuesi
   dhe leximin përmes connector-it pas miratimit. Raportet dhe eksportet

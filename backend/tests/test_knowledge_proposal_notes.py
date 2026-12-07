@@ -174,7 +174,7 @@ def test_unknown_account_is_not_used_as_note_author():
     assert notes._uuid("not-a-uuid") is None
 
 
-def test_knowledge_ids_are_filtered_for_staff_who_are_not_reviewers(monkeypatch):
+def test_every_user_sees_the_knowledge_ids_of_every_project(monkeypatch):
     import json
     from types import SimpleNamespace
 
@@ -191,10 +191,10 @@ def test_knowledge_ids_are_filtered_for_staff_who_are_not_reviewers(monkeypatch)
         response = asyncio.run(api.knowledge_ids(SimpleNamespace(role=role)))
         return response.body, [item["knowledge_id"] for item in json.loads(response.body)["ids"]]
 
-    assert read(UserRole.STAFF)[1] == ["PX-DEF-001", "PX-DEF-009"]
-    body, visible = read(UserRole.MANAGER)
-    assert visible == ["PX-DEF-001", "PX-DEF-009", "MST-CHK-001"]
-    assert b"secret" not in body
+    for role in (UserRole.STAFF, UserRole.MANAGER):
+        body, visible = read(role)
+        assert visible == ["PX-DEF-001", "PX-DEF-009", "MST-CHK-001"]
+        assert b"secret" not in body
 
 
 def test_primeflow_upload_requires_a_document_type():

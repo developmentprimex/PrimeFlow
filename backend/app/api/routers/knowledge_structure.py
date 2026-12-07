@@ -66,7 +66,7 @@ WINDOWS_DEVICE = re.compile(r"(?i)(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT
 Reviewer = Annotated[User, Depends(require_manager_or_admin)]
 Reader = Annotated[User, Depends(get_current_user)]
 RelativePath = Annotated[str, Query(min_length=1, max_length=4096)]
-SHARED_PATH = "00_PX_BASICS"  # PX knowledge, readable by all staff
+SHARED_PATH = "00_PX_BASICS"  # opened first; every user reads all of PX, the projects and departments
 _mutation_lock = Lock()
 
 
@@ -426,17 +426,15 @@ def send_file(path: str, preview: bool) -> StreamingResponse:
 
 
 def shared_path(path: str) -> str:
-    if path != SHARED_PATH and not path.startswith(SHARED_PATH + "/"):
+    if path.split("/", 1)[0] not in VISIBLE_ROOTS:
         raise HTTPException(404, "Shtegu nuk u gjet.")
     return path
 
 
 @router.get("/shared/structure")
 def shared_structure(_: Reader) -> JSONResponse:
-    root = structure_root()
-    shared = existing_path(root, SHARED_PATH)
     try:
-        return JSONResponse(folder_tree(shared.parent, {shared.name}), headers=PRIVATE_HEADERS)
+        return JSONResponse(folder_tree(structure_root()), headers=PRIVATE_HEADERS)
     except OSError:
         raise HTTPException(503, "Knowledge General nuk është i disponueshëm.") from None
 

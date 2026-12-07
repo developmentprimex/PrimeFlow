@@ -21,7 +21,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, require_manager_or_admin
 from app.config import settings
 from app.db import get_db
-from app.models.enums import UserRole
 from app.models.oauth import OAuthClient
 from app.models.user import User
 
@@ -34,7 +33,7 @@ ATTACHMENT_EXTENSIONS = {".pdf", ".docx", ".xlsx"}
 
 _unavailable = "Shërbimi i propozimeve nuk është i disponueshëm."
 _decision_errors = {
-    403: "Propozimin nuk mund ta miratojë personi që e dërgoi. Duhet një menaxher tjetër; refuzimi lejohet.",
+    403: "Nuk ke leje për këtë vendim.",
     404: "Propozimi nuk u gjet.",
     409: "Propozimi ka ndryshuar ose është shqyrtuar. Rifresko të dhënat dhe kontrollo gjendjen e tij.",
     422: "Të dhënat e propozimit ose të vendimit nuk janë të vlefshme.",
@@ -193,19 +192,16 @@ async def list_proposals(
     return await _people_response(db, "GET", params=params)
 
 
-SHARED_FILES_PREFIX = "00_px_basics/"  # PX knowledge, readable by all staff
 ID_FIELDS = ("knowledge_id", "doc_type", "type_name", "title", "display_title", "files_path", "project_id", "source_date")
 
 
 @router.get("/ids")
-async def knowledge_ids(user: Annotated[User, Depends(get_current_user)]) -> JSONResponse:
-    """Knowledge IDs (e.g. PX-RR-001) by Files path. Staff who are not reviewers see PX knowledge only."""
+async def knowledge_ids(_: Annotated[User, Depends(get_current_user)]) -> JSONResponse:
+    """Knowledge IDs (e.g. PX-RR-001) by Files path, for every user: PX, the projects and the departments."""
     result = await _service_json("GET", "/ids", max_response_bytes=2 * 1024 * 1024)
-    reviewer = user.role in {UserRole.ADMIN, UserRole.MANAGER}
     items = [
         {key: item.get(key) for key in ID_FIELDS}
         for item in result.get("ids", []) if isinstance(item, dict) and isinstance(item.get("files_path"), str)
-        and (reviewer or item["files_path"].casefold().startswith(SHARED_FILES_PREFIX))
     ]
     return JSONResponse({"ids": items}, headers={"Cache-Control": "no-store"})
 

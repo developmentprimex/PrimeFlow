@@ -56,8 +56,10 @@ claude.ai ──HTTPS──> api-flow.primexeu.com  /.well-known/oauth-authoriza
 
 Knowledge PX regjistrohet si resource i veçantë dhe autorizon vetëm scope-in `knowledge.read`.
 Për provën duhen `MCP_KNOWLEDGE_ENABLED=true`, URL-ja HTTPS e MCP-së së provës te
-`MCP_KNOWLEDGE_RESOURCE_URL`, lista `MCP_KNOWLEDGE_ALLOWED_EMAILS` dhe një sekret i
-veçantë te `MCP_KNOWLEDGE_INTROSPECTION_SECRET`. Vendos callback-et e sakta të klientëve
+`MCP_KNOWLEDGE_RESOURCE_URL` dhe një sekret i veçantë te
+`MCP_KNOWLEDGE_INTROSPECTION_SECRET`. Çdo përdorues aktiv i PrimeFlow mund ta lidhë
+konektorin; projektet që lexon i jep `access.json` i shërbimit Knowledge (hyrja `"*"`
+vlen për të gjithë). Vendos callback-et e sakta të klientëve
 të Knowledge PX te `MCP_KNOWLEDGE_ALLOWED_REDIRECT_URIS`. Për Knowledge PX lejohen callback-e të plota HTTPS. Knowledge PX duhet ta dërgojë `resource`
 në kërkesën e autorizimit dhe listën e vet të `scopes_supported` në metadata-n e MCP-së.
 Metadata e autorizimit vjen nga i njëjti issuer. Consent-i identifikon leximin e Knowledge PX.

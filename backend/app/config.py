@@ -66,7 +66,6 @@ class Settings(BaseSettings):
     MCP_ASSISTANT_INTERNAL_SECRET: str | None = None
     MCP_KNOWLEDGE_ENABLED: bool = False
     MCP_KNOWLEDGE_RESOURCE_URL: str = ""
-    MCP_KNOWLEDGE_ALLOWED_EMAILS: str = ""
     MCP_KNOWLEDGE_ALLOWED_REDIRECT_URIS: str = "https://claude.ai/api/mcp/auth_callback"
     MCP_KNOWLEDGE_INTROSPECTION_SECRET: SecretStr | None = None
     MCP_KNOWLEDGE_INTROSPECTION_SECRET_FILE: str = ""

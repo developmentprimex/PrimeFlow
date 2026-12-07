@@ -507,7 +507,7 @@ export function StructureTree({ shared = false }: { shared?: boolean }) {
           <nav aria-label="Dosjet" className="max-h-[60vh] overflow-auto border-b md:max-h-[74vh] md:border-r md:border-b-0">
             {state.data.folders.length > 0 ? (
               <ul className="space-y-0.5 p-2 text-sm">
-                {state.data.folders.map((node) => <FolderBranch key={node.name} node={node} parent={shared ? "00_PX_BASICS" : ""} selected={selected}
+                {state.data.folders.map((node) => <FolderBranch key={node.name} node={node} parent="" selected={selected}
                   expanded={expanded} onSelect={select} onToggle={toggle} />)}
               </ul>
             ) : <p className="p-4 text-sm text-muted-foreground">Nuk ka dosje për t’u shfaqur.</p>}

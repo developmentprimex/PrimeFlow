@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { BookOpen, ClipboardCheck, Download, Eye, FileText, FolderTree, History, Plus } from "lucide-react"
 
 import { IntakeForm } from "@/components/knowledge/knowledge-intake-page"
@@ -13,10 +13,11 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useAuth } from "@/lib/auth"
 import { knowledgeTitle } from "@/lib/knowledge-doc-types"
+import { detailParts, splitDocumentDetails } from "@/lib/knowledge-document"
 import { cn } from "@/lib/utils"
 
 const sections = [
-  { id: "", label: "Knowledge i miratuar", icon: BookOpen },
+  { id: "", label: "Knowledge", icon: BookOpen },
   { id: "te-mijat", label: "Propozimet e mia", icon: History },
   { id: "shqyrtim", label: "Për shqyrtim", icon: ClipboardCheck, reviewer: true },
   { id: "struktura", label: "Dosjet e serverit", icon: FolderTree, reviewer: true },
@@ -26,6 +27,7 @@ const general = "PX_GLOBAL"
 const projectName = (id: string) => id === general ? "PX (për të gjithë)" : id
 const sectionHref = (id: string) => id ? `/knowledge?pamja=${id}` : "/knowledge"
 const dates = new Intl.DateTimeFormat("sq", { dateStyle: "medium" })
+const times = new Intl.DateTimeFormat("sq", { dateStyle: "medium", timeStyle: "short" })
 
 type DocumentItem = {
   id: string
@@ -49,33 +51,53 @@ type VersionRecord = {
 type LibraryDocument = DocumentItem & { text: string; attachments: Attachment[]; history?: VersionRecord[] }
 
 const day = (value?: string | null) => value ? dates.format(new Date(value)) : "—"
+// Approvals and changes carry a time; an imported document only has its date.
+const moment = (value?: string | null) => !value ? "—" : /T\d{2}:\d{2}/.test(value) ? times.format(new Date(value)) : day(value)
 const person = (value?: string | null) => value?.trim() || "I panjohur"
 
-/** Who proposed and approved the document, and every later change. */
-function DocumentRecord({ history }: { history: VersionRecord[] }) {
+/** Below the text: who proposed and approved the document, the last change and every earlier one, with times. */
+function DocumentRecord({ history, details }: { history: VersionRecord[]; details: string[] }) {
   const first = history.at(-1)
-  if (!first) return null
-  const changes = history.slice(0, -1)
+  const latest = history[0]
+  const changes = history.slice(1, -1)
+  if (!first && details.length === 0) return null
   return (
     <section aria-label="Të dhënat e dokumentit" className="space-y-1.5 rounded-md border bg-muted/20 px-3 py-2.5 text-sm">
-      {first.imported ? (
+      <h3 className="font-semibold">Të dhënat e dokumentit</h3>
+      {first && (first.imported ? (
         <p><span className="text-muted-foreground">Importuar para Knowledge PX:</span> {day(first.decided_at)}</p>
       ) : (
         <>
           <p><span className="text-muted-foreground">Propozuar nga:</span> {person(first.proposer)}
-            {first.channel ? <span className="text-muted-foreground"> përmes {first.channel}</span> : null} · {day(first.created_at)}</p>
-          <p><span className="text-muted-foreground">Miratuar nga:</span> {person(first.decided_by_name)} · {day(first.decided_at)}</p>
+            {first.channel ? <span className="text-muted-foreground"> përmes {first.channel}</span> : null} · {moment(first.created_at)}</p>
+          <p><span className="text-muted-foreground">Miratuar nga:</span> {person(first.decided_by_name)} · {moment(first.decided_at)}</p>
         </>
+      ))}
+      {latest && first && latest !== first && (
+        <p><span className="text-muted-foreground">Ndryshimi i fundit (v{latest.version}):</span> propozuar nga {person(latest.proposer)}
+          {latest.channel ? <span className="text-muted-foreground"> përmes {latest.channel}</span> : null} · {moment(latest.created_at)},
+          miratuar nga {person(latest.decided_by_name)} · {moment(latest.decided_at)}</p>
       )}
       {changes.length > 0 && (
         <div className="pt-1">
-          <p className="text-muted-foreground">Ndryshimet:</p>
+          <p className="text-muted-foreground">Ndryshimet e mëparshme:</p>
           <ul className="list-disc space-y-0.5 pl-5">
             {changes.map((change) => (
               <li key={change.version}>
-                v{change.version}: propozuar nga {person(change.proposer)}, miratuar nga {person(change.decided_by_name)} · {day(change.decided_at)}
+                v{change.version}: propozuar nga {person(change.proposer)} · {moment(change.created_at)}, miratuar nga {person(change.decided_by_name)} · {moment(change.decided_at)}
               </li>
             ))}
+          </ul>
+        </div>
+      )}
+      {details.length > 0 && (
+        <div className="pt-1">
+          <p className="text-muted-foreground">Nga propozimi:</p>
+          <ul className="list-disc space-y-0.5 pl-5">
+            {details.map((line) => {
+              const { label, value } = detailParts(line)
+              return <li key={line}>{label ? <><span className="text-muted-foreground">{label}:</span> {value}</> : value}</li>
+            })}
           </ul>
         </div>
       )}
@@ -90,6 +112,7 @@ function PublishedDocument({ project, item, onClose }: { project: string; item: 
   const [busy, setBusy] = useState(false)
   const [pdf, setPdf] = useState<{ name: string; url: string }>()
   const query = new URLSearchParams({ project_id: project, document_id: item.id }).toString()
+  const shown = useMemo(() => document ? splitDocumentDetails(document.text) : undefined, [document])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -140,8 +163,8 @@ function PublishedDocument({ project, item, onClose }: { project: string; item: 
           </>
         ) : document ? (
           <>
-            {document.history && <DocumentRecord history={document.history} />}
-            <div className="max-h-[50dvh] overflow-auto whitespace-pre-wrap wrap-anywhere rounded-md border bg-muted/30 p-4 text-sm leading-relaxed">{document.text}</div>
+            <div className="max-h-[50dvh] overflow-auto whitespace-pre-wrap wrap-anywhere rounded-md border bg-muted/30 p-4 text-sm leading-relaxed">{shown?.text}</div>
+            <DocumentRecord history={document.history ?? []} details={shown?.details ?? []} />
             {document.attachments.length > 0 && (
               <section className="space-y-2">
                 <h3 className="text-sm font-semibold">Skedarët burimorë</h3>

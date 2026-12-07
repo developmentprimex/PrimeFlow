@@ -42,7 +42,6 @@ class KnowledgeOAuthTests(unittest.IsolatedAsyncioTestCase):
             "MCP_ASSISTANT_INTERNAL_SECRET": "test-only-assistant-secret",
             "MCP_KNOWLEDGE_ENABLED": True,
             "MCP_KNOWLEDGE_RESOURCE_URL": KNOWLEDGE,
-            "MCP_KNOWLEDGE_ALLOWED_EMAILS": "staff@example.test",
             "MCP_KNOWLEDGE_ALLOWED_REDIRECT_URIS": CALLBACK,
             "MCP_KNOWLEDGE_INTROSPECTION_SECRET": SecretStr(KNOWLEDGE_SECRET),
             "OAUTH_ALLOWED_REDIRECT_URIS": CALLBACK,
@@ -140,9 +139,6 @@ class KnowledgeOAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(consent["allowed"])
         self.assertEqual(consent["scope"], KNOWLEDGE_SCOPE)
         self.returns(pending)
-        with patch.object(settings, "MCP_KNOWLEDGE_ALLOWED_EMAILS", ""):
-            self.assertEqual((await self.http.post(path + "/approve")).status_code, 403)
-        self.returns(pending)
         approval = await self.http.post(path + "/approve")
         self.assertEqual(approval.status_code, 200, approval.text)
         code = parse_qs(urlsplit(approval.json()["redirect_url"]).query)["code"][0]
@@ -197,9 +193,9 @@ class KnowledgeOAuthTests(unittest.IsolatedAsyncioTestCase):
             self.returns(row)
             response = await self.introspect()
             self.assertEqual(response.json(), {"active": False}, response.text)
-        self.returns(self.oauth_grant(), self.user)
-        with patch.object(settings, "MCP_KNOWLEDGE_ALLOWED_EMAILS", ""):
-            self.assertEqual((await self.introspect()).json(), {"active": False})
+        # Every active PrimeFlow user may use Knowledge PX; an inactive one may not.
+        self.returns(self.oauth_grant(), SimpleNamespace(id=self.user.id, email="staff@example.test", is_active=False))
+        self.assertEqual((await self.introspect()).json(), {"active": False})
         self.returns(self.oauth_grant(), self.user)
         response = await self.introspect()
         self.assertEqual(response.status_code, 200, response.text)

@@ -159,24 +159,30 @@ class KnowledgeStructureTests(IsolatedAsyncioTestCase):
             result = await self.client.get(f"{self.url}/{endpoint}", params={"path": project})
             self.assertEqual(result.status_code, 403)
 
-    async def test_staff_reads_px_knowledge_only(self):
+    async def test_staff_reads_every_project_but_not_the_ga_private_folder(self):
         shared = "00_PX_BASICS/01_DEFINIME"
-        for folder in (shared, "00_PX_BASICS/02_RREGULLORE", "02_PROJECTS/MST", "07_DEPARTMENTS/GD"):
+        for folder in (shared, "02_PROJECTS/MST", "07_DEPARTMENTS/GD", "06_GA_PRIVATE"):
             (self.root / folder).mkdir(parents=True)
             (self.root / folder / "sample.txt").write_bytes(b"sample")
         self.user.role = UserRole.STAFF
         url = "/api/knowledge/shared/structure"
         tree = await self.client.get(url)
-        self.assertEqual(tree.json()["folders"], [{"name": "00_PX_BASICS", "children": [
-            {"name": "01_DEFINIME", "children": []}, {"name": "02_RREGULLORE", "children": []},
-        ]}])
-        files = await self.client.get(f"{url}/files", params={"path": shared})
+        self.assertEqual(tree.json()["folders"], [
+            {"name": "00_PX_BASICS", "children": [{"name": "01_DEFINIME", "children": []}]},
+            {"name": "02_PROJECTS", "children": [{"name": "MST", "children": []}]},
+            {"name": "07_DEPARTMENTS", "children": [{"name": "GD", "children": []}]},
+        ])
+        files = await self.client.get(f"{url}/files", params={"path": "02_PROJECTS/MST"})
         self.assertEqual(files.json()["files"][0]["name"], "sample.txt")
         self.assertFalse(files.json()["can_rename"])
-        for path, status in ((shared, 200), ("00_PX_BASICS/02_RREGULLORE", 200), (f"{shared}/../../02_PROJECTS", 404),
-                             ("02_PROJECTS/MST", 404), ("07_DEPARTMENTS/GD", 404)):
+        for path, status in ((shared, 200), ("02_PROJECTS/MST", 200), ("07_DEPARTMENTS/GD", 200),
+                             ("06_GA_PRIVATE", 404), (f"{shared}/../../06_GA_PRIVATE", 404)):
             result = await self.client.get(f"{url}/file", params={"path": f"{path}/sample.txt", "preview": True})
-            self.assertEqual(result.status_code, status)
+            self.assertEqual(result.status_code, status, path)
+        # Reading is all staff get: uploads stay with managers.
+        upload = await self.client.post("/api/knowledge/structure/upload", data={"path": "02_PROJECTS/MST"},
+                                        files={"file": ("x.pdf", b"%PDF")})
+        self.assertEqual(upload.status_code, 403)
 
     async def test_manager_uploads_and_soft_deletes_files_inside_units(self):
         project = "02_PROJECTS/MST"

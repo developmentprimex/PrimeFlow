@@ -144,7 +144,7 @@ const navGroups: NavGroup[] = [
     label: "Knowledge PX",
     icon: BookOpen,
     items: [
-      { href: "/knowledge", label: "Knowledge i miratuar", icon: BookOpen, exact: true },
+      { href: "/knowledge", label: "Knowledge", icon: BookOpen, exact: true },
       { href: "/knowledge/prompts", label: "Prompts", icon: Sparkles },
       { href: "/knowledge/definime", label: "Definime", icon: BookA },
       { href: "/knowledge/rregullore", label: "Rregullore", icon: Scale },

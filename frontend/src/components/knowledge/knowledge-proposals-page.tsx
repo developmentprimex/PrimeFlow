@@ -45,6 +45,21 @@ type Proposal = {
   // Knowledge type (DEF, RR, CHK, TRJ, PRM) and the ID given at approval, e.g. PX-RR-001.
   doc_type?: string | null
   knowledge_id?: string | null
+  // The name people see in Files (not the internal proposal path); pending: the ID goes in front at approval.
+  files_path?: string | null
+  files_name_pending?: boolean
+}
+
+/** Where the document is (or will be) in Files, with its readable name. */
+function FilesDestination({ proposal }: { proposal: Proposal }) {
+  if (proposal.files_path) {
+    return proposal.files_name_pending
+      ? <KnowledgeDestination path={proposal.files_path} label="Destinacioni në Files"
+          note={proposal.doc_type ? "Pas miratimit, para emrit vendoset ID-ja (p.sh. PX-RR-006)." : undefined} />
+      : <KnowledgeDestination path={proposal.files_path} label="Dokumenti në Files" />
+  }
+  // An update of a document without a Files copy names the document it changes.
+  return proposal.kind === "UPDATE" && proposal.target_path ? <KnowledgeDestination path={proposal.target_path} /> : null
 }
 
 type ProposalAttachment = { name: string; sha256: string }
@@ -116,7 +131,7 @@ function ProposalFacts({ proposal }: { proposal: Proposal }) {
         <div><dt className="text-muted-foreground">ID</dt><dd className="font-mono">{proposal.knowledge_id
           ?? (proposal.doc_type ? <span className="font-sans text-muted-foreground">Jepet pas miratimit</span> : "—")}</dd></div>
       </dl>
-      {proposal.target_path ? <KnowledgeDestination path={proposal.target_path} /> : null}
+      <FilesDestination proposal={proposal} />
     </div>
   )
 }
@@ -154,7 +169,9 @@ function ProposalOutcome({ proposal }: { proposal: Proposal }) {
       </div>
       {proposal.decided_by ? <p className="wrap-anywhere"><span className="text-muted-foreground">Shqyrtuar nga</span> {proposal.decided_by_name || proposal.decided_by}</p> : null}
       {proposal.decision_comment ? <p className="whitespace-pre-wrap wrap-anywhere">{proposal.decision_comment}</p> : null}
-      {proposal.document_id ? <p className="wrap-anywhere"><span className="text-muted-foreground">Dokumenti</span> {proposal.document_id}</p> : null}
+      {proposal.status === "PUBLISHED" && (proposal.files_path || proposal.document_id) ? (
+        <p className="wrap-anywhere"><span className="text-muted-foreground">Dokumenti në Files</span> {proposal.files_path ?? proposal.document_id}</p>
+      ) : null}
     </section>
   )
 }

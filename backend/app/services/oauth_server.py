@@ -88,7 +88,7 @@ def granted_scope(requested: str | None) -> str:
 class ResourceGrant:
     url: str
     scope: str
-    allowed_emails: frozenset[str]
+    allowed_emails: frozenset[str] | None  # None: every active PrimeFlow user
     redirects: str
 
     def allows_redirect(self, uri: str) -> bool:
@@ -97,6 +97,8 @@ class ResourceGrant:
         return redirect_uri_is_allowed(uri, self.redirects)
 
     def allows_user(self, email: str | None) -> bool:
+        if self.allowed_emails is None:
+            return bool(email)
         return bool(email) and email.strip().casefold() in self.allowed_emails
 
 
@@ -138,8 +140,8 @@ def knowledge_resource() -> ResourceGrant | None:
         (settings.MCP_ASSISTANT_INTERNAL_SECRET or "").encode("utf-8"),
     ):
         return None
-    emails = frozenset(email.casefold() for email in _csv(settings.MCP_KNOWLEDGE_ALLOWED_EMAILS))
-    return ResourceGrant(url, KNOWLEDGE_SCOPE, emails, settings.MCP_KNOWLEDGE_ALLOWED_REDIRECT_URIS)
+    # Every active PrimeFlow user may connect; Knowledge PX decides what each one reads.
+    return ResourceGrant(url, KNOWLEDGE_SCOPE, None, settings.MCP_KNOWLEDGE_ALLOWED_REDIRECT_URIS)
 
 
 def assistant_resource() -> ResourceGrant | None:
