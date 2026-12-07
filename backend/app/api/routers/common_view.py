@@ -56,8 +56,9 @@ router = APIRouter()
 FEEDBACK_DAILY_MARKER = "[EVERYDAY]"
 
 
-KNOWN_INCLUDES = {"users", "departments", "entries", "meetings", "system_tasks", "tasks"}
+KNOWN_INCLUDES = {"users", "departments", "entries", "meetings", "system_tasks", "tasks", "short_tasks"}
 DEFAULT_INCLUDES = ["users", "departments", "entries", "meetings", "system_tasks", "tasks"]
+SHORT_WEEK_TASK_MARKERS = {"FLAG", "F", "CLIENT_URGENT"}
 BUCKETS = [
     "late",
     "absent",
@@ -528,6 +529,9 @@ async def _build_common_view(
                 requested.append(cleaned)
     if not requested:
         requested = list(DEFAULT_INCLUDES)
+    include_short_tasks = "short_tasks" in requested
+    if include_short_tasks and "tasks" not in requested:
+        requested.append("tasks")
 
     week_start_date = _week_start_for(week_start)
     week_end = week_start_date + timedelta(days=6)
@@ -814,7 +818,8 @@ async def _build_common_view(
             )
         stmt = stmt.where(common_view_task_date_window_filter(week_start_date, week_end))
         tasks = (await db.execute(stmt.order_by(Task.created_at))).scalars().all()
-        tasks = [t for t in tasks if _should_include_task(t)]
+        if not include_short_tasks:
+            tasks = [t for t in tasks if _should_include_task(t)]
         missing_confirmer_ids = {task.confirmation_assignee_id for task in tasks if task.confirmation_assignee_id} - users_map.keys()
         inactive_confirmers = {}
         if missing_confirmer_ids:
@@ -947,6 +952,8 @@ async def _build_common_view(
             if not task_dates:
                 continue
 
+            has_task_row = t.is_1h_report or t.is_bllok or t.is_r1 or t.is_personal
+            include_regular_task = not include_short_tasks or _should_include_task(t)
             for task_date in task_dates:
                 pause_label = pause_label_on_day(t.pause_periods, task_date)
                 one_h_slot_date = (
@@ -1081,13 +1088,14 @@ async def _build_common_view(
                             **confirmation_fields,
                         }
                     )
-                if (
-                    t.is_deadline_important
-                    or title_has_eight_am_indicator(
-                        display_title or t.title,
-                        is_system_task=is_system_task,
-                    )
-                ) and not (t.is_1h_report or t.is_bllok or t.is_r1 or t.is_personal):
+                has_short_marker = include_short_tasks and not SHORT_WEEK_TASK_MARKERS.isdisjoint((marker or "").split(","))
+                if not has_task_row and (
+                    has_short_marker
+                    or (include_regular_task and (
+                        t.is_deadline_important
+                        or title_has_eight_am_indicator(display_title or t.title, is_system_task=is_system_task)
+                    ))
+                ):
                     items["important"].append(
                         {
                             "id": f"task:{t.id}:{task_date.isoformat()}",
@@ -1157,7 +1165,7 @@ async def _build_common_view(
                     if not t.is_personal and confirmation_owner in {"KA", "GENT"}:
                         items["personal"].append({**waiting_task, "status": task_status})
 
-            if t.project_id:
+            if include_regular_task and t.project_id:
                 project = projects.get(t.project_id)
                 # Project activity only controls PRJK visibility; retain task history in 1H/BLL/etc.
                 if not project or not project.is_active:
@@ -1284,6 +1292,8 @@ async def _build_common_view(
                 item["weekly_planner_sort"] = weekly_planner_sort(item)
 
         included.append("tasks")
+        if include_short_tasks:
+            included.append("short_tasks")
         _time_end("tasks", ts)
 
     if "meetings" in requested:
