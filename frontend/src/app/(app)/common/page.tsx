@@ -116,6 +116,7 @@ type CommonType =
   | "problem"
   | "feedback"
   | "priority"
+  | "important"
   | "diamond"
   | "bz"
 
@@ -149,6 +150,7 @@ const COMMON_PRINT_ROW_ORDER: readonly CommonType[] = [
   "oneHNoSlot",
   "r1",
   ...PERSONAL_ROW_IDS,
+  "important",
   "priority",
   "diamond",
   "problem",
@@ -681,8 +683,9 @@ type CommonBucket =
   | "problems"
   | "feedback"
   | "priority"
+  | "important"
   | "bz"
-type FastTaskRowId = "blocked" | "oneH" | "personal" | PersonalRowId | "r1" | "waitingClient" | "waitingConfirmation" | "paused"
+type FastTaskRowId = "blocked" | "oneH" | "personal" | PersonalRowId | "r1" | "waitingClient" | "waitingConfirmation" | "paused" | "important"
 type OneHSlotRowId = "oneH" | "oneH10" | "oneH11" | "oneH1150" | "oneH1420" | "oneH1550" | "oneHNoSlot"
 type FastTaskEntry = BlockedItem | OneHItem | PersonalItem | R1Item
 type CommonWeekTableEntry =
@@ -730,6 +733,7 @@ type CommonViewPayload = {
     problems: ProblemItem[]
     feedback: FeedbackItem[]
     priority: PriorityItem[]
+    important?: OneHItem[]
     bz: BzItem[]
   }
   guardrails: CommonViewGuardrails
@@ -1379,7 +1383,7 @@ const entryAssignees = (entry: { assignees?: string[]; person?: string; owner?: 
     ? entry.assignees
     : normalizeAssigneeList(entry.person || entry.owner || "")
 const isFastTaskRowId = (rowId: CommonType): rowId is FastTaskRowId | OneHSlotRowId =>
-  rowId === "blocked" || isOneHSlotRowId(rowId) || rowId === "personal" || isPersonalRowId(rowId) || rowId === "r1" || rowId === "waitingClient" || rowId === "waitingConfirmation" || rowId === "paused"
+  rowId === "blocked" || isOneHSlotRowId(rowId) || rowId === "personal" || isPersonalRowId(rowId) || rowId === "r1" || rowId === "waitingClient" || rowId === "waitingConfirmation" || rowId === "paused" || rowId === "important"
 const isPrintDedupeTaskRowId = (rowId: CommonType) =>
   rowId === "blocked" || isOneHSlotRowId(rowId) || rowId === "personal" || isPersonalRowId(rowId) || rowId === "r1" || rowId === "waitingClient" || rowId === "paused"
 const isShtypiTaskRowId = (rowId: CommonType) =>
@@ -1480,12 +1484,14 @@ const getFastTaskDisplayNumber = (
 }
 
 
-type WeekTaskSource = "blocked" | "oneH" | "personal" | "r1" | "waitingConfirmation"
+type WeekTaskSource = "blocked" | "oneH" | "personal" | "r1" | "waitingConfirmation" | "important"
 
 const getShortWeekTaskPriority = (entry: FastTaskEntry) => {
   if (hasEightAmIndicator(entry.title, entry.isSystemTask)) return 0
   if (entry.isDeadlineImportant) return 1
-  if (splitTaskMarkers(entry.oneHMarker).includes("CLIENT_URGENT")) return 2
+  const markers = splitTaskMarkers(entry.oneHMarker)
+  if (markers.includes("CLIENT_URGENT")) return 2
+  if (markers.some(marker => marker === "FLAG" || marker === "F")) return 3
   return null
 }
 
@@ -1796,6 +1802,7 @@ export default function CommonViewPage() {
     problems: [] as ProblemItem[],
     feedback: [] as FeedbackItem[],
     priority: [] as PriorityItem[],
+    important: [] as OneHItem[],
     bz: [] as BzItem[],
   })
   const [dataLoaded, setDataLoaded] = React.useState(false)
@@ -2015,7 +2022,7 @@ export default function CommonViewPage() {
       entries: ["late", "absent", "leave", "externalHoliday", "problems", "feedback"],
       meetings: ["external", "internal"],
       system_tasks: ["bz"],
-      tasks: ["blocked", "oneH", "personal", "waitingConfirmation", "r1", "priority"],
+      tasks: ["blocked", "oneH", "personal", "waitingConfirmation", "r1", "priority", "important"],
     }),
     []
   )
@@ -2173,7 +2180,7 @@ export default function CommonViewPage() {
     if (periodCmp) return periodCmp
     const assigneeCmp = compareTaskAssigneeOrder(a, b)
     if (assigneeCmp) return assigneeCmp
-    const priorityCmp = (getShortWeekTaskPriority(a) ?? 3) - (getShortWeekTaskPriority(b) ?? 3)
+    const priorityCmp = (getShortWeekTaskPriority(a) ?? 4) - (getShortWeekTaskPriority(b) ?? 4)
     return priorityCmp || compareTaskOrder(a, b)
   }, [compareTaskAssigneeOrder, compareTaskOrder])
   const compareReportPrintOrder = React.useCallback(
@@ -3276,7 +3283,7 @@ export default function CommonViewPage() {
           isDone: isCommonTaskDone(status, item.isDone),
         }
       })
-      const normalizedOneH = payload.items.oneH.map((item: any) => {
+      const normalizeTask = (item: any): OneHItem => {
         const status = normalizeCommonTaskStatus(item.status, item.isDone)
         return {
           ...item,
@@ -3304,7 +3311,9 @@ export default function CommonViewPage() {
           status,
           isDone: isCommonTaskDone(status, item.isDone),
         }
-      })
+      }
+      const normalizedOneH = payload.items.oneH.map(normalizeTask)
+      const normalizedImportant = (payload.items.important ?? []).map(normalizeTask)
       const normalizePersonal = (item: any): PersonalItem => {
         const status = normalizeCommonTaskStatus(item.status, item.isDone)
         return {
@@ -3416,6 +3425,8 @@ export default function CommonViewPage() {
               next = { ...next, blocked: normalizedBlocked }
             } else if (bucket === "oneH") {
               next = { ...next, oneH: normalizedOneH }
+            } else if (bucket === "important") {
+              next = { ...next, important: normalizedImportant }
             } else if (bucket === "personal") {
               next = { ...next, personal: mergePersonalItems(normalizedPersonal) }
             } else if (bucket === "waitingConfirmation") {
@@ -3441,7 +3452,7 @@ export default function CommonViewPage() {
 
   const fetchCommonViewStage = React.useCallback(
     async (weekStartIso: string, includeList: string[]) => {
-      const includeKey = includeList.join(",")
+      const includeKey = (includeList.includes("tasks") ? [...includeList, "short_tasks"] : includeList).join(",")
       const freezeParam = freezeOneHSlots ? "&freeze_one_h_slots=true" : ""
       const cacheKey = [
         weekStartIso,
@@ -3515,6 +3526,7 @@ export default function CommonViewPage() {
                 problems: [],
                 feedback: [],
                 priority: [],
+                important: [],
                 bz: [],
               })
             }
@@ -3560,6 +3572,7 @@ export default function CommonViewPage() {
           problems: [] as ProblemItem[],
           feedback: [] as FeedbackItem[],
           priority: [] as PriorityItem[],
+          important: [] as OneHItem[],
           bz: [] as BzItem[],
         }
 
@@ -3924,6 +3937,7 @@ export default function CommonViewPage() {
             const assigneeLabel = assigneeNames.length ? assigneeNames.join(", ") : "Unknown"
             const departmentId =
               t.assignees?.find((a) => a.department_id)?.department_id || assignee?.department_id || t.department_id || undefined
+            const hasTaskRow = t.is_1h_report || t.is_bllok || t.is_r1 || t.is_personal
             
             const phaseValue = (t.phase || "").toUpperCase()
             const isCheckPhase = phaseValue === "CHECK" || phaseValue === "CONTROL"
@@ -4007,8 +4021,8 @@ export default function CommonViewPage() {
                   isSystemTask: Boolean(t.system_template_origin_id || t.system_task_slot_id),
                 })
               }
-              if (t.is_1h_report) {
-                allData.oneH.push({
+              if (t.is_1h_report || !hasTaskRow) {
+                const task: OneHItem = {
                   taskId: t.id,
                   title: t.title,
                   person: assigneeLabel,
@@ -4031,7 +4045,9 @@ export default function CommonViewPage() {
                   completedAt: t.completed_at || null,
                   confirmationOwner,
                   isSystemTask: Boolean(t.system_template_origin_id || t.system_task_slot_id),
-                })
+                }
+                if (t.is_1h_report) allData.oneH.push(task)
+                else if (getShortWeekTaskPriority(task) !== null) allData.important.push(task)
               }
               if (t.is_personal) {
                 allData.personal.push({
@@ -4709,6 +4725,7 @@ export default function CommonViewPage() {
           oneH: updateItems(current.oneH),
           personal: updateItems(current.personal),
           r1: updateItems(current.r1),
+          important: updateItems(current.important),
         }))
       }
 
@@ -4951,6 +4968,14 @@ export default function CommonViewPage() {
       .filter(matchesOneHMarkerFilter)
       .filter((x) => matchesKaGentFilter(x))
       .map(narrowAssigneesForSelectedUser)
+    const important = commonData.important
+      .filter((x) => inSelectedDates(x.date) && !fullyCoveredDates.has(x.date))
+      .filter((x) => matchesSelectedUserEntry(x) && !isUserHiddenOn(x.date, x.userId))
+      .filter(matchesTaskFocusFilter)
+      .filter(matchesColorFilter)
+      .filter(matchesOneHMarkerFilter)
+      .filter((x) => matchesKaGentFilter(x))
+      .map(narrowAssigneesForSelectedUser)
     const waitingConfirmation = commonData.waitingConfirmation
       .filter((entry) => inSelectedDates(entry.date) && !fullyCoveredDates.has(entry.date))
       .filter((entry) => matchesSelectedUserEntry(entry) || matchesSelectedUserId(entry.confirmationAssigneeId))
@@ -5048,6 +5073,7 @@ export default function CommonViewPage() {
       external,
       internal,
       r1,
+      important,
       problems,
       feedback,
       bz,
@@ -8051,6 +8077,7 @@ export default function CommonViewPage() {
     problem: "Probleme",
     feedback: "Feedback Note",
     priority: "Projektet me prioritet- qe kane taska",
+    important: "Detyra pa rresht të dedikuar në Common View Short.",
     diamond: "Review-t e përfunduara me diamant",
     bz: "Barazime - AM: 08:00-09:00/ 10:00-10:30/ 11:30-12:15 / PM:13:30-14:00/ 14:30-15:00 (VETEM PER URGJENCA)",
   }
@@ -9015,6 +9042,7 @@ export default function CommonViewPage() {
       internal: InternalItem[]
       bz: BzItem[]
       r1: R1Item[]
+      important: OneHItem[]
       problems: ProblemItem[]
       feedback: FeedbackItem[]
       priority: PriorityItem[]
@@ -9029,6 +9057,9 @@ export default function CommonViewPage() {
     const personal = tasksForWeekTable(filtered.personal, "personal")
     const r1 = tasksForWeekTable(filtered.r1, "r1")
     const waitingConfirmation = tasksForWeekTable(filtered.waitingConfirmation, "waitingConfirmation")
+    const important = shortWeek && typeFilters.size === 0
+      ? filtered.important.filter(entry => !isWaitingConfirmationTask(entry) && matchesShortWeekTask(entry, "important"))
+      : []
     const includeWaitingClientSource = (source: WeekTaskSource) =>
       !shortWeek || typeFilters.size === 0 || typeFilters.has(source)
     const taskRowSources = [
@@ -9036,6 +9067,7 @@ export default function CommonViewPage() {
       ...(includeWaitingClientSource("oneH") ? oneH : []),
       ...(includeWaitingClientSource("personal") ? personal : []),
       ...(includeWaitingClientSource("r1") ? r1 : []),
+      ...important,
     ]
     const waitingClient = taskRowSources.filter((entry) => isWaitingClientTask(entry) && !isPausedCommonTask(entry))
     const paused = [...taskRowSources, ...waitingConfirmation].filter(isPausedCommonTask)
@@ -9066,6 +9098,7 @@ export default function CommonViewPage() {
           internal: [],
           bz: [],
           r1: [],
+          important: [],
           problems: dailyProblems,
           feedback: dailyFeedback,
           priority: [],
@@ -9089,6 +9122,7 @@ export default function CommonViewPage() {
         internal: sortByTime(filtered.internal.filter((x) => x.date === iso), (x) => x.time, (x) => x.title),
         bz: sortByTime(filtered.bz.filter((x) => x.date === iso), (x) => x.time, (x) => x.title),
         r1: sortTasksByOrder(r1.filter((x) => x.date === iso && !isPausedCommonTask(x) && !isWaitingClientTask(x)), false),
+        important: sortTasksByOrder(important.filter((x) => x.date === iso && !isPausedCommonTask(x) && !isWaitingClientTask(x)), false),
         problems: [
           ...filtered.problems.filter((x) => !x.everyday && x.date === iso),
           ...dailyProblems,
@@ -9429,10 +9463,15 @@ export default function CommonViewPage() {
         })
       })
 
+  const otherWeekTasksRow: SwimlaneRow = {
+    id: "important", label: "Detyra të tjera", count: filtered.important.length,
+    headerClass: "swimlane-header", badgeClass: "swimlane-badge", items: [],
+  }
   const weekTableRows = tableDataByDay
-    ? orderCommonRowsForPrint(swimlaneRows).flatMap<{ row: SwimlaneRow; dayEntries: Record<string, CommonWeekTableEntry[]> }>((row) => {
+    ? orderCommonRowsForPrint(shortWeek ? [...swimlaneRows, otherWeekTasksRow] : swimlaneRows).flatMap<{ row: SwimlaneRow; dayEntries: Record<string, CommonWeekTableEntry[]> }>((row) => {
       if (shortWeek && !isFastTaskRowId(row.id)) return []
-      if (!showCard(row.id, row.items.length)) return []
+      const shortRowWithDerivedCount = shortWeek && (row.id === "paused" || row.id === "waitingClient" || row.id === "important")
+      if (!shortRowWithDerivedCount && !showCard(row.id, row.items.length)) return []
       if (!shortWeek && collapsedWeekRows.has(row.id)) return [{ row, dayEntries: {} }]
       const includeOneH = typeFilters.size === 0 || typeFilters.has("oneH")
       const includeR1 = typeFilters.size === 0 || typeFilters.has("r1")
@@ -9446,6 +9485,7 @@ export default function CommonViewPage() {
         else if (row.id === "waitingClient") dayEntries[iso] = mergePrintTaskEntries(row.id, dayData?.waitingClient || [], true)
         else if (row.id === "paused") dayEntries[iso] = mergePrintTaskEntries(row.id, dayData?.paused || [], true)
         else if (row.id === "waitingConfirmation") dayEntries[iso] = dayData?.waitingConfirmation || []
+        else if (row.id === "important") dayEntries[iso] = dayData?.important || []
         else if (row.id === "blocked") dayEntries[iso] = mergePrintTaskEntries(row.id, dayData?.blocked || [], true)
         else if (isOneHSlotRowId(row.id)) {
           const oneHEntries = includeOneH ? dayData?.oneH || [] : []
@@ -16660,6 +16700,7 @@ export default function CommonViewPage() {
                       if (rowId === "internal") return "internal"
                       if (rowId === "bz") return "bz"
                       if (rowId === "r1") return "r1"
+                      if (rowId === "important") return "important"
                       if (rowId === "problem") return "problem"
                       if (rowId === "feedback") return "feedback"
                       if (rowId === "priority") return "priority"
@@ -16673,10 +16714,12 @@ export default function CommonViewPage() {
                       if (entries.length === 0) return null
                       const renderWeekTaskMarkers = (entry: FastTaskEntry) => {
                         const source = tableDataByDay?.[iso]
-                        const originals = [
-                          ...(source?.blocked || []), ...(source?.oneH || []),
-                          ...(source?.r1 || []), ...(source?.personal || []), ...(source?.waitingClient || []),
-                        ]
+                        const originals = row.id === "important" || row.id === "paused" || row.id === "waitingConfirmation"
+                          ? source?.[row.id] || []
+                          : [
+                              ...(source?.blocked || []), ...(source?.oneH || []),
+                              ...(source?.r1 || []), ...(source?.personal || []), ...(source?.waitingClient || []),
+                            ]
                         const key = getWeekTaskGroupKey(row.id, entry)
                         const matching = originals.filter(item => item.taskId && getWeekTaskGroupKey(row.id, item) === key)
                         const targets = Array.from(new Map((matching.length ? matching : [entry])
@@ -16873,7 +16916,7 @@ export default function CommonViewPage() {
                             ) : null}
                           </div>
                         ))
-                      } else if (isOneHSlotRowId(row.id) || row.id === "r1" || row.id === "waitingClient" || row.id === "waitingConfirmation" || row.id === "paused") {
+                      } else if (isOneHSlotRowId(row.id) || row.id === "r1" || row.id === "waitingClient" || row.id === "waitingConfirmation" || row.id === "paused" || row.id === "important") {
                         const tasks = entries as FastTaskEntry[]
                         const renderTask = (e: FastTaskEntry, idx: number) => (
                           <div
@@ -16896,7 +16939,7 @@ export default function CommonViewPage() {
                                     <span className="period-indicator">{getCommonTaskPeriodLabel(e.finishPeriod)}</span>
                                   )}
                                   {renderWfcIndicator(e, row.id === "waitingConfirmation")}
-                                  {isShtypiTaskRowId(row.id) ? renderWeekTaskMarkers(e) : null}
+                                  {shortWeek || isShtypiTaskRowId(row.id) ? renderWeekTaskMarkers(e) : null}
                                   {hasEightAmIndicator(e.title, e.isSystemTask) ? (
                                     <span className="time-indicator">08:00</span>
                                   ) : null}

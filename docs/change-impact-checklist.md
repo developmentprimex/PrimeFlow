@@ -1320,8 +1320,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 
 - Common View Short filtron detyrat e tabelës javore për This Week dhe Next
   Week para grupimit të kartave. Kontrollo kolonat e hënë–e premte, përfshirjen
-  sipas secilit kriter dhe printimin e së njëjtës tabelë. WFC INT përfshin
-  vetëm detyrat me deadline të shënuar, treguesin 08:00 ose simbolin `!!!`.
+  sipas secilit kriter dhe printimin e së njëjtës tabelë. Simbolet `GA`, `F`
+  dhe `!!!` përfshijnë detyrën në rreshtin e saj, edhe kur kombinohen me një
+  simbol tjetër. Detyrat pa rresht standard shfaqen te Detyra të tjera dhe
+  ato me status përkatës shfaqen te WFE, WFC INT ose PAUZË. WFC INT përfshin
+  vetëm detyrat me deadline të shënuar, treguesin 08:00 ose një nga këto simbole.
   Rreshti WFC INT fshihet kur asnjë detyrë e javës nuk plotëson kriteret.
   Rreshti 1H ndahet në AM dhe PM në të dyja pamjet Short dhe në printim.
   Titujt e periudhave rreshtohen njësoj në të pesë ditët, edhe te qelizat bosh.
@@ -1330,10 +1333,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Pamjet Short dhe printimi i tyre fshehin etiketat COM të kartave.
   Brenda secilit grup
   zbatohet renditja e departamenteve dhe e përdoruesve nga Weekly Planner.
-  Për secilin përdorues rendi është 08:00, deadline i shënuar, pastaj `!!!`.
+  Për secilin përdorues rendi është 08:00, deadline i shënuar, `!!!`, pastaj `GA` dhe `F`.
   Detyrat pa periudhë të caktuar futen te AM me etiketën AM/PM të kartës.
-  API-ja Common View, eksporti Excel dhe raportet e veçanta SHTYPI nuk përdorin
-  filtrin Short.
+  Common View kërkon `include=tasks,short_tasks` për të marrë edhe detyrat me
+  simbol pa rresht standard në `items.important`. Excel-i, Weekly Planner Short,
+  PX JAV, Admin Tasks, M1/M2/M3, 1H Reports dhe raportet SHTYPI përdorin rrjedhat
+  e tyre ekzistuese pa këtë zgjedhje.
 
 - **Planning → Weekly Planner Short** përdor tekstin dhe rendin e 18 pikave të
   checklistës “PLNF JAV SHORT- E ENJTE”. Ruajtja e vendimeve dhe komenteve
@@ -1568,6 +1573,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   `DISCORD_1H_AUTO_JOIN_TIMES` dhe `APP_TIMEZONE`. Kontrollo hyrjen në Discord,
   gjendjen te `mira-kontrolli` dhe ruajtjen te Mira → Shënimet dhe PX Notes.
   Mira Host dhe Mira Zhvillim kanë orare të veçanta.
+  `DISCORD_1H_AUTO_OWNER_DISCORD_ID` cakton organizatorin e regjistrimit
+  automatik 1H dhe përdoruesin me të cilin Mira Host krijon PX Notes dhe detyra
+  nga ato shënime. Kur ndryshon organizatori, kontrollo lidhjen aktive me Discord,
+  departamentin dhe ruajtjen e shënimeve, si dhe autorësinë e detyrave të reja 1H.
 
 - Hyrja automatike e Mira Zhvillim dërgon `request_id=autoai-YYYYMMDDHHMM`
   (tentativat pasuese shtojnë `-2` / `-3`). Skema `VoiceStart` te

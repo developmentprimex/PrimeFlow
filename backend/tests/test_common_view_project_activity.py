@@ -23,6 +23,53 @@ def result(rows):
 
 
 class CommonViewProjectActivityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_short_tasks_includes_marked_tasks_without_a_regular_task_row(self):
+        stamp = datetime(2026, 10, 26, tzinfo=timezone.utc)
+        owner = User(id=uuid.uuid4(), role=UserRole.ADMIN, full_name="Task Owner", is_active=True)
+
+        def task(title, marker=None, **fields):
+            return Task(
+                id=uuid.uuid4(), title=title, assigned_to=owner.id, is_active=True,
+                one_h_marker=marker, created_at=stamp, start_date=stamp, due_date=stamp,
+                **fields,
+            )
+
+        tasks = [
+            task("GA project task", "FLAG", project_id=uuid.uuid4()),
+            task("Completed F task", "F", status="DONE", completed_at=stamp),
+            task("Urgent regular task", "M3,CLIENT_URGENT"),
+            task("Deadline task", is_deadline_important=True),
+            task("Marked 1H task", "FLAG", is_1h_report=True),
+            task("Unrelated marker", "DOUBLE_EXCLAM"),
+        ]
+        db = AsyncMock()
+
+        async def execute(statement):
+            entity = statement.column_descriptions[0].get("entity")
+            return result({User: [owner], Task: tasks}.get(entity, []))
+
+        db.execute.side_effect = execute
+        request = Request({"type": "http", "headers": [(b"cache-control", b"no-cache")]})
+        with patch.object(common_view, "_compute_etag", AsyncMock(return_value="short-tasks")), \
+             patch.object(common_view, "SERVER_CACHE_TTL_SECONDS", 0):
+            full = await common_view.get_common_view(
+                request, Response(), week_start=stamp.date(), include="tasks",
+                include_all_departments=True, db=db, user=owner,
+            )
+            short = await common_view.get_common_view(
+                request, Response(), week_start=stamp.date(), include="tasks,short_tasks",
+                include_all_departments=True, db=db, user=owner,
+            )
+
+        self.assertEqual([row["title"] for row in full.items.important], ["Deadline task"])
+        self.assertEqual(set(short.included), {"tasks", "short_tasks"})
+        self.assertEqual(
+            {row["title"]: row["one_h_marker"] for row in short.items.important},
+            {"GA project task": "FLAG", "Completed F task": "F", "Urgent regular task": "M3,CLIENT_URGENT", "Deadline task": None},
+        )
+        self.assertEqual([row["title"] for row in short.items.oneH], ["Marked 1H task"])
+        self.assertEqual(short.items.priority, full.items.priority)
+
     async def test_waiting_confirmation_has_its_own_bucket_and_any_confirmer(self):
         stamp = datetime(2026, 10, 26, tzinfo=timezone.utc)
         owner = User(id=uuid.uuid4(), full_name='Test Owner', email='to@example.test', role=UserRole.ADMIN, is_active=True)

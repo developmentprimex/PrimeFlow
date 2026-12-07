@@ -386,7 +386,7 @@ jobs:
             echo MCP_KNOWLEDGE_ENABLED=true>>backend\.env
             echo MCP_KNOWLEDGE_RESOURCE_URL=https://primeflow.primexeu.com/mcp>>backend\.env
             echo MCP_KNOWLEDGE_ALLOWED_EMAILS=%MCP_KNOWLEDGE_ALLOWED_EMAILS%>>backend\.env
-            echo MCP_KNOWLEDGE_ALLOWED_REDIRECT_URIS=https://chatgpt.com/connector_platform_oauth_redirect,https://claude.ai/api/mcp/auth_callback>>backend\.env
+            echo MCP_KNOWLEDGE_ALLOWED_REDIRECT_URIS=https://chatgpt.com/connector_platform_oauth_redirect,https://claude.ai/api/mcp/auth_callback,https://claude.com/api/mcp/auth_callback>>backend\.env
             echo MCP_KNOWLEDGE_INTROSPECTION_SECRET_FILE=D:/PrimeFlowKnowledge/secrets/introspection-secret.txt>>backend\.env
           )
           echo GA_TIMEZONE=Europe/Belgrade >> backend\.env

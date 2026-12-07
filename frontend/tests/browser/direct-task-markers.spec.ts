@@ -646,17 +646,35 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
         oneH: [
           task(0, "Urgent review", { oneHMarker: "M3,CLIENT_URGENT" }),
           task(2, "08:00 inventory"),
+          task(2, "GA review", { task_id: "ga-review", one_h_marker: "FLAG", one_h_marker_by_ga: true }),
           task(0, "Ordinary review", { oneHMarker: "DOUBLE_EXCLAM" }),
         ],
-        r1: [task(1, "Deadline review", { is_deadline_important: true })],
-        blocked: [task(3, "Blocked review")],
-        personal: [task(4, "GA: Personal review"), task(4, "KA: Other review")],
+        r1: [
+          task(1, "Deadline review", { is_deadline_important: true }),
+          task(1, "Flagged R1", { one_h_marker: "F,M3" }),
+        ],
+        blocked: [task(3, "Blocked review"), task(3, "Flagged BLL", { one_h_marker: "F" })],
+        personal: [
+          task(4, "GA: Personal review"),
+          task(4, "KA: Other review"),
+          task(4, "KA: Flagged personal", { one_h_marker: "FLAG" }),
+        ],
+        important: included.includes("short_tasks") ? [
+          task(0, "Flagged project task", { one_h_marker: "FLAG" }),
+          task(1, "Urgent general task", { one_h_marker: "CLIENT_URGENT" }),
+          task(2, "Paused flagged task", { one_h_marker: "F", is_paused: true }),
+          task(3, "Flagged task waiting for client", { one_h_marker: "FLAG", status: "WAITING_CLIENT" }),
+          ...(includeShortConfirmations ? [
+            task(4, "Flagged approval", { one_h_marker: "F", status: "WAITING_CONFIRMATION" }),
+          ] : []),
+        ] : [],
         waitingConfirmation: [
           task(0, "Ordinary approval", { oneHMarker: "DOUBLE_EXCLAM" }),
           ...(includeShortConfirmations ? [
             task(1, "Deadline approval", { isDeadlineImportant: true }),
             task(2, "08:00 approval workflow"),
             task(3, "Urgent approval", { oneHMarker: "M3,CLIENT_URGENT" }),
+            task(4, "Flagged approval", { task_id: "flagged-approval", one_h_marker: "F" }),
           ] : []),
         ].map(entry => ({ ...entry, status: "WAITING_CONFIRMATION" })),
       },
@@ -674,8 +692,21 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
   const table = page.locator(".week-table-view")
   const confirmation = table.locator(".week-table-row.waiting-confirmation")
   const excludedApproval = confirmation.getByText("Ordinary approval")
-  const matchingApprovals = ["Deadline approval", "08:00 approval workflow", "Urgent approval"]
+  const matchingApprovals = ["Deadline approval", "08:00 approval workflow", "Urgent approval", "Flagged approval"]
   const matching = ["Urgent review", "Deadline review", "08:00 inventory", "Blocked review", "Personal review"]
+  const markedTasks = [
+    ["1H", "GA review"],
+    ["R1=1H", "Flagged R1"],
+    ["BLL", "Flagged BLL"],
+    ["P: KA", "Flagged personal"],
+    ["DETYRA TË TJERA", "Flagged project task"],
+    ["DETYRA TË TJERA", "Urgent general task"],
+    ["PAUZË", "Paused flagged task"],
+    ["WFE", "Flagged task waiting for client"],
+  ]
+  const rowWithLabel = (label: string) => table.locator(".week-table-row").filter({
+    has: page.locator(".week-table-label").getByText(label, { exact: true }),
+  })
   const excluded = ["Ordinary review", "Other review", "External meeting"]
   for (const week of ["This Week", "Next Week"]) {
     const short = page.getByRole("button", { name: `${week} Short`, exact: true })
@@ -687,8 +718,11 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
     }
     for (const title of excluded) await expect(table.getByText(title)).toHaveCount(0)
     for (const title of matchingApprovals) await expect(confirmation.getByText(title, { exact: true })).toBeVisible()
+    for (const [label, title] of markedTasks) await expect(rowWithLabel(label).getByText(title)).toBeVisible()
+    await expect(table.getByText("Flagged approval", { exact: true })).toHaveCount(1)
+    await expect(table.locator('[data-task-marker-symbol="FLAG"]')).toHaveText("(GA)")
+    await expect(confirmation.locator('[data-task-marker-symbol="F"]')).toBeVisible()
     await expect(excludedApproval).toHaveCount(0)
-    await expect(table.locator("tbody .week-table-label")).toHaveCount(5)
   }
 
   await page.emulateMedia({ media: "print" })
@@ -696,12 +730,16 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
   await expect(table.getByText("Urgent review")).toBeVisible()
   await expect(table.getByText("Ordinary review")).toHaveCount(0)
   for (const title of matchingApprovals) await expect(confirmation.getByText(title, { exact: true })).toBeVisible()
+  for (const [label, title] of markedTasks) await expect(rowWithLabel(label).getByText(title)).toBeVisible()
+  await expect(table.locator('[data-task-marker-print="ga-review"]')).toBeVisible()
+  await expect(confirmation.locator('[data-task-marker-print="flagged-approval"]')).toBeVisible()
   await expect(excludedApproval).toHaveCount(0)
   await page.emulateMedia({ media: "screen" })
 
   await page.getByRole("button", { name: "Next Week", exact: true }).click()
   for (const title of excluded) await expect(table.getByText(title)).toBeVisible()
   await expect(excludedApproval).toBeVisible()
+  await expect(rowWithLabel("DETYRA TË TJERA")).toHaveCount(0)
 
   includeShortConfirmations = false
   await page.reload()
