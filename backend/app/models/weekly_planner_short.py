@@ -18,6 +18,16 @@ class WeeklyPlannerShortPoint(Base):
     decision: Mapped[str | None] = mapped_column(String(5))
     owner: Mapped[str | None] = mapped_column(String(120))
     due_date: Mapped[date | None] = mapped_column(Date)
+    task_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("tasks.id", ondelete="SET NULL"))
+
+
+class WeeklyPlannerShortWeek(Base):
+    __tablename__ = "weekly_planner_short_weeks"
+
+    week_start: Mapped[date] = mapped_column(Date, primary_key=True)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    confirmed_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("users.id", ondelete="SET NULL"))
+    confirmed_by_name: Mapped[str | None] = mapped_column(String(100))
 
 
 class WeeklyPlannerShortComment(Base):

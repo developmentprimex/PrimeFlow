@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
@@ -19,7 +19,9 @@ from app.models.discord_voice_meeting import DiscordVoiceMeeting, DiscordVoiceSe
 from app.models.plan_note import PlanNote
 from app.models.task import Task
 from app.models.user import User
-from app.models.weekly_planner_short import WeeklyPlannerShortComment, WeeklyPlannerShortPoint, WeeklyPlannerShortSelection
+from app.models.weekly_planner_short import (
+    WeeklyPlannerShortComment, WeeklyPlannerShortPoint, WeeklyPlannerShortSelection, WeeklyPlannerShortWeek,
+)
 from app.services import weekly_planner_short_plan as plan
 from app.services.weekly_planner_short_agenda import QUESTIONS, RESULT_KEY
 
@@ -31,11 +33,13 @@ class PointInput(BaseModel):
     decision: Literal["check", "o", "x"] | None = None
     owner: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] | None = None
     due_date: date | None = None
+    task_id: uuid.UUID | None = None
 
 
 class PointOut(PointInput):
     model_config = ConfigDict(from_attributes=True)
     point: int
+    task_title: str | None = None
 
 
 class CommentInput(BaseModel):
@@ -60,10 +64,17 @@ class CommentOut(BaseModel):
     created_at: datetime
 
 
+class WeekConfirmation(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    confirmed_at: datetime | None = None
+    confirmed_by_name: str | None = None
+
+
 class WeekOut(BaseModel):
     questions: list[str]
     points: list[PointOut]
     comments: list[CommentOut]
+    confirmation: WeekConfirmation
 
 
 class TranscriptDiscussion(BaseModel):
@@ -101,8 +112,10 @@ async def task_candidates(
     db: Annotated[AsyncSession, Depends(get_db)],
     user: Annotated[User, Depends(get_current_user)],
     q: Annotated[str, Query(max_length=160)] = "",
+    include_selected: bool = False,
 ):
-    return await plan.candidates(db, q, await plan.read_selections(db, week_start))
+    selected = [] if include_selected else await plan.read_selections(db, week_start)
+    return await plan.candidates(db, q, selected)
 
 
 @router.get("/{week_start}/current-tasks/{user_id}", response_model=list[plan.CurrentTask])
@@ -144,17 +157,14 @@ async def place_task(
 ):
     if not 0 <= (payload.day - week_start).days <= 4:
         raise HTTPException(422, "Zgjidh një ditë pune brenda javës.")
+    await plan.require_draft(db, week_start)
     task = await db.scalar(select(Task).where(
         Task.id.in_(plan.active_tasks_for(payload.user_id).with_only_columns(Task.id).where(Task.id == task_id)),
     ))
     if task is None:
         raise HTTPException(404, "Detyra aktive nuk u gjet.")
-    kind, reference_id = plan.task_reference(task)
     # A PX JAV forecast note can coexist with the real task created from it.
-    if kind == "px_jav":
-        existing = await db.get(WeeklyPlannerShortSelection, (week_start, kind, reference_id), with_for_update=True)
-        if existing and (existing.placement or {}).get("note_assignee_ids") is not None:
-            kind, reference_id = "task", task_id
+    kind, reference_id = await plan.task_reference_for_week(db, week_start, task)
     assignee = await db.scalar(select(User.id).where(
         User.id == payload.user_id, User.work_staff_filter(), User.is_active.is_(True),
         User.weekly_planner_hidden.is_(False), User.department_id.is_not(None),
@@ -229,6 +239,7 @@ async def move_assignment(
         raise HTTPException(422, "Zgjidh një ditë pune brenda javës.")
     if (end.day, end.period) < (payload.day, payload.period):
         raise HTTPException(422, "Fundi duhet të jetë pas fillimit.")
+    await plan.require_draft(db, week_start)
     try:
         row = await db.get(WeeklyPlannerShortSelection, (week_start, kind, reference_id), with_for_update=True)
     except ProgrammingError as exc:
@@ -254,11 +265,9 @@ async def move_assignment(
             raise HTTPException(409, "Plani u ndryshua ndërkohë. Provo përsëri.")
         placement = plan.Placement.model_validate(row.placement or {})
     if payload.remove_slot:
-        current = placement.overrides.get(key) or plan.SlotRange(day=week_start, period="am")
+        current = placement.overrides.get(key)
         slot = plan.Slot(day=payload.day, period=payload.period)
-        last = current.through or current
-        position = (slot.day, slot.period)
-        if (current.day, current.period) <= position <= (last.day, last.period) and slot not in current.excluded:
+        if current and current.includes(slot):
             current.excluded.append(slot)
             placement.overrides[key] = current
     else:
@@ -276,6 +285,7 @@ async def exclude_task(
     db: Annotated[AsyncSession, Depends(get_db)],
     user: Annotated[User, Depends(get_current_user)],
 ):
+    await plan.require_draft(db, week_start)
     await db.execute(delete(WeeklyPlannerShortSelection).where(
         WeeklyPlannerShortSelection.week_start == week_start,
         WeeklyPlannerShortSelection.kind == kind,
@@ -292,6 +302,10 @@ async def get_week(
     user: Annotated[User, Depends(get_current_user)],
 ) -> WeekOut:
     points = await db.scalars(select(WeeklyPlannerShortPoint).where(WeeklyPlannerShortPoint.week_start == week_start))
+    points = points.all()
+    task_ids = {point.task_id for point in points if point.task_id is not None}
+    titles = dict((await db.execute(select(Task.id, Task.title).where(Task.id.in_(task_ids)))).all()) if task_ids else {}
+    week = await db.get(WeeklyPlannerShortWeek, week_start)
     comments = await db.scalars(
         select(WeeklyPlannerShortComment)
         .where(WeeklyPlannerShortComment.week_start == week_start)
@@ -299,9 +313,42 @@ async def get_week(
     )
     return WeekOut(
         questions=list(QUESTIONS),
-        points=[PointOut.model_validate(row) for row in points],
+        points=[PointOut.model_validate(row).model_copy(update={"task_title": titles.get(row.task_id)}) for row in points],
         comments=[CommentOut.model_validate(row) for row in comments],
+        confirmation=WeekConfirmation.model_validate(week) if week else WeekConfirmation(),
     )
+
+
+@router.put("/{week_start}/confirmation", response_model=WeekConfirmation)
+async def confirm_week(
+    week_start: Annotated[date, Depends(monday)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[User, Depends(require_manager_or_admin)],
+):
+    week = await plan.lock_week(db, week_start)
+    if week.confirmed_at is None:
+        if problem := await plan.confirmation_problem(db, week_start):
+            raise HTTPException(409, problem)
+        week.confirmed_at = datetime.now(timezone.utc)
+        week.confirmed_by = user.id
+        week.confirmed_by_name = user.full_name
+    result = WeekConfirmation.model_validate(week)
+    await db.commit()
+    return result
+
+
+@router.delete("/{week_start}/confirmation", response_model=WeekConfirmation)
+async def reopen_week(
+    week_start: Annotated[date, Depends(monday)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[User, Depends(require_manager_or_admin)],
+):
+    week = await plan.lock_week(db, week_start)
+    week.confirmed_at = None
+    week.confirmed_by = None
+    week.confirmed_by_name = None
+    await db.commit()
+    return WeekConfirmation()
 
 
 @router.get('/{week_start}/discussions', response_model=list[RecordedDiscussion])
@@ -342,11 +389,25 @@ async def save_point(
     db: Annotated[AsyncSession, Depends(get_db)],
     user: Annotated[User, Depends(require_manager_or_admin)],
 ) -> PointOut:
-    values = {**payload.model_dump(), "owner": payload.owner or None}
+    await plan.require_draft(db, week_start)
+    previous = await db.get(WeeklyPlannerShortPoint, (week_start, point))
+    values = {**payload.model_dump(exclude_unset=True), "owner": payload.owner or None,
+              "decision": payload.decision, "due_date": payload.due_date}
+    task_id = values.get("task_id", previous.task_id if previous else None)
+    task = await db.get(Task, task_id) if task_id else None
+    if task_id and task_id != (previous.task_id if previous else None):
+        task = await db.scalar(select(Task).where(
+            Task.id == task_id, Task.is_active.is_(True), Task.work_staff_filter(), *plan.manual_task_filters(),
+        ))
+        if task is None:
+            raise HTTPException(404, "Detyra nuk u gjet.")
+        kind, reference_id = await plan.task_reference_for_week(db, week_start, task)
+        await plan.add_selection(db, week_start, kind, reference_id)
     query = insert(WeeklyPlannerShortPoint).values(week_start=week_start, point=point, **values)
     await db.execute(query.on_conflict_do_update(index_elements=["week_start", "point"], set_=values))
     await db.commit()
-    return PointOut(point=point, **values)
+    return PointOut(point=point, decision=payload.decision, owner=payload.owner or None, due_date=payload.due_date,
+                    task_id=task_id, task_title=task.title if task else None)
 
 
 @router.post("/{week_start}/points/{point}/comments", response_model=CommentOut, status_code=201)

@@ -2333,7 +2333,8 @@ export default function NextWeekPlanPage() {
         }),
       })
       if (!taskRes.ok) {
-        toast.error("Failed to create task")
+        const error = includeInShort && taskRes.status === 409 ? await taskRes.json().catch(() => null) : null
+        toast.error(typeof error?.detail === "string" ? error.detail : "Failed to create task")
         return
       }
       const createdTask = (await taskRes.json()) as Task

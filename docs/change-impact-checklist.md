@@ -1337,7 +1337,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Kolona është vetëm për lexim. Ruajtja e komenteve dhe vendimeve, burimet e
   gjetjeve, PX Notes, diktimi i detyrave dhe raportet kanë rrjedhat e tyre.
   Çdo përdorues i autentikuar mund ta lexojë kolonën dhe të komentojë.
-  Poshtë agjendës, Plani i konfirmuar i javës ruan lidhjet me detyrat
+  Poshtë agjendës, Plani i javës ruan lidhjet me detyrat
   ekzistuese sipas javës së zgjedhur. Kontrollo shtimin nga dritarja që
   hapet kur klikon titullin e detyrës në Weekly Planner,
   kërkimin në Short dhe zgjedhjen në Create Task nga PX JAV. Butoni
@@ -1347,9 +1347,18 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   përdor detyrat e përzgjedhura dhe vendosjet e ruajtura në Short. Kolonat
   përfshijnë përdoruesit aktivë të punës nga `/users/lookup`, edhe pa detyra.
   Short dhe Weekly Planner respektojnë të njëjtin cilësim `weekly_planner_hidden`.
-  Detyra shfaqet një herë për secilin përgjegjës, të hënën AM kur
-  s'ka vendosje të ruajtur. Drag-and-drop dhe menuja Lëviz ruajnë ditën dhe
-  AM/PM në Short, për të njëjtin përgjegjës.
+  Detyra shfaqet një herë për secilin përgjegjës. Kur s'ka vendosje të
+  ruajtur, shfaqet te “Pa planifikuar”. Drag-and-drop dhe menutë Planifiko
+  dhe Lëviz ruajnë ditën dhe AM/PM në Short për të njëjtin përgjegjës.
+  Vendimi i agjendës mund të lidhet me një detyrë ekzistuese. Ruajtja e
+  lidhjes e përfshin detyrën në Short pa ndryshuar afatin ose përgjegjësit
+  e saj. Kontrollo detyrat e përzgjedhura më parë dhe shënimin PX JAV që
+  bashkëjeton me detyrën e krijuar prej tij.
+  Menaxheri ose administratori konfirmon javën pasi të jenë vendosur
+  detyrat, ose e rihap për ndryshime. Konfirmimi ruan emrin dhe datën.
+  Kontrollo refuzimin e shkrimeve kur java është e konfirmuar nga
+  Weekly Planner, PX JAV dhe Create Task me përfshirjen në Short. Komentet,
+  transkripti dhe përditësimet e detyrave burimore vazhdojnë të shfaqen.
   Detyrat aktive me kodin `CLIENT_URGENT` (`!!!`) shfaqen automatikisht
   sipas javës. Kontrollo simbolin e vetëm dhe atë të kombinuar, shmangien e
   kopjeve kur detyra është zgjedhur tashmë, ruajtjen e vendosjes dhe heqjen e
