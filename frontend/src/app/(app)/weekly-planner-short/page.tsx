@@ -10,7 +10,7 @@ import { InternalMeetingCreateDialog } from "@/components/internal-meeting-creat
 import { useConfirm } from "@/components/providers/confirm-dialog-provider"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { WeeklyPlannerShortPlan, type ShortExternalMeeting } from "@/components/weekly-planner-short-plan"
+import { ShortTaskPicker, WeeklyPlannerShortPlan, type ShortExternalMeeting, type ShortWeekConfirmation } from "@/components/weekly-planner-short-plan"
 import { useAuth } from "@/lib/auth"
 import { getPersonalTaskGroup } from "@/lib/common-personal-task"
 import { internalMeetingDateOn } from "@/lib/internal-meeting-list"
@@ -21,9 +21,9 @@ import { taskDateKey } from "@/lib/task-calendar-date"
 import type { Meeting, MeetingOccurrenceStatus, PlanNote, Task, TaskAssignee, User } from "@/lib/types"
 import { fetchUsersLookupCached } from "@/lib/users-cache"
 
-type Point = { point: number; decision: "check" | "o" | "x" | null; owner: string | null; due_date: string | null }
+type Point = { point: number; decision: "check" | "o" | "x" | null; owner: string | null; due_date: string | null; task_id: string | null; task_title: string | null }
 type Comment = { id: string; point: number; author_name: string; body: string; created_at: string }
-type Week = { questions: string[]; points: Point[]; comments: Comment[] }
+type Week = { questions: string[]; points: Point[]; comments: Comment[]; confirmation: ShortWeekConfirmation }
 type RecordedDiscussion = {
   meeting_id: string
   started_at: string
@@ -103,7 +103,10 @@ function monday(day: string) {
 
 async function request<T>(apiFetch: ApiFetch, path: string, init?: RequestInit): Promise<T> {
   const res = await apiFetch(path, init)
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  if (!res.ok) {
+    const error = await res.json().catch(() => null)
+    throw new Error(typeof error?.detail === "string" ? error.detail : `HTTP ${res.status}`)
+  }
   return res.json()
 }
 
@@ -528,36 +531,45 @@ function ProjectFindings({ items, apiFetch }: { items: Finding[]; apiFetch: ApiF
   )
 }
 
-function PointDecision({ point, canDecide, path, apiFetch }: {
+function PointDecision({ point, canDecide, path, week, apiFetch, onSaved }: {
   point: Point
   path: string
   apiFetch: ApiFetch
   canDecide: boolean
+  week: string
+  onSaved: (point: Point) => void
 }) {
   const [draft, setDraft] = useState(point)
   const [saved, setSaved] = useState(point)
   const [saving, setSaving] = useState(false)
-  const [decisionError, setDecisionError] = useState(false)
-  const dirty = draft.decision !== saved.decision || draft.owner !== saved.owner || draft.due_date !== saved.due_date
+  const [decisionError, setDecisionError] = useState<string | null>(null)
+  const [pickingTask, setPickingTask] = useState(false)
+  const dirty = draft.decision !== saved.decision || draft.owner !== saved.owner ||
+    draft.due_date !== saved.due_date || draft.task_id !== saved.task_id
 
   async function saveDecision(event: React.FormEvent) {
     event.preventDefault()
     setSaving(true)
-    setDecisionError(false)
+    setDecisionError(null)
     try {
       const result = await request<Point>(apiFetch, path, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ decision: draft.decision, owner: draft.owner, due_date: draft.due_date }),
+        body: JSON.stringify({ decision: draft.decision, owner: draft.owner, due_date: draft.due_date, task_id: draft.task_id }),
       })
       setSaved(result)
       setDraft(result)
-    } catch {
-      setDecisionError(true)
+      onSaved(result)
+    } catch (error) {
+      setDecisionError(error instanceof Error ? error.message : "Ruajtja e vendimit dështoi. Provo përsëri.")
     } finally {
       setSaving(false)
     }
   }
+
+  const linkedTask = canDecide ? draft : saved
+  const taskLink = linkedTask.task_id && <Link className="underline underline-offset-2 [overflow-wrap:anywhere]"
+    href={`/tasks/${linkedTask.task_id}`}>{getPlainMarkedText(linkedTask.task_title || "Hap detyrën")}</Link>
 
   return canDecide ? (
     <form onSubmit={saveDecision}>
@@ -567,12 +579,24 @@ function PointDecision({ point, canDecide, path, apiFetch }: {
         </select>
         <input aria-label={`Përgjegjësi për pikën ${point.point}`} className={fieldClass} placeholder="WHO" maxLength={120} value={draft.owner ?? ""} onChange={(event) => setDraft({ ...draft, owner: event.target.value || null })} />
         <input aria-label={`Afati për pikën ${point.point}`} className={`${fieldClass} col-span-2`} type="date" value={draft.due_date ?? ""} onChange={(event) => setDraft({ ...draft, due_date: event.target.value || null })} />
+        <div className="col-span-2 flex flex-wrap items-center gap-2">
+          {taskLink}
+          <Button type="button" variant="outline" size="sm" onClick={() => setPickingTask(true)}>
+            {draft.task_id ? "Ndrysho detyrën" : "Lidh detyrë"}
+          </Button>
+          {draft.task_id && <Button type="button" variant="ghost" size="sm"
+            onClick={() => setDraft({ ...draft, task_id: null, task_title: null })}>Hiq lidhjen</Button>}
+        </div>
         {(dirty || saving) && <Button className="col-span-2 justify-self-start" size="sm" variant="outline" type="submit">Ruaj vendimin</Button>}
       </fieldset>
-      {decisionError && <p role="alert" className="mt-1 text-destructive">Ruajtja e vendimit dështoi. Provo përsëri.</p>}
+      {decisionError && <p role="alert" className="mt-1 text-destructive">{decisionError}</p>}
+      {pickingTask && <ShortTaskPicker week={week} linking onClose={() => setPickingTask(false)} onChoose={(task) => {
+        setDraft({ ...draft, task_id: task.task_id, task_title: task.title })
+        setPickingTask(false)
+      }} />}
     </form>
   ) : (
-    <div className="space-y-1"><p>{saved.decision === "check" ? "✓" : saved.decision?.toUpperCase() ?? "—"}</p>{saved.owner && <p>{saved.owner}</p>}{saved.due_date && <p>{dateFormat.format(dateObject(saved.due_date))}</p>}</div>
+    <div className="space-y-1"><p>{saved.decision === "check" ? "✓" : saved.decision?.toUpperCase() ?? "—"}</p>{saved.owner && <p>{saved.owner}</p>}{saved.due_date && <p>{dateFormat.format(dateObject(saved.due_date))}</p>}{taskLink}</div>
   )
 }
 
@@ -759,10 +783,12 @@ function MeetingList({ items, pending, onCancel, apiFetch }: {
   )
 }
 
-function PointRow({ entries, result, canDecide, path, apiFetch, meetingList, noteActions, discussions }: {
+function PointRow({ entries, result, canDecide, path, week, apiFetch, meetingList, noteActions, discussions, onPointSaved }: {
   entries: { point: Point; question: string; comments: Comment[] }[]
   result?: FindingResult
   canDecide: boolean
+  week: string
+  onPointSaved: (point: Point) => void
   path: string
   apiFetch: ApiFetch
   meetingList?: ReactNode
@@ -837,7 +863,8 @@ function PointRow({ entries, result, canDecide, path, apiFetch, meetingList, not
           {entries.map(({ point }) => (
             <div key={point.point}>
               {combined && <p className="mb-1 text-xs font-medium text-muted-foreground">Pika {point.point}</p>}
-              <PointDecision point={point} canDecide={canDecide} path={`${path}/points/${point.point}`} apiFetch={apiFetch} />
+              <PointDecision point={point} canDecide={canDecide} path={`${path}/points/${point.point}`} week={week}
+                apiFetch={apiFetch} onSaved={onPointSaved} />
             </div>
           ))}
         </div>
@@ -854,6 +881,7 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
   const [discussions, setDiscussions] = useState<RecordedDiscussion[]>([])
   const [discussionsError, setDiscussionsError] = useState(false)
   const [revision, setRevision] = useState(0)
+  const [selectionRevision, setSelectionRevision] = useState(0)
   const [findingsRevision, setFindingsRevision] = useState(0)
   const [findingBatch, setFindingBatch] = useState<{ revision: number; results: Findings }>({ revision: 0, results: {} })
   const [meetingBatch, setMeetingBatch] = useState<{ revision: number; results: MeetingFindings }>()
@@ -867,6 +895,13 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
   const findings = findingBatch.revision === findingsRevision ? findingBatch.results : {}
   const meetings = meetingBatch?.revision === findingsRevision ? meetingBatch.results : undefined
   const preparing = meetings === undefined || automaticPoints.some((point) => findings[point] === undefined)
+
+  function pointSaved(point: Point) {
+    if (point.task_id !== (data?.points.find((entry) => entry.point === point.point)?.task_id ?? null)) {
+      setSelectionRevision((value) => value + 1)
+    }
+    setData((current) => current && { ...current, points: [...current.points.filter((entry) => entry.point !== point.point), point] })
+  }
 
   async function updateNote(id: string, action: NoteAction) {
     if (pendingNoteId) return
@@ -1042,7 +1077,8 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
                 const number = index + 1
                 if (number === 7) return null
                 const entries = (number === 6 ? [6, 7] : [number]).map((point) => ({
-                  point: data.points.find((item) => item.point === point) ?? { point, decision: null, owner: null, due_date: null },
+                  point: data.points.find((item) => item.point === point) ??
+                    { point, decision: null, owner: null, due_date: null, task_id: null, task_title: null },
                   question: data.questions[point - 1],
                   comments: data.comments.filter((item) => item.point === point),
                 }))
@@ -1051,9 +1087,11 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
                     key={number}
                     entries={entries}
                     result={findings[number]}
-                    canDecide={canDecide}
+                    canDecide={canDecide && Boolean(data.confirmation) && !data.confirmation?.confirmed_at}
                     path={path}
+                    week={week}
                     apiFetch={apiFetch}
+                    onPointSaved={pointSaved}
                     discussions={discussions}
                     meetingList={number === 6 ? <MeetingList items={meetings} pending={pendingMeeting} onCancel={cancelMeeting} apiFetch={apiFetch} /> :
                       number === 16 ? (
@@ -1078,6 +1116,8 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
         </div>
       )}
       <WeeklyPlannerShortPlan week={week}
+        confirmation={data?.confirmation} canConfirm={canDecide} selectionRevision={selectionRevision}
+        onConfirmation={(confirmation) => setData((current) => current && { ...current, confirmation })}
         externalMeetings={shortMeetingBatch?.revision === findingsRevision ? shortMeetingBatch.results : undefined} />
     </>
   )

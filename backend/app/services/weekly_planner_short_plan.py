@@ -5,6 +5,7 @@ from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import case, exists, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import JSONB, insert
@@ -16,6 +17,7 @@ from app.models.task import Task
 from app.models.task_assignee import TaskAssignee
 from app.models.user import User
 from app.models.weekly_planner_short import WeeklyPlannerShortSelection as Selection
+from app.models.weekly_planner_short import WeeklyPlannerShortWeek
 from app.services.task_date_window import task_date_window_filter
 from app.services.task_pause import pause_until_on_day
 
@@ -59,6 +61,10 @@ class SlotRange(Slot):
     through: Slot | None = None
     excluded: list[Slot] = Field(default_factory=list)
 
+    def includes(self, slot: Slot) -> bool:
+        last = self.through or self
+        return (self.day, self.period) <= (slot.day, slot.period) <= (last.day, last.period) and slot not in self.excluded
+
 
 class Placement(BaseModel):
     default_monday: bool = False
@@ -98,6 +104,15 @@ def task_reference(task: Task) -> tuple[SelectionKind, UUID]:
     return "task", task.fast_task_group_id or task.id
 
 
+async def task_reference_for_week(db, week_start, task: Task) -> tuple[SelectionKind, UUID]:
+    kind, reference_id = task_reference(task)
+    if kind == "px_jav":
+        existing = await db.get(Selection, (week_start, kind, reference_id))
+        if existing and (existing.placement or {}).get("note_assignee_ids") is not None:
+            return "task", task.id
+    return kind, reference_id
+
+
 def has_urgent_marker(marker: str | None) -> bool:
     return "CLIENT_URGENT" in (marker or "").upper().replace(" ", "").split(",")
 
@@ -116,7 +131,19 @@ async def urgent_tasks_for_week(db, week_start):
     return rows.all()
 
 
+async def lock_week(db, week_start):
+    await db.execute(insert(WeeklyPlannerShortWeek).values(week_start=week_start).on_conflict_do_nothing())
+    return await db.get(WeeklyPlannerShortWeek, week_start, with_for_update=True, populate_existing=True)
+
+
+async def require_draft(db, week_start):
+    week = await lock_week(db, week_start)
+    if week.confirmed_at is not None:
+        raise HTTPException(409, "Java është e konfirmuar. Rihape në Weekly Planner Short për ta ndryshuar.")
+
+
 async def add_selection(db, week_start, kind, reference_id, *, default_monday=False):
+    await require_draft(db, week_start)
     values = dict(week_start=week_start, kind=kind, reference_id=reference_id)
     if default_monday:
         values["placement"] = Placement(default_monday=True).model_dump(mode="json")
@@ -186,6 +213,26 @@ async def candidates(db, query, selected):
         stmt = stmt.where(tuple_(kind, key).not_in(selected))
     rows = await db.execute(stmt.group_by(kind, key).order_by(func.max(Task.updated_at).desc(), key).limit(24))
     return await load_cards(db, [(row.kind, row.key) for row in rows])
+
+
+async def confirmation_problem(db, week_start):
+    assignments = [(card, entry) for card in await cards_for_week(db, week_start) for entry in card.assignments]
+    if not assignments:
+        return "Shto të paktën një detyrë para konfirmimit."
+    owner_ids = {entry.user_id for _, entry in assignments if entry.user_id is not None}
+    eligible = set(await db.scalars(select(User.id).where(
+        User.id.in_(owner_ids), User.work_staff_filter(), User.is_active.is_(True),
+        User.weekly_planner_hidden.is_(False), User.department_id.is_not(None),
+    )))
+    slots = [Slot(day=week_start + timedelta(days=offset), period=period)
+             for offset in range(5) for period in ("am", "pm")]
+    for card, entry in assignments:
+        placement = card.placement
+        slot_range = placement.overrides.get(assignment_key(entry.task_id, entry.user_id)) if placement else None
+        has_column = entry.user_id in eligible if entry.user_id is not None else bool(card.department_id or card.is_note)
+        if not has_column or not slot_range or not any(slot_range.includes(slot) for slot in slots):
+            return "Vendosi në kalendar ose hiqi detyrat pa planifikuar para konfirmimit."
+    return None
 
 
 async def load_cards(db, references, placements=None):

@@ -31,7 +31,7 @@ type ShortTask = {
   is_r1: boolean
   is_1h_report: boolean
   is_deadline_important: boolean
-  placement?: { default_monday: boolean; overrides: Record<string, SlotRange> } | null
+  placement?: { overrides: Record<string, SlotRange> } | null
   is_note?: boolean
 }
 type Assignment = ShortTask["assignments"][number]
@@ -48,12 +48,13 @@ const periods = ["am", "pm"] as const
 type Period = typeof periods[number]
 type Slot = { day: string; period: Period }
 type SlotRange = Slot & { through?: Slot | null; excluded?: Slot[] }
-type MoveTarget = { task: ShortTask; assignment: Assignment; column: string; slot: Slot; range: SlotRange; fill?: boolean }
+type MoveTarget = { task: ShortTask; assignment: Assignment; column: string; slot?: Slot; range?: SlotRange; fill?: boolean }
 type SidebarTask = { taskId: string; ownerId: string; column: string }
 type CurrentTask = { id: string; title: string }
 type DragTarget = MoveTarget | SidebarTask
 type CellGroup = { id: string; title: string; entries: PlacedTask[] }
 type DayRow = { day: string; periods: Record<Period, Map<string, CellGroup[]>> }
+export type ShortWeekConfirmation = { confirmed_at: string | null; confirmed_by_name: string | null }
 
 const assignmentKey = (entry: Assignment) => `${entry.task_id}:${entry.user_id ?? ""}`
 const slotKey = (slot: Slot) => `${slot.day}:${slot.period}`
@@ -62,6 +63,8 @@ const slotIsIncluded = (range: SlotRange, slot: Slot) => {
   return key >= slotKey(range) && key <= slotKey(range.through ?? range) &&
     !range.excluded?.some((excluded) => slotKey(excluded) === key)
 }
+const hasWeekSlot = (days: string[], range: SlotRange | undefined) =>
+  Boolean(range && days.some((day) => periods.some((period) => slotIsIncluded(range, { day, period }))))
 const noteSection = "px-jav-notes"
 
 const userName = (user: UserLookup) => user.full_name || user.username || user.email
@@ -91,23 +94,26 @@ function arrangeWeek(week: string, cards: ShortTask[], roster: UserLookup[], dep
     departmentByUser.set(user.id, department)
     addColumn(department, user.id, userName(user))
   }
-  const slotFor = (task: ShortTask, entry: Assignment): SlotRange => {
-    const override = task.placement?.overrides[assignmentKey(entry)]
-    return override && days.includes(override.day) ? override : { day: week, period: "am" }
-  }
-  const placed = new Set<string>()
+  const unplaced: PlacedTask[] = []
   const manual = new Map<string, { column: string; range: SlotRange; entry: PlacedTask }[]>()
   for (const task of cards) {
     for (const assignment of task.assignments) {
-      const range = slotFor(task, assignment)
+      const range = task.placement?.overrides[assignmentKey(assignment)]
       const column = assignment.user_id ?? ""
       const department = assignment.user_id ? departmentByUser.get(assignment.user_id) : task.department_id || (task.is_note ? noteSection : null)
-      if (!department) continue
+      const entry = { task, assignments: [assignment], taskId: assignment.task_id, status: assignment.status }
+      if (!department) {
+        unplaced.push(entry)
+        continue
+      }
       if (!column) addColumn(department, column, "Pa përgjegjës")
+      if (!range || !hasWeekSlot(days, range)) {
+        unplaced.push(entry)
+        continue
+      }
       const entries = manual.get(department) ?? []
-      entries.push({ column, range, entry: { task, assignments: [assignment], taskId: assignment.task_id, status: assignment.status, range } })
+      entries.push({ column, range, entry: { ...entry, range } })
       manual.set(department, entries)
-      placed.add(assignmentKey(assignment))
     }
   }
   const sections = [...columnsByDepartment].map(([department, users]) => {
@@ -133,9 +139,6 @@ function arrangeWeek(week: string, cards: ShortTask[], roster: UserLookup[], dep
       columns: [...users], rows,
     }
   }).sort((a, b) => compareDepartments(departmentById.get(a.id), departmentById.get(b.id)))
-  const unplaced = cards.flatMap((task): PlacedTask[] => task.assignments
-    .filter((entry) => !placed.has(assignmentKey(entry)))
-    .map((entry) => ({ task, assignments: [entry], taskId: entry.task_id, status: entry.status })))
   return { sections, unplaced }
 }
 
@@ -145,6 +148,9 @@ const statusLabels: Record<string, string> = {
 }
 const dateFormat = new Intl.DateTimeFormat("sq-AL", { day: "numeric", month: "short", timeZone: "Europe/Budapest" })
 const weekdayFormat = new Intl.DateTimeFormat("sq-AL", { weekday: "long", timeZone: "UTC" })
+const confirmationFormat = new Intl.DateTimeFormat("sq-AL", {
+  dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Budapest",
+})
 const root = (week: string) => `/weekly-planner-short/${week}`
 const selectionKey = (task: ShortTask) => `${task.kind}/${task.reference_id}`
 const meetingPeriod = (meeting: ShortExternalMeeting) => meeting.startTime && meeting.startTime >= "12:00" ? "pm" : "am"
@@ -205,8 +211,8 @@ function ExternalMeetingSidebar({ shared, outside }: {
 
 const taskPageSize = 100
 
-function CurrentTaskList({ owner, apiFetch, week, days, planned, busy, onDrag, onPlace }: {
-  owner: UserLookup; apiFetch: ApiFetch; week: string; days: string[]; planned: Set<string>; busy: boolean
+function CurrentTaskList({ owner, apiFetch, week, days, planned, busy, readOnly, onDrag, onPlace }: {
+  owner: UserLookup; apiFetch: ApiFetch; week: string; days: string[]; planned: Set<string>; busy: boolean; readOnly: boolean
   onDrag: (target: DragTarget | null) => void
   onPlace: (target: SidebarTask, slot: Slot) => void
 }) {
@@ -240,22 +246,22 @@ function CurrentTaskList({ owner, apiFetch, week, days, planned, busy, onDrag, o
           const title = getPlainMarkedText(task.title.replace(/<br\s*\/?>|<\/(?:p|div)>/gi, "\n"))
             .split(/\r?\n/).find((line) => line.trim())?.trim() || "Detyrë pa titull"
           return (
-            <li key={task.id} draggable={!busy}
-              className="flex cursor-grab items-center gap-1 rounded border bg-background p-1.5 text-xs active:cursor-grabbing"
+            <li key={task.id} draggable={!busy && !readOnly}
+              className={cn("flex items-center gap-1 rounded border bg-background p-1.5 text-xs", !readOnly && "cursor-grab active:cursor-grabbing")}
               onDragStart={(event) => {
-                if (busy) { event.preventDefault(); return }
+                if (busy || readOnly) { event.preventDefault(); return }
                 event.dataTransfer.effectAllowed = "copy"
                 event.dataTransfer.setData("text/plain", task.id)
                 onDrag(target)
               }}
               onDragEnd={() => onDrag(null)}>
-              <GripVertical className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              {!readOnly && <GripVertical className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
               <div className="min-w-0 flex-1">
                 <Link href={`/tasks/${task.id}`} draggable={false}
                   className="block whitespace-normal font-medium [overflow-wrap:anywhere] hover:underline">{title}</Link>
                 {planned.has(task.id) && <span className="text-muted-foreground">Në plan</span>}
               </div>
-              <DropdownMenu>
+              {!readOnly && <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button type="button" disabled={busy} className="shrink-0 rounded p-1 hover:bg-muted"
                     aria-label={`Vendose në plan: ${title}`} title="Zgjidh ditën dhe periudhën">
@@ -269,7 +275,7 @@ function CurrentTaskList({ owner, apiFetch, week, days, planned, busy, onDrag, o
                     </DropdownMenuItem>
                   )))}
                 </DropdownMenuContent>
-              </DropdownMenu>
+              </DropdownMenu>}
             </li>
           )
         })}
@@ -284,7 +290,10 @@ function CurrentTaskList({ owner, apiFetch, week, days, planned, busy, onDrag, o
 
 async function addToShort(apiFetch: ApiFetch, week: string, id: string) {
   const response = await apiFetch(`${root(week)}/plan/tasks/${id}`, { method: "PUT" })
-  if (!response.ok) throw new Error("Përzgjedhja nuk u ruajt.")
+  if (!response.ok) {
+    const error = await response.json().catch(() => null)
+    throw new Error(typeof error?.detail === "string" ? error.detail : "Detyra nuk u shtua në planin Short.")
+  }
 }
 
 export function AddToWeeklyShortButton({ apiFetch, taskId, week }: {
@@ -305,8 +314,8 @@ export function AddToWeeklyShortButton({ apiFetch, taskId, week }: {
           toast.success("Detyra është në planin Short.", {
             action: { label: "Hap planin", onClick: () => window.location.assign(`/weekly-planner-short?week=${week}#confirmed-week-plan`) },
           })
-        } catch {
-          toast.error("Detyra nuk u shtua në planin Short.")
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : "Detyra nuk u shtua në planin Short.")
         } finally {
           setSaving(false)
         }
@@ -318,7 +327,7 @@ export function AddToWeeklyShortButton({ apiFetch, taskId, week }: {
 
 function ShortCard({ entry: { task, assignments, taskId, status }, busy, onRemove, showOwner = false,
   days, moveTarget, onDragStart, onDragEnd, onMove }: {
-  entry: PlacedTask; busy: boolean; onRemove: () => void; showOwner?: boolean
+  entry: PlacedTask; busy: boolean; onRemove?: () => void; showOwner?: boolean
   days: string[]; moveTarget: MoveTarget | null
   onDragStart: (target: MoveTarget) => void; onDragEnd: () => void
   onMove: (target: MoveTarget, slot: Slot) => void
@@ -354,25 +363,25 @@ function ShortCard({ entry: { task, assignments, taskId, status }, busy, onRemov
             className={cn("rounded-full border px-1 text-[10px] font-medium", style)}>{label}</span>)}
           {moveTarget && <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button type="button" aria-label={`Zhvendose: ${heading}`} disabled={busy}
-                title="Lëviz detyrën"
+              <button type="button" aria-label={`${moveTarget.slot ? "Zhvendose" : "Planifiko"}: ${heading}`} disabled={busy}
+                title={moveTarget.slot ? "Lëviz detyrën" : "Zgjidh ditën dhe periudhën"}
                 className="inline-flex cursor-grab items-center gap-0.5 rounded px-1 py-0.5 font-medium hover:bg-black/10 active:cursor-grabbing">
                 <GripVertical className="size-3.5" aria-hidden="true" />
-                Lëviz
+                {moveTarget.slot ? "Lëviz" : "Planifiko"}
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               {days.flatMap((day) => periods.map((period) => (
                 <DropdownMenuItem key={`${day}:${period}`}
-                  disabled={moveTarget.slot.day === day && moveTarget.slot.period === period}
+                  disabled={moveTarget.slot?.day === day && moveTarget.slot.period === period}
                   onSelect={() => onMove(moveTarget, { day, period })}>
                   {weekdayFormat.format(new Date(`${day}T12:00:00Z`))} · {period.toUpperCase()}
                 </DropdownMenuItem>
               )))}
             </DropdownMenuContent>
           </DropdownMenu>}
-          {!assignments.every((entry) => entry.automatic) && <button type="button" className="inline-flex size-5 items-center justify-center rounded hover:bg-black/10 disabled:opacity-50"
-            aria-label={`Hiqe nga plani Short: ${heading}`} title={moveTarget ? "Hiqe vetëm nga kjo qelizë" : "Hiqe nga parashikimi"} disabled={busy} onClick={onRemove}>
+          {onRemove && !assignments.every((entry) => entry.automatic) && <button type="button" className="inline-flex size-5 items-center justify-center rounded hover:bg-black/10 disabled:opacity-50"
+            aria-label={`Hiqe nga plani Short: ${heading}`} title={moveTarget?.slot ? "Hiqe vetëm nga kjo qelizë" : "Hiqe përzgjedhjen nga plani"} disabled={busy} onClick={onRemove}>
             <X className="size-3.5" aria-hidden="true" />
           </button>}
         </div>
@@ -391,9 +400,9 @@ function ShortCard({ entry: { task, assignments, taskId, status }, busy, onRemov
           )
         })}
       </ul>}
-      {moveTarget && !days.some((day) => periods.some((period) => {
+      {moveTarget?.slot && moveTarget.range && !days.some((day) => periods.some((period) => {
         const slot = { day, period }
-        return slotKey(slot) > slotKey(moveTarget.slot) && slotIsIncluded(moveTarget.range, slot)
+        return moveTarget.slot && moveTarget.range && slotKey(slot) > slotKey(moveTarget.slot) && slotIsIncluded(moveTarget.range, slot)
       })) && (
         <span draggable={!busy} title="Tërhiq për ta shtrirë në disa qeliza"
           className="absolute -bottom-px -right-px grid size-5 cursor-crosshair place-items-end p-0.5"
@@ -412,9 +421,73 @@ function ShortCard({ entry: { task, assignments, taskId, status }, busy, onRemov
   )
 }
 
-export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
+export function ShortTaskPicker({ week, linking = false, busy = false, revision = 0, onChoose, onClose }: {
+  week: string
+  linking?: boolean
+  busy?: boolean
+  revision?: number
+  onChoose: (task: { task_id: string; title: string }) => void
+  onClose: () => void
+}) {
+  const { apiFetch } = useAuth()
+  const [query, setQuery] = useState("")
+  const [results, setResults] = useState<ShortTask[] | "error" | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ q: query.trim(), include_selected: String(linking) })
+        const response = await apiFetch(`${root(week)}/task-candidates?${params}`, { signal: controller.signal })
+        if (!response.ok) throw new Error()
+        const items = await response.json() as ShortTask[]
+        if (!controller.signal.aborted) setResults(items)
+      } catch {
+        if (!controller.signal.aborted) setResults("error")
+      }
+    }, 200)
+    return () => { controller.abort(); window.clearTimeout(timer) }
+  }, [apiFetch, linking, query, revision, week])
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{linking ? "Lidh një detyrë me vendimin" : "Shto detyrë në planin Short"}</DialogTitle>
+          <DialogDescription>Kërko sipas titullit, projektit ose përgjegjësit.</DialogDescription>
+        </DialogHeader>
+        <Input aria-label="Kërko detyrë" value={query} maxLength={160} onChange={(event) => {
+          setResults(null)
+          setQuery(event.target.value)
+        }} />
+        {results === "error" ? <p role="alert" className="text-sm">Kërkimi dështoi. Provo përsëri.</p>
+          : results === null ? <p role="status" className="text-sm text-muted-foreground">Duke kërkuar…</p>
+            : results.length === 0 ? <p className="text-sm text-muted-foreground">S’u gjetën detyra.</p>
+              : <ul className="max-h-80 divide-y overflow-y-auto">
+                {results.map((task) => (
+                  <li key={selectionKey(task)} className="flex items-center gap-2 py-2">
+                    <div className="min-w-0 flex-1 break-words">
+                      <p className="text-sm font-medium">{getPlainMarkedText(task.title)}</p>
+                      <p className="text-xs text-muted-foreground">{[task.project_title, ...task.assignments.map((entry) => entry.name)].filter(Boolean).join(" · ")}</p>
+                    </div>
+                    <Button type="button" size="sm" variant="outline"
+                      aria-label={`${linking ? "Zgjidh" : "Shto"} ${getPlainMarkedText(task.title)}`}
+                      disabled={busy} onClick={() => onChoose(task)}>{linking ? "Zgjidh" : "Shto"}</Button>
+                  </li>
+                ))}
+              </ul>}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, canConfirm, onConfirmation,
+  selectionRevision }: {
   week: string
   externalMeetings?: ShortExternalMeeting[] | "error"
+  confirmation: ShortWeekConfirmation | undefined
+  canConfirm: boolean
+  onConfirmation: (confirmation: ShortWeekConfirmation) => void
+  selectionRevision: number
 }) {
   const { apiFetch } = useAuth()
   const [cards, setCards] = useState<ShortTask[]>([])
@@ -425,9 +498,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
   const [failed, setFailed] = useState(false)
   const [revision, setRevision] = useState(0)
   const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState("")
-  const [results, setResults] = useState<ShortTask[] | null>(null)
-  const [searchError, setSearchError] = useState(false)
+  const readOnly = !confirmation || Boolean(confirmation.confirmed_at)
   const [pending, setPending] = useState<string | null>(null)
   const [taskOwnerId, setTaskOwnerId] = useState("")
   const planRef = useRef<HTMLElement>(null)
@@ -477,50 +548,33 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
     void load()
     window.addEventListener("focus", load)
     return () => { controller.abort(); window.removeEventListener("focus", load) }
-  }, [apiFetch, week, revision])
+  }, [apiFetch, week, revision, selectionRevision])
 
-  useEffect(() => {
-    if (!open) return
-    const controller = new AbortController()
-    const timer = window.setTimeout(async () => {
-      try {
-        const response = await apiFetch(`${root(week)}/task-candidates?q=${encodeURIComponent(query.trim())}`, { signal: controller.signal })
-        if (!response.ok) throw new Error()
-        const items = await response.json() as ShortTask[]
-        if (!controller.signal.aborted) {
-          setResults(items)
-          setSearchError(false)
-        }
-      } catch {
-        if (!controller.signal.aborted) setSearchError(true)
-      }
-    }, 200)
-    return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [apiFetch, open, query, week, revision])
-
-  async function update(task: ShortTask, include: boolean) {
-    if (pending) return
-    setPending(selectionKey(task))
+  async function update(task: Pick<ShortTask, "task_id">, removeKey?: string) {
+    if (pending || readOnly) return
+    setPending(task.task_id)
     try {
-      if (include) {
+      if (!removeKey) {
         await addToShort(apiFetch, week, task.task_id)
-        setResults((items) => items?.filter((item) => selectionKey(item) !== selectionKey(task)) ?? null)
       } else {
-        const response = await apiFetch(`${root(week)}/plan/${selectionKey(task)}`, { method: "DELETE" })
-        if (!response.ok) throw new Error()
+        const response = await apiFetch(`${root(week)}/plan/${removeKey}`, { method: "DELETE" })
+        if (!response.ok) {
+          const error = await response.json().catch(() => null)
+          throw new Error(typeof error?.detail === "string" ? error.detail : "Detyra nuk u hoq nga plani Short.")
+        }
       }
       setRevision((value) => value + 1)
-    } catch {
-      toast.error(include ? "Detyra nuk u shtua në planin Short." : "Detyra nuk u hoq nga plani Short.")
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Ndryshimi nuk u ruajt.")
     } finally {
       setPending(null)
     }
   }
 
   async function move(target: MoveTarget, slot: Slot, removeSlot = false) {
-    if (pending || (!removeSlot && slotKey(target.slot) === slotKey(slot))) return
-    const anchor = { day: target.range.day, period: target.range.period }
-    const range = !removeSlot && target.fill
+    if (pending || readOnly || (!removeSlot && target.slot && slotKey(target.slot) === slotKey(slot))) return
+    const anchor = target.range && { day: target.range.day, period: target.range.period }
+    const range = !removeSlot && target.fill && anchor
       ? (slotKey(slot) < slotKey(anchor) ? { ...slot, through: anchor } : { ...anchor, through: slot })
       : slot
     const key = selectionKey(target.task)
@@ -530,7 +584,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
         method: "PATCH", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...range, task_id: target.assignment.task_id, user_id: target.assignment.user_id, ...(removeSlot ? { remove_slot: true } : {}) }),
       })
-      if (response.status === 503) {
+      if (response.status === 503 || response.status === 409) {
         const error = await response.json().catch(() => null)
         if (typeof error?.detail === "string") {
           toast.error(error.detail)
@@ -548,7 +602,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
   }
 
   async function placeCurrentTask(target: SidebarTask, slot: Slot) {
-    if (pending) return
+    if (pending || readOnly) return
     setPending(target.taskId)
     try {
       const response = await apiFetch(`${root(week)}/plan/tasks/${target.taskId}/slot`, {
@@ -562,6 +616,26 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
       setRevision((value) => value + 1)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Detyra nuk u vendos në plan.")
+    } finally {
+      setPending(null)
+    }
+  }
+
+  async function changeConfirmation() {
+    if (!confirmation || pending) return
+    setPending("confirmation")
+    try {
+      const response = await apiFetch(`${root(week)}/confirmation`, {
+        method: confirmation.confirmed_at ? "DELETE" : "PUT",
+      })
+      if (!response.ok) {
+        const error = await response.json().catch(() => null)
+        throw new Error(typeof error?.detail === "string" ? error.detail : "Statusi i javës nuk u ruajt.")
+      }
+      onConfirmation(await response.json() as ShortWeekConfirmation)
+      setRevision((value) => value + 1)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Statusi i javës nuk u ruajt.")
     } finally {
       setPending(null)
     }
@@ -631,40 +705,65 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
   }, [ownerDepartmentId])
 
   const plannedTaskIds = new Set(cards.flatMap((card) => card.assignments
-    .filter((entry) => {
-      if (entry.user_id !== pickedOwner?.id) return false
-      const range = card.placement?.overrides[assignmentKey(entry)]
-      return !range || days.some((day) => periods.some((period) => slotIsIncluded(range, { day, period })))
-    }).map((entry) => entry.task_id)))
+    .filter((entry) => entry.user_id === pickedOwner?.id &&
+      hasWeekSlot(days, card.placement?.overrides[assignmentKey(entry)]))
+    .map((entry) => entry.task_id)))
+  const visibleUnplaced = pickedOwner ? unplaced.filter((entry) => entry.assignments[0].user_id === pickedOwner.id) : unplaced
   const renderTask = (entry: PlacedTask, cell?: { column: string; slot: Slot }) => {
-    const assignment = entry.assignments.length === 1 ? entry.assignments[0] : null
-    const target = assignment && cell && entry.range ? { task: entry.task, assignment, range: entry.range, ...cell } : null
+    const assignment = entry.assignments[0]
+    const section = cell ? undefined : sections.find((section) => assignment.user_id
+      ? section.columns.some(([id]) => id === assignment.user_id)
+      : section.id === (entry.task.department_id || (entry.task.is_note ? noteSection : null)))
+    const column = cell?.column ?? (section ? `${section.id}:${assignment.user_id ?? ""}` : null)
+    const target = !readOnly && column !== null
+      ? { task: entry.task, assignment, column, slot: cell?.slot, range: entry.range } : null
+    const onRemove = readOnly ? undefined : () => {
+      if (target && cell) void move(target, cell.slot, true)
+      else void update(entry.task, selectionKey(entry.task))
+    }
     return <ShortCard key={`${selectionKey(entry.task)}:${entry.taskId}:${assignment?.user_id ?? ""}`} entry={entry} showOwner={!cell}
       busy={pending !== null} days={days} moveTarget={target}
       onDragStart={markDrag} onDragEnd={() => markDrag(null)}
       onMove={(target, slot) => void move(target, slot)}
-      onRemove={() => target ? void move(target, target.slot, true) : void update(entry.task, false)} />
+      onRemove={onRemove} />
   }
 
   return (
     <section ref={planRef} id="confirmed-week-plan" className="scroll-mt-5 space-y-3 border-t pt-5" aria-labelledby="confirmed-week-plan-title">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="confirmed-week-plan-title" className="text-lg font-semibold">Plani i konfirmuar i javës</h2>
+        <div>
+          <h2 id="confirmed-week-plan-title" className="text-lg font-semibold">Plani i javës</h2>
+          {confirmation && <p role="status" className="text-sm text-muted-foreground">
+            {confirmation.confirmed_at
+              ? ["Konfirmuar", confirmation.confirmed_by_name, confirmationFormat.format(new Date(confirmation.confirmed_at))].filter(Boolean).join(" · ")
+              : "Draft"}
+          </p>}
+        </div>
         <div className="flex flex-wrap gap-2">
           {pickedOwner && <Button type="button" size="sm" variant="outline" onClick={() => selectTaskOwner("")}>
             Të gjitha departamentet
           </Button>}
-          <Button type="button" size="sm" onClick={() => { setQuery(""); setResults(null); setSearchError(false); setOpen(true) }}>
+          {!readOnly && <Button type="button" size="sm" variant="outline" disabled={pending !== null} onClick={() => setOpen(true)}>
             <Plus aria-hidden="true" /> Shto detyrë ekzistuese
-          </Button>
+          </Button>}
+          {canConfirm && confirmation && <Button type="button" size="sm" onClick={() => void changeConfirmation()}
+            disabled={pending !== null || (!confirmation.confirmed_at && (loading || failed || tableFailed || !cards.length || unplaced.length > 0))}>
+            {confirmation.confirmed_at ? "Rihap javën" : "Konfirmo javën"}
+          </Button>}
         </div>
       </div>
-      <p className="text-sm text-muted-foreground">Detyrat nisin të hënën AM. Tërhiqe kartën për ta lëvizur ose kap këndin blu për ta shtrirë në disa qeliza.</p>
+      {!readOnly && <p className="text-sm text-muted-foreground">
+        Cakto ditën dhe periudhën për detyrat pa planifikuar. Pas vendosjes, mund t’i tërheqësh ose t’i shtrish në disa qeliza.
+      </p>}
+      {canConfirm && confirmation && !confirmation.confirmed_at && !tableFailed && unplaced.length > 0 &&
+        <p className="text-sm text-muted-foreground">Cakto orarin për të gjitha detyrat në listën “Pa planifikuar” para konfirmimit.</p>}
+      {confirmation?.confirmed_at && !tableFailed && unplaced.length > 0 &&
+        <p className="text-sm text-muted-foreground">Ka detyra pa orar. Java duhet të rihapet për t’i planifikuar.</p>}
       {loading && <p role="status" className="text-sm text-muted-foreground">Duke ngarkuar planin…</p>}
       {failed && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
         Plani nuk u ngarkua.<Button type="button" size="sm" variant="outline" onClick={() => setRevision((value) => value + 1)}>Provo përsëri</Button>
       </div>}
-      {!loading && !failed && cards.length === 0 && <p className="text-sm text-muted-foreground">Ende s’ka detyra të konfirmuara për këtë javë.</p>}
+      {!loading && !failed && cards.length === 0 && <p className="text-sm text-muted-foreground">Ende s’ka detyra në plan për këtë javë.</p>}
       {tableFailed && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
         Ndarja sipas ditëve nuk u ngarkua.
         <Button type="button" size="sm" variant="outline" onClick={() => setRevision((value) => value + 1)}>Provo përsëri</Button>
@@ -673,6 +772,12 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
       <div className="grid min-w-0 items-start gap-4 @min-[58rem]:grid-cols-[minmax(0,1fr)_clamp(13rem,23cqw,17rem)]">
         <div ref={tableAreaRef} className={cn("min-w-0 space-y-3", ownerDepartmentId && tableFitsViewport &&
           "@min-[58rem]:sticky @min-[58rem]:top-3")}>
+          {visibleUnplaced.length > 0 && <section className="space-y-2" aria-labelledby="short-unplanned-title">
+            <h3 id="short-unplanned-title" className="font-semibold">{tableFailed ? "Detyrat e përzgjedhura" : "Pa planifikuar"}</h3>
+            <ul className="grid gap-2 @min-[44rem]:grid-cols-2 @min-[68rem]:grid-cols-3">
+              {visibleUnplaced.map((entry) => renderTask(entry))}
+            </ul>
+          </section>}
           {visibleSections.map((department) => {
             const representedDays = new Set(department.rows.map((row) => row.day))
             const extraDays = [...new Set(department.columns.flatMap(([id]) => [...(meetingDaysByUser.get(id) ?? [])]))]
@@ -710,8 +815,8 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
                                   const column = `${department.id}:${id}`
                                   const isWorkday = days.includes(row.day)
                                   const slot = { day: row.day, period }
-                                  const canDrop = isWorkday && dragged?.column === column && !pending &&
-                                    ("taskId" in dragged || slotKey(dragged.slot) !== slotKey(slot))
+                                  const canDrop = !readOnly && isWorkday && dragged?.column === column && !pending &&
+                                    ("taskId" in dragged || !dragged.slot || slotKey(dragged.slot) !== slotKey(slot))
                                   const meetings = meetingsByCell.get(meetingCell(row.day, period, id)) ?? []
                                   const groups = row.periods[period].get(id) ?? []
                                   return <td key={id} className={cn(
@@ -725,14 +830,14 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
                                     } : undefined}
                                     onDragOver={(event) => {
                                       const target = dragTarget.current
-                                      if (isWorkday && target?.column === column && !pending) {
+                                      if (!readOnly && isWorkday && target?.column === column && !pending) {
                                         event.preventDefault()
                                         event.dataTransfer.dropEffect = "taskId" in target || target.fill ? "copy" : "move"
                                       }
                                     }}
                                     onDrop={(event) => {
                                       const target = dragTarget.current
-                                      if (!isWorkday || target?.column !== column || pending) return
+                                      if (readOnly || !isWorkday || target?.column !== column || pending) return
                                       event.preventDefault()
                                       if ("taskId" in target) void placeCurrentTask(target, slot)
                                       else void move(target, slot)
@@ -758,12 +863,6 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
                 </div>
             )
           })}
-          {!ownerDepartmentId && unplaced.length > 0 && <div className="space-y-2">
-            <h3 className="font-semibold">{tableFailed ? "Detyrat e përzgjedhura" : "Pa vendosje në tabelë"}</h3>
-            <ul className="grid gap-2 @min-[44rem]:grid-cols-2 @min-[68rem]:grid-cols-3">
-              {unplaced.map((entry) => renderTask(entry))}
-            </ul>
-          </div>}
         </div>
         <aside className="min-w-0 space-y-3">
           <section aria-labelledby="short-current-tasks-title" className="space-y-2 rounded-lg border bg-muted/30 p-3">
@@ -781,38 +880,14 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings }: {
               </select>
             </div>
             {pickedOwner && <CurrentTaskList key={pickedOwner.id} apiFetch={apiFetch} owner={pickedOwner} week={week}
-              days={days} planned={plannedTaskIds} busy={pending !== null} onDrag={markDrag}
+              days={days} planned={plannedTaskIds} busy={pending !== null} readOnly={readOnly} onDrag={markDrag}
               onPlace={(target, slot) => void placeCurrentTask(target, slot)} />}
           </section>
           {showMeetingSidebar && <ExternalMeetingSidebar shared={sharedMeetings} outside={loading ? [] : outsideMeetings} />}
         </aside>
       </div>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Shto detyrë në planin Short</DialogTitle>
-            <DialogDescription>Kërko sipas titullit, projektit ose përgjegjësit.</DialogDescription>
-          </DialogHeader>
-          <Input aria-label="Kërko detyrë" value={query} maxLength={160} onChange={(event) => {
-            setResults(null); setSearchError(false); setQuery(event.target.value)
-          }} />
-          {searchError ? <p role="alert" className="text-sm">Kërkimi dështoi. Provo përsëri.</p>
-            : results === null ? <p role="status" className="text-sm text-muted-foreground">Duke kërkuar…</p>
-              : results.length === 0 ? <p className="text-sm text-muted-foreground">S’u gjetën detyra për të shtuar.</p>
-                : <ul className="max-h-80 divide-y overflow-y-auto">
-                  {results.map((task) => (
-                    <li key={selectionKey(task)} className="flex items-center gap-2 py-2">
-                      <div className="min-w-0 flex-1 break-words">
-                        <p className="text-sm font-medium">{getPlainMarkedText(task.title)}</p>
-                        <p className="text-xs text-muted-foreground">{[task.project_title, ...task.assignments.map((entry) => entry.name)].filter(Boolean).join(" · ")}</p>
-                      </div>
-                      <Button type="button" size="sm" variant="outline" aria-label={`Shto ${getPlainMarkedText(task.title)}`}
-                        disabled={pending !== null} onClick={() => void update(task, true)}>Shto</Button>
-                    </li>
-                  ))}
-                </ul>}
-        </DialogContent>
-      </Dialog>
+      {open && !readOnly && <ShortTaskPicker week={week} revision={revision} busy={pending !== null}
+        onChoose={(task) => void update(task)} onClose={() => setOpen(false)} />}
     </section>
   )
 }

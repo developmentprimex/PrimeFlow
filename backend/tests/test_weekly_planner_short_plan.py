@@ -14,8 +14,8 @@ os.environ.setdefault("JWT_SECRET", "short-planner-tests")
 
 from app.api.routers.tasks import create_task_in_session
 from app.api.routers.weekly_planner_short import (
-    NoteSelectionInput, PlaceTaskInput, current_tasks, exclude_task, get_plan,
-    include_note, include_task, move_assignment, place_task, task_candidates,
+    NoteSelectionInput, PlaceTaskInput, PointInput, confirm_week, current_tasks, exclude_task, get_plan, get_week,
+    include_note, include_task, move_assignment, place_task, reopen_week, save_point, task_candidates,
 )
 from app.db import Base
 from app.models.department import Department
@@ -52,6 +52,49 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
         async with self.engine.begin() as conn:
             await conn.execute(text(f'DROP SCHEMA IF EXISTS {self.schema} CASCADE'))
         await self.engine.dispose()
+
+    async def test_link_schedule_confirm_and_reopen_week(self):
+        week = date(2026, 12, 7)
+        tuesday = week + timedelta(days=1)
+        async with self.sessions() as db:
+            manager = await db.get(User, self.uid)
+            task = Task(title="Detyra e vendimit", assigned_to=self.uid, department_id=self.did)
+            db.add(task)
+            await db.commit()
+            task_id = task.id
+
+            point = await save_point(week, 3, PointInput(decision="check", task_id=task_id), db, manager)
+            self.assertEqual(point.task_title, task.title)
+            card, = await get_plan(week, db, manager)
+            self.assertEqual(card.task_id, task_id)
+            self.assertIsNone(card.placement)
+            with self.assertRaises(HTTPException) as missing_slot:
+                await confirm_week(week, db, manager)
+            self.assertEqual(missing_slot.exception.status_code, 409)
+            await db.rollback()
+
+        async with self.sessions() as db:
+            manager = await db.get(User, self.uid)
+            await place_task(week, task_id, PlaceTaskInput(day=tuesday, period="pm", user_id=self.uid), db, manager)
+            confirmation = await confirm_week(week, db, manager)
+            self.assertEqual(confirmation.confirmed_by_name, manager.full_name)
+            stored = await get_week(week, db, manager)
+            self.assertEqual(stored.confirmation.confirmed_at, confirmation.confirmed_at)
+            self.assertEqual(stored.points[0].task_id, task_id)
+            self.assertEqual((await confirm_week(week, db, manager)).confirmed_at, confirmation.confirmed_at)
+            with self.assertRaises(HTTPException) as locked:
+                await exclude_task(week, "task", task_id, db, manager)
+            self.assertEqual(locked.exception.status_code, 409)
+            await db.rollback()
+
+        async with self.sessions() as db:
+            manager = await db.get(User, self.uid)
+            self.assertIsNone((await reopen_week(week, db, manager)).confirmed_at)
+            point = await save_point(week, 3, PointInput(owner="KA"), db, manager)
+            self.assertEqual(point.task_id, task_id)
+            await save_point(week, 3, PointInput(task_id=None), db, manager)
+            self.assertIsNone((await get_week(week, db, manager)).points[0].task_id)
+            self.assertEqual((await get_plan(week, db, manager))[0].task_id, task_id)
 
     async def test_urgent_tasks_appear_without_duplicate_and_keep_short_position(self):
         week = date(2026, 11, 30)
