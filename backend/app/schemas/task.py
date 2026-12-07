@@ -105,6 +105,7 @@ class GaNoteTaskSummaryOut(BaseModel):
     plan_note_origin_id: uuid.UUID | None = None
     status: TaskStatus
     pause_until: date | None = None
+    pause_periods: list[dict[str, str]] = Field(default_factory=list)
     priority: TaskPriority
     finish_period: TaskFinishPeriod | None = None
     start_date: datetime | None = None

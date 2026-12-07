@@ -1803,6 +1803,8 @@ async def list_task_summaries_by_ga_notes(
     )
     tasks = (await db.execute(stmt)).scalars().all()
     assignee_map = await _assignees_for_tasks(db, [task.id for task in tasks])
+    today = _realization_today()
+    today_key = today.isoformat()
     return [
         GaNoteTaskSummaryOut(
             id=task.id,
@@ -1815,7 +1817,12 @@ async def list_task_summaries_by_ga_notes(
             ga_note_origin_id=task.ga_note_origin_id,
             plan_note_origin_id=task.plan_note_origin_id,
             status=task.status,
-            pause_until=_active_task_pause(task),
+            pause_until=pause_until_on_day(task.pause_periods, today) if task.status != TaskStatus.DONE else None,
+            pause_periods=[
+                {"from": period["from"], "until": period["until"]}
+                for period in task.pause_periods or []
+                if task.status != TaskStatus.DONE and period["until"] >= today_key
+            ],
             priority=task.priority,
             finish_period=task.finish_period,
             start_date=task.start_date,

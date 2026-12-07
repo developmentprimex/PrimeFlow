@@ -21,6 +21,7 @@ from app.services.ga_note_task_instances import (
     reconcile_plan_note_task_assignees,
     sync_ga_note_assignee_report_slots,
 )
+from app.services.task_pause import update_pause_periods
 
 
 class _ScalarResult:
@@ -84,6 +85,40 @@ def _task(note_id: uuid.UUID, owner_id: uuid.UUID, status: TaskStatus) -> Task:
 
 
 class TestGaNoteTaskInstances(unittest.IsolatedAsyncioTestCase):
+    async def test_note_editor_reload_returns_active_and_scheduled_pause_ranges(self) -> None:
+        today = date(2026, 12, 7)
+        for source in ("ga_note_origin_id", "plan_note_origin_id"):
+            with self.subTest(source=source):
+                note_id = uuid.uuid4()
+                active, scheduled = [_task(note_id, uuid.uuid4(), TaskStatus.IN_PROGRESS) for _ in range(2)]
+                for task in (active, scheduled):
+                    task.created_at = task.updated_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
+                    if source == "plan_note_origin_id":
+                        task.ga_note_origin_id = None
+                        task.plan_note_origin_id = note_id
+                active.pause_periods = update_pause_periods(
+                    [{"from": "2026-12-07", "until": "2026-12-07", "comment": "Initial pause"}],
+                    today, 2, start=today, comment="Extended pause",
+                )
+                scheduled.pause_periods = [
+                    {"from": "2026-12-06", "until": "2026-12-06"},
+                    {"from": "2026-12-09", "until": "2026-12-10"},
+                ]
+                payload_fields = {"ga_note_origin_ids": []}
+                payload_fields[source.replace("_id", "_ids")] = [note_id]
+                payload = GaNoteTaskBatchRequest(**payload_fields)
+                with patch("app.api.routers.tasks._assignees_for_tasks", new=AsyncMock(return_value={})), \
+                     patch("app.api.routers.tasks._realization_today", return_value=today):
+                    summaries = await list_task_summaries_by_ga_notes(
+                        payload, db=_FakeSession([[active, scheduled]]), _=None,
+                    )
+
+                by_id = {item.id: item for item in summaries}
+                self.assertEqual(by_id[active.id].pause_until, date(2026, 12, 8))
+                self.assertEqual(by_id[active.id].pause_periods, [{"from": "2026-12-07", "until": "2026-12-08"}])
+                self.assertIsNone(by_id[scheduled.id].pause_until)
+                self.assertEqual(by_id[scheduled.id].pause_periods, [{"from": "2026-12-09", "until": "2026-12-10"}])
+
     async def test_note_editor_reload_returns_saved_slots_and_active_symbols(self) -> None:
         day = date(2026, 9, 16)
         for source in ("ga_note_origin_id", "plan_note_origin_id"):

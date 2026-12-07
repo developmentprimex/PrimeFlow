@@ -30,6 +30,9 @@ class _Result:
     def all(self):
         return self.values
 
+    def __iter__(self):
+        return iter(self.values)
+
 
 class TestNoteTaskFinishPeriodSync(unittest.IsolatedAsyncioTestCase):
     async def test_department_and_note_editors_move_the_same_daily_row_to_pm(self):
@@ -105,7 +108,7 @@ class TestNoteTaskFinishPeriodSync(unittest.IsolatedAsyncioTestCase):
             stack.enter_context(patch.object(tasks, "publish_notification", new=AsyncMock()))
             stack.enter_context(patch.object(router, "_ensure_note_access", new=AsyncMock()))
             # Response serialization is covered separately by the summary reload test.
-            stack.enter_context(patch.object(router, "_note_out"))
+            stack.enter_context(patch.object(router, "_note_out", return_value=note))
             stack.enter_context(patch.object(router, "GaNoteTaskBundleResponse" if source == "GA_KA" else "PlanNoteTaskBundleResponse"))
 
             if editor == "department":
