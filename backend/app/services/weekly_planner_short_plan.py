@@ -1,6 +1,7 @@
 """Selections point to live tasks or their existing logical groups."""
+import re
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -11,6 +12,8 @@ from sqlalchemy import case, exists, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import JSONB, insert
 
 from app.config import settings
+from app.models.enums import GaNoteStatus
+from app.models.ga_note import GaNote
 from app.models.plan_note import PlanNote
 from app.models.project import Project
 from app.models.task import Task
@@ -21,7 +24,7 @@ from app.models.weekly_planner_short import WeeklyPlannerShortWeek
 from app.services.task_date_window import task_date_window_filter
 from app.services.task_pause import pause_until_on_day
 
-SelectionKind = Literal["px_jav", "task"]
+SelectionKind = Literal["px_jav", "px_note", "task"]
 
 
 class Assignment(BaseModel):
@@ -72,13 +75,70 @@ class Placement(BaseModel):
     note_assignee_ids: list[UUID] | None = None
     assignment_keys: list[str] | None = None
     automatic_only: bool = False
+    hidden_from_plan: bool = False
 
 
 class MoveAssignment(Slot):
     through: Slot | None = None
     remove_slot: bool = False
+    append: bool = False
+    source: SlotRange | None = None
     task_id: UUID
     user_id: UUID | None = None
+
+
+def workweek_slots(week_start: date) -> list[Slot]:
+    return [Slot(day=week_start + timedelta(days=offset), period=period)
+            for offset in range(5) for period in ("am", "pm")]
+
+
+def note_slot_date(slot: Slot, *, end: bool = False) -> datetime:
+    if end:
+        clock = time(11, 59) if slot.period == "am" else time(17)
+    else:
+        clock = time(8) if slot.period == "am" else time(13)
+    return datetime.combine(slot.day, clock, ZoneInfo(settings.APP_TIMEZONE))
+
+
+def _note_schedule_line(label: str, value: datetime) -> str:
+    local = value.astimezone(ZoneInfo(settings.APP_TIMEZONE))
+    period = "AM" if local.hour < 12 else "PM"
+    return f"{label}: {local:%d.%m.%Y} {period}"
+
+
+def append_note_schedule(content: str, start: datetime, due: datetime) -> str:
+    lines = [_note_schedule_line(label, value) for label, value in (("Start", start), ("Due", due))
+             if not re.search(rf"^{label}:", content, flags=re.IGNORECASE | re.MULTILINE)]
+    return content + "\n\n" + "\n".join(lines) if lines else content
+
+
+async def sync_px_note_dates(db, week_start: date, note_id: UUID, slot_range: SlotRange):
+    slots = [slot for slot in workweek_slots(week_start) if slot_range.includes(slot)]
+    if slots:
+        note = await db.get(GaNote, note_id, with_for_update=True)
+        if note and not note.is_converted_to_task:
+            start, due = note_slot_date(slots[0]), note_slot_date(slots[-1], end=True)
+            for label, previous, current in (("Start", note.start_date, start), ("Due", note.due_date, due)):
+                if previous and previous != current:
+                    old_line = re.escape(_note_schedule_line(label, previous))
+                    note.content = re.sub(rf"^{old_line}(?=\r?$)", _note_schedule_line(label, current),
+                                          note.content, count=1, flags=re.MULTILINE)
+            note.start_date, note.due_date = start, due
+
+
+def update_slot_range(week_start: date, current: SlotRange, target: SlotRange, source: SlotRange | None = None) -> SlotRange:
+    slots = workweek_slots(week_start)
+    if source:
+        previous = [slot for slot in slots if source.includes(slot)]
+        if not previous or not all(current.includes(slot) for slot in previous):
+            raise HTTPException(409, "Intervali ka ndryshuar. Rifresko planin dhe provo përsëri.")
+    else:
+        previous = []
+    occupied = [slot for slot in slots if target.includes(slot) or (current.includes(slot) and slot not in previous)]
+    first, last = occupied[0], occupied[-1]
+    interval = SlotRange(day=first.day, period=first.period, through=last if first != last else None)
+    interval.excluded = [slot for slot in slots if interval.includes(slot) and slot not in occupied]
+    return interval
 
 
 class ShortTask(BaseModel):
@@ -96,6 +156,7 @@ class ShortTask(BaseModel):
     is_deadline_important: bool
     placement: Placement | None = None
     is_note: bool = False
+    converted_task_id: UUID | None = None
 
 
 def task_reference(task: Task) -> tuple[SelectionKind, UUID]:
@@ -176,14 +237,19 @@ async def cards_for_week(db, week_start):
             reference = direct
         urgent_ids[reference].add(task.id)
     cards = await load_cards(db, list(dict.fromkeys([*placements, *urgent_ids])), placements)
+    slots = workweek_slots(week_start)
     for card in cards:
         ref = (card.kind, card.reference_id)
         card.placement = placements.get(ref)
-        manual = ref in placements and not (card.placement and card.placement.automatic_only)
+        manual = ref in placements and not (card.placement and (card.placement.automatic_only or card.placement.hidden_from_plan))
         allowed = card.placement.assignment_keys if card.placement else None
         visible = []
         for entry in card.assignments:
-            selected = manual and (allowed is None or assignment_key(entry.task_id, entry.user_id) in allowed)
+            key = assignment_key(entry.task_id, entry.user_id)
+            slot_range = card.placement.overrides.get(key) if card.placement else None
+            if slot_range and slot_range.excluded and not any(slot_range.includes(slot) for slot in slots):
+                continue
+            selected = manual and (allowed is None or key in allowed)
             if selected or entry.task_id in urgent_ids.get(ref, ()):
                 entry.automatic = not selected
                 visible.append(entry)
@@ -224,13 +290,12 @@ async def confirmation_problem(db, week_start):
         User.id.in_(owner_ids), User.work_staff_filter(), User.is_active.is_(True),
         User.weekly_planner_hidden.is_(False), User.department_id.is_not(None),
     )))
-    slots = [Slot(day=week_start + timedelta(days=offset), period=period)
-             for offset in range(5) for period in ("am", "pm")]
+    slots = workweek_slots(week_start)
     for card, entry in assignments:
         placement = card.placement
         slot_range = placement.overrides.get(assignment_key(entry.task_id, entry.user_id)) if placement else None
         has_column = entry.user_id in eligible if entry.user_id is not None else bool(card.department_id or card.is_note)
-        if not has_column or not slot_range or not any(slot_range.includes(slot) for slot in slots):
+        if not has_column or (slot_range is not None and not any(slot_range.includes(slot) for slot in slots)):
             return "Vendosi në kalendar ose hiqi detyrat pa planifikuar para konfirmimit."
     return None
 
@@ -265,19 +330,27 @@ async def load_cards(db, references, placements=None):
         if reference != ("task", task.id) and task.id in ids["task"]:
             groups["task", task.id].append((task, project_title))
     planned_owners = {
-        ref: value.note_assignee_ids for (kind, ref), value in (placements or {}).items()
-        if kind == "px_jav" and value and value.note_assignee_ids is not None
+        (kind, ref): value.note_assignee_ids for (kind, ref), value in (placements or {}).items()
+        if kind in ("px_jav", "px_note") and value and value.note_assignee_ids is not None
     }
     notes = {}
     note_owners = {}
     if planned_owners:
-        notes = {
-            note.id: (note, project_title)
-            for note, project_title in (await db.execute(
-                select(PlanNote, Project.title).outerjoin(Project, Project.id == PlanNote.project_id)
-                .where(PlanNote.id.in_(planned_owners))
-            )).all()
-        }
+        if ids["px_jav"]:
+            notes.update({
+                ("px_jav", note.id): (note, project_title)
+                for note, project_title in (await db.execute(
+                    select(PlanNote, Project.title).outerjoin(Project, Project.id == PlanNote.project_id)
+                    .where(PlanNote.id.in_(ids["px_jav"]))
+                )).all()
+            })
+        if ids["px_note"]:
+            notes.update({
+                ("px_note", note.id): (note, None)
+                for note in (await db.scalars(select(GaNote).where(
+                    GaNote.id.in_(ids["px_note"]), GaNote.status != GaNoteStatus.CLOSED,
+                ))).all()
+            })
         user_ids = {user_id for selected_ids in planned_owners.values() for user_id in selected_ids}
         if user_ids:
             note_owners = dict((await db.execute(
@@ -286,22 +359,30 @@ async def load_cards(db, references, placements=None):
                     User.weekly_planner_hidden.is_(False), User.department_id.is_not(None),
                 )
             )).all())
+    converted = {}
+    if ids["px_note"]:
+        for note_id, task_id in await db.execute(select(Task.ga_note_origin_id, Task.id).where(
+            Task.ga_note_origin_id.in_(ids["px_note"]), Task.is_active.is_(True),
+        ).order_by(Task.created_at, Task.id)):
+            converted.setdefault(note_id, task_id)
     cards = []
     for kind, reference_id in references:
-        members = groups.get((kind, reference_id))
-        if not members or reference_id in planned_owners:
-            if kind == "px_jav" and reference_id in notes:
-                note, project_title = notes[reference_id]
+        ref = (kind, reference_id)
+        members = groups.get(ref)
+        if not members or ref in planned_owners:
+            if ref in planned_owners and ref in notes:
+                note, project_title = notes[ref]
                 assignments = [
                     Assignment(user_id=user_id, name=note_owners[user_id], task_id=note.id,
                                due_date=note.due_date, status="TODO")
-                    for user_id in planned_owners[note.id] if user_id in note_owners
+                    for user_id in planned_owners[ref] if user_id in note_owners
                 ]
                 cards.append(ShortTask(
                     kind=kind, reference_id=note.id, task_id=note.id, title=note.content,
                     project_id=note.project_id, project_title=project_title, department_id=note.department_id,
                     assignments=assignments or [Assignment(user_id=None, name=None, task_id=note.id, due_date=note.due_date, status="TODO")],
                     is_bllok=False, is_r1=False, is_1h_report=False, is_deadline_important=False, is_note=True,
+                    converted_task_id=converted.get(note.id) if kind == "px_note" else None,
                 ))
             continue
         first, project_title = members[0]

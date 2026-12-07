@@ -639,6 +639,7 @@ export interface GaNote {
   department_id?: string | null
   knowledge_type?: "PROMPT" | "DEFINITION" | "REGULATION" | "RECORDING" | "GMAIL" | "INFO_PX_MAIL" | "IT_MAIL" | "HF_MAIL" | "PX_EU_MAIL" | null
   knowledge_tester_id?: string | null
+  weekly_short_assignee_id?: string | null
   created_at: string
   updated_at: string
   attachments?: GaNoteAttachment[]

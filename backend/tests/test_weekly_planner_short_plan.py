@@ -3,9 +3,11 @@ import os
 import unittest
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from io import BytesIO
 from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
+from openpyxl import load_workbook
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -13,19 +15,24 @@ os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@127.0.0.1/
 os.environ.setdefault("JWT_SECRET", "short-planner-tests")
 
 from app.api.routers.tasks import create_task_in_session
+from app.api.routers.ga_notes import get_ga_note, list_ga_notes
+from app.api.routers.exports import export_ga_notes_xlsx
 from app.api.routers.weekly_planner_short import (
-    NoteSelectionInput, PlaceTaskInput, PointInput, confirm_week, current_tasks, exclude_task, get_plan, get_week,
+    CreateCellNoteInput, NoteSelectionInput, PlaceTaskInput, PointInput, confirm_week, create_cell_note,
+    current_tasks, exclude_task, get_plan, get_week,
     include_note, include_task, move_assignment, place_task, reopen_week, save_point, task_candidates,
 )
 from app.db import Base
 from app.models.department import Department
+from app.models.ga_note import GaNote
 from app.models.plan_note import PlanNote
 from app.models.system_task_template import SystemTaskTemplate
 from app.models.task import Task
 from app.models.user import User
 from app.models.weekly_planner_short import WeeklyPlannerShortSelection
 from app.schemas.task import TaskCreate
-from app.services.weekly_planner_short_plan import MoveAssignment, Slot
+from app.services.m1_reporting_points import select_sections
+from app.services.weekly_planner_short_plan import MoveAssignment, Slot, note_slot_date
 
 
 @unittest.skipUnless(os.environ.get("VOICE_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
@@ -68,6 +75,13 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             card, = await get_plan(week, db, manager)
             self.assertEqual(card.task_id, task_id)
             self.assertIsNone(card.placement)
+            self.assertIsNotNone((await confirm_week(week, db, manager)).confirmed_at)
+            self.assertIsNone((await reopen_week(week, db, manager)).confirmed_at)
+            await move_assignment(week, "task", task_id, MoveAssignment(
+                day=week, period="am", task_id=task_id, user_id=self.uid, remove_slot=True,
+            ), db, manager)
+            self.assertEqual(await get_plan(week, db, manager), [])
+            self.assertEqual([entry.id for entry in await current_tasks(week, self.uid, db, manager)], [task_id])
             with self.assertRaises(HTTPException) as missing_slot:
                 await confirm_week(week, db, manager)
             self.assertEqual(missing_slot.exception.status_code, 409)
@@ -95,6 +109,114 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             await save_point(week, 3, PointInput(task_id=None), db, manager)
             self.assertIsNone((await get_week(week, db, manager)).points[0].task_id)
             self.assertEqual((await get_plan(week, db, manager))[0].task_id, task_id)
+
+    async def test_cell_note_is_visible_in_px_notes_and_convertible_after_rescheduling(self):
+        week = date(2026, 12, 14)
+        first = Slot(day=week + timedelta(days=1), period="pm")
+        last = Slot(day=week + timedelta(days=3), period="am")
+        note_id = uuid.uuid4()
+        self.enterContext(patch("app.api.routers.tasks.publish_notification", new_callable=AsyncMock))
+        async with self.sessions() as db:
+            user = await db.get(User, self.uid)
+            payload = CreateCellNoteInput(id=note_id, user_id=self.uid, content="Përgatit materialet", **first.model_dump())
+            self.assertEqual(await create_cell_note(week, payload, db, user), {"id": note_id})
+            self.assertEqual(await create_cell_note(week, payload, db, user), {"id": note_id})
+            card, = await get_plan(week, db, user)
+            self.assertEqual((card.kind, card.reference_id, card.assignments[0].user_id), ("px_note", note_id, self.uid))
+            initial, = await list_ga_notes(sync_mailbox=False, db=db, user=user)
+            self.assertEqual(initial.weekly_short_assignee_id, self.uid)
+            self.assertEqual(initial.start_date, note_slot_date(first))
+            self.assertEqual(initial.content, "Përgatit materialet\n\nStart: 15.12.2026 PM\nDue: 15.12.2026 PM")
+
+            await move_assignment(week, "px_note", note_id, MoveAssignment(
+                **last.model_dump(), task_id=note_id, user_id=self.uid, append=True,
+            ), db, user)
+            note = await get_ga_note(note_id, db, user)
+            self.assertEqual(note.due_date, note_slot_date(last, end=True))
+            self.assertEqual(note.start_date, note_slot_date(first))
+            self.assertTrue(note.content.endswith("Start: 15.12.2026 PM\nDue: 17.12.2026 AM"))
+            card, = await get_plan(week, db, user)
+            saved = card.placement.overrides[f"{note_id}:{self.uid}"]
+            self.assertFalse(saved.includes(Slot(day=week + timedelta(days=2), period="am")))
+            edited = await db.get(GaNote, note_id)
+            edited.content = edited.content.replace("Due: 17.12.2026 AM", "Due: për t'u konfirmuar")
+            await db.commit()
+            friday = Slot(day=week + timedelta(days=4), period="pm")
+            await move_assignment(week, "px_note", note_id, MoveAssignment(
+                **friday.model_dump(), task_id=note_id, user_id=self.uid, append=True,
+            ), db, user)
+            note = await get_ga_note(note_id, db, user)
+            self.assertEqual(note.due_date, note_slot_date(friday, end=True))
+            self.assertTrue(note.content.endswith("Due: për t'u konfirmuar"))
+            export = await export_ga_notes_xlsx(department_id=self.did, db=db, user=user)
+            workbook = load_workbook(BytesIO(b"".join([chunk async for chunk in export.body_iterator])))
+            self.assertEqual(workbook.active["B5"].value, note.content)
+            saved_note = await db.get(GaNote, note_id)
+            m1 = select_sections([], [saved_note], [], [], note.created_at.date(), now=note.created_at + timedelta(hours=1))
+            self.assertEqual(m1["notes"][0]["content"], note.content)
+
+            task = await create_task_in_session(TaskCreate(
+                title=note.content.splitlines()[0], ga_note_origin_id=note_id, department_id=self.did,
+                assignees=[self.uid], start_date=note.start_date, due_date=note.due_date, finish_period="PM",
+            ), db, user)
+            converted_card, = await get_plan(week, db, user)
+            self.assertEqual(converted_card.converted_task_id, task.id)
+            self.assertEqual(task.due_date, note.due_date)
+            await exclude_task(week, "px_note", note_id, db, user)
+            self.assertEqual(await get_plan(week, db, user), [])
+            self.assertIsNotNone(await db.get(GaNote, note_id))
+
+    async def test_separate_intervals_can_be_added_and_edited_without_replacing_each_other(self):
+        week = date(2026, 12, 7)
+        monday = Slot(day=week, period="am")
+        tuesday = Slot(day=week + timedelta(days=1), period="pm")
+        wednesday = Slot(day=week + timedelta(days=2), period="am")
+        thursday = Slot(day=week + timedelta(days=3), period="am")
+        friday = Slot(day=week + timedelta(days=4), period="pm")
+
+        async with self.sessions() as db:
+            task = Task(title="Dy intervale", assigned_to=self.uid, department_id=self.did)
+            db.add(task)
+            await db.commit()
+            task_id = task.id
+            assignment = {"task_id": task_id, "user_id": self.uid}
+            key = f"{task_id}:{self.uid}"
+            await include_task(week, task_id, db, None)
+            # Adding from a card preserves even the implicit Monday cell.
+            await move_assignment(week, "task", task_id, MoveAssignment(
+                **friday.model_dump(), **assignment, append=True,
+            ), db, None)
+            # Repeated drops from the current-task panel leave both earlier placements intact.
+            for _ in range(2):
+                await place_task(week, task_id, PlaceTaskInput(
+                    **thursday.model_dump(), user_id=self.uid, append=True,
+                ), db, None)
+
+            first = MoveAssignment(**monday.model_dump(), **assignment, through=tuesday,
+                                   source=monday.model_dump())
+            await move_assignment(week, "task", task_id, first, db, None)
+            second = MoveAssignment(**thursday.model_dump(), **assignment, through=friday,
+                                    source=thursday.model_dump())
+            await move_assignment(week, "task", task_id, second, db, None)
+
+        async with self.sessions() as db:
+            card, = await get_plan(week, db, None)
+            saved = card.placement.overrides[key]
+            self.assertTrue(all(saved.includes(slot) for slot in (monday, tuesday, thursday, friday)))
+            self.assertFalse(saved.includes(wednesday))
+
+            moved = await move_assignment(week, "task", task_id, MoveAssignment(
+                **wednesday.model_dump(), **assignment,
+                source={"day": week, "period": "am", "through": tuesday},
+            ), db, None)
+            current = moved.overrides[key]
+            self.assertFalse(current.includes(monday))
+            self.assertTrue(all(current.includes(slot) for slot in (wednesday, thursday, friday)))
+            removed = await move_assignment(week, "task", task_id, MoveAssignment(
+                **friday.model_dump(), **assignment, remove_slot=True,
+            ), db, None)
+            self.assertTrue(removed.overrides[key].includes(wednesday))
+            self.assertFalse(removed.overrides[key].includes(friday))
 
     async def test_urgent_tasks_appear_without_duplicate_and_keep_short_position(self):
         week = date(2026, 11, 30)

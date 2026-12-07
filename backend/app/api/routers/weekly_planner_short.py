@@ -16,12 +16,15 @@ from app.api.deps import get_current_user, require_manager_or_admin
 from app.config import settings
 from app.db import get_db
 from app.models.discord_voice_meeting import DiscordVoiceMeeting, DiscordVoiceSegment
+from app.models.ga_note import GaNote
 from app.models.plan_note import PlanNote
 from app.models.task import Task
 from app.models.user import User
 from app.models.weekly_planner_short import (
     WeeklyPlannerShortComment, WeeklyPlannerShortPoint, WeeklyPlannerShortSelection, WeeklyPlannerShortWeek,
 )
+from app.schemas.ga_note import GaNoteCreate
+from app.services.ga_note_creation import build_ga_note
 from app.services import weekly_planner_short_plan as plan
 from app.services.weekly_planner_short_agenda import QUESTIONS, RESULT_KEY
 
@@ -53,6 +56,13 @@ class NoteSelectionInput(BaseModel):
 
 class PlaceTaskInput(plan.Slot):
     user_id: uuid.UUID
+    append: bool = False
+
+
+class CreateCellNoteInput(plan.Slot):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
 
 
 class CommentOut(BaseModel):
@@ -186,10 +196,51 @@ async def place_task(
         placement.assignment_keys = []
     if placement.assignment_keys is not None and key not in placement.assignment_keys:
         placement.assignment_keys.append(key)
-    placement.overrides[key] = slot
+    current = placement.overrides.get(key)
+    placement.overrides[key] = plan.update_slot_range(week_start, current, slot) if payload.append and current else slot
     row.placement = placement.model_dump(mode="json")
     await db.commit()
     return Response(status_code=204)
+
+
+@router.post("/{week_start}/plan/px-notes", status_code=201)
+async def create_cell_note(
+    week_start: Annotated[date, Depends(monday)],
+    payload: CreateCellNoteInput,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+):
+    if not 0 <= (payload.day - week_start).days <= 4:
+        raise HTTPException(422, "Zgjidh një ditë pune brenda javës.")
+    await plan.require_draft(db, week_start)
+    selection_id = (week_start, "px_note", payload.id)
+    existing = await db.get(GaNote, payload.id)
+    if existing:
+        if existing.created_by == user.id and await db.get(WeeklyPlannerShortSelection, selection_id):
+            await db.commit()
+            return {"id": payload.id}
+        raise HTTPException(409, "Identifikuesi i shënimit është përdorur.")
+    assignee = await db.scalar(select(User).where(
+        User.id == payload.user_id, User.work_staff_filter(), User.is_active.is_(True),
+        User.weekly_planner_hidden.is_(False), User.department_id.is_not(None),
+    ))
+    if assignee is None:
+        raise HTTPException(422, "Zgjidh një përgjegjës që shfaqet në Short.")
+    start, due = plan.note_slot_date(payload), plan.note_slot_date(payload, end=True)
+    note = await build_ga_note(db, user, GaNoteCreate(
+        content=plan.append_note_schedule(payload.content, start, due),
+        department_id=assignee.department_id, start_date=start, due_date=due,
+    ))
+    note.id = payload.id
+    key = plan.assignment_key(note.id, assignee.id)
+    placement = plan.Placement(note_assignee_ids=[assignee.id], overrides={
+        key: plan.SlotRange(day=payload.day, period=payload.period),
+    })
+    db.add(WeeklyPlannerShortSelection(
+        week_start=week_start, kind="px_note", reference_id=note.id, placement=placement.model_dump(mode="json"),
+    ))
+    await db.commit()
+    return {"id": payload.id}
 
 
 @router.put("/{week_start}/plan/px-jav-notes/{note_id}", status_code=204)
@@ -264,14 +315,20 @@ async def move_assignment(
         if row is None:
             raise HTTPException(409, "Plani u ndryshua ndërkohë. Provo përsëri.")
         placement = plan.Placement.model_validate(row.placement or {})
+    current = placement.overrides.get(key) or plan.SlotRange(day=week_start, period="am")
     if payload.remove_slot:
-        current = placement.overrides.get(key)
         slot = plan.Slot(day=payload.day, period=payload.period)
-        if current and current.includes(slot):
+        if current.includes(slot):
             current.excluded.append(slot)
             placement.overrides[key] = current
     else:
-        placement.overrides[key] = plan.SlotRange(day=payload.day, period=payload.period, through=payload.through)
+        target = plan.SlotRange(day=payload.day, period=payload.period, through=payload.through)
+        placement.overrides[key] = (
+            plan.update_slot_range(week_start, current, target, payload.source)
+            if payload.append or payload.source else target
+        )
+    if kind == "px_note" and key in placement.overrides:
+        await plan.sync_px_note_dates(db, week_start, reference_id, placement.overrides[key])
     row.placement = placement.model_dump(mode="json")
     await db.commit()
     return placement
@@ -286,6 +343,14 @@ async def exclude_task(
     user: Annotated[User, Depends(get_current_user)],
 ):
     await plan.require_draft(db, week_start)
+    if kind == "px_note":
+        row = await db.get(WeeklyPlannerShortSelection, (week_start, kind, reference_id))
+        if row:
+            placement = plan.Placement.model_validate(row.placement or {})
+            placement.hidden_from_plan = True
+            row.placement = placement.model_dump(mode="json")
+        await db.commit()
+        return Response(status_code=204)
     await db.execute(delete(WeeklyPlannerShortSelection).where(
         WeeklyPlannerShortSelection.week_start == week_start,
         WeeklyPlannerShortSelection.kind == kind,

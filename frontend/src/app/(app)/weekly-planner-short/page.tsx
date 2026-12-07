@@ -1129,7 +1129,7 @@ function WeeklyPlannerShort() {
   const requestedWeek = value && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(dateObject(value).getTime())
     ? monday(value) : null
   const [selectedWeek, setWeek] = useState<string | null>(null)
-  const week = selectedWeek ?? requestedWeek ?? monday(taskDateKey(new Date().toISOString())!)
+  const week = selectedWeek ?? requestedWeek ?? shiftDate(monday(taskDateKey(new Date().toISOString())!), 7)
 
   if (!user) return null
 

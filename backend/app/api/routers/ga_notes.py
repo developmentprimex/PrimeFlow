@@ -25,6 +25,7 @@ from app.api.access import ensure_department_access
 from app.api.deps import get_current_user
 from app.db import get_db
 from app.models.ga_note import GaNote
+from app.models.weekly_planner_short import WeeklyPlannerShortSelection
 from app.models.ga_note_attachment import GaNoteAttachment, GaNoteAttachmentContent
 from app.models.enums import GaNotePriority, GaNoteStatus, GaNoteType, NotificationType, TaskStatus, UserRole
 from app.models.project import Project
@@ -147,6 +148,20 @@ def _note_out(note: GaNote) -> GaNoteOut:
         mira_dictation_source=note.mira_dictation_source,
         from_meeting=bool(note.__dict__.get("from_meeting", False)),
     )
+
+
+async def _with_short_assignments(db: AsyncSession, notes: list[GaNoteOut]) -> list[GaNoteOut]:
+    if notes:
+        selection = WeeklyPlannerShortSelection
+        rows = await db.execute(select(selection.reference_id, selection.placement).where(
+            selection.kind == "px_note", selection.reference_id.in_([note.id for note in notes]),
+        ))
+        owners = {note_id: owner_ids[0] for note_id, placement in rows
+                  if (owner_ids := (placement or {}).get("note_assignee_ids"))}
+        for note in notes:
+            if owner_id := owners.get(note.id):
+                note.weekly_short_assignee_id = uuid.UUID(owner_id)
+    return notes
 
 
 def _ga_note_upload_base_dir() -> Path:
@@ -413,12 +428,12 @@ async def list_ga_notes(
         rows = (await db.execute(
             stmt.add_columns(User.full_name, User.username).outerjoin(User, User.id == GaNote.created_by)
         )).all()
-        return [
+        return await _with_short_assignments(db, [
             _note_out(note).model_copy(update={"author": full_name or username})
             for note, full_name, username in rows if not is_discord_mention_note(note)
-        ]
+        ])
     notes = (await db.execute(stmt)).scalars().all()
-    return [_note_out(note) for note in notes if not is_discord_mention_note(note)]
+    return await _with_short_assignments(db, [_note_out(note) for note in notes if not is_discord_mention_note(note)])
 
 
 @router.post("", response_model=GaNoteOut, status_code=status.HTTP_201_CREATED)
@@ -506,7 +521,7 @@ async def update_ga_note(
 
     await db.commit()
     await db.refresh(note)
-    return _note_out(note)
+    return (await _with_short_assignments(db, [_note_out(note)]))[0]
 
 
 def _same_timestamp(left: datetime, right: datetime) -> bool:
@@ -926,7 +941,7 @@ async def update_ga_note_task_bundle(
             pass
     await db.refresh(note)
     return GaNoteTaskBundleResponse(
-        note=_note_out(note),
+        note=(await _with_short_assignments(db, [_note_out(note)]))[0],
         active_task_ids=[task.id for task in active_tasks],
         assignee_ids=[task.assigned_to for task in active_tasks if task.assigned_to is not None],
         created_count=reconcile_result.created_count if reconcile_result else 0,
@@ -1110,7 +1125,7 @@ async def get_ga_note(
     if note is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="GA note not found")
     await _ensure_note_access(note, user, db)
-    return _note_out(note)
+    return (await _with_short_assignments(db, [_note_out(note)]))[0]
 
 
 @router.get("/{note_id}/email")

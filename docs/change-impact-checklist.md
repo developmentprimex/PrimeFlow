@@ -1339,6 +1339,8 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   checklistës “PLNF JAV SHORT- E ENJTE”. Ruajtja e vendimeve dhe komenteve
   bazohet te numri i pikës dhe e hëna e javës. Boti i veçantë PX JAV SHORT në Discord
   përdor të njëjtën agjendë dhe e lidh diskutimin me javën lokale të regjistrimit.
+  Faqja hap javën e ardhshme kur adresa nuk përcakton një javë. Lidhjet me
+  `?week=` hapin javën e përcaktuar.
   Kontrollo pikat 6 dhe 7 veçmas në rreshtin e përbashkët, javët e mëparshme,
   transkriptin e pjesshëm dhe lidhjen me segmentin te Mira → Takimet.
   Kolona është vetëm për lexim. Ruajtja e komenteve dhe vendimeve, burimet e
@@ -1355,8 +1357,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   përfshijnë përdoruesit aktivë të punës nga `/users/lookup`, edhe pa detyra.
   Short dhe Weekly Planner respektojnë të njëjtin cilësim `weekly_planner_hidden`.
   Detyra shfaqet një herë për secilin përgjegjës. Kur s'ka vendosje të
-  ruajtur, shfaqet te “Pa planifikuar”. Drag-and-drop dhe menutë Planifiko
-  dhe Lëviz ruajnë ditën dhe AM/PM në Short për të njëjtin përgjegjës.
+  ruajtur, shfaqet të hënën AM dhe mund të konfirmohet aty. Drag-and-drop
+  zhvendos kartat në të njëjtën kolonë. Menuja Planifiko cakton ditën dhe
+  AM/PM për kartat pa vendosje.
   Vendimi i agjendës mund të lidhet me një detyrë ekzistuese. Ruajtja e
   lidhjes e përfshin detyrën në Short pa ndryshuar afatin ose përgjegjësit
   e saj. Kontrollo detyrat e përzgjedhura më parë dhe shënimin PX JAV që
@@ -1370,11 +1373,34 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   sipas javës. Kontrollo simbolin e vetëm dhe atë të kombinuar, shmangien e
   kopjeve kur detyra është zgjedhur tashmë, ruajtjen e vendosjes dhe heqjen e
   shfaqjes automatike kur simboli hiqet. Java aktuale përfshin afatet e kaluara.
-  Doreza në këndin e kartës shtrin vendosjen deri në qelizën ku lëshohet,
-  përfshirë të gjitha periudhat AM/PM ndërmjet. Intervali ruhet në `placement`
-  dhe kontrollohet pas rifreskimit, bashkë me vendosjet e mëparshme njëqelizore.
+  X në kalendar heq vetëm vendosjen në qelizën e zgjedhur, edhe kur detyra
+  është futur automatikisht nga `CLIENT_URGENT`. Heqja e qelizës së fundit
+  e heq kartën nga Short. Detyra mbetet në “Detyrat aktuale” dhe shënimi
+  mbetet në PX Notes. Kontrollo vendosjen e parazgjedhur, qelizat e tjera
+  të së njëjtës detyrë dhe rifreskimin.
+  Kur e njëjta detyrë tërhiqet përsëri nga paneli “Detyrat aktuale” ose nga
+  “Shto interval” në kartë, ruhet edhe vendosja e mëparshme. Doreza blu
+  shtrin vetëm intervalin e kartës deri në qelizën ku lëshohet. Kontrollo dy
+  intervale me një hapësirë bosh ndërmjet, lëvizjen dhe zgjatjen e secilit
+  veçmas, lëshimin e përsëritur në të njëjtën qelizë dhe rifreskimin.
+  Intervalet përdorin `placement` në Short. Weekly Planner, PX JAV dhe
+  raportet lexojnë orarin dhe afatet nga burimet e tyre.
+  Klikimi në qelizën e stafit krijon një PX Note me datën dhe periudhën
+  e qelizës. Karta me ngjyrë të kaltër dhe lidhja me shënimin ruhen në Short.
+  Në ekran dhe në printim, PX Notes shfaq chip-in “Nga plani javor Short” poshtë tekstit dhe
+  inicialet e përgjegjësit në “PËR”. Rreshtat e redaktueshëm “Start” dhe
+  “Due” ruhen në tekst, ndaj shfaqen edhe në Excel dhe raportet që përdorin
+  tekstin e PX Notes. Zhvendosja në Short përditëson rreshtat e gjeneruar
+  që nuk janë redaktuar. Pas konvertimit, “PËR” përdor përgjegjësit e detyrës.
+  Migrimi 0237 plotëson rreshtat që mungojnë në shënimet ekzistuese nga Short.
+  “Krijo detyrë” hap formularin e PX Notes me personin,
+  fillimin, afatin dhe periudhën e përfundimit të paraplotësuar. Kontrollo
+  lëvizjen, disa intervale, rifreskimin, përsëritjen e ruajtjes dhe kthimin
+  nga formulari në të njëjtën javë. Detyra e krijuar përdor rrjedhën standarde
+  të PX Notes në Weekly Planner, Common View, My View, pamjet e departamenteve,
+  Finance, 1H SHTYPI Today/Tomorrow dhe M1/M2/M3.
   Paneli “Detyrat aktuale” lexon detyrat aktive të personit të zgjedhur.
-  Klikimi te emri ose te hapësira e lirë e kolonës e zgjedh personin në filtër.
+  Klikimi te emri e zgjedh personin në filtër.
   Titulli në panel paraqet të plotë rreshtin e parë të detyrës dhe mbështillet
   në gjerësinë e panelit.
   Paneli ngarkon automatikisht të gjitha faqet e detyrave dhe zgjatet me

@@ -1051,6 +1051,14 @@ function noteToTaskTitle(content: string, fromGmail = false) {
   return title || "GA/KA note task"
 }
 
+const shortNoteClock = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/Budapest", hour: "2-digit", hourCycle: "h23",
+})
+
+function shortNotePeriod(value: string): "AM" | "PM" {
+  return Number(shortNoteClock.format(new Date(value))) < 12 ? "AM" : "PM"
+}
+
 function getDueTone(value?: string | null) {
   if (!value) return "text-slate-500"
   const due = new Date(value)
@@ -2556,23 +2564,24 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     const emailHeading = /^(EM (?:INFO PX|IT|HF|PX EU|GA|GMAIL)):\s*\d{1,2}:\d{2}\s+(.+)$/i.exec(firstLine)
     const emailTitle = note.email_preview?.title
       || (emailHeading ? `${emailHeading[1].toUpperCase()}: 08:00 ${emailHeading[2].toUpperCase()}` : "")
-    const noteTitle = emailTitle || noteToTaskTitle(note.content || "", fromGmail)
+    const fromShort = Boolean(note.weekly_short_assignee_id)
+    const noteTitle = emailTitle || noteToTaskTitle(note.content || "", fromGmail || fromShort)
     const taskContext = fromGmail ? noteTitle : note.content || ""
     // Knowledge PX: the prompt creator's task is "PROMPT: …" (renamed to the prompt title once it is saved).
     const defaultTitle = isKnowledgeNote(note) ? `${KNOWLEDGE_CONFIG[note.knowledge_type || "PROMPT"].prefix}: ${noteTitle}` : noteTitle
     setTaskDialogNoteId(note.id)
     setTaskTitle(defaultTitle)
-    setTaskDescription(fromGmail ? noteLines.slice(1).join("\n").trim() : emailHeading ? noteLines.join("\n").trim() : "")
+    setTaskDescription(fromGmail ? noteLines.slice(1).join("\n").trim() : emailHeading || fromShort ? noteLines.join("\n").trim() : "")
     setTaskPriority(emailTitle ? "1H" : note.priority === "HIGH" ? "HIGH" : "NORMAL")
-    setTaskFinishPeriod(FINISH_PERIOD_NONE_VALUE)
+    setTaskFinishPeriod(fromShort && note.due_date ? shortNotePeriod(note.due_date) : FINISH_PERIOD_NONE_VALUE)
     setTaskOneHReportSlot(emailTitle ? "10:00" : ONE_H_REPORT_SLOT_NONE_VALUE)
-    setTaskDueDate("")
-    setTaskStartDate("")
+    setTaskDueDate(fromShort ? taskDateKey(note.due_date) || "" : "")
+    setTaskStartDate(fromShort ? taskDateKey(note.start_date) || "" : "")
     setTaskIsRepetitive(false)
     setTaskDeadlineImportant(false)
-    setTaskAssigneeIds([])
+    setTaskAssigneeIds(note.weekly_short_assignee_id ? [note.weekly_short_assignee_id] : [])
     setTaskPromptTesterId(note.knowledge_tester_id ?? "")
-    setTaskDepartmentIds([])
+    setTaskDepartmentIds(fromShort && note.department_id ? [note.department_id] : [])
     setTaskProjectId(note.project_id && projects.some((project) => project.id === note.project_id && project.is_active !== false) ? note.project_id : "NONE")
     const inferredCategory = inferSkillCategory(defaultTitle, taskContext)
     setTaskSkillCategory(inferredCategory)
@@ -2592,7 +2601,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   }, [reportTaskNote, editorLookupsReady, taskProjectsReady, onReportTaskClose])
 
   React.useEffect(() => {
-    if (!taskForNoteId || deepLinkTaskStateRef.current !== "idle" || loading) return
+    if (!taskForNoteId || deepLinkTaskStateRef.current !== "idle" || loading || !editorLookupsReady || !taskProjectsReady) return
     const target = notes.find((n) => n.id === taskForNoteId && n.source !== "PX_JAV")
     if (!target) {
       if (notes.length === 0) return
@@ -2609,7 +2618,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     }
     deepLinkTaskStateRef.current = "open"
     openTaskDialogRef.current(target)
-  }, [loading, notes, router, taskForNoteId, taskReturnTo])
+  }, [editorLookupsReady, loading, notes, router, taskForNoteId, taskProjectsReady, taskReturnTo])
 
   React.useEffect(() => {
     if (reportTaskNote || deepLinkTaskStateRef.current !== "open" || taskDialogNoteId) return
@@ -2701,8 +2710,11 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     creatingTaskRef.current = true
     setCreatingTask(true)
     try {
-      const dueDateValue = taskDueDate ? new Date(taskDueDate).toISOString() : null
-      const startDateValue = taskStartDate ? new Date(taskStartDate).toISOString() : null
+      const keepShortDueTime = note.weekly_short_assignee_id && note.due_date &&
+        taskDateKey(note.due_date) === taskDueDate && shortNotePeriod(note.due_date) === taskFinishPeriod
+      const keepShortStartTime = note.weekly_short_assignee_id && taskDateKey(note.start_date) === taskStartDate
+      const dueDateValue = keepShortDueTime ? note.due_date : taskDueDate ? new Date(taskDueDate).toISOString() : null
+      const startDateValue = keepShortStartTime ? note.start_date : taskStartDate ? new Date(taskStartDate).toISOString() : null
       
       // Map task type/priority to actual priority and boolean flags
       const isProjectTask = taskProjectId !== "NONE"
@@ -4651,7 +4663,6 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                     const isDevNote = isDevelopmentDepartment(noteDepartment)
                     const isDevLinked = isDevProject || isDevNote
                     const hasProject = Boolean(projectId)
-                    const assignees = taskInfo?.assignees ?? []
                     const attachments = isPxJavNote ? [] : (note.attachments ?? [])
                     const isClosed =
                       note.status === "CLOSED" ||
@@ -4669,6 +4680,8 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                         ? aggregateTaskStatus(taskInfo.taskStatuses)
                         : normalizeTaskStatus(taskInfo?.taskStatus)
                     const hasTask = Boolean(note.is_converted_to_task || taskInfo?.taskId)
+                    const plannedAssigneeId = note.weekly_short_assignee_id
+                    const assignees = taskInfo?.assignees ?? (!hasTask && plannedAssigneeId ? [{ id: plannedAssigneeId }] : [])
                     const taskTypeLabels = taskInfo?.taskTypeLabels ?? []
                     const canAddAttachments = !isPxJavNote && !isClosed && aggregatedStatus !== "DONE"
                     const editDisabled = isClosed || loadingEditNote
@@ -4786,17 +4799,21 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                   </Link>
                                 ) : null}
                                 {miraCollapsed ? null : (
-                                  <div id={`ga-note-content-${note.id}`} className="min-w-0 text-sm break-words">
-                                    {displayMarkers.map((symbol) => symbol.comment ? (
-                                      <span key={symbol.key}>
-                                        {displayMarkers.length > 1 && symbol.person ? <span className="font-semibold">{symbol.person}: </span> : null}
-                                        <TaskMarkerComment comment={symbol.comment} />
-                                      </span>
-                                    ) : null)}
-                                    {note.email_preview ? <NoteEmailPreview email={note.email_preview} outlookClassic /> : manualEmail
-                                      ? <EmailNoteDisclosure title={manualEmail.title} sourceUrl={manualEmail.sourceUrl} kind={manualEmail.kind}>{renderMarkedNoteContent(manualEmail.body, canViewStrikeTimestamps)}</EmailNoteDisclosure>
-                                      : renderMarkedNoteContent(note.content, canViewStrikeTimestamps)}
-                                    {dictationSource && <span className="mt-1 block text-xs text-muted-foreground">{dictationSource}</span>}
+                                  <div className="min-w-0 text-sm break-words">
+                                    <div id={`ga-note-content-${note.id}`}>
+                                      {displayMarkers.map((symbol) => symbol.comment ? (
+                                        <span key={symbol.key}>
+                                          {displayMarkers.length > 1 && symbol.person ? <span className="font-semibold">{symbol.person}: </span> : null}
+                                          <TaskMarkerComment comment={symbol.comment} />
+                                        </span>
+                                      ) : null)}
+                                      {note.email_preview ? <NoteEmailPreview email={note.email_preview} outlookClassic /> : manualEmail
+                                        ? <EmailNoteDisclosure title={manualEmail.title} sourceUrl={manualEmail.sourceUrl} kind={manualEmail.kind}>{renderMarkedNoteContent(manualEmail.body, canViewStrikeTimestamps)}</EmailNoteDisclosure>
+                                        : renderMarkedNoteContent(note.content, canViewStrikeTimestamps)}
+                                      {dictationSource && <span className="mt-1 block text-xs text-muted-foreground">{dictationSource}</span>}
+                                    </div>
+                                    {plannedAssigneeId && <span title="Weekly Planner Short"
+                                      className="mt-1 inline-flex items-center rounded-full border border-sky-300 bg-sky-50 px-1.5 text-[10px] font-semibold text-sky-900">Nga plani javor Short</span>}
                                   </div>
                                 )}
                               </div>
@@ -5093,9 +5110,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                           </div>
                         </td>
                         <td className="border border-slate-600 p-2 align-middle whitespace-nowrap min-w-[70px] w-[70px] max-w-[70px]" style={{ verticalAlign: 'bottom' }}>
-                          {!note.is_converted_to_task ? (
-                            <span className="text-xs text-slate-500">-</span>
-                          ) : assignees.length === 0 ? (
+                          {assignees.length === 0 ? (
                             <span className="text-xs text-slate-500">-</span>
                           ) : (
                             <div className="flex items-center gap-1 flex-wrap">

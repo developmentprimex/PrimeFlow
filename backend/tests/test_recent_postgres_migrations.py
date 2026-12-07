@@ -11,6 +11,47 @@ from tests.test_migration_graph import migration_scripts
 
 class RecentPostgresMigrationTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv("MIGRATION_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
+    def test_short_note_schedule_preserves_editable_text(self):
+        url = sa.make_url(os.environ["MIGRATION_TEST_DATABASE_URL"])
+        if url.host not in {"127.0.0.1", "localhost"} or url.database != "primeflow_migration_test":
+            self.fail("Use a disposable local primeflow_migration_test database.")
+
+        engine = sa.create_engine(url)
+        self.addCleanup(engine.dispose)
+        with engine.connect() as connection:
+            connection.exec_driver_sql(
+                "CREATE TABLE ga_notes (id integer PRIMARY KEY, content text NOT NULL, "
+                "start_date timestamptz, due_date timestamptz)"
+            )
+            connection.exec_driver_sql(
+                "CREATE TABLE weekly_planner_short_selections (kind text NOT NULL, reference_id integer NOT NULL)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO ga_notes VALUES "
+                "(1, 'Selected', '2026-12-06 23:30+00', '2026-12-07 12:00+00'), "
+                "(2, 'Edited' || chr(10) || 'Start: manual', '2026-12-07 07:00+00', '2026-12-07 10:00+00'), "
+                "(3, 'Unselected', '2026-12-07 07:00+00', '2026-12-07 10:00+00'), "
+                "(4, 'Undated', NULL, NULL)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO weekly_planner_short_selections VALUES ('px_note', 1), ('px_note', 2), "
+                "('px_jav', 3), ('px_note', 4)"
+            )
+
+            migration = migration_scripts().get_revision("0237_px_short_note_schedule_text").module
+            operations = Operations(MigrationContext.configure(connection))
+            with patch.object(migration, "op", operations):
+                migration.upgrade()
+                migration.upgrade()
+
+            self.assertEqual(connection.exec_driver_sql("SELECT content FROM ga_notes ORDER BY id").scalars().all(), [
+                "Selected\n\nStart: 07.12.2026 AM\nDue: 07.12.2026 PM",
+                "Edited\nStart: manual\n\nDue: 07.12.2026 AM",
+                "Unselected",
+                "Undated",
+            ])
+
+    @unittest.skipUnless(os.getenv("MIGRATION_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
     def test_recipient_cleanup_and_email_reviews_upgrade_on_postgresql(self):
         url = sa.make_url(os.environ["MIGRATION_TEST_DATABASE_URL"])
         if url.host not in {"127.0.0.1", "localhost"} or url.database != "primeflow_migration_test":
