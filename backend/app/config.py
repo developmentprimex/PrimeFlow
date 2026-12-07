@@ -220,7 +220,7 @@ class Settings(BaseSettings):
     # Mira joins the 1H channel on weekdays at these local times and saves the
     # notes to PX Notes as this organizer. Empty disables automatic joining.
     DISCORD_1H_AUTO_JOIN_TIMES: str = "07:59,09:58,10:58,11:48,14:18,15:58"
-    DISCORD_1H_AUTO_OWNER_DISCORD_ID: str | None = "1425896175839608933"
+    DISCORD_1H_AUTO_OWNER_DISCORD_ID: str | None = "1493239399150915696"
     DISCORD_MESSAGE_CONTENT_ENABLED: bool = False
     DISCORD_AI_MODEL: str = "gpt-5.4-mini"
     DISCORD_MEETING_TRANSCRIBE_MODEL: str = "gpt-transcribe"
