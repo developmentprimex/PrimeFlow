@@ -60,7 +60,10 @@ Për provën duhen `MCP_KNOWLEDGE_ENABLED=true`, URL-ja HTTPS e MCP-së së prov
 `MCP_KNOWLEDGE_INTROSPECTION_SECRET`. Çdo përdorues aktiv i PrimeFlow mund ta lidhë
 konektorin; projektet që lexon i jep `access.json` i shërbimit Knowledge (hyrja `"*"`
 vlen për të gjithë). Vendos callback-et e sakta të klientëve
-të Knowledge PX te `MCP_KNOWLEDGE_ALLOWED_REDIRECT_URIS`. Për Knowledge PX lejohen callback-e të plota HTTPS. Knowledge PX duhet ta dërgojë `resource`
+të Knowledge PX te `MCP_KNOWLEDGE_ALLOWED_REDIRECT_URIS`. Për Knowledge PX lejohen callback-e të plota HTTPS.
+Në prodhim lista vendoset nga `.github/workflows/deploy.yml` (çdo deploy e rishkruan `backend\.env`):
+ChatGPT `https://chatgpt.com/connector_platform_oauth_redirect` dhe Claude në të dy domenet,
+`https://claude.ai/api/mcp/auth_callback` dhe `https://claude.com/api/mcp/auth_callback`. Knowledge PX duhet ta dërgojë `resource`
 në kërkesën e autorizimit dhe listën e vet të `scopes_supported` në metadata-n e MCP-së.
 Metadata e autorizimit vjen nga i njëjti issuer. Consent-i identifikon leximin e Knowledge PX.
 
