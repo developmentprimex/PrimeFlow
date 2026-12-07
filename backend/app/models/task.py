@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, Date, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint, event, false, func, and_, or_, select
+from sqlalchemy import Boolean, Date, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint, event, false, func, and_, inspect, or_, select
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
@@ -184,12 +184,10 @@ def normalize_completed_task_dates(mapper, connection, task: Task) -> None:
 
 
 @event.listens_for(Task, "before_update")
-def hide_discussed_comment_in_updated_title(mapper, connection, task: Task) -> None:
-    if not task.marker_discussed_at or not task.one_h_marker_comment:
-        return
-    from app.services.task_marker_comment_title import update_comment_in_title
+def preserve_comments_in_updated_title(mapper, connection, task: Task) -> None:
+    state = inspect(task)
+    previous_titles = state.attrs.title.history.deleted
+    if previous_titles and not state.attrs.one_h_marker_comment.history.has_changes():
+        from app.services.task_marker_comment_title import preserve_title_comment_block
 
-    title = update_comment_in_title(task.title, task.one_h_marker_comment, None)
-    if title != task.title:
-        task.title = title
-        task.marker_discussed_title = True
+        task.title = preserve_title_comment_block(previous_titles[0], task.title)

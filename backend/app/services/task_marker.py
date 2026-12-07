@@ -149,17 +149,22 @@ async def sync_task_marker_comment(db, task, comment, *, actor_email=None):
 
 async def _record_task_marker_edit(db, task, previous_comment, actor_email, previous_symbol=None):
     from app.services.marker_comments import record_marker_change
-    from app.services.task_marker_comment_title import sync_comment_title
+    from app.services.task_marker_comment_title import update_comment_in_title
 
     comment = task.one_h_marker_comment
+    follows_discussion = previous_comment != comment and bool(task.marker_discussed_at)
     if previous_comment != comment:
+        if follows_discussion:
+            task.title = update_comment_in_title(task.title, None, previous_comment)
+        task.title = update_comment_in_title(
+            task.title, None if follows_discussion else previous_comment, comment, keep_history=True,
+        )
         task.marker_discussed_at = None
         task.marker_discussed_by = None
         task.marker_discussed_title = None
-        await sync_comment_title(db, [task], previous_comment, comment, update_notes=False)
     await record_marker_change(
         db, [task], marker=task.one_h_marker, comment=comment, actor_email=actor_email,
-        previous_comment=previous_comment, previous_symbol=previous_symbol,
+        previous_comment=previous_comment, previous_symbol=previous_symbol, starts_new_comment=follows_discussion,
     )
 
 

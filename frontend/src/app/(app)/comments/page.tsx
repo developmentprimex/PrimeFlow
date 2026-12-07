@@ -25,6 +25,7 @@ function CommentsInbox() {
   const discussionFilter = requestedDiscussion === "active" || requestedDiscussion === "discussed" ? requestedDiscussion : "all"
   const userFilter = scope === "all" ? params.get("user") || "" : ""
   const authorFilter = params.get("author") || ""
+  const gaFirst = params.get("sort") === "ga-first"
   const requestedId = params.get("comment")
   const handledId = React.useRef<string | null>(null)
   const [allItems, setAllItems] = React.useState<MarkerComment[]>([])
@@ -39,7 +40,7 @@ function CommentsInbox() {
   const loadAll = React.useCallback(async (signal: AbortSignal) => {
     const revision = teamRevision.current
     try {
-      const response = await apiFetch("/marker-comments?scope=all&table_order=true", { cache: "no-store", signal })
+      const response = await apiFetch("/marker-comments?scope=all", { cache: "no-store", signal })
       if (signal.aborted || revision !== teamRevision.current) return
       if (!response?.ok) throw new Error("Komentet e ekipit nuk u ngarkuan. Provo përsëri.")
       const body = await response.text()
@@ -70,6 +71,12 @@ function CommentsInbox() {
     else next.delete("author")
     next.delete("comment")
     router.replace(`/comments?${next.toString()}`, { scroll: false })
+  }
+  const toggleGaFirst = () => {
+    const next = new URLSearchParams(params.toString())
+    if (gaFirst) next.delete("sort")
+    else next.set("sort", "ga-first")
+    router.replace(next.size ? `/comments?${next.toString()}` : "/comments", { scroll: false })
   }
   React.useEffect(() => {
     if (!comments || !requestedId || handledId.current === requestedId) return
@@ -132,11 +139,13 @@ function CommentsInbox() {
   const loading = scope === "all" ? allLoading && !allItems.length : comments.loading
   const error = scope === "all" ? allError : comments.error
   const query = search.trim().toLocaleLowerCase()
+  const gaAuthorPriority = (item: MarkerComment) => Number(gaFirst && Boolean(item.author_is_ga))
   const items = filtered.filter((item) => discussionFilter === "all" || Boolean(item.discussed_at) === (discussionFilter === "discussed"))
     .filter((item) => !query || `${getPlainMarkedText(item.title)} ${item.comment} ${item.author_name || ""} ${item.symbol} ${item.previous_symbol || ""} ${item.recipients.map((person) => `${person.name} ${person.initials}`).join(" ")}`.toLocaleLowerCase().includes(query))
     .sort((first, second) =>
-      Number(Boolean(second.comment.trim())) - Number(Boolean(first.comment.trim()))
-      || (scope === "all" ? (first.recipient_order ?? 0) - (second.recipient_order ?? 0) : 0)
+      gaAuthorPriority(second) - gaAuthorPriority(first)
+      || Number(Boolean(second.comment.trim())) - Number(Boolean(first.comment.trim()))
+      || Date.parse(second.comment_created_at || second.updated_at) - Date.parse(first.comment_created_at || first.updated_at)
     )
   return (
     <div className="w-full space-y-4">
@@ -164,15 +173,16 @@ function CommentsInbox() {
           {people.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           {userFilter && !peopleById.has(userFilter) && <option value={userFilter}>Përdorues i padisponueshëm</option>}
         </select>}
+        <Button type="button" variant={gaFirst ? "default" : "outline"} aria-pressed={gaFirst} onClick={toggleGaFirst}>GA së pari</Button>
         <input aria-label="Kërko komentet" placeholder="Kërko detyrën, simbolin, komentin ose personin…" value={search} onChange={(event) => setSearch(event.target.value)} className="h-9 min-w-60 flex-1 rounded-md border bg-background px-3 text-sm" />
       </div>
       {error && <p role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       <div className="relative max-h-[75vh] w-full overflow-auto rounded-md border-2 border-slate-700 bg-white">
-        <table className="w-full min-w-[1200px] table-fixed border-collapse text-sm">
+        <table className="w-full min-w-[1480px] table-fixed border-collapse text-sm">
           <caption className="sr-only">Komentet e simboleve sipas detyrës, autorit dhe gjendjes së leximit</caption>
           <colgroup>
-            <col className="w-12" /><col className="w-24" /><col className="w-24" /><col className="w-[25%]" /><col />
-            <col className="w-28" /><col className="w-28" /><col className="w-36" /><col className="w-40" /><col className="w-36" /><col className="w-44" />
+            <col className="w-12" /><col className="w-24" /><col className="w-24" /><col /><col className="w-[22%]" />
+            <col className="w-20" /><col className="w-20" /><col className="w-32" /><col className="w-36" /><col className="w-28" /><col className="w-40" />
           </colgroup>
           <thead className="sticky top-0 z-10 bg-white">
             <tr>{["NR", "AKTUALISHT", "PARA", "DETYRA", "KOMENTI", "NGA", "PËR", "SHTUAR MË", "LEXIMI", "DISK", "VEPRIMET"].map((label) =>
@@ -210,7 +220,7 @@ function CommentsInbox() {
               </td>
               <td className="border border-slate-600 px-2 py-2 align-top">
                 <button type="button" onClick={() => comments.open(item)} title={item.comment} className="block w-full text-left text-[13px] leading-snug text-blue-950 focus-visible:outline-2 focus-visible:outline-blue-700">
-                  <span className={`line-clamp-2 whitespace-pre-wrap break-words${item.comment ? "" : " italic text-slate-500"}`}>{item.comment || "Pa koment"}</span>
+                  <span className={`line-clamp-3 whitespace-pre-wrap [overflow-wrap:anywhere]${item.comment ? "" : " italic text-slate-500"}`}>{item.comment || "Pa koment"}</span>
                 </button>
               </td>
               <td className="border border-slate-600 px-2 py-2 align-top text-xs">

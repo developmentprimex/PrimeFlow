@@ -14,7 +14,9 @@ def comment_title_line(comment: str | None) -> str | None:
     return f"COM: {text}" if text else None
 
 
-def update_comment_in_title(content: str, previous_comment: str | None, comment: str | None) -> str:
+def update_comment_in_title(
+    content: str, previous_comment: str | None, comment: str | None, *, keep_history: bool = False,
+) -> str:
     """Replace only the matching COM annotation; preserve all other note text.
 
     Called for a new/changed comment, never when merely reading or changing
@@ -26,10 +28,11 @@ def update_comment_in_title(content: str, previous_comment: str | None, comment:
     newline = "\r\n" if "\r\n" in content else "\n"
     lines = content.split(newline)
     if old_line:
+        first_comment = len(split_title_comment_block(content)[0]) if keep_history else None
         remaining = []
         carry = ""
-        for line in lines:
-            if NOTE_MARK_TOKEN_RE.sub("", line).strip() != old_line:
+        for index, line in enumerate(lines):
+            if (keep_history and index != first_comment) or NOTE_MARK_TOKEN_RE.sub("", line).strip() != old_line:
                 remaining.append(carry + line)
                 carry = ""
                 continue
@@ -43,11 +46,47 @@ def update_comment_in_title(content: str, previous_comment: str | None, comment:
         if carry:
             remaining.append(carry)
         lines = remaining
-    if new_line and not any(NOTE_MARK_TOKEN_RE.sub("", line).strip() == new_line for line in lines):
+    if new_line and (keep_history or not any(NOTE_MARK_TOKEN_RE.sub("", line).strip() == new_line for line in lines)):
         first = next((index for index, line in enumerate(lines) if NOTE_MARK_TOKEN_RE.sub("", line).strip()), None)
         if first is not None:
             lines.insert(first + 1, new_line)
     return newline.join(lines)
+
+
+def split_title_comment_block(content: str) -> tuple[list[str], list[str], list[str]]:
+    lines = content.splitlines()
+    start = next((index + 1 for index, line in enumerate(lines) if NOTE_MARK_TOKEN_RE.sub("", line).strip()), len(lines))
+    end = start
+    while end < len(lines) and NOTE_MARK_TOKEN_RE.sub("", lines[end]).strip().startswith("COM: "):
+        end += 1
+    return lines[:start], lines[start:end], lines[end:]
+
+
+def preserve_title_comment_block(previous: str, content: str) -> str:
+    _, comments, _ = split_title_comment_block(previous)
+    if not comments:
+        return content
+    head, incoming, tail = split_title_comment_block(content)
+    remaining = incoming.copy()
+    missing = False
+    for line in comments:
+        if line in remaining:
+            remaining.remove(line)
+        else:
+            missing = True
+    if not missing:
+        return content
+    newline = "\r\n" if "\r\n" in content else "\n"
+    return newline.join([*head, *comments, *remaining, *tail]) + (newline if content.endswith(newline) else "")
+
+
+def task_comment_history(title: str, active_comment: str | None) -> list[str]:
+    _, lines, _ = split_title_comment_block(title)
+    comments = [NOTE_MARK_TOKEN_RE.sub("", line).strip() for line in lines]
+    current = comment_title_line(active_comment)
+    if comments and comments[0] == current:
+        comments = comments[1:]
+    return [line.removeprefix("COM: ") for line in comments]
 
 
 async def sync_comment_title(db, tasks, previous_comment, comment, *, source_note=None, update_notes=True):

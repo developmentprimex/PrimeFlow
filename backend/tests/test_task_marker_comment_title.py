@@ -1,5 +1,12 @@
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 from app.services.note_markup import parse_marked_note_content
-from app.services.task_marker_comment_title import update_comment_in_title
+from app.services.meetings_report import _clean_task_title
+from app.services.task_marker import sync_task_marker_comment
+from app.services.task_marker_comment_title import preserve_title_comment_block, task_comment_history, update_comment_in_title
+from app.services.tomorrow_print_report import _html_table
 
 
 def test_new_comment_goes_after_headline_without_replacing_details():
@@ -35,3 +42,39 @@ def test_replacing_a_marked_comment_does_not_break_adjacent_formatting():
     standalone = "[[added]]Task[[/added]]\n[[added]]COM: Old[[/added]]\n[[done]]Finished[[/done]]"
     updated = update_comment_in_title(standalone, "Old", "New")
     assert updated == "[[added]]Task[[/added]]\nCOM: New\n[[done]]Finished[[/done]]"
+
+
+def test_discussed_comments_stay_in_order_even_if_a_later_comment_repeats_the_text():
+    title = "Task\nCOM: First\nDetails"
+    title = update_comment_in_title(title, None, "Second", keep_history=True)
+    title = update_comment_in_title(title, None, "First", keep_history=True)
+    assert title == "Task\nCOM: First\nCOM: Second\nCOM: First\nDetails"
+    assert task_comment_history(title, "First") == ["Second", "First"]
+    assert task_comment_history(title, None) == ["First", "Second", "First"]
+    assert update_comment_in_title(title, "First", None, keep_history=True) == "Task\nCOM: Second\nCOM: First\nDetails"
+    assert preserve_title_comment_block(title, "Edited heading\nUpdated details") == (
+        "Edited heading\nCOM: First\nCOM: Second\nCOM: First\nUpdated details"
+    )
+
+
+def test_report_titles_and_active_comments_do_not_include_discussed_history():
+    title = "Task headline\nCOM: Discussed earlier"
+    assert _clean_task_title(title) == "Task headline"
+    html = _html_table([("1H 10:00", [{"task_id": "task", "title": title}], False)])
+    assert "Task headline" in html
+    assert "Discussed earlier" not in html
+
+
+def test_follow_up_restores_a_legacy_hidden_comment_and_starts_a_new_receipt(monkeypatch):
+    task = SimpleNamespace(title="Task headline", one_h_marker_comment="Old comment", one_h_marker="QUESTION",
+                           marker_discussed_at=True, marker_discussed_by="reader", marker_discussed_title=True)
+    record = AsyncMock()
+    monkeypatch.setattr("app.services.marker_comments.record_marker_change", record)
+    asyncio.run(sync_task_marker_comment(None, task, "Follow-up"))
+    assert task.title == "Task headline\nCOM: Follow-up\nCOM: Old comment"
+    assert task.marker_discussed_at is None
+    assert record.await_args.kwargs["starts_new_comment"]
+
+    asyncio.run(sync_task_marker_comment(None, task, "Edited follow-up"))
+    assert task.title == "Task headline\nCOM: Edited follow-up\nCOM: Old comment"
+    assert not record.await_args.kwargs["starts_new_comment"]

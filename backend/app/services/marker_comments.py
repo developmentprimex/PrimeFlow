@@ -38,6 +38,7 @@ async def record_initial_marker_comments(db: AsyncSession, tasks: list[Task], *,
 async def record_marker_change(
     db: AsyncSession, tasks: list[Task], *, marker: str | None, comment: str | None,
     actor_email: str | None, previous_comment: str | None = None, previous_symbol: str | None = None,
+    starts_new_comment: bool = False,
 ) -> None:
     """Record each assignee task's change within the marker write transaction."""
     if not tasks:
@@ -47,6 +48,7 @@ async def record_marker_change(
             await record_marker_change(
                 db, [task], marker=marker, comment=comment, actor_email=actor_email,
                 previous_comment=previous_comment, previous_symbol=previous_symbol,
+                starts_new_comment=starts_new_comment,
             )
         return
     from app.services.task_marker import one_h_marker_label, visible_one_h_marker_comment
@@ -88,7 +90,9 @@ async def record_marker_change(
     if comment:
         # The latest receipt reflects any write that committed while this task
         # update was waiting for its database row lock.
-        if current_receipt:
+        if starts_new_comment:
+            comment_created_at = now
+        elif current_receipt:
             comment_created_at = current_receipt.comment_created_at if current_receipt.comment else now
         elif not previous_comment:
             comment_created_at = now

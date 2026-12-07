@@ -204,6 +204,29 @@ test("team comments filter by recipient or author ID together with reading statu
   } finally { searchParams = ""; teamItems = [] }
 })
 
+test("both inboxes sort by when comments were added and can put all of GA's entries first", () => {
+  teamItems = [
+    { ...item, id: "ga-old", comment: "Older priority comment", author_is_ga: true, updated_at: "2026-10-23T10:00:00Z" },
+    { ...item, id: "ga-new", comment: "Newer priority comment", author_is_ga: true, comment_created_at: null, updated_at: "2026-10-19T10:00:00Z" },
+    { ...item, id: "newest", comment: "Newest comment", comment_created_at: "2026-10-20T10:00:00Z", updated_at: "2026-10-20T10:00:00Z", read_at: "2026-10-21T10:00:00Z", all_read: true, marker_by_ga: true },
+    { ...item, id: "symbol-only", title: "Symbol without comment", comment: "", author_is_ga: true, comment_created_at: null, updated_at: "2026-10-24T10:00:00Z" },
+  ]
+  setContext(teamItems)
+  try {
+    for (const scope of ["mine", "all"]) {
+      searchParams = `scope=${scope}&read=all`
+      let html = renderToStaticMarkup(React.createElement(CommentsPage))
+      assert.match(html, /aria-pressed="false"[^>]*>GA së pari/)
+      assert.match(html, /Newest comment.*Newer priority comment.*Older priority comment.*Symbol without comment/)
+
+      searchParams += "&sort=ga-first"
+      html = renderToStaticMarkup(React.createElement(CommentsPage))
+      assert.match(html, /aria-pressed="true"[^>]*>GA së pari/)
+      assert.match(html, /Newer priority comment.*Older priority comment.*Symbol without comment.*Newest comment/)
+    }
+  } finally { searchParams = ""; teamItems = []; setContext([]) }
+})
+
 test("team viewers cannot confirm others' reads; blue rows show pending recipients and completion names", () => {
   setContext([])
   searchParams = "scope=all&read=all"

@@ -129,6 +129,7 @@ function planningBriefDraft(brief?: PxJavPlanningBrief | null): PxJavPlanningBri
 }
 type NoteTaskInfo = {
   assignees: TaskAssignee[]
+  markerCommentHistory?: string[]
   description: string | null
   taskId: string | null
   taskDepartmentId: string | null
@@ -1359,6 +1360,7 @@ export default function NextWeekPlanPage() {
       const existing = map.get(t.plan_note_origin_id)
       map.set(t.plan_note_origin_id, {
         assignees: mergeAssignees(existing?.assignees ?? [], assignees),
+        markerCommentHistory: [...(existing?.markerCommentHistory ?? []), ...(t.one_h_marker_comment_history ?? [])],
         description: existing?.description ?? t.description ?? null,
         taskId: existing?.taskId ?? t.id,
         taskDepartmentId: existing?.taskDepartmentId ?? t.department_id ?? null,
@@ -2079,6 +2081,7 @@ export default function NextWeekPlanPage() {
                 const existing = map.get(t.plan_note_origin_id)
                 map.set(t.plan_note_origin_id, {
                   assignees: mergeAssignees(existing?.assignees ?? [], assignees),
+                  markerCommentHistory: [...(existing?.markerCommentHistory ?? []), ...(t.one_h_marker_comment_history ?? [])],
                   description: existing?.description ?? t.description ?? null,
                   taskId: existing?.taskId ?? t.id,
                   taskDepartmentId: existing?.taskDepartmentId ?? t.department_id ?? null,
@@ -4799,6 +4802,14 @@ export default function NextWeekPlanPage() {
                 <div className="min-h-[120px] max-h-[32vh] overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-normal">
                   {renderNoteContentWithRanges(editContent, editDoneRanges, editAddedRanges)}
                 </div>
+                {editNoteId && Boolean(noteTaskInfo.get(editNoteId)?.markerCommentHistory?.length) && (
+                  <details className="rounded-md border px-3 py-2 text-sm">
+                    <summary className="cursor-pointer font-medium">Historiku i komenteve</summary>
+                    <ul className="mt-2 space-y-1 break-words">
+                      {noteTaskInfo.get(editNoteId)?.markerCommentHistory?.map((comment, index) => <li key={index}><strong>COM:</strong> {comment}</li>)}
+                    </ul>
+                  </details>
+                )}
               </div>
             </div>
           <div className="max-w-[220px] space-y-2">

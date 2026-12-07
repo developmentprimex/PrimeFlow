@@ -1885,10 +1885,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   ndryshimet e simboleve, leximi dhe njoftimet. Kur skeda është e dukshme,
   “Të gjitha” kontrollon çdo 5 sekonda, ndërsa numëruesit kontrollojnë
   çdo 10 sekonda. Rifreskimet e një pamjeje nuk mbivendosen.
-  Vetëm tabela kërkon rendin e përgjegjësve nga Weekly Planner, si raportet
-  M1/M2/M3. Rreshtat me koment shfaqen të parët në gjithë tabelën dhe secili
-  grup ndjek rendin e përgjegjësve. Një detyrë e përbashkët renditet te
-  përgjegjësi i parë sipas këtij rendi. Kolonat “AKTUALISHT” dhe “PARA”
+  Te “Të miat” dhe “Të gjitha”, komentet renditen nga data më e re te më e
+  vjetra sipas “SHTUAR MË”, të ndjekura nga rreshtat që kanë vetëm simbol.
+  Butoni “GA së pari” vendos në krye të gjithë rreshtat e autorit GA, edhe
+  rreshtat me vetëm simbol. Brenda secilit grup, komentet renditen sipas
+  datës dhe rreshtat me vetëm simbol i ndjekin ato.
+  Kolonat “AKTUALISHT” dhe “PARA”
   shfaqin përkatësisht simbolin aktual dhe atë të mëparshëm. “PARA” lexon
   kalimin e fundit që ruhet në `task_marker_comment_inbox.previous_symbol`.
   Vlera bosh shfaqet si “Pa simbol”, ndërsa `NULL` si “Pa të dhëna”.
@@ -1905,6 +1907,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   dhe kërkon filtër të veçantë. Kontrollo edhe PrimeFlow MCP dhe Discord Task
   Deliveries. Një tekst i ndryshuar riaktivizon komentin dhe leximi fillon
   nga e para. Redaktimi vetëm i simbolit e ruan gjendjen e diskutimit.
+  Shënimi si diskutuar e mban rreshtin COM në titullin e detyrës. Komenti i
+  radhës merr datë të re dhe shtohet menjëherë poshtë titullit, para historikut.
+  Ndryshimi i komentit aktiv zëvendëson rreshtin e tij. PX Notes e shfaq
+  historikun në pamjen e redaktuesit dhe PX JAV te «Historiku i komenteve».
+  Në SHTYPI Sot/Nesër, historiku hapet nga dialogu i komentit në preview.
+  Tabela e raportit dhe eksportet e SHTYPI vazhdojnë të lexojnë komentin aktiv.
   Raportet historike të ngrira dhe email-et e dërguara ruajnë kopjen origjinale.
 - Ruajtja vetëm e komentit te SHTYPI Sot/Nesër dhe te redaktuesi i përbashkët
   i taskave përdor `/tasks/{id}/one-h-marker-comment`. Komenti ruhet për
@@ -2381,7 +2389,7 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   `/ga-notes/{id}/task-bundle`. Për detyrat e tjera të përbashkëta, `PATCH /tasks/{id}`
   ruan titullin te kopjet aktive të grupit dhe regjistron strike për secilën.
   PX Notes dhe dialogu i përbashkët (edhe nga Simbolet dhe komentet) shfaqin
-  komentet aktive të detyrave të lidhura si rreshta COM menjëherë pas titullit.
+  komentet aktive dhe historikun e detyrave të lidhura si rreshta COM menjëherë pas titullit.
   Rreshtat shfaqen në fushën e tekstit dhe në Preview, pa hyrë në tekstin e
   shënimit gjatë ruajtjes ose në draftin e diktimit. Kontrollo pozicionin e
   kursorit, formatimin, strike, disa përgjegjës dhe komentet e diskutuara.

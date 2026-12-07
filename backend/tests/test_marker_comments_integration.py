@@ -487,7 +487,7 @@ async def _exercise_inbox():
                     visible = next(item for item in (await list_marker_comments(db, outsider))["items"] if item["id"] == added_symbol["id"])
                     assert visible["discussed_by"] == second.full_name and visible["read_at"] is None
                     assert visible["symbol"] == "!!" and visible["comment"] == added_symbol["comment"]
-                    assert "COM:" not in task.title
+                    assert "COM: Comment without a symbol" in task.title
                     assert active_one_h_marker(task) == "DOUBLE_EXCLAM"
                     assert active_one_h_marker_comment(task) is None
                     html = _html_table([("1H 10:00", [{
@@ -525,6 +525,8 @@ async def _exercise_inbox():
                     assert follow_up["revision"] != visible["revision"]
                     assert follow_up["discussed_at"] is None and follow_up["read_at"] is None
                     assert follow_up["symbol"] == updated_symbol["symbol"] and follow_up["comment"] == "Follow-up after discussion"
+                    assert follow_up["comment_created_at"] > updated_symbol["comment_created_at"]
+                    assert task.title.splitlines()[1:3] == ["COM: Follow-up after discussion", "COM: Comment without a symbol"]
                     with pytest.raises(HTTPException) as stale_discussion:
                         await set_discussed(visible, True, actor)
                     assert stale_discussion.value.status_code == 409

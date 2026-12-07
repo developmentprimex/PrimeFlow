@@ -1536,6 +1536,7 @@ def _clean_task_title(value: str | None, *, is_system_task: bool = False, marked
     if not candidates:
         return "-"
     heading = candidates[0]
+    candidates = [heading, *(item for item in candidates[1:] if not item[1].startswith("COM: "))]
     if title_has_eight_am_indicator(heading[1], is_system_task=is_system_task):
         selected = heading
     else:

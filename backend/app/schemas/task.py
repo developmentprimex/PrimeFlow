@@ -78,6 +78,7 @@ class TaskOut(BaseModel):
     one_h_marker: str | None = None
     one_h_marker_by_ga: bool = False
     one_h_marker_comment: str | None = None
+    one_h_marker_comment_history: list[str] = Field(default_factory=list)
     is_r1: bool
     is_personal: bool
     fast_task_order: int | None = None

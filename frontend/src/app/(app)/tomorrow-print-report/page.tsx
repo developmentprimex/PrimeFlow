@@ -263,7 +263,9 @@ export function PrintReportPage({
       const cell = block.closest<HTMLElement>("td[data-task-id]")
       const taskId = cell?.dataset.taskId
       const item = taskId ? markerComments?.byTask.get(taskId) : undefined
-      const unread = Boolean(item && !item.read_at && item.comment.trim() === block.title.trim())
+      const matchesComment = Boolean(item?.comment.trim() && item.comment.trim() === block.title.trim())
+      if (matchesComment && !selectedReportDate) block.style.display = item?.discussed_at ? "none" : "block"
+      const unread = Boolean(matchesComment && !item?.read_at && !item?.discussed_at)
       block.querySelector('[data-marker-comment-new="true"]')?.remove()
       if (unread) {
         const label = frameDocument.createElement("strong")
@@ -280,7 +282,7 @@ export function PrintReportPage({
       block.onclick = (event) => { event.preventDefault(); event.stopPropagation(); markerComments?.openTask(taskId, block.title) }
       block.onkeydown = (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); markerComments?.openTask(taskId, block.title) } }
     })
-  }, [markerComments])
+  }, [markerComments, selectedReportDate])
   React.useEffect(() => { syncPreviewCommentAttention() }, [syncPreviewCommentAttention])
   const [previewFilterContainer, setPreviewFilterContainer] = React.useState<HTMLElement | null>(null)
   const markerModalCleanupRef = React.useRef<(() => void) | null>(null)
@@ -629,9 +631,10 @@ export function PrintReportPage({
 
   const setupPreviewMarkerControls = React.useCallback(() => {
     const document = previewFrameRef.current?.contentDocument
-    if (!document || selectedReportDate || (today && preview?.is_frozen)) return
+    if (!document || selectedReportDate) return
+    const readOnly = Boolean(today && preview?.is_frozen)
 
-    const openMarkerCommentModal = (initialValue: string) => new Promise<string | null>((resolve) => {
+    const openMarkerCommentModal = (taskId: string, initialValue: string) => new Promise<string | null>((resolve) => {
       markerModalCleanupRef.current?.()
       // The report lives in an auto-height iframe. A fixed modal inside that
       // iframe is centered against the entire report, often several screens
@@ -643,7 +646,7 @@ export function PrintReportPage({
       const panel = hostDocument.createElement("div")
       panel.style.cssText = "box-sizing:border-box;width:min(460px,calc(100vw - 40px));max-height:calc(100vh - 40px);overflow:auto;border:1px solid #94A3B8;border-radius:14px;background:#FFF;padding:20px;box-shadow:0 18px 50px rgba(15,23,42,.28);color:#0F172A"
       const title = hostDocument.createElement("div")
-      title.textContent = "Task comment"
+      title.textContent = readOnly ? "Historiku i detyrës" : "Task comment"
       title.style.cssText = "margin-bottom:5px;font-size:18px;font-weight:800"
       const description = hostDocument.createElement("div")
       description.textContent = "Add a comment, with or without a symbol."
@@ -653,6 +656,44 @@ export function PrintReportPage({
       textarea.maxLength = 1000
       textarea.placeholder = "Write an optional comment..."
       textarea.style.cssText = "box-sizing:border-box;width:100%;min-height:110px;resize:vertical;border:1px solid #CBD5E1;border-radius:8px;padding:10px 12px;font:14px/1.45 Arial,sans-serif;color:#0F172A;outline:none"
+      const history = hostDocument.createElement("details")
+      history.style.cssText = "margin-top:12px;font-size:13px;overflow-wrap:anywhere"
+      const historyLabel = hostDocument.createElement("summary")
+      historyLabel.textContent = "Historiku i komenteve"
+      historyLabel.style.cssText = "cursor:pointer;font-weight:700"
+      const historyContent = hostDocument.createElement("div")
+      historyContent.setAttribute("aria-live", "polite")
+      const historyRequest = new AbortController()
+      let historyLoading = false
+      let historyLoaded = false
+      history.append(historyLabel, historyContent)
+      history.addEventListener("toggle", async () => {
+        if (!history.open || historyLoading || historyLoaded) return
+        historyLoading = true
+        historyContent.textContent = "Duke ngarkuar historikun…"
+        try {
+          const response = await apiFetch(`/tasks/${encodeURIComponent(taskId)}`, { cache: "no-store", signal: historyRequest.signal })
+          if (!response?.ok) throw new Error("History request failed")
+          const task = await response.json() as { one_h_marker_comment_history?: string[] }
+          const comments = task.one_h_marker_comment_history ?? []
+          if (comments.length) {
+            const list = hostDocument.createElement("ul")
+            for (const comment of comments) {
+              const item = hostDocument.createElement("li")
+              item.textContent = `COM: ${comment}`
+              list.append(item)
+            }
+            historyContent.replaceChildren(list)
+          } else {
+            historyContent.textContent = "Nuk ka komente të mëparshme."
+          }
+          historyLoaded = true
+        } catch {
+          if (!historyRequest.signal.aborted) historyContent.textContent = "Historiku nuk u ngarkua. Mbylle dhe hape përsëri."
+        } finally {
+          historyLoading = false
+        }
+      })
       const actions = hostDocument.createElement("div")
       actions.style.cssText = "display:flex;justify-content:flex-end;gap:8px;margin-top:16px"
       const makeButton = (label: string, primary = false) => {
@@ -664,7 +705,7 @@ export function PrintReportPage({
       }
       const copyButton = makeButton("Copy")
       copyButton.style.display = initialValue ? "inline-block" : "none"
-      const cancelButton = makeButton("Cancel")
+      const cancelButton = makeButton(readOnly ? "Mbyll" : "Cancel")
       const saveButton = makeButton("Save", true)
       const previousBodyOverflow = hostDocument.body.style.overflow
       let finished = false
@@ -674,6 +715,7 @@ export function PrintReportPage({
       const finish = (value: string | null) => {
         if (finished) return
         finished = true
+        historyRequest.abort()
         hostDocument.removeEventListener("keydown", handleKeyDown)
         hostDocument.body.style.overflow = previousBodyOverflow
         overlay.remove()
@@ -685,20 +727,40 @@ export function PrintReportPage({
       saveButton.addEventListener("click", () => finish(textarea.value))
       overlay.addEventListener("click", (event) => { if (event.target === overlay) finish(null) })
       panel.addEventListener("click", (event) => event.stopPropagation())
-      actions.append(copyButton, cancelButton, saveButton)
-      panel.append(title, description, textarea, actions)
+      if (readOnly) {
+        actions.append(cancelButton)
+        panel.append(title, history, actions)
+        history.open = true
+      } else {
+        actions.append(copyButton, cancelButton, saveButton)
+        panel.append(title, description, textarea, history, actions)
+      }
       overlay.appendChild(panel)
       hostDocument.body.appendChild(overlay)
       hostDocument.body.style.overflow = "hidden"
       hostDocument.addEventListener("keydown", handleKeyDown)
       markerModalCleanupRef.current = () => finish(null)
-      window.requestAnimationFrame(() => textarea.focus())
+      window.requestAnimationFrame(() => (readOnly ? cancelButton : textarea).focus())
     })
 
     document.querySelectorAll<HTMLElement>("td[data-task-id]").forEach((cell) => {
       if (cell.querySelector("[data-task-marker-control]")) return
       const taskId = cell.dataset.taskId
       if (!taskId) return
+      if (readOnly) {
+        if (cell.querySelector("[data-comment-history-control]")) return
+        const historyButton = document.createElement("button")
+        historyButton.type = "button"
+        historyButton.dataset.commentHistoryControl = "true"
+        historyButton.textContent = "Historiku"
+        historyButton.style.cssText = "display:block;margin-top:2px;color:#1d4ed8;text-decoration:underline;font-size:11px;background:none;border:0;padding:0;cursor:pointer"
+        historyButton.addEventListener("click", (event) => {
+          event.stopPropagation()
+          void openMarkerCommentModal(taskId, "")
+        })
+        cell.append(historyButton)
+        return
+      }
 
       const content = document.createElement("div")
       content.dataset.taskMarkerFilterContent = "true"
@@ -869,7 +931,7 @@ export function PrintReportPage({
         select.disabled = true
         try {
           const nextComment = nextValue && !isGaMarkerUser(user?.email)
-            ? await openMarkerCommentModal(previousComment)
+            ? await openMarkerCommentModal(taskId, previousComment)
             : previousComment
           if (nextValue && nextComment === null) {
             select.value = previousValue
@@ -909,9 +971,11 @@ export function PrintReportPage({
         event.preventDefault()
         event.stopPropagation()
         if (select.disabled) return
-        const value = cell.dataset.taskMarkerComment || ""
+        const shownComment = cell.dataset.taskMarkerComment || ""
+        const receipt = markerCommentsRef.current?.byTask.get(taskId)
+        const value = receipt?.discussed_at && receipt.comment.trim() === shownComment.trim() ? "" : shownComment
         markerCommentsRef.current?.markTaskRead(taskId, value)
-        const nextComment = await openMarkerCommentModal(value)
+        const nextComment = await openMarkerCommentModal(taskId, value)
         if (nextComment === null || nextComment.trim() === value.trim()) return
         select.disabled = true
         commentButton.disabled = true
@@ -937,6 +1001,12 @@ export function PrintReportPage({
       if (periodBadge) periodBadge.insertAdjacentElement("afterend", markerControl)
       else content.prepend(markerControl)
     })
+    if (readOnly && !document.getElementById("hide-comment-history-in-print")) {
+      const printStyle = document.createElement("style")
+      printStyle.id = "hide-comment-history-in-print"
+      printStyle.textContent = "@media print { [data-comment-history-control] { display: none !important } }"
+      document.head.append(printStyle)
+    }
     applyPreviewMarkerFilter()
   }, [apiFetch, applyPreviewMarkerFilter, loadSnapshot, preview?.is_frozen, selectedReportDate, today, user?.email])
 

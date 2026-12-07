@@ -965,6 +965,12 @@ def _task_to_out(
     late_days: int | None = None,
     moved_days: int | None = None,
 ) -> TaskOut:
+    from app.services.task_marker_comment_title import task_comment_history, update_comment_in_title
+
+    active_comment = active_one_h_marker_comment(task)
+    title = task.title
+    if getattr(task, "marker_discussed_title", None):
+        title = update_comment_in_title(title, None, task.one_h_marker_comment)
     return TaskOut(
         id=task.id,
         title=_normalize_email_task_title(
@@ -1013,7 +1019,8 @@ def _task_to_out(
         one_h_report_slot=task.one_h_report_slot,
         one_h_marker=active_one_h_marker(task),
         one_h_marker_by_ga=bool(active_one_h_marker(task) and task.one_h_marker_by_ga),
-        one_h_marker_comment=active_one_h_marker_comment(task),
+        one_h_marker_comment=active_comment,
+        one_h_marker_comment_history=task_comment_history(title, active_comment),
         is_r1=task.is_r1,
         is_personal=task.is_personal,
         fast_task_order=task.fast_task_order,
@@ -4128,17 +4135,25 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
                 .where(Task.is_active.is_(True))
             )).scalars().all())
         if share_title and before["title"] != task.title:
+            from app.services.task_marker_comment_title import preserve_title_comment_block, split_title_comment_block
+
+            head, annotations, tail = split_title_comment_block(task.title)
+            newline = "\r\n" if "\r\n" in task.title else "\n"
+            shared_title = task.title
+            if annotations:
+                shared_title = newline.join([*head, *tail]) + (newline if task.title.endswith(newline) else "")
             for sibling in reporting_group:
                 if sibling.id == task.id or not sibling.is_active:
                     continue
+                sibling_title = preserve_title_comment_block(sibling.title, shared_title)
                 record_title_strike_events(
                     db,
                     task_id=sibling.id,
                     actor_user_id=user.id,
                     before_title=sibling.title,
-                    after_title=task.title,
+                    after_title=sibling_title,
                 )
-                sibling.title = task.title
+                sibling.title = sibling_title
         for affected_task_id in strike_event_task_ids:
             if before["title"] != task.title:
                 record_title_strike_events(

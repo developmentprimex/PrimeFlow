@@ -175,6 +175,7 @@ type GaAssigneeTaskState = {
   oneHMarker: OneHMarker | null
   oneHMarkerByGa?: boolean
   oneHMarkerComment: string
+  oneHMarkerCommentHistory?: string[]
   isDeadlineImportant: boolean
 }
 type NoteTaskInfo = {
@@ -1214,11 +1215,10 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   const [editTaskAssigneeStates, setEditTaskAssigneeStates] = React.useState<Record<string, GaAssigneeTaskState>>({})
   const editCommentLines = React.useMemo(() => {
     if (!editNoteId) return []
-    const lines = editTaskAssigneeIds.flatMap(id => {
-      const comment = editTaskAssigneeStates[id]?.oneHMarkerComment.trim().replace(/\s+/g, " ")
-      return comment ? [`COM: ${comment}`] : []
-    })
-    return [...new Set(lines)]
+    const states = editTaskAssigneeIds.map(id => editTaskAssigneeStates[id])
+    const active = states.map(state => state?.oneHMarkerComment.trim().replace(/\s+/g, " ")).filter(Boolean)
+    const history = states.flatMap(state => state?.oneHMarkerCommentHistory ?? [])
+    return [...new Set(active), ...history].map(comment => `COM: ${comment}`)
   }, [editNoteId, editTaskAssigneeIds, editTaskAssigneeStates])
   const editProjection = projectNoteComments(editContent, editCommentLines)
   const [savingEdit, setSavingEdit] = React.useState(false)
@@ -1651,6 +1651,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
               oneHMarker: (t.one_h_marker as OneHMarker | null) || null,
               oneHMarkerByGa: Boolean(t.one_h_marker_by_ga),
               oneHMarkerComment: t.one_h_marker_comment || "",
+              oneHMarkerCommentHistory: t.one_h_marker_comment_history,
               isDeadlineImportant: Boolean(t.is_deadline_important),
             },
           }

@@ -18,7 +18,7 @@ from app.services.audit import add_audit_log
 from app.services.meetings_report import _m3_task_type_label
 from app.services.task_date_window import common_view_task_date_window_filter
 from app.services.task_marker import marker_is_by_ga, one_h_marker_label, visible_one_h_marker_comment
-from app.services.task_marker_comment_title import update_comment_in_title
+from app.services.task_marker_comment_title import split_title_comment_block
 
 ENTITY = "task_reporting_choice"
 TASK_TYPE_FIELDS = ("is_bllok", "is_r1", "is_1h_report", "is_personal")
@@ -47,20 +47,17 @@ def group_key(task):
     if task.project_id and task.created_at:
         # Legacy project copies are inserted in the same transaction. Do not
         # associate separate tasks just because they happen to have the same title.
-        title = task.title
-        if getattr(task, "marker_discussed_title", None):
-            title = update_comment_in_title(title, None, task.one_h_marker_comment)
-        return ("project", task.project_id, task.created_at, task.created_by, title)
+        head, _, tail = split_title_comment_block(task.title)
+        return ("project", task.project_id, task.created_at, task.created_by, tuple(head + tail))
     return ("task", task.id)
 
 
 def group_filter(key):
     kind, *values = key
     if kind == "project":
-        project_id, created_at, created_by, title = values
+        project_id, created_at, created_by, _ = values
         return and_(
             Task.project_id == project_id, Task.created_at == created_at, Task.created_by == created_by,
-            or_(Task.title == title, Task.marker_discussed_title.is_(True)),
         )
     columns = {
         "system": (Task.system_template_origin_id, Task.origin_run_at),
@@ -79,14 +76,8 @@ async def lock_task_group(db, task_id):
         raise HTTPException(404, "Task not found")
     key = group_key(task)
     candidate_filter = group_filter(key)
-    if key[0] == "project":
-        # A concurrent title edit can change the grouping key while we wait.
-        # Lock by the stable creation fields, then match the current title.
-        candidate_filter = and_(
-            Task.project_id == task.project_id,
-            Task.created_at == task.created_at,
-            Task.created_by == task.created_by,
-        )
+    # For project copies, lock by creation fields and compare current titles
+    # after acquiring the locks. Per-copy COM lines do not define the group.
     # The same row lock order serializes concurrent edits on different copies.
     group = (await db.scalars(select(Task).where(or_(Task.id == task_id, and_(
         Task.is_active.is_(True), candidate_filter,

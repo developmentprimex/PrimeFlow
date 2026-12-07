@@ -19,6 +19,7 @@ from app.models.notification import Notification
 from app.models.task_marker_comment_inbox import TaskMarkerCommentInbox as Inbox
 from app.models.task_symbol_comment_event import TaskSymbolCommentEvent
 from app.models.user import User
+from app.services.ga_identity import is_ga_email, is_ga_username
 from app.services.meetings_report import weekly_planner_user_sort_keys
 from app.services.task_marker import one_h_marker_label
 from app.services.task_marker_comment_title import update_comment_in_title
@@ -103,7 +104,7 @@ async def list_marker_comments(
     discussed_by = aliased(User)
     stmt = stmt.add_columns(
         Task.title, User.full_name, Task.one_h_marker_by_ga, mine.label("is_mine"),
-        Task.marker_discussed_at, discussed_by.full_name,
+        Task.marker_discussed_at, discussed_by.full_name, User.username, User.email,
     )
     stmt = stmt.outerjoin(User, User.id == Inbox.author_id).outerjoin(discussed_by, discussed_by.id == Task.marker_discussed_by)
     if scope == "all":
@@ -135,13 +136,14 @@ async def list_marker_comments(
         "previous_symbol": item.previous_symbol,
         "comment": item.comment, "author_name": author_name,
         "author_id": str(item.author_id) if item.author_id else None,
+        "author_is_ga": is_ga_username(author_username) or is_ga_email(author_email),
         "comment_created_at": item.comment_created_at,
         "updated_at": item.updated_at, "read_at": item.read_at if is_mine else None,
         "is_mine": bool(is_mine), "can_mark_read": bool(is_mine),
         "discussed_at": discussed_at, "discussed_by": discussed_name,
         "can_discuss": bool(item.comment or discussed_at),
         **progress[item.task_id],
-    } for item, title, author_name, marker_by_ga, is_mine, discussed_at, discussed_name in rows]}
+    } for item, title, author_name, marker_by_ga, is_mine, discussed_at, discussed_name, author_username, author_email in rows]}
 
 
 class DiscussComment(BaseModel):
@@ -170,14 +172,9 @@ async def set_marker_discussion(
 
     previous_discussion = task.marker_discussed_at
     discussed_at = datetime.now(timezone.utc) if payload.discussed else None
-    if payload.discussed:
-        title = update_comment_in_title(task.title, item.comment, None)
-        task.marker_discussed_title = task.title != title
-        task.title = title
-    elif task.marker_discussed_title:
+    if payload.discussed or task.marker_discussed_title:
         task.title = update_comment_in_title(task.title, None, item.comment)
-    if not payload.discussed:
-        task.marker_discussed_title = None
+    task.marker_discussed_title = None
     task.marker_discussed_at = discussed_at
     task.marker_discussed_by = user.id if payload.discussed else None
 
