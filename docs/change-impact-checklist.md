@@ -1890,11 +1890,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   ndryshimet e simboleve, leximi dhe njoftimet. Kur skeda është e dukshme,
   “Të gjitha” kontrollon çdo 5 sekonda, ndërsa numëruesit kontrollojnë
   çdo 10 sekonda. Rifreskimet e një pamjeje nuk mbivendosen.
-  Te “Të miat” dhe “Të gjitha”, komentet renditen nga data më e re te më e
-  vjetra sipas “SHTUAR MË”, të ndjekura nga rreshtat që kanë vetëm simbol.
-  Butoni “GA së pari” vendos në krye të gjithë rreshtat e autorit GA, edhe
-  rreshtat me vetëm simbol. Brenda secilit grup, komentet renditen sipas
-  datës dhe rreshtat me vetëm simbol i ndjekin ato.
+  Te “Të miat” dhe “Të gjitha”, komentet dhe rreshtat me vetëm simbol
+  renditen bashkë nga data më e re te më e vjetra sipas “SHTUAR MË”.
+  Butoni “GA së pari” vendos në krye të gjithë rreshtat e autorit GA,
+  duke ruajtur rendin sipas datës brenda secilit grup.
   Kolonat “AKTUALISHT” dhe “PARA”
   shfaqin përkatësisht simbolin aktual dhe atë të mëparshëm. “PARA” lexon
   kalimin e fundit që ruhet në `task_marker_comment_inbox.previous_symbol`.
@@ -2015,6 +2014,24 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   numrin e shkruar edhe kur përgjigjet ose rreshtat bosh ndërpresin listën.
   Përmbajtja e bashkuar më parë nuk rishkruhet. Regjistrimi i lidhur
   me takim krijon shënim takimi edhe kur konfirmohet detyra nga propozimi AI.
+- Faqet e përbashkëta janë opsionale dhe grupohen sipas `meeting_clients`,
+  me faqe pa klient për takimet e pavarura nga klientët. `meetings.note_page_id`
+  lidh takimin me faqen; një takim periodik përdor të njëjtën faqe për çdo
+  seancë. Faqja lexon shënimet e takimeve të lidhura, me `meeting_id` dhe
+  `occurrence_date` të origjinës. `meeting_note_changes` ruan seancën, autorin
+  dhe fushat e ndryshuara për redaktimet nga faqja e përbashkët. Kontrollo
+  Takimet, kolonën e faqes, kërkimin sipas faqes, filtrin e klientit,
+  lidhjet e datave, një takim pa faqe dhe ndryshimin
+  e klientit. Historia e projektit vazhdon ta përdorë `project_id`. Verifiko
+  shënimet nga Regjistrimet dhe rregullin e bashkimit në PX për një takim të
+  vetëm. Raportet dhe eksportet vazhdojnë të lexojnë orarin dhe statusin e
+  seancës nga burimet ekzistuese.
+- Kolonat **Klienti** dhe **Faqja e shënimeve** te Takimet ruajnë zgjedhjen
+  direkt nga dropdown-i dhe hapin formularin për klient ose faqe të re.
+  Përdorin të njëjtat API si
+  detajet e takimit. Filtri sipër listës ruan zgjedhjen e vet. Kur takimi ka
+  faqe, shkëputja i paraprin ndryshimit të klientit. Kontrollo të njëjtat
+  vlera te detajet dhe që lidhja nga Regjistrimet vazhdon të gjejë takimin.
 - Shënimi / pyetja dhe vendimi redaktohen direkt në `NotesTable`, si te seanca e takimit ashtu edhe
   te Historia e klientit, me Ruaj/Anulo. PATCH dërgon vetëm `content` ose `answer`;
   teksti i shënimit nuk mund të ruhet bosh dhe lloji Pyetje/Shënim ruhet. Vendimi
@@ -2092,8 +2109,8 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   emrin për payload-et ekzistuese. Emrat e njëjtë bashkohen sipas shkronjave të
   vogla dhe hapësirave; migrimi ruan/bashkon etiketat e mëparshme. Lista dhe
   krijimi janë te `/meeting-notes/clients`. Zgjidhen ose krijohen te Meeting
-  Scheduler dhe detajet e takimit; lista Takimet ka filtër sipas klientit dhe
-  emri në kolonën KLIENTI aktivizon atë filtër. Lidhja ndryshohet përmes
+  Scheduler, detajet dhe lista Takimet; lista ka edhe filtër më vete sipas
+  klientit. Lidhja ndryshohet përmes
   `/meeting-notes/meetings/{id}/client` nga çdo përdorues
   i kyçur (ADMIN/MANAGER/STAFF), njësoj si shënimet e takimit, përfshirë takimet
   e importuara pa krijues. Nuk krijon lidhje me projektin, historinë
@@ -2386,6 +2403,11 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   dhe eksportet Excel/PNG/DOCX. Tabela e integruar te 1H Reports dhe tabela e
   simboleve të nesërme te M3 përdorin formatin e njëjtë. Snapshot-et e
   mëparshme përshtaten në leximin e HTML-së së ruajtur.
+
+- Kur një detyrë hapet nga lista PX Notes, editori lexon shënimin burimor
+  nga `GET /ga-notes/{id}` dhe përdor versionin nga hapja gjatë ruajtjes me
+  `task-bundle`. Kontrollo ruajtjen menjëherë pas Create Task, pa rifreskuar
+  faqen, dhe refuzimin kur shënimi ndryshon pasi editori është hapur.
 
 - Editimi i titullit dhe strike nga **Department / My View** (Development,
   Graphic Design, Product Content, Finance) dhe Task Details përdor formatin e

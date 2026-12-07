@@ -204,7 +204,7 @@ test("team comments filter by recipient or author ID together with reading statu
   } finally { searchParams = ""; teamItems = [] }
 })
 
-test("both inboxes sort by when comments were added and can put all of GA's entries first", () => {
+test("both inboxes sort comments and symbols together by displayed date, with optional GA priority", () => {
   teamItems = [
     { ...item, id: "ga-old", comment: "Older priority comment", author_is_ga: true, updated_at: "2026-10-23T10:00:00Z" },
     { ...item, id: "ga-new", comment: "Newer priority comment", author_is_ga: true, comment_created_at: null, updated_at: "2026-10-19T10:00:00Z" },
@@ -217,12 +217,12 @@ test("both inboxes sort by when comments were added and can put all of GA's entr
       searchParams = `scope=${scope}&read=all`
       let html = renderToStaticMarkup(React.createElement(CommentsPage))
       assert.match(html, /aria-pressed="false"[^>]*>GA së pari/)
-      assert.match(html, /Newest comment.*Newer priority comment.*Older priority comment.*Symbol without comment/)
+      assert.match(html, /Symbol without comment.*Newest comment.*Newer priority comment.*Older priority comment/)
 
       searchParams += "&sort=ga-first"
       html = renderToStaticMarkup(React.createElement(CommentsPage))
       assert.match(html, /aria-pressed="true"[^>]*>GA së pari/)
-      assert.match(html, /Newer priority comment.*Older priority comment.*Symbol without comment.*Newest comment/)
+      assert.match(html, /Symbol without comment.*Newer priority comment.*Older priority comment.*Newest comment/)
     }
   } finally { searchParams = ""; teamItems = []; setContext([]) }
 })

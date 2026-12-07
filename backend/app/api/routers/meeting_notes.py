@@ -28,7 +28,7 @@ from app.models.ga_note_attachment import GaNoteAttachment
 from app.models.enums import UserRole
 from app.models.meeting import Meeting, MeetingParticipant
 from app.models.meeting_client import MeetingClient
-from app.models.meeting_note import MeetingNote, MeetingNoteAttachment
+from app.models.meeting_note import MeetingNote, MeetingNoteAttachment, MeetingNoteChange, MeetingNotePage
 from app.models.meeting_occurrence_status import MeetingOccurrenceStatus
 from app.models.meeting_recording import MeetingRecording
 from app.models.project import Project
@@ -96,6 +96,12 @@ class MeetingNoteCreate(BaseModel):
     due_date: date | None = None
 
 
+class NoteSessionContext(BaseModel):
+    page_id: uuid.UUID
+    meeting_id: uuid.UUID
+    occurrence_date: date
+
+
 class MeetingNoteUpdate(BaseModel):
     manual_status: Literal["TODO", "IN_PROGRESS", "WAITING_CLIENT", "WAITING_CONFIRMATION", "DONE"] = "TODO"
     content: str | None = Field(default=None, min_length=1, max_length=10000)
@@ -105,6 +111,12 @@ class MeetingNoteUpdate(BaseModel):
     assignee_user_id: uuid.UUID | None = None
     due_date: date | None = None
     is_closed: bool | None = None
+    session_context: NoteSessionContext | None = None
+
+
+class NotePageSelection(BaseModel):
+    page_id: uuid.UUID | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class SendToPxIn(BaseModel):
@@ -289,6 +301,30 @@ def _visible_meeting_filter():
     )
 
 
+def _page_out(page: MeetingNotePage, client_name: str | None = None) -> dict:
+    return {"id": page.id, "title": page.title, "client_id": page.client_id, "client_name": client_name}
+
+
+async def _has_session_evidence(db: AsyncSession, meeting: Meeting, day: date) -> bool:
+    if not _is_recurring(meeting) and day == (_local_date(meeting.starts_at) or _local_date(meeting.created_at)):
+        return True
+    note_id = await db.scalar(select(MeetingNote.id).where(
+        MeetingNote.meeting_id == meeting.id, MeetingNote.occurrence_date == day,
+    ).limit(1))
+    change_id = await db.scalar(select(MeetingNoteChange.id).where(
+        MeetingNoteChange.page_id == meeting.note_page_id, MeetingNoteChange.meeting_id == meeting.id,
+        MeetingNoteChange.occurrence_date == day,
+    ).limit(1))
+    if note_id or change_id:
+        return True
+    recording_dates = (await db.scalars(select(MeetingRecording.recording_started_at).where(
+        MeetingRecording.meeting_id == meeting.id, MeetingRecording.deleted_at.is_(None),
+    ))).all()
+    if any(_local_date(start) == day for start in recording_dates):
+        return True
+    return meeting.meeting_type == "internal" and (meeting.id, day) in await tak_int_recordings.transcript_statuses(db, [meeting.id])
+
+
 async def _save_attachments(db: AsyncSession, note: MeetingNote, files: list[UploadFile], user) -> list[MeetingNoteAttachment]:
     if not files:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Nuk u ngarkua asnjë skedar.")
@@ -393,12 +429,78 @@ async def meetings_overview(db: AsyncSession = Depends(get_db), user=Depends(get
         out.append({
             "meeting": meeting_to_out(meeting, participant_ids=participants.get(meeting.id, [])).model_dump(mode="json"),
             "kind": _meeting_kind(meeting),
+            "note_page_id": meeting.note_page_id,
             "last_session": last,
             "next_session": nxt,
             "counts": counts[meeting.id],
         })
     out.sort(key=lambda row: (row["next_session"] is None, row["next_session"] or date.max, row["meeting"]["title"].lower()))
     return out
+
+
+@router.get("/pages")
+async def list_note_pages(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    rows = await db.execute(
+        select(MeetingNotePage, MeetingClient.name).outerjoin(MeetingClient, MeetingNotePage.client_id == MeetingClient.id)
+        .order_by(MeetingClient.name, MeetingNotePage.title, MeetingNotePage.id)
+    )
+    return [_page_out(page, client_name) for page, client_name in rows]
+
+
+@router.get("/pages/{page_id}")
+async def note_page_detail(page_id: uuid.UUID, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    page = await db.get(MeetingNotePage, page_id)
+    if page is None:
+        raise HTTPException(404, "Faqja e shënimeve nuk u gjet.")
+    client = await db.get(MeetingClient, page.client_id) if page.client_id else None
+    meetings = (await db.scalars(select(Meeting).where(
+        Meeting.note_page_id == page.id, Meeting.client_id == page.client_id,
+    ).order_by(Meeting.title, Meeting.id))).all()
+    notes = (await db.scalars(select(MeetingNote).where(
+        MeetingNote.meeting_id.in_([meeting.id for meeting in meetings]),
+    ).order_by(MeetingNote.occurrence_date.desc(), MeetingNote.position, MeetingNote.created_at, MeetingNote.id))).all()
+    history = defaultdict(list)
+    if notes:
+        changes = (await db.scalars(select(MeetingNoteChange).where(
+            MeetingNoteChange.page_id == page.id, MeetingNoteChange.note_id.in_([note.id for note in notes]),
+        ).order_by(MeetingNoteChange.created_at.desc(), MeetingNoteChange.id))).all()
+        for change in changes:
+            history[change.note_id].append({
+                "id": change.id, "meeting_id": change.meeting_id, "meeting_title": change.meeting_title,
+                "occurrence_date": change.occurrence_date, "author_id": change.author_id,
+                "changed_fields": change.changed_fields, "created_at": change.created_at,
+            })
+    return {
+        **_page_out(page, client.name if client else None),
+        "meetings": [{"id": m.id, "title": m.title, "kind": _meeting_kind(m)} for m in meetings],
+        "notes": await _notes_out(db, notes),
+        "history": history,
+    }
+
+
+@router.patch("/meetings/{meeting_id}/page")
+async def set_note_page(meeting_id: uuid.UUID, payload: NotePageSelection, db: AsyncSession = Depends(get_db),
+                        user=Depends(get_current_user)):
+    meeting = await db.get(Meeting, meeting_id, with_for_update=True)
+    if meeting is None:
+        raise HTTPException(404, "Takimi nuk u gjet.")
+    page = None
+    if payload.title is not None:
+        title = payload.title.strip()
+        if not title or payload.page_id:
+            raise HTTPException(422, "Jep një emër për faqen e re.")
+        page = MeetingNotePage(title=title, client_id=meeting.client_id)
+        db.add(page)
+        await db.flush()
+    elif payload.page_id:
+        page = await db.get(MeetingNotePage, payload.page_id)
+        if page is None:
+            raise HTTPException(404, "Faqja e shënimeve nuk u gjet.")
+        if page.client_id != meeting.client_id:
+            raise HTTPException(409, "Faqja duhet t’i përkasë të njëjtit klient si takimi.")
+    meeting.note_page_id = page.id if page else None
+    await db.commit()
+    return _page_out(page) if page else None
 
 
 @router.get("/meetings/{meeting_id}")
@@ -418,6 +520,10 @@ async def meeting_detail(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_d
         select(MeetingNote.occurrence_date).where(MeetingNote.meeting_id == meeting.id).distinct()
     )).scalars().all()
     days.update(note_days)
+    if meeting.note_page_id:
+        days.update((await db.scalars(select(MeetingNoteChange.occurrence_date).where(
+            MeetingNoteChange.page_id == meeting.note_page_id, MeetingNoteChange.meeting_id == meeting.id,
+        ).distinct())).all())
     if meeting.meeting_type == "internal":
         days.update(day for _, day in await tak_int_recordings.transcript_statuses(db, [meeting.id]))
     statuses = {
@@ -448,12 +554,17 @@ async def meeting_detail(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_d
     external = await db.get(Meeting, meeting.external_meeting_id) if meeting.external_meeting_id else None
     can_edit = user.role in (UserRole.ADMIN, UserRole.MANAGER) or meeting.created_by == user.id
     can_control = user.role == UserRole.ADMIN or is_ga_user(user)
+    note_pages = (await db.scalars(select(MeetingNotePage).where(
+        MeetingNotePage.client_id == meeting.client_id,
+    ).order_by(MeetingNotePage.title, MeetingNotePage.id))).all()
     return {
         "meeting": meeting_to_out(meeting, participant_ids=participants.get(meeting.id, [])).model_dump(mode="json"),
         "kind": _meeting_kind(meeting),
         "project": {"id": project.id, "title": getattr(project, "title", None) or getattr(project, "name", None)} if project else None,
         "sessions": sessions,
         "today": today,
+        "note_pages": [_page_out(page) for page in note_pages],
+        "note_page_id": next((page.id for page in note_pages if page.id == meeting.note_page_id), None),
         "related_external_meeting": ({"id": external.id, "title": external.title} if external else None),
         "can_edit_meeting": can_edit,
         "can_control_tak_int": can_control and tak_int_recordings.configured(),
@@ -492,9 +603,14 @@ async def set_client_identification(
     user=Depends(get_current_user),
 ):
     """Any authenticated user can edit this local identification, like meeting notes."""
-    meeting = await _get_meeting(db, meeting_id)
+    meeting = await db.get(Meeting, meeting_id, with_for_update=True)
+    if meeting is None:
+        raise HTTPException(404, "Takimi nuk u gjet.")
     client = await resolve_meeting_client(db, client_id=payload.client_id, client_name=payload.client_name, actor_id=user.id)
-    meeting.client_id = client.id if client else None
+    new_client_id = client.id if client else None
+    if getattr(meeting, "note_page_id", None) and meeting.client_id != new_client_id:
+        raise HTTPException(409, "Shkëpute takimin nga faqja e shënimeve para se të ndryshosh klientin.")
+    meeting.client_id = new_client_id
     meeting.client_name = client.name if client else None
     await db.commit()
     return {"id": meeting.id, "client_id": meeting.client_id, "client_name": meeting.client_name}
@@ -540,17 +656,43 @@ async def create_note(meeting_id: uuid.UUID, payload: MeetingNoteCreate, db: Asy
 
 @router.patch("/{note_id}", response_model=MeetingNoteOut)
 async def update_note(note_id: uuid.UUID, payload: MeetingNoteUpdate, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
-    note = await _get_note(db, note_id)
+    context = payload.session_context
+    if context:
+        note = await db.get(MeetingNote, note_id, with_for_update=True)
+        if note is None:
+            raise HTTPException(404, "Shënimi nuk u gjet.")
+        page = await db.get(MeetingNotePage, context.page_id)
+        meetings = (await db.scalars(select(Meeting).where(
+            Meeting.id.in_({note.meeting_id, context.meeting_id}),
+            Meeting.note_page_id == context.page_id,
+        ).order_by(Meeting.id).with_for_update())).all()
+        by_id = {meeting.id: meeting for meeting in meetings if page and meeting.client_id == page.client_id}
+        active_meeting = by_id.get(context.meeting_id)
+        if note.meeting_id not in by_id or active_meeting is None:
+            raise HTTPException(409, "Lidhja e takimit me faqen ka ndryshuar. Rifresko faqen.")
+        day = context.occurrence_date
+        if not _occurrences(active_meeting, day, day) and not await _has_session_evidence(db, active_meeting, day):
+            raise HTTPException(422, "Data nuk i përket një seance të takimit.")
+    else:
+        note = await _get_note(db, note_id)
     fields = payload.model_dump(exclude_unset=True)
+    fields.pop("session_context", None)
+    before = {key: getattr(note, key) for key in fields} if context else {}
     for key in ("content", "kind", "assignee_user_id", "due_date", "manual_status"):
         if key in fields:
             setattr(note, key, fields[key].strip() if isinstance(fields[key], str) else fields[key])
     for key in ("reference", "answer"):
         if key in fields:
             setattr(note, key, (fields[key] or "").strip() or None)
-    if "is_closed" in fields and fields["is_closed"] is not None:
+    if "is_closed" in fields and fields["is_closed"] is not None and fields["is_closed"] != note.is_closed:
         note.is_closed = bool(fields["is_closed"])
         note.closed_at = datetime.now(timezone.utc) if note.is_closed else None
+    changed_fields = [key for key, value in before.items() if value != getattr(note, key)]
+    if context and changed_fields:
+        db.add(MeetingNoteChange(
+            note_id=note.id, page_id=context.page_id, meeting_id=active_meeting.id, meeting_title=active_meeting.title,
+            occurrence_date=context.occurrence_date, changed_fields=changed_fields, author_id=user.id,
+        ))
     await db.commit()
     note = await _reload(db, note.id)
     return (await _notes_out(db, [note]))[0]

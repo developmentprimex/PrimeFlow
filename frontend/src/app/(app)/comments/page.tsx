@@ -144,7 +144,6 @@ function CommentsInbox() {
     .filter((item) => !query || `${getPlainMarkedText(item.title)} ${item.comment} ${item.author_name || ""} ${item.symbol} ${item.previous_symbol || ""} ${item.recipients.map((person) => `${person.name} ${person.initials}`).join(" ")}`.toLocaleLowerCase().includes(query))
     .sort((first, second) =>
       gaAuthorPriority(second) - gaAuthorPriority(first)
-      || Number(Boolean(second.comment.trim())) - Number(Boolean(first.comment.trim()))
       || Date.parse(second.comment_created_at || second.updated_at) - Date.parse(first.comment_created_at || first.updated_at)
     )
   return (

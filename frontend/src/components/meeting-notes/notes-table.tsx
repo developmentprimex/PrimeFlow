@@ -10,7 +10,7 @@ import { toast } from "sonner"
 import { useAuth } from "@/lib/auth"
 import {
   clock, dmy, noteCellClass, noteColumns, parseMeetingNoteDueDate, PICKABLE_STATUSES, readError, shortDm, STATUS_STYLE, userInitials, userName,
-  type LookupUser, type MeetingKind, type MeetingNote, type MeetingNoteTaskStatus,
+  type LookupUser, type MeetingKind, type MeetingNote, type MeetingNoteTaskStatus, type NoteSessionContext,
 } from "@/lib/meeting-notes"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -21,6 +21,8 @@ import { AttachmentThumb, PendingThumb } from "./attachment-thumb"
 
 const th = "border border-slate-600 bg-white px-2 h-10 text-left align-bottom font-medium"
 const td = "border border-slate-600 p-2 align-bottom"
+export const MeetingNoteSession = React.createContext<NoteSessionContext | undefined>(undefined)
+
 const selectClass = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
 
 function AssignmentCell({ note, field, people, users, onChanged, english = false }: {
@@ -33,6 +35,7 @@ function AssignmentCell({ note, field, people, users, onChanged, english = false
 }) {
   const t = meetingTranslator(english)
   const { apiFetch } = useAuth()
+  const sessionContext = React.useContext(MeetingNoteSession)
   const isOwner = field === "assignee_user_id"
   const initialValue = isOwner ? note.assignee_user_id || "" : note.due_date ? dmy(note.due_date) : ""
   const [value, setValue] = React.useState(initialValue)
@@ -52,7 +55,7 @@ function AssignmentCell({ note, field, people, users, onChanged, english = false
     try {
       const response = await apiFetch(`/meeting-notes/${note.id}`, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ [field]: nextValue }),
+        body: JSON.stringify({ [field]: nextValue, session_context: sessionContext }),
       })
       if (!response.ok) throw new Error(await readError(response, t("Ndryshimi nuk u ruajt.")))
       onChanged((await response.json()) as MeetingNote)
@@ -81,6 +84,7 @@ function AssignmentCell({ note, field, people, users, onChanged, english = false
 function NoteTextCell({ note, field, onChanged, english = false }: { english?: boolean; note: MeetingNote; field: "content" | "answer"; onChanged: (note: MeetingNote) => void }) {
   const t = meetingTranslator(english)
   const { apiFetch } = useAuth()
+  const sessionContext = React.useContext(MeetingNoteSession)
   const original = note[field] || ""
   const [text, setText] = React.useState(original)
   const [saving, setSaving] = React.useState(false)
@@ -96,7 +100,7 @@ function NoteTextCell({ note, field, onChanged, english = false }: { english?: b
     try {
       const response = await apiFetch(`/meeting-notes/${note.id}`, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ [field]: text.trim() || null }),
+        body: JSON.stringify({ [field]: text.trim() || null, session_context: sessionContext }),
       })
       if (!response.ok) throw new Error(await readError(response, isContent ? t("Shënimi nuk u ruajt.") : t("Përshkrimi / PËRGJIGJA nuk u ruajt.")))
       onChanged((await response.json()) as MeetingNote)
@@ -142,21 +146,23 @@ export function SourceCell({ note, users, english }: { note: MeetingNote; users:
 }
 
 export function NotesTable({
-  notes, kind, users, selected, onToggleSelect, onChanged, onRemoved, onTasksChanged, showSessionDate = false,
+  notes, kind, users, selected, onToggleSelect, onChanged, onRemoved, onTasksChanged, showSessionDate = false, renderNoteContext,
 }: {
   notes: MeetingNote[]
   kind: MeetingKind
   users: Map<string, LookupUser>
   selected?: Set<string>
   onToggleSelect?: (id: string) => void
-  onChanged: (note: MeetingNote) => void
+  onChanged?: (note: MeetingNote) => void
   onRemoved?: (id: string) => void
   onTasksChanged?: () => void
   showSessionDate?: boolean
+  renderNoteContext?: (note: MeetingNote) => React.ReactNode
 }) {
   const english = kind === "EXTERNAL"
   const t = meetingTranslator(english)
   const { apiFetch } = useAuth()
+  const sessionContext = React.useContext(MeetingNoteSession)
   const [editing, setEditing] = React.useState<MeetingNote | null>(null)
   const [busyId, setBusyId] = React.useState<string | null>(null)
   const cols = noteColumns(kind)
@@ -165,9 +171,9 @@ export function NotesTable({
   const setNoteStatus = async (note: MeetingNote, status: MeetingNoteTaskStatus) => {
     setBusyId(note.id)
     try {
-      const response = await apiFetch(`/meeting-notes/${note.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ manual_status: status }) })
+      const response = await apiFetch(`/meeting-notes/${note.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ manual_status: status, session_context: sessionContext }) })
       if (!response.ok) throw new Error(await readError(response, t("Statusi nuk u ndryshua.")))
-      onChanged((await response.json()) as MeetingNote)
+      onChanged?.((await response.json()) as MeetingNote)
       onTasksChanged?.()
     } catch (error) { toast.error(error instanceof Error ? error.message : String(error)) }
     finally { setBusyId(null) }
@@ -179,7 +185,7 @@ export function NotesTable({
       const response = await apiFetch("/meeting-notes/send-to-px", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ note_ids: [note.id], merge: false }) })
       if (!response.ok) throw new Error(await readError(response, t("Shënimi nuk u dërgua në PX Notes.")))
       const [updated] = (await response.json()) as MeetingNote[]
-      if (updated) onChanged(updated)
+      if (updated) onChanged?.(updated)
       toast.success(t("U dërgua në PX Notes. Krijo detyrën atje."))
     } catch (error) { toast.error(error instanceof Error ? error.message : String(error)) }
     finally { setBusyId(null) }
@@ -212,13 +218,13 @@ export function NotesTable({
             <th className={`${th} w-[160px]`}>{cols.owner}</th>
             <th className={`${th} w-[150px]`}>{cols.due}</th>
             <th className={`${th} w-[150px]`}>{cols.status}</th>
-            <th className={`${th} w-20`}><span className="sr-only">{english ? "Actions" : "Veprime"}</span></th>
+            {onChanged && <th className={`${th} w-20`}><span className="sr-only">{english ? "Actions" : "Veprime"}</span></th>}
           </tr>
         </thead>
         <tbody>
           {notes.map((note, index) => {
             const checked = selected?.has(note.id) ?? false
-            return <tr key={note.id} className={checked ? "outline outline-2 -outline-offset-2 outline-blue-600" : "hover:bg-muted/40"}>
+            return <tr key={note.id} id={renderNoteContext ? `note-${note.id}` : undefined} className={checked ? "outline outline-2 -outline-offset-2 outline-blue-600" : "hover:bg-muted/40 target:outline target:outline-2 target:-outline-offset-2 target:outline-blue-600"}>
               {onToggleSelect && <td className={`${td} text-center`}>
                 <input type="checkbox" aria-label={`${english ? "Select note" : "Zgjidh shënimin"} ${index + 1}`} checked={checked} disabled={Boolean(note.ga_note_id)}
                   title={note.ga_note_id ? t("Është dërguar tashmë në PX Notes") : undefined} onChange={() => onToggleSelect(note.id)} />
@@ -226,34 +232,35 @@ export function NotesTable({
               <td className={`${td} font-bold tabular-nums text-muted-foreground`}>{index + 1}</td>
               <td className={`${td} ${note.source === "RECORDING" ? "bg-violet-50" : ""}`}><SourceCell note={note} users={users} english={english} /></td>
               <td className={`${td} whitespace-pre-wrap break-words ${noteCellClass(note)}`}>
-                <NoteTextCell english={english} key={`${note.id}:content:${note.content}`} note={note} field="content" onChanged={onChanged} />
-                <div className="mt-1 text-xs opacity-80">{[note.reference, showSessionDate || note.occurrence_date ? dmy(note.occurrence_date) : null].filter(Boolean).join(" · ")}{note.is_closed ? (english ? " · closed" : " · mbyllur") : ""}</div>
+                {onChanged ? <NoteTextCell english={english} key={`${note.id}:content:${note.content}`} note={note} field="content" onChanged={onChanged} /> : note.content}
+                <div className="mt-1 text-xs opacity-80">{[note.reference, !renderNoteContext && (showSessionDate || note.occurrence_date) ? dmy(note.occurrence_date) : null].filter(Boolean).join(" · ")}{note.is_closed ? (english ? " · closed" : " · mbyllur") : ""}</div>
+                {renderNoteContext?.(note)}
                 {note.attachments.length > 0 && <div className="mt-1.5 flex flex-wrap gap-1.5">{note.attachments.map((attachment) => <AttachmentThumb english={english} key={attachment.id} attachment={attachment} />)}</div>}
               </td>
-              <td className={`${td} whitespace-pre-wrap break-words`}><NoteTextCell english={english} key={`${note.id}:answer:${note.answer || ""}`} note={note} field="answer" onChanged={onChanged} /></td>
-              <td className={td}><AssignmentCell english={english} key={`${note.id}:owner:${note.assignee_user_id || ""}`} note={note} field="assignee_user_id" people={people} users={users} onChanged={onChanged} /></td>
-              <td className={`${td} tabular-nums`}><AssignmentCell english={english} key={`${note.id}:due:${note.due_date || ""}`} note={note} field="due_date" people={people} users={users} onChanged={onChanged} /></td>
+              <td className={`${td} whitespace-pre-wrap break-words`}>{onChanged ? <NoteTextCell english={english} key={`${note.id}:answer:${note.answer || ""}`} note={note} field="answer" onChanged={onChanged} /> : note.answer}</td>
+              <td className={td}>{onChanged ? <AssignmentCell english={english} key={`${note.id}:owner:${note.assignee_user_id || ""}`} note={note} field="assignee_user_id" people={people} users={users} onChanged={onChanged} /> : userName(users, note.assignee_user_id)}</td>
+              <td className={`${td} tabular-nums`}>{onChanged ? <AssignmentCell english={english} key={`${note.id}:due:${note.due_date || ""}`} note={note} field="due_date" people={people} users={users} onChanged={onChanged} /> : dmy(note.due_date)}</td>
               <td className={`${td} p-1.5`}>
-                <select aria-label={english ? "Note status" : "Statusi i shënimit"} disabled={busyId === note.id}
+                <select aria-label={english ? "Note status" : "Statusi i shënimit"} disabled={!onChanged || busyId === note.id}
                     className={`h-8 w-full rounded-md border border-slate-600 px-1.5 text-xs font-bold ${STATUS_STYLE[note.manual_status].cell}`}
                     value={note.manual_status} onChange={(event) => void setNoteStatus(note, event.target.value as MeetingNoteTaskStatus)}>
                     {[...new Set([note.manual_status, ...PICKABLE_STATUSES])].map((status) => <option key={status} value={status}>{english && status === "WAITING_CLIENT" ? "WAITING" : STATUS_STYLE[status].label}</option>)}
                   </select>
                   {note.ga_note_id ? <Link href="/ga-ka-notes" className="text-xs underline">{t("Në PX Notes – krijo detyrën")}</Link>
-                  : <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busyId === note.id} onClick={() => void sendToPx(note)}>{t("Dërgo në PX")}</Button>}
+                  : onChanged && <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busyId === note.id} onClick={() => void sendToPx(note)}>{t("Dërgo në PX")}</Button>}
               </td>
-              <td className={`${td} p-1 text-center`}>
+              {onChanged && <td className={`${td} p-1 text-center`}>
                 <div className="flex items-center justify-center gap-0.5">
                   <Button type="button" size="icon-sm" variant="ghost" aria-label={t("Edito shënimin")} disabled={busyId === note.id} onClick={() => setEditing(note)}><Pencil aria-hidden="true" /></Button>
                   {onRemoved && <Button type="button" size="icon-sm" variant="ghost" className="text-destructive hover:text-destructive" aria-label={t("Fshi shënimin")} title={t("Fshi shënimin")} disabled={busyId !== null} onClick={() => void deleteNote(note)}><Trash2 aria-hidden="true" /></Button>}
                 </div>
-              </td>
+              </td>}
             </tr>
           })}
         </tbody>
       </table>
     </div>
-    {editing && <NoteEditDialog english={english} note={editing} users={users} onClose={() => setEditing(null)}
+    {editing && onChanged && <NoteEditDialog english={english} note={editing} users={users} onClose={() => setEditing(null)}
       onSaved={(note) => { onChanged(note); setEditing(null) }}
       onDeleted={(id) => { onRemoved?.(id); setEditing(null) }} />}
   </>
@@ -265,6 +272,7 @@ export function NoteEditDialog({ note, users, onClose, onSaved, onDeleted, engli
 }) {
   const t = meetingTranslator(english)
   const { apiFetch } = useAuth()
+  const sessionContext = React.useContext(MeetingNoteSession)
   const [content, setContent] = React.useState(note.content)
   const [kind, setKind] = React.useState(note.kind)
   const [reference, setReference] = React.useState(note.reference || "")
@@ -283,7 +291,7 @@ export function NoteEditDialog({ note, users, onClose, onSaved, onDeleted, engli
     try {
       const response = await apiFetch(`/meeting-notes/${note.id}`, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content, kind, reference, answer, assignee_user_id: assignee || null, due_date: due || null, is_closed: closed }),
+        body: JSON.stringify({ content, kind, reference, answer, assignee_user_id: assignee || null, due_date: due || null, is_closed: closed, session_context: sessionContext }),
       })
       if (!response.ok) throw new Error(await readError(response, t("Shënimi nuk u ruajt.")))
       let updated = (await response.json()) as MeetingNote

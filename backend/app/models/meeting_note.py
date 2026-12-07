@@ -10,11 +10,21 @@ import uuid
 from datetime import date, datetime
 
 from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Integer, String, Text, exists, func
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from app.db import Base
 from app.models.ga_note import GaNote
+
+
+class MeetingNotePage(Base):
+    __tablename__ = "meeting_note_pages"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    client_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("meeting_clients.id", ondelete="CASCADE"), index=True,
+    )
 
 
 class MeetingNote(Base):
@@ -73,6 +83,20 @@ class MeetingNote(Base):
 
 # Load the existing meeting-to-PX link with the note, including older and merged notes.
 GaNote.from_meeting = column_property(exists().where(MeetingNote.ga_note_id == GaNote.id))
+
+
+class MeetingNoteChange(Base):
+    __tablename__ = "meeting_note_changes"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    note_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("meeting_notes.id", ondelete="CASCADE"), index=True)
+    page_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("meeting_note_pages.id", ondelete="CASCADE"))
+    meeting_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("meetings.id", ondelete="SET NULL"))
+    meeting_title: Mapped[str] = mapped_column(String(200))
+    occurrence_date: Mapped[date] = mapped_column(Date)
+    changed_fields: Mapped[list[str]] = mapped_column(ARRAY(String))
+    author_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class MeetingNoteAttachment(Base):

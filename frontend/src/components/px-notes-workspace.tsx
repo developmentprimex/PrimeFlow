@@ -2078,7 +2078,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     updateEditTaskAssigneeState(assigneeId, { oneHMarker: marker, oneHMarkerComment: comment })
   }
 
-  const openEditNote = React.useCallback(async (note: GaNote) => {
+  const openEditNote = React.useCallback(async (note: GaNotesTableNote) => {
     if (loadingEditNote) return
     setLoadingEditNote(true)
     try {
@@ -2087,11 +2087,21 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         toast.error("Failed to load the latest task changes. Please try again.")
         return false
       }
-      const parsedContent = parseMarkedNoteContentWithProgress(note.content.replace(/\r\n?/g, "\n"))
+      const taskInfo = freshTaskInfo.get(note.id)
+      let editNote = note
+      if (!editorNote && note.source !== "PX_JAV" && (note.is_converted_to_task || taskInfo?.taskId)) {
+        // Creating a task updates the source note as well as the task copies.
+        const response = await apiFetch(`/ga-notes/${note.id}`, { cache: "no-store" })
+        if (!response.ok) throw new Error("Failed to load the source note")
+        const freshNote = (await response.json()) as GaNote
+        editNote = { ...note, ...freshNote }
+        setNotes((current) => current.map((item) => item.id === note.id ? editNote : item))
+      }
+      const parsedContent = parseMarkedNoteContentWithProgress(editNote.content.replace(/\r\n?/g, "\n"))
       const normalizedText = capitalizeNoteFirstLetter(parsedContent.text)
       const doneRanges = adjustTextRangesForTextChange(parsedContent.text, normalizedText, parsedContent.doneRanges)
       const addedRanges = adjustTextRangesForTextChange(parsedContent.text, normalizedText, parsedContent.addedRanges)
-      editNoteVersionRef.current = note.updated_at || null
+      editNoteVersionRef.current = editNote.updated_at || null
       setEditNoteId(note.id)
       editContentLatestRef.current = normalizedText
       editDictationSelectionRef.current = {
@@ -2101,10 +2111,9 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
       setEditContent(normalizedText)
       setEditDoneRanges(doneRanges)
       setEditAddedRanges(addedRanges)
-      const taskInfo = freshTaskInfo.get(note.id)
       setEditDescription(taskInfo?.description || "")
       setEditTaskIsRepetitive(taskInfo?.isRepetitive ?? false)
-      setEditTaskProjectId(taskInfo?.taskProjectId ?? note.project_id ?? "NONE")
+      setEditTaskProjectId(taskInfo?.taskProjectId ?? editNote.project_id ?? "NONE")
       setEditTaskAssigneeStates(taskInfo?.assigneeStates ?? {})
       setEditTaskAssigneeIds(
         Array.from(new Set((taskInfo?.assignees ?? []).map((assignee) => assignee.id).filter(Boolean)))
@@ -2116,7 +2125,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     } finally {
       setLoadingEditNote(false)
     }
-  }, [loadingEditNote, loadNoteTasks])
+  }, [apiFetch, editorNote, loadingEditNote, loadNoteTasks])
 
   React.useEffect(() => {
     if (!editorNote || !editorLookupsReady || editorStartedRef.current) return
@@ -2455,7 +2464,9 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
             }
           })
         }
-        body.expected_updated_at = currentNote?.updated_at || null
+        body.expected_updated_at = !editorNote && currentNote?.source !== "PX_JAV"
+          ? editNoteVersionRef.current
+          : currentNote?.updated_at || null
       }
 
       if (keepOpen) {

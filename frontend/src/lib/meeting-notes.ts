@@ -5,6 +5,23 @@ export type MeetingNoteTaskStatus = "TODO" | "IN_PROGRESS" | "WAITING_CLIENT" | 
 
 export type MeetingNoteAttachment = { id: string; original_filename: string; content_type: string | null; size_bytes: number; created_at: string }
 
+export type MeetingNotePage = { id: string; title: string; client_id: string | null; client_name: string | null }
+export type NoteSessionContext = { page_id: string; meeting_id: string; occurrence_date: string }
+export type MeetingNoteChange = {
+  id: string
+  meeting_id: string | null
+  meeting_title: string
+  occurrence_date: string
+  changed_fields: string[]
+  author_id: string | null
+  created_at: string
+}
+export type MeetingNotePageDetail = MeetingNotePage & {
+  meetings: { id: string; title: string; kind: MeetingKind }[]
+  notes: MeetingNote[]
+  history: Record<string, MeetingNoteChange[]>
+}
+
 export type MeetingNote = {
   id: string
   meeting_id: string
@@ -34,6 +51,7 @@ export type MeetingNote = {
 export type MeetingOverviewRow = {
   meeting: Meeting
   kind: MeetingKind
+  note_page_id?: string | null
   last_session: string | null
   next_session: string | null
   counts: { open_notes: number; TODO: number; IN_PROGRESS: number; WAITING: number; DONE: number }
@@ -55,6 +73,8 @@ export type MeetingDetail = {
   can_control_tak_int: boolean
   sessions: MeetingSession[]
   today: string
+  note_pages?: MeetingNotePage[]
+  note_page_id?: string | null
 }
 
 export type LookupUser = { id: string; full_name?: string | null; username?: string | null; email?: string | null }

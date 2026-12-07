@@ -5,15 +5,16 @@ import { meetingTranslator } from "@/lib/meeting-notes-language"
 import * as React from "react"
 import Link from "next/link"
 import { recordingKindLabel } from "@/lib/recording-types"
-import { useParams } from "next/navigation"
+import { useParams, useSearchParams } from "next/navigation"
 import { ImagePlus, Mic } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/lib/auth"
 import {
   clock, dmy, isNoteDone, readError, shortDm, STATUS_STYLE,
-  type MeetingDetail, type MeetingNote, type MeetingNoteTaskStatus,
+  type MeetingDetail, type MeetingNote, type MeetingNotePage, type MeetingNotePageDetail, type MeetingNoteTaskStatus,
 } from "@/lib/meeting-notes"
-import { NotesTable } from "@/components/meeting-notes/notes-table"
+import { MeetingNoteSession, NotesTable } from "@/components/meeting-notes/notes-table"
+import { noteWasDiscussed, SharedNoteOrigin } from "@/components/meeting-notes/shared-page"
 import { MeetingClientPicker, type MeetingClientSelection } from "@/components/meeting-notes/client-picker"
 import { TakIntRecording } from "@/components/meeting-notes/tak-int-recording"
 import { RelatedRecordingStatus } from "@/components/meeting-recordings/related-recording-status"
@@ -21,26 +22,39 @@ import { PendingThumb } from "@/components/meeting-notes/attachment-thumb"
 import { StatusLegend } from "@/components/meeting-notes/status-legend"
 import { useUsersMap } from "@/components/meeting-notes/use-lookups"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { useSidebar } from "@/components/sidebar-context"
 
 type SourceFilter = "all" | "manual" | "recording"
 
 export default function MeetingPage() {
+  return <React.Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Duke ngarkuar…</p>}><MeetingDetailPage /></React.Suspense>
+}
+
+function MeetingDetailPage() {
   const { id } = useParams<{ id: string }>()
+  const requestedDate = useSearchParams().get("date")
   const { apiFetch } = useAuth()
   const users = useUsersMap()
-  const [detail, setDetail] = React.useState<MeetingDetail | null>(null)
+  const [loadedDetail, setLoadedDetail] = React.useState<MeetingDetail | null>(null)
+  const detail = loadedDetail?.meeting.id === id ? loadedDetail : null
   const english = detail?.kind === "EXTERNAL"
   const { collapseForPage } = useSidebar()
   React.useEffect(() => {
     if (english) return collapseForPage()
   }, [english, collapseForPage])
   const t = meetingTranslator(english)
-  const [session, setSession] = React.useState<string | null>(null)
+  const dates = detail?.sessions.map((item) => item.date) ?? []
+  const session = detail ? (requestedDate && dates.includes(requestedDate) ? requestedDate
+    : dates.filter((day) => day <= detail.today).at(-1) || dates[0] || detail.today) : null
   const [notes, setNotes] = React.useState<MeetingNote[]>([])
+  const [sharedPage, setSharedPage] = React.useState<MeetingNotePageDetail | null>(null)
+  const [sessionOnly, setSessionOnly] = React.useState(false)
+  const [newPageTitle, setNewPageTitle] = React.useState<string | null>(null)
+  const [savingPage, setSavingPage] = React.useState(false)
   const [error, setError] = React.useState("")
-  const [loadingNotes, setLoadingNotes] = React.useState(false)
+  const [loadedNotesScope, setLoadedNotesScope] = React.useState("")
   const [source, setSource] = React.useState<SourceFilter>("all")
   const [showDone, setShowDone] = React.useState(false)
   const [selected, setSelected] = React.useState<Set<string>>(new Set())
@@ -53,38 +67,63 @@ export default function MeetingPage() {
   const [savingClient, setSavingClient] = React.useState(false)
   const savingClientRef = React.useRef(false)
   const fileInput = React.useRef<HTMLInputElement>(null)
+  const notesRequest = React.useRef(0)
+  const pageId = detail?.note_page_id
+  const notesScope = `${id}:${pageId ?? ""}:${session ?? ""}`
+  const loadingNotes = loadedNotesScope !== notesScope
+  const noteContext = pageId && session ? { page_id: pageId, meeting_id: id, occurrence_date: session } : undefined
 
   const loadDetail = React.useCallback(async () => {
     const response = await apiFetch(`/meeting-notes/meetings/${id}`, { cache: "no-store" })
     if (!response.ok) throw new Error(await readError(response, t("Takimi nuk u ngarkua.")))
     const data = (await response.json()) as MeetingDetail
-    setDetail(data)
-    setSession((current) => {
-      if (current) return current
-      const wanted = new URLSearchParams(window.location.search).get("date")
-      const dates = data.sessions.map((s) => s.date)
-      if (wanted && dates.includes(wanted)) return wanted
-      if (dates.includes(data.today)) return data.today
-      const past = dates.filter((d) => d <= data.today)
-      return past[past.length - 1] || dates[0] || data.today
-    })
-  }, [apiFetch, id, t])
+    setLoadedDetail(data)
+  }, [apiFetch, id, setLoadedDetail, t])
 
-  const loadNotes = React.useCallback(async (day: string) => {
-    setLoadingNotes(true)
+  const loadNotes = React.useCallback(async (day: string, quiet = false) => {
+    const request = ++notesRequest.current
     try {
-      const response = await apiFetch(`/meeting-notes/meetings/${id}/notes?session=${day}&scope=session`, { cache: "no-store" })
+      const path = pageId ? `/meeting-notes/pages/${pageId}` : `/meeting-notes/meetings/${id}/notes?session=${day}&scope=session`
+      const response = await apiFetch(path, { cache: "no-store" })
       if (!response.ok) throw new Error(await readError(response, t("Shënimet nuk u ngarkuan.")))
-      setNotes((await response.json()) as MeetingNote[])
-      setSelected(new Set())
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
-    finally { setLoadingNotes(false) }
-  }, [apiFetch, id, t])
+      const data = await response.json()
+      if (request !== notesRequest.current) return
+      const page = pageId ? data as MeetingNotePageDetail : null
+      setSharedPage(page)
+      setNotes(page ? page.notes : data as MeetingNote[])
+      if (!quiet) setSelected(new Set())
+      setError("")
+    } catch (e) {
+      if (request !== notesRequest.current) return
+      setError(e instanceof Error ? e.message : String(e))
+      if (!quiet) { setNotes([]); setSharedPage(null); setSelected(new Set()) }
+    } finally {
+      if (request === notesRequest.current) setLoadedNotesScope(`${id}:${pageId ?? ""}:${day}`)
+    }
+  }, [apiFetch, id, pageId, t])
 
-  React.useEffect(() => { void loadDetail().catch((e) => setError(e instanceof Error ? e.message : String(e))) }, [loadDetail])
-  React.useEffect(() => { if (session) void loadNotes(session) }, [session, loadNotes])
+  React.useEffect(() => {
+    void Promise.resolve().then(loadDetail).catch((e) => setError(e instanceof Error ? e.message : String(e)))
+  }, [loadDetail])
+  React.useEffect(() => {
+    if (session) void Promise.resolve().then(() => loadNotes(session))
+  }, [session, loadNotes])
+  React.useEffect(() => {
+    const anchor = window.location.hash.slice(1)
+    if (anchor === "shared-notes-page" && detail) document.getElementById(anchor)?.scrollIntoView({ block: "nearest" })
+    if (!loadingNotes && anchor.startsWith("note-")) document.getElementById(anchor)?.scrollIntoView({ block: "nearest" })
+  }, [detail, loadingNotes])
+
+  const changeSession = (day: string) => {
+    const url = new URL(window.location.href)
+    url.searchParams.set("date", day)
+    url.hash = ""
+    window.history.replaceState(null, "", url)
+    setSelected(new Set())
+  }
 
   const replaceNote = (note: MeetingNote) => setNotes((current) => current.map((item) => item.id === note.id ? note : item))
+  const refreshHistory = () => { if (pageId && session) void loadNotes(session, true) }
   const removeNote = (noteId: string) => {
     setNotes((current) => current.filter((item) => item.id !== noteId))
     setSelected((current) => { const next = new Set(current); next.delete(noteId); return next })
@@ -141,11 +180,30 @@ export default function MeetingPage() {
     setBulkBusy(true)
     try {
       for (const noteId of selected) {
-        const response = await apiFetch(`/meeting-notes/${noteId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ is_closed: true }) })
+        const response = await apiFetch(`/meeting-notes/${noteId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ is_closed: true, session_context: noteContext }) })
         if (response.ok) replaceNote((await response.json()) as MeetingNote)
+        else toast.error(await readError(response, t("Ndryshimi nuk u ruajt.")))
       }
       setSelected(new Set())
-    } finally { setBulkBusy(false) }
+    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)) }
+    finally { setBulkBusy(false); refreshHistory() }
+  }
+
+  const savePage = async (selection: { page_id: string | null } | { title: string }) => {
+    setSavingPage(true)
+    try {
+      const response = await apiFetch(`/meeting-notes/meetings/${id}/page`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(selection),
+      })
+      if (!response.ok) throw new Error(await readError(response, t("Ndryshimi nuk u ruajt.")))
+      const page = await response.json() as MeetingNotePage | null
+      setLoadedDetail((current) => current && ({ ...current, note_page_id: page?.id ?? null,
+        note_pages: page && !current.note_pages?.some((item) => item.id === page.id) ? [...(current.note_pages ?? []), page] : current.note_pages,
+      }))
+      setNewPageTitle(null)
+      setSessionOnly(false)
+    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)) }
+    finally { setSavingPage(false) }
   }
 
   const saveClient = async (selectedClient: MeetingClientSelection | null) => {
@@ -163,9 +221,10 @@ export default function MeetingPage() {
       })
       if (!response.ok) throw new Error(await readError(response, t("Klienti nuk u ruajt.")))
       const saved = await response.json() as { client_id: string | null; client_name: string | null }
-      setDetail((current) => current ? { ...current, meeting: { ...current.meeting, client_id: saved.client_id, client_name: saved.client_name } } : current)
+      setLoadedDetail((current) => current ? { ...current, meeting: { ...current.meeting, client_id: saved.client_id, client_name: saved.client_name } } : current)
       setClientDraft(undefined)
       toast.success(t("Klienti u ruajt."))
+      await loadDetail()
     } catch (e) {
       if (!selectedClient || selectedClient.id) setClientDraft(undefined)
       toast.error(e instanceof Error ? e.message : String(e))
@@ -181,13 +240,18 @@ export default function MeetingPage() {
   if (error && !detail) return <p role="alert" className="text-sm text-destructive">{error}</p>
   if (!detail) return <p role="status" className="text-sm text-muted-foreground">{t("Duke ngarkuar…")}</p>
 
-  const visibleNotes = notes.filter((note) => {
-    if (!showDone && isNoteDone(note)) return false
+  const currentPage = sharedPage?.id === pageId ? sharedPage : null
+  const scoped = notes.filter((note) => {
+    if (!currentPage || !session) return showDone || !isNoteDone(note)
+    const discussed = noteWasDiscussed(currentPage, note, id, session)
+    if (sessionOnly) return discussed
+    return showDone || discussed || (note.occurrence_date <= session && !isNoteDone(note))
+  })
+  const visibleNotes = scoped.filter((note) => {
     if (source === "manual") return note.source === "MANUAL"
     if (source === "recording") return note.source === "RECORDING"
     return true
   })
-  const scoped = notes.filter((note) => showDone || !isNoteDone(note))
   const recordingCount = scoped.filter((note) => note.source === "RECORDING").length
   const statusCounts = (["TODO", "IN_PROGRESS", "WAITING_CLIENT", "DONE"] as MeetingNoteTaskStatus[]).map((status) => ({
     status, count: notes.filter((note) => note.manual_status === status).length,
@@ -198,6 +262,8 @@ export default function MeetingPage() {
   const selectedClient = clientDraft === undefined ? savedClient : clientDraft
   const canceled = detail.sessions.filter((s) => s.status === "canceled")
   const selectableCount = notes.filter((note) => selected.has(note.id)).length
+  const mixedSelection = new Set(notes.filter((note) => selected.has(note.id)).map((note) => note.meeting_id)).size > 1
+  const pageTitle = detail.note_pages?.find((page) => page.id === pageId)?.title
 
   return <div className="min-w-0 w-full space-y-2">
     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -211,7 +277,7 @@ export default function MeetingPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           <div role="tablist" aria-label={t("Seancat")} className="inline-flex flex-wrap gap-0.5 rounded-xl bg-muted p-[3px]">
-            {detail.sessions.map((s) => <button key={s.date} type="button" role="tab" aria-selected={session === s.date} onClick={() => setSession(s.date)}
+            {detail.sessions.map((s) => <button key={s.date} type="button" role="tab" aria-selected={session === s.date} onClick={() => changeSession(s.date)}
               className={`h-[30px] rounded-[9px] px-3 text-sm font-semibold ${session === s.date ? "bg-white shadow-sm" : ""} ${s.status === "canceled" ? "text-neutral-400 line-through" : ""}`}
               title={s.status === "canceled" ? t("Anuluar") : s.status === "planned" ? t("E planifikuar") : undefined}>
               {dmy(s.date)}{s.is_today ? (english ? " · Today" : " · Sot") : ""}
@@ -225,6 +291,28 @@ export default function MeetingPage() {
       </div>
     </div>
 
+    <section id="shared-notes-page" className="flex scroll-mt-6 flex-wrap items-end gap-2 border-y py-2">
+      <label className="grid gap-1 text-xs font-medium">
+        {english ? "Shared notes page" : "Faqja e përbashkët e shënimeve"}
+        <select className="h-9 rounded-md border bg-background px-2 text-sm" value={pageId ?? ""}
+          disabled={savingPage || savingClient} onChange={(event) => void savePage({ page_id: event.target.value || null })}>
+          <option value="">{english ? "No shared page" : "Pa faqe të përbashkët"}</option>
+          {(detail.note_pages ?? []).map((page) => <option value={page.id} key={page.id}>{page.title}</option>)}
+        </select>
+      </label>
+      {newPageTitle === null ? <Button type="button" size="sm" variant="outline" disabled={savingPage || savingClient}
+        onClick={() => setNewPageTitle(detail.meeting.title)}>{english ? "Create page" : "Krijo faqe"}</Button>
+        : <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); void savePage({ title: newPageTitle.trim() }) }}>
+          <Input aria-label={english ? "Page name" : "Emri i faqes"} maxLength={200} className="w-56" value={newPageTitle}
+            onChange={(event) => setNewPageTitle(event.target.value)} disabled={savingPage || savingClient} />
+          <Button size="sm" disabled={savingPage || savingClient || !newPageTitle.trim()}>{t("Ruaj")}</Button>
+          <Button type="button" size="sm" variant="ghost" disabled={savingPage} onClick={() => setNewPageTitle(null)}>{t("Anulo")}</Button>
+        </form>}
+      {pageId && <Button asChild size="sm" variant="link"><Link href={`/meetings/pages/${pageId}`}>{english ? "Open shared page" : "Hap faqen e përbashkët"}</Link></Button>}
+    </section>
+
+    {error && <p role="alert" className="text-sm text-destructive">{t(error)}</p>}
+
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
       <div className="inline-flex flex-wrap gap-1.5" aria-label={t("Burimi")}>
         {([["all", t("Të gjitha"), scoped.length], ["manual", t("Manuale"), scoped.length - recordingCount], ["recording", t("Nga regjistrimi"), recordingCount]] as [SourceFilter, string, number][]).map(([key, label, n]) =>
@@ -233,7 +321,14 @@ export default function MeetingPage() {
             {label} <span className="opacity-70">{n}</span>
           </button>)}
       </div>
-      <Button type="button" size="sm" variant={showDone ? "default" : "outline"} aria-pressed={showDone} className="h-8 rounded-full px-3 text-[13px]" onClick={() => setShowDone((current) => !current)}>{t("Shfaq edhe të mbyllurat")}</Button>
+      {pageId && <Button type="button" size="sm" variant={sessionOnly ? "default" : "outline"} aria-pressed={sessionOnly}
+        className="h-8 rounded-full px-3 text-[13px]" onClick={() => { setSessionOnly((current) => !current); setSelected(new Set()) }}>
+        {english ? "This session" : "Kjo seancë"}
+      </Button>}
+      <Button type="button" size="sm" variant={showDone && !sessionOnly ? "default" : "outline"} aria-pressed={showDone && !sessionOnly}
+        className="h-8 rounded-full px-3 text-[13px]" onClick={() => { setShowDone(sessionOnly || !showDone); setSessionOnly(false); if (pageId) setSelected(new Set()) }}>
+        {pageId ? (english ? "Full history" : "Gjithë historiku") : t("Shfaq edhe të mbyllurat")}
+      </Button>
       <div className="flex flex-wrap items-center gap-3 sm:ml-4">
         {currentSession?.recordings.length ? currentSession.recordings.map((rec) => <Link key={rec.id} href={`/meeting-recordings/${rec.id}`} className="inline-flex items-center gap-1.5 text-xs font-medium text-violet-800">
           <Mic className="size-4" aria-hidden="true" /><span className="underline">{recordingKindLabel(rec.mime_type, english)} · {shortDm(session || "")} · {clock(rec.duration_seconds)}</span>
@@ -249,12 +344,13 @@ export default function MeetingPage() {
     )}
 
     <form onSubmit={(e) => void addNote(e)} className="space-y-2">
+      {pageTitle && session && <p className="text-xs text-muted-foreground">{pageTitle} · {english ? "New note for" : "Pikë e re për"} {detail.meeting.title} · {dmy(session)}</p>}
       <div className="flex flex-wrap items-end gap-2">
         <Textarea id="meeting-new-note" aria-label={t("Shënim i ri")} rows={3} value={text} onChange={(e) => setText(e.target.value)} onPaste={onPaste} placeholder={t("Shkruaj pyetje ose shënim… (Ctrl+V për screenshot)")} className="min-h-24 min-w-0 flex-[1_1_360px] resize-y border-neutral-400 bg-white px-3 py-2.5 text-base placeholder:text-slate-500 md:text-base" />
         <Button type="button" variant="outline" className="h-10" onClick={() => fileInput.current?.click()}><ImagePlus aria-hidden="true" />Screenshot</Button>
         <input ref={fileInput} type="file" accept="image/*" multiple className="sr-only" onChange={(e) => { setFiles((current) => [...current, ...(e.target.files ? [...e.target.files] : [])]); e.target.value = "" }} />
         <Button type="button" variant={isQuestion ? "default" : "outline"} className="h-10" aria-pressed={isQuestion} onClick={() => setIsQuestion((v) => !v)}>{t("? Pyetje")}</Button>
-        <Button type="submit" className="h-10" disabled={saving || !session || (!text.trim() && !files.length)}>{saving ? t("Duke ruajtur…") : t("Shto shënim")}</Button>
+        <Button type="submit" className="h-10" disabled={saving || savingPage || !session || (!text.trim() && !files.length)}>{saving ? t("Duke ruajtur…") : t("Shto shënim")}</Button>
       </div>
       {files.length > 0 && <div className="flex flex-wrap items-center gap-2">
         {files.map((file, index) => <PendingThumb english={english} key={`${file.name}-${index}`} file={file} onRemove={() => setFiles((current) => current.filter((_, i) => i !== index))} />)}
@@ -264,16 +360,21 @@ export default function MeetingPage() {
 
     {selectableCount > 0 && <div className="flex flex-wrap items-center gap-2 rounded-[10px] border bg-neutral-50 px-3 py-2">
       <span className="mr-1.5 font-semibold">{selectableCount} {english ? "selected" : "të zgjedhura"}</span>
-      <Button size="sm" disabled={bulkBusy || selectableCount < 2} title={selectableCount < 2 ? t("Zgjidh të paktën 2 shënime") : undefined} onClick={() => void sendSelected(true)}>{t("Bashko në 1 shënim PX")}</Button>
+      <Button size="sm" disabled={bulkBusy || selectableCount < 2 || mixedSelection}
+        title={mixedSelection ? (english ? "Select notes from the same meeting" : "Zgjidh shënime nga i njëjti takim") : selectableCount < 2 ? t("Zgjidh të paktën 2 shënime") : undefined}
+        onClick={() => void sendSelected(true)}>{t("Bashko në 1 shënim PX")}</Button>
       <Button size="sm" variant="outline" disabled={bulkBusy} onClick={() => void sendSelected(false)}>{t("Dërgo në PX veç e veç")}</Button>
       <Button size="sm" variant="outline" disabled={bulkBusy} onClick={() => void closeSelected()}>{t("Mbyll")}</Button>
       <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setSelected(new Set())}>{t("Anulo")}</Button>
     </div>}
 
     {loadingNotes ? <p role="status" className="text-sm text-muted-foreground">{t("Duke ngarkuar…")}</p>
-      : visibleNotes.length ? <NotesTable notes={visibleNotes} kind={detail.kind} users={users} selected={selected}
+      : visibleNotes.length ? <MeetingNoteSession.Provider value={noteContext}><NotesTable notes={visibleNotes} kind={detail.kind} users={users} selected={selected}
         onToggleSelect={(noteId) => setSelected((current) => { const next = new Set(current); if (next.has(noteId)) next.delete(noteId); else next.add(noteId); return next })}
-        onChanged={replaceNote} onRemoved={removeNote} onTasksChanged={() => { if (session) void loadNotes(session) }} />
+        onChanged={(note) => { replaceNote(note); refreshHistory() }} onRemoved={removeNote}
+        onTasksChanged={() => { if (!pageId && session) void loadNotes(session) }}
+        renderNoteContext={currentPage ? (note) => <SharedNoteOrigin page={currentPage} note={note} users={users} english={english} /> : undefined}
+      /></MeetingNoteSession.Provider>
       : <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">{t("Nuk ka shënime për këtë seancë ende.")}</p>}
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
       <StatusLegend english={english} withStatuses={false} />

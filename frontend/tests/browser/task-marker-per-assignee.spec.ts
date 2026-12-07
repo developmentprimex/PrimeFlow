@@ -9,7 +9,7 @@ const owners = ["First owner", "Second owner", "Third owner"].map((full_name, in
   email: `owner${index}@example.com`, role: "STAFF", is_active: true, department_id: departmentId,
 }))
 
-async function openEditor(page: Page, source: "ga-notes" | "plan-notes") {
+async function openEditor(page: Page, source: "ga-notes" | "plan-notes", listedVersion?: string) {
   const user = { ...owners[0], role: "ADMIN" }
   const now = new Date().toISOString()
   const note = { id: noteId, content: "Shared work", created_by: user.id, status: "OPEN", note_type: "GA",
@@ -35,8 +35,9 @@ async function openEditor(page: Page, source: "ga-notes" | "plan-notes") {
     if (path === "/api/departments") return route.fulfill({ json: [{ id: departmentId, name: "Development", code: "DEV" }] })
     if (path === "/api/ga-notes") {
       const plainNote = { ...note, id: "unassigned-note", content: "Note without a task", is_converted_to_task: false }
-      return route.fulfill({ json: source === "ga-notes" ? [note, plainNote] : [plainNote] })
+      return route.fulfill({ json: source === "ga-notes" ? [{ ...note, updated_at: listedVersion ?? now }, plainNote] : [plainNote] })
     }
+    if (path === `/api/ga-notes/${noteId}`) return route.fulfill({ json: note })
     if (path === "/api/plan-notes" && source === "plan-notes") return route.fulfill({ json: [note] })
     if (path === "/api/tasks/by-ga-notes/summary") return route.fulfill({ json: tasks })
     const markerTask = tasks.find(task => path === `/api/tasks/${task.id}` || path === `/api/tasks/${task.id}/one-h-marker`)
@@ -48,7 +49,11 @@ async function openEditor(page: Page, source: "ga-notes" | "plan-notes") {
       return route.fulfill({ json: markerTask })
     }
     if (path === `/api/${source}/${noteId}/task-bundle`) {
-      writes.push(route.request().postDataJSON())
+      const body = route.request().postDataJSON()
+      writes.push(body)
+      if (listedVersion && body.expected_updated_at !== note.updated_at) {
+        return route.fulfill({ status: 409, json: { detail: "This GA note was changed by another user. Reload it before saving." } })
+      }
       return route.fulfill({ json: { note, active_task_ids: tasks.map(task => task.id), assignee_ids: owners.map(owner => owner.id) } })
     }
     return route.fulfill({ json: path.includes("marker-comments") || path.includes("count") ? { items: [], unread_count: 0, count: 0 } : [] })
@@ -63,8 +68,19 @@ async function openEditor(page: Page, source: "ga-notes" | "plan-notes") {
   await expect(symbols[0]).toContainText("KA")
   await expect(symbols[1]).toContainText("?")
   await expect(symbols[2]).toContainText("GENT")
-  return { editor, symbols, writes, markerWrites, tasks }
+  return { editor, symbols, writes, markerWrites, tasks, note }
 }
+
+test("PX Notes saves a converted task when the list still has the pre-conversion version", async ({ page }) => {
+  const preConversionVersion = new Date(Date.now() - 60_000).toISOString()
+  const { editor, writes, note } = await openEditor(page, "ga-notes", preConversionVersion)
+  await editor.locator("textarea").first().fill("Updated shared work")
+  await editor.getByRole("button", { name: "Save changes", exact: true }).filter({ visible: true }).click()
+  await expect(editor).toBeHidden()
+  expect(writes).toHaveLength(1)
+  expect(String(writes[0].content).replace(/\[\[\/?added\]\]/g, "")).toBe("Updated shared work")
+  expect(writes[0].expected_updated_at).toBe(note.updated_at)
+})
 
 test("PX Notes list shows read-only symbols and keeps editing inside Edit Note", async ({ page }) => {
   const { editor, markerWrites, tasks, writes } = await openEditor(page, "ga-notes")

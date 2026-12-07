@@ -156,6 +156,7 @@ for (const source of ["ga-notes", "plan-notes"]) {
       if (path === "/api/users" || path === "/api/users/lookup") return route.fulfill({ json: [user] })
       if (path === "/api/departments") return route.fulfill({ json: [{ id: department, name: "Development", code: "DEV" }] })
       if (path === "/api/ga-notes" || path === "/api/plan-notes") return route.fulfill({ json: path === `/api/${source}` ? [note] : [] })
+      if (path === `/api/${source}/${noteId}`) return route.fulfill({ json: note })
       if (path === "/api/tasks/by-ga-notes/summary") {
         const body = request.postDataJSON()
         const ids = source === "ga-notes" ? body.ga_note_origin_ids : body.plan_note_origin_ids

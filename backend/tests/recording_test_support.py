@@ -35,7 +35,7 @@ def prepare_database(*, full_schema=False):
     from app.models.user import User
     from app.models.meeting import Meeting, MeetingParticipant
     from app.models.meeting_client import MeetingClient
-    from app.models.meeting_note import MeetingNote, MeetingNoteAttachment
+    from app.models.meeting_note import MeetingNote, MeetingNoteAttachment, MeetingNoteChange, MeetingNotePage
     from app.models.audit_log import AuditLog
     from app.models.enums import UserRole
     from app.auth.security import create_access_token
@@ -49,13 +49,14 @@ def prepare_database(*, full_schema=False):
             exclude = {
                 "meeting_recordings", "meeting_recording_chunks", "recording_analyses",
                 "recording_transcripts", "recording_actions", "recording_protocols",
-                "meeting_notes", "meeting_note_attachments",
+                "meeting_notes", "meeting_note_attachments", "meeting_note_changes",
             }
             Base.metadata.create_all(connection, tables=[t for t in Base.metadata.tables.values() if t.name not in exclude and t.schema is None])
         else:
             Department.__table__.create(connection)
             User.__table__.create(connection)
             MeetingClient.__table__.create(connection)
+            MeetingNotePage.__table__.create(connection)
             connection.execute(sa.text("CREATE TABLE projects (id UUID PRIMARY KEY, title VARCHAR(200), is_template BOOLEAN NOT NULL DEFAULT false)"))
             Meeting.__table__.create(connection)
             MeetingParticipant.__table__.create(connection)
@@ -111,6 +112,7 @@ def prepare_database(*, full_schema=False):
             operations.add_column("recording_actions", sa.Column("dismissed_at", sa.DateTime(timezone=True), nullable=True))
             MeetingNote.__table__.create(connection)
             MeetingNoteAttachment.__table__.create(connection)
+            MeetingNoteChange.__table__.create(connection)
     with Session(engine) as db:
         department = Department(name="Recorder test", code="REC")
         db.add(department); db.flush()

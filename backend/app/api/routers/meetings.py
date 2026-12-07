@@ -640,7 +640,7 @@ async def update_meeting(
         else:
             meeting.project_id = None
     if related_external:
-        if not meeting.client_id and not meeting.client_name:
+        if not meeting.client_id and not meeting.client_name and not meeting.note_page_id:
             meeting.client_id, meeting.client_name = related_external.client_id, related_external.client_name
         if "project_id" not in payload_dict and not meeting.project_id and meeting.department_id == related_external.department_id:
             meeting.project_id = related_external.project_id

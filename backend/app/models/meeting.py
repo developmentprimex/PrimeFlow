@@ -19,6 +19,9 @@ class Meeting(Base):
     client_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("meeting_clients.id", ondelete="SET NULL"), nullable=True, index=True,
     )
+    note_page_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("meeting_note_pages.id", name="fk_meetings_note_page", ondelete="SET NULL"), index=True,
+    )
     platform: Mapped[str | None] = mapped_column(String(100))
     starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
