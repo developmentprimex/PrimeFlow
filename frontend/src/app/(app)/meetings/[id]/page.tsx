@@ -14,6 +14,7 @@ import {
   type MeetingDetail, type MeetingNote, type MeetingNotePage, type MeetingNotePageDetail, type MeetingNoteTaskStatus,
 } from "@/lib/meeting-notes"
 import { MeetingNoteSession, NotesTable } from "@/components/meeting-notes/notes-table"
+import { SessionSummaryPanel, TranscriptAnswer, useSessionSummary } from "@/components/meeting-notes/session-summary"
 import { noteWasDiscussed, SharedNoteOrigin } from "@/components/meeting-notes/shared-page"
 import { MeetingClientPicker, type MeetingClientSelection } from "@/components/meeting-notes/client-picker"
 import { TakIntRecording } from "@/components/meeting-notes/tak-int-recording"
@@ -68,7 +69,14 @@ function MeetingDetailPage() {
   const savingClientRef = React.useRef(false)
   const fileInput = React.useRef<HTMLInputElement>(null)
   const notesRequest = React.useRef(0)
-  const pageId = detail?.note_page_id
+  const currentSession = detail?.sessions.find((item) => item.date === session)
+  const sessionPageId = currentSession?.note_page_id
+  const pageId = sessionPageId === undefined ? detail?.note_page_id : sessionPageId
+  const summaryRevision = `${pageId ?? ""}:${JSON.stringify([
+    currentSession?.recordings.map(item => [item.id, item.status]),
+    notes.map(note => [note.id, note.content, note.reference, note.is_closed, note.manual_status]),
+  ])}`
+  const summary = useSessionSummary(id, english ? session : null, summaryRevision)
   const notesScope = `${id}:${pageId ?? ""}:${session ?? ""}`
   const loadingNotes = loadedNotesScope !== notesScope
   const noteContext = pageId && session ? { page_id: pageId, meeting_id: id, occurrence_date: session } : undefined
@@ -80,15 +88,15 @@ function MeetingDetailPage() {
     setLoadedDetail(data)
   }, [apiFetch, id, setLoadedDetail, t])
 
-  const loadNotes = React.useCallback(async (day: string, quiet = false) => {
+  const loadNotes = React.useCallback(async (day: string, notesPageId: string | null | undefined, quiet = false) => {
     const request = ++notesRequest.current
     try {
-      const path = pageId ? `/meeting-notes/pages/${pageId}` : `/meeting-notes/meetings/${id}/notes?session=${day}&scope=session`
+      const path = notesPageId ? `/meeting-notes/pages/${notesPageId}?meeting_id=${id}&session=${day}` : `/meeting-notes/meetings/${id}/notes?session=${day}&scope=session`
       const response = await apiFetch(path, { cache: "no-store" })
       if (!response.ok) throw new Error(await readError(response, t("Shënimet nuk u ngarkuan.")))
       const data = await response.json()
       if (request !== notesRequest.current) return
-      const page = pageId ? data as MeetingNotePageDetail : null
+      const page = notesPageId ? data as MeetingNotePageDetail : null
       setSharedPage(page)
       setNotes(page ? page.notes : data as MeetingNote[])
       if (!quiet) setSelected(new Set())
@@ -98,16 +106,16 @@ function MeetingDetailPage() {
       setError(e instanceof Error ? e.message : String(e))
       if (!quiet) { setNotes([]); setSharedPage(null); setSelected(new Set()) }
     } finally {
-      if (request === notesRequest.current) setLoadedNotesScope(`${id}:${pageId ?? ""}:${day}`)
+      if (request === notesRequest.current) setLoadedNotesScope(`${id}:${notesPageId ?? ""}:${day}`)
     }
-  }, [apiFetch, id, pageId, t])
+  }, [apiFetch, id, t])
 
   React.useEffect(() => {
     void Promise.resolve().then(loadDetail).catch((e) => setError(e instanceof Error ? e.message : String(e)))
   }, [loadDetail])
   React.useEffect(() => {
-    if (session) void Promise.resolve().then(() => loadNotes(session))
-  }, [session, loadNotes])
+    if (session) void Promise.resolve().then(() => loadNotes(session, pageId))
+  }, [session, pageId, loadNotes])
   React.useEffect(() => {
     const anchor = window.location.hash.slice(1)
     if (anchor === "shared-notes-page" && detail) document.getElementById(anchor)?.scrollIntoView({ block: "nearest" })
@@ -123,7 +131,7 @@ function MeetingDetailPage() {
   }
 
   const replaceNote = (note: MeetingNote) => setNotes((current) => current.map((item) => item.id === note.id ? note : item))
-  const refreshHistory = () => { if (pageId && session) void loadNotes(session, true) }
+  const refreshHistory = () => { if (pageId && session) void loadNotes(session, pageId, true) }
   const removeNote = (noteId: string) => {
     setNotes((current) => current.filter((item) => item.id !== noteId))
     setSelected((current) => { const next = new Set(current); next.delete(noteId); return next })
@@ -256,7 +264,6 @@ function MeetingDetailPage() {
   const statusCounts = (["TODO", "IN_PROGRESS", "WAITING_CLIENT", "DONE"] as MeetingNoteTaskStatus[]).map((status) => ({
     status, count: notes.filter((note) => note.manual_status === status).length,
   }))
-  const currentSession = detail.sessions.find((s) => s.date === session)
   const client = detail.meeting.client_name
   const savedClient = client ? { id: detail.meeting.client_id || null, name: client } : null
   const selectedClient = clientDraft === undefined ? savedClient : clientDraft
@@ -294,7 +301,7 @@ function MeetingDetailPage() {
     <section id="shared-notes-page" className="flex scroll-mt-6 flex-wrap items-end gap-2 border-y py-2">
       <label className="grid gap-1 text-xs font-medium">
         {english ? "Shared notes page" : "Faqja e përbashkët e shënimeve"}
-        <select className="h-9 rounded-md border bg-background px-2 text-sm" value={pageId ?? ""}
+        <select className="h-9 rounded-md border bg-background px-2 text-sm" value={detail.note_page_id ?? ""}
           disabled={savingPage || savingClient} onChange={(event) => void savePage({ page_id: event.target.value || null })}>
           <option value="">{english ? "No shared page" : "Pa faqe të përbashkët"}</option>
           {(detail.note_pages ?? []).map((page) => <option value={page.id} key={page.id}>{page.title}</option>)}
@@ -309,6 +316,8 @@ function MeetingDetailPage() {
           <Button type="button" size="sm" variant="ghost" disabled={savingPage} onClick={() => setNewPageTitle(null)}>{t("Anulo")}</Button>
         </form>}
       {pageId && <Button asChild size="sm" variant="link"><Link href={`/meetings/pages/${pageId}`}>{english ? "Open shared page" : "Hap faqen e përbashkët"}</Link></Button>}
+      {english && sessionPageId !== undefined && sessionPageId !== detail.note_page_id &&
+        <span className="pb-2 text-xs text-muted-foreground">Session notes page · {pageTitle || "No shared page"}</span>}
     </section>
 
     {error && <p role="alert" className="text-sm text-destructive">{t(error)}</p>}
@@ -330,9 +339,11 @@ function MeetingDetailPage() {
         {pageId ? (english ? "Full history" : "Gjithë historiku") : t("Shfaq edhe të mbyllurat")}
       </Button>
       <div className="flex flex-wrap items-center gap-3 sm:ml-4">
-        {currentSession?.recordings.length ? currentSession.recordings.map((rec) => <Link key={rec.id} href={`/meeting-recordings/${rec.id}`} className="inline-flex items-center gap-1.5 text-xs font-medium text-violet-800">
+        {currentSession?.recordings.map((rec) => <Link key={rec.id} href={`/meeting-recordings/${rec.id}`} className="inline-flex items-center gap-1.5 text-xs font-medium text-violet-800">
           <Mic className="size-4" aria-hidden="true" /><span className="underline">{recordingKindLabel(rec.mime_type, english)} · {shortDm(session || "")} · {clock(rec.duration_seconds)}</span>
-        </Link>) : <Button asChild size="sm" className="h-9 px-3 font-semibold shadow-sm"><Link href={`/meeting-recordings?meeting_id=${detail.meeting.id}`}><Mic className="size-4" aria-hidden="true" />{t("Nis regjistrimin")}</Link></Button>}
+        </Link>)}
+        {(english || !currentSession?.recordings.length) && <Button asChild size="sm" variant={currentSession?.recordings.length ? "outline" : "default"}
+          className="h-9 px-3 font-semibold"><Link href={`/meeting-recordings?meeting_id=${id}${session ? `&date=${session}` : ""}`}><Mic className="size-4" aria-hidden="true" />{t("Nis regjistrimin")}</Link></Button>}
       </div>
     </div>
 
@@ -342,6 +353,7 @@ function MeetingDetailPage() {
     {detail.meeting.meeting_type === "internal" && session && (
       <TakIntRecording key={`${id}:${session}`} detail={detail} day={session} onLinkChanged={loadDetail} />
     )}
+    {english && session && <SessionSummaryPanel summary={summary} day={session} notes={notes} visibleNotes={visibleNotes} />}
 
     <form onSubmit={(e) => void addNote(e)} className="space-y-2">
       {pageTitle && session && <p className="text-xs text-muted-foreground">{pageTitle} · {english ? "New note for" : "Pikë e re për"} {detail.meeting.title} · {dmy(session)}</p>}
@@ -372,8 +384,12 @@ function MeetingDetailPage() {
       : visibleNotes.length ? <MeetingNoteSession.Provider value={noteContext}><NotesTable notes={visibleNotes} kind={detail.kind} users={users} selected={selected}
         onToggleSelect={(noteId) => setSelected((current) => { const next = new Set(current); if (next.has(noteId)) next.delete(noteId); else next.add(noteId); return next })}
         onChanged={(note) => { replaceNote(note); refreshHistory() }} onRemoved={removeNote}
-        onTasksChanged={() => { if (!pageId && session) void loadNotes(session) }}
+        onTasksChanged={() => { if (!pageId && session) void loadNotes(session, pageId) }}
         renderNoteContext={currentPage ? (note) => <SharedNoteOrigin page={currentPage} note={note} users={users} english={english} /> : undefined}
+        renderAnswerDetails={english && summary.data?.result ? (note) => <TranscriptAnswer note={note}
+          findings={summary.data?.result?.notes.find(item => item.id === note.id)?.findings ?? []}
+          context={noteContext} onChanged={(updated) => { replaceNote(updated); refreshHistory() }}
+          onConflict={() => { if (session) void loadNotes(session, pageId, true) }} /> : undefined}
       /></MeetingNoteSession.Provider>
       : <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">{t("Nuk ka shënime për këtë seancë ende.")}</p>}
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">

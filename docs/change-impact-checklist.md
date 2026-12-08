@@ -99,6 +99,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 | Mira Zhvillim / hyrja automatike | Discord Mira Zhvillim (orari, prania, regjistrimi), mira-kontrolli (paneli Mira Zhvillim), Mira / shënimet, PX Notes (shikimi dhe ruajtja). Orari dhe request_id `autoai-` janë të veçantë nga regjistruesi 1H (`auto1h-`) dhe Mira Host. Finalizuesi i përbashkët ruan automatikisht shënimet e `auto1h-` dhe të `autoai-` me recorder `ai_agent`; nisjet manuale mbeten me ruajtje manuale. Kontrollo deduplikimin, lidhjen me transkriptin, statusin Ruajtur dhe kthimin te ruajtja manuale pas dështimit. |
 | Emri i takimeve ZHVILLIM dhe botit Mira Zhvillim | Mira → Takimet (filtri ZHVILLIM, lista, kërkimi, detajet dhe historiku), Discord (emri i botit, paneli, komandat dhe ftesat), PX Notes dhe printimi, Task Details, Common View, My View, Development, Graphic Design, Product Content, Finance dhe eksportet Excel që lexojnë burimin e diktimit. Kontrollo titujt e vjetër dhe shënimet e ruajtura me emrin e mëparshëm. |
 | Takimet (shënimet e takimeve) | Takimet, Takimi (seancat), Historia e klientit, Regjistrimet (Shënim / Injoro / screenshot), PX Notes (Dërgo / Bashko në PX), Meeting Scheduler (Trajnim), Sidebar |
+| Takimet externe → Session Summary | Regjistrimet përdorin datën e seancës së zgjedhur, me datën lokale të nisjes për regjistrimet e vjetra. Kontrollo nisjen nga seanca, rilidhjen nga Regjistrimet, historinë e klientit, shënimet/screenshot-et nga regjistrimi, faqen e zgjedhur të seancës dhe citimet që hapin audion. Përmbledhja lexon transkriptin origjinal. Veprimi në Answer përdor redaktimin ekzistues të shënimeve me kontroll të versionit. Verifiko historikun dhe çfarë dërgohet te PX Notes. |
 | Mira Host / takimet 1H | Mira (nisje/ndalim/status), Discord 1H (hyrja, prania, radha, audioja), PX Notes, Common View, 1H SHTYPI Today, 1H Reports (Done dhe strike), Task Details |
 | Raporte / email / eksporte | Reports, 1H SHTYPI Today, 1H SHTYPI Tomorrow, 1H Reports, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT, PX JAV Kontrolli, Weekly Planning Check, Kontrolli ditor RLZ, Print Preview, Print, Email, Exports, History |
 | Përdorues dhe përgjegjës | Users, My View, Department Views, Finance View, Projects, PX Notes, PX JAV, Common View, Weekly Planner, Monthly Planner, Meeting Scheduler, Reports |
@@ -559,18 +560,30 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   M1 PIKAT, 1H Reports, 1H SHTYPI Tomorrow dhe Development M1/M2/M3.
   Tabelat burimore të M1 dhe M2 vazhdojnë të përdorin intervalet e raporteve.
 
-- «Rregullat e emailit» për INFO PX janë në menunë kryesore pranë PX Notes.
+- «Rregullat e emailit» janë në menunë kryesore pranë PX Notes. Kur krijohet
+  një rregull, zgjidhet INFO PX, EM IT, HOMEFACE, PX EU ose «Të gjitha kutitë».
+  Ndryshimi i kutisë bëhet në të njëjtin formular. Rregullat ekzistuese
+  të INFO PX ruajnë kutinë e tyre.
   Çdo përdorues i kyçur mund të shohë, provojë, krijojë, editojë dhe ndryshojë
   statusin e rregullave të përbashkëta. Rregullat e reja ruhen joaktive.
-  Prova përdor dërguesin dhe subjektin e
-  Inbox-it për 7 ditët e fundit. Leximi i përbashkët i INFO PX zbaton rregullat
-  aktive para kërkesës për trupin e mesazhit, si në sinkronizimin automatik,
+  Formulari e krijon rregullin nga kategoria dhe kushtet, pa emër të shkruar
+  me dorë. Kolona «Krijuar nga» merr inicialet nga auditi i krijimit dhe
+  ruan autorin kur një përdorues tjetër editon ose ndryshon statusin.
+  Tabela shfaq rregullat aktive në hapje. Butoni «Shfaq joaktivet» përfshin
+  edhe ato joaktive. Filtrat e kutisë dhe të krijuesit veprojnë bashkë mbi listën.
+  Te filtri i kutisë, «Të gjitha» heq përzgjedhjen e kutisë, ndërsa
+  «Rregulla për çdo kuti» shfaq rregullat e përbashkëta për të gjitha kutitë.
+  Prova përdor dërguesin dhe subjektin e Inbox-it për 7 ditët e fundit dhe
+  i shfaq përputhjet ose gabimet për secilën kuti. Leximi i përbashkët zbaton
+  rregullat aktive të kutisë dhe ato të të gjitha kutive para kërkesës për
+  trupin e mesazhit, si në sinkronizimin automatik,
   ashtu edhe në M1 Start of Day dhe gjatë gjenerimit të M2 Post-Break. PX Notes
   të importuara më herët dhe snapshot-et e ruajtura të M2 ruhen. Kontrollo
   importin e ri, Excel-in e PX Notes, M1 PIKAT, 1H Reports, 1H SHTYPI Tomorrow
   dhe shënimet në Development M1/M2/M3. Tabela e email-eve në Development M2
-  lexon vetëm EM IT, e cila përdor konfigurimin e vet. Verifiko edhe HOMEFACE,
-  PX EU dhe përjashtimin ekzistues të shënimeve të emailit nga API-ja publike.
+  lexon EM IT dhe zbaton rregullat për EM IT ose të gjitha kutitë. Verifiko
+  filtrimin para trupit në Outlook, Gmail dhe Yandex, dhe përjashtimin
+  ekzistues të shënimeve të emailit nga API-ja publike.
   Migrimi `0239_mailbox_email_rules` vjen pas `0238_meeting_note_pages`.
   Kur mungon tabela, lista e rregullave shfaq statusin e migrimit në pritje.
 
@@ -1922,7 +1935,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Realization ditor/javor dhe Excel-in ditor, si edhe preview, emailin,
   eksportet e PIKAT dhe kufirin e aprovimit për raportet e dërguara.
 - Simbolet dhe komentet (`/comments`) lexon `/marker-comments` për datën
-  origjinale të shtimit të komentit, veç datës së përditësimit. Komentet e
+  e komentit dhe statusin e detyrës. «Të miat» dhe «Të gjitha» shfaqin edhe
+  komentet e detyrave Done, me etiketën Done pranë titullit. Kolona KOMENTI
+  shfaq komentin aktual dhe historikun COM nga titulli i ruajtur i detyrës.
+  Kontrollo leximin dhe diskutimin pas mbylljes. Numëruesit e njoftimeve
+  aktive vazhdojnë të përdorin filtrin për detyrat e hapura.
+  Data e shtimit ruhet veç datës së përditësimit. Komentet e
   vjetra pa datë origjinale shfaqin datën e përditësimit. Filtri
   “Çdo përdorues” te “Të gjitha” përputh autorin ose marrësin sipas ID-së.
   Filtri në kolonën “NGA” shfaq inicialet, përputh autorin sipas ID-së dhe
@@ -2439,6 +2457,11 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   të kolegut në departamentin e vet. Kontrollo ndërrimin e personit, raportin
   e zgjedhur në print/Excel, komentet RLZ, simbolin, slotin dhe PO/JO për PM.
   Autori i ndryshimit dhe personi të cilit i përket përgjigjja ruhen veç.
+- Filtri i personit në këto katër pamje përdor listën aktive nga API-ja.
+  Development, Graphic Design dhe Product Content e marrin listën veç nga
+  kopja e ruajtur e faqes. Finance e rifreskon nga `/users`. Kontrollo
+  çaktivizimin pa ia hequr departamentin, një faqe të lënë hapur dhe kthimin
+  te lista e përbashkët kur personi i zgjedhur hiqet nga filtri.
   M2 PIKAT dhe Discord marrin përgjigjen e personit të zgjedhur.
 
 - My View dhe Daily Report i personit të zgjedhur në Department ngarkojnë
@@ -2491,6 +2514,9 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   `expected_title`. Për PX Notes/PX JAV dërgon `expected_updated_at` në
   `task-bundle`. Kontrollo të njëjtën pjesë te dy përgjegjës, heqjen e
   vijëzimit dhe përplasjen e dy ndryshimeve.
+  `GET /reports/daily` duhet të ruajë `ga_note_origin_id` dhe
+  `plan_note_origin_id` në detyrat e raportit, që qeliza të ruajë vijëzimin
+  te shënimi burimor edhe kur raporti zëvendëson të dhënat nga lista e detyrave.
 
 - Lapsi lart në qelizën TITULLI të Daily Report në My View dhe në raportin e
   filtruar sipas personit në Development, Graphic Design dhe Product Content

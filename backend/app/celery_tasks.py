@@ -178,4 +178,9 @@ def process_mira_memory():
 @celery_app.task(name="app.celery_tasks.process_recording_analyses")
 def process_recording_analyses():
     from app.jobs.recording_analysis import process_recording_analyses as process
-    return _run_async(process())
+    from app.jobs.meeting_session_summary import process_meeting_session_summary
+
+    async def run():
+        return await process() + await process_meeting_session_summary()
+
+    return _run_async(run())

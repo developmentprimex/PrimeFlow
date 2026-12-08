@@ -40,7 +40,7 @@ function CommentsInbox() {
   const loadAll = React.useCallback(async (signal: AbortSignal) => {
     const revision = teamRevision.current
     try {
-      const response = await apiFetch("/marker-comments?scope=all", { cache: "no-store", signal })
+      const response = await apiFetch("/marker-comments?scope=all&include_done=true&include_history=true", { cache: "no-store", signal })
       if (signal.aborted || revision !== teamRevision.current) return
       if (!response?.ok) throw new Error("Komentet e ekipit nuk u ngarkuan. Provo përsëri.")
       const body = await response.text()
@@ -141,7 +141,10 @@ function CommentsInbox() {
   const query = search.trim().toLocaleLowerCase()
   const gaAuthorPriority = (item: MarkerComment) => Number(gaFirst && Boolean(item.author_is_ga))
   const items = filtered.filter((item) => discussionFilter === "all" || Boolean(item.discussed_at) === (discussionFilter === "discussed"))
-    .filter((item) => !query || `${getPlainMarkedText(item.title)} ${item.comment} ${item.author_name || ""} ${item.symbol} ${item.previous_symbol || ""} ${item.recipients.map((person) => `${person.name} ${person.initials}`).join(" ")}`.toLocaleLowerCase().includes(query))
+    .filter((item) => !query || [
+      getPlainMarkedText(item.title), item.comment, ...(item.comment_history ?? []), item.author_name,
+      item.symbol, item.previous_symbol, ...item.recipients.map((person) => `${person.name} ${person.initials}`),
+    ].join(" ").toLocaleLowerCase().includes(query))
     .sort((first, second) =>
       gaAuthorPriority(second) - gaAuthorPriority(first)
       || Date.parse(second.comment_created_at || second.updated_at) - Date.parse(first.comment_created_at || first.updated_at)
@@ -215,12 +218,22 @@ function CommentsInbox() {
               <td className="border border-slate-600 px-2 py-2 align-top">
                 <button type="button" onClick={() => comments.open(item)} className="block w-full text-left text-[13px] font-medium leading-snug focus-visible:outline-2 focus-visible:outline-blue-700">
                   <span className="line-clamp-2 break-words">{getPlainMarkedText(item.title).split("\n")[0]}</span>
+                  {item.task_status === "DONE" && <span className="mt-1 inline-block rounded border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800">Done</span>}
                 </button>
               </td>
               <td className="border border-slate-600 px-2 py-2 align-top">
-                <button type="button" onClick={() => comments.open(item)} title={item.comment} className="block w-full text-left text-[13px] leading-snug text-blue-950 focus-visible:outline-2 focus-visible:outline-blue-700">
-                  <span className={`line-clamp-3 whitespace-pre-wrap [overflow-wrap:anywhere]${item.comment ? "" : " italic text-slate-500"}`}>{item.comment || "Pa koment"}</span>
-                </button>
+                {(item.comment || !item.comment_history?.length) && (
+                  <button type="button" onClick={() => comments.open(item)} title={item.comment} className="block w-full text-left text-[13px] leading-snug text-blue-950 focus-visible:outline-2 focus-visible:outline-blue-700">
+                    <span className={`whitespace-pre-wrap [overflow-wrap:anywhere]${item.comment ? "" : " italic text-slate-500"}`}>{item.comment || "Pa koment"}</span>
+                  </button>
+                )}
+                {Boolean(item.comment_history?.length) && (
+                  <ul aria-label="Historiku i komenteve" className="mt-1 divide-y divide-slate-200 border-t border-slate-200 text-[13px] text-slate-700">
+                    {item.comment_history?.map((comment, index) => (
+                      <li key={index} className="py-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{comment}</li>
+                    ))}
+                  </ul>
+                )}
               </td>
               <td className="border border-slate-600 px-2 py-2 align-top text-xs">
                 {item.author_name?.trim() ? <span title={item.author_name} aria-label={item.author_name} className="inline-flex min-h-6 min-w-7 items-center justify-center rounded-full border border-slate-300 bg-slate-100 px-1.5 text-[11px] font-bold text-slate-800">{personInitials(item.author_name)}</span> : <span title="Autor i paregjistruar" className="text-slate-500">—</span>}

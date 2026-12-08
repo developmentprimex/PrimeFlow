@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
@@ -9,6 +9,8 @@ class RecordingCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=2000)
     meeting_id: UUID | None = None
+    occurrence_date: date | None = None
+    note_page_id: UUID | None = None
     project_id: UUID | None = None
     capture_source_type: Literal["monitor", "window", "browser", "unknown", "microphone"]
     mime_type: Literal["video/webm", "video/mp4", "audio/webm", "audio/mp4"]
@@ -42,6 +44,8 @@ class RecordingUpdate(BaseModel):
     project_id: UUID | None = None
     # Takimet: link an existing recording to its meeting (sent only when changed).
     meeting_id: UUID | None = None
+    occurrence_date: date | None = None
+    note_page_id: UUID | None = None
 
     @field_validator("title")
     @classmethod
@@ -65,6 +69,7 @@ class RecordingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     meeting_id: UUID | None
+    occurrence_date: date | None = None
     project_id: UUID | None = None
     created_by: UUID
     title: str

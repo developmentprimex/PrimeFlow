@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -45,7 +46,8 @@ def test_rule_conditions_reject_catch_all_and_match_the_address_and_subject():
     assert MailboxEmailConditions(subject_text="RAPORTI", subject_mode="contains").matches(None, "Re: Raporti automatik")
 
 
-def test_info_px_filters_before_body_fetch_and_leaves_it_mail_eligible(monkeypatch):
+@pytest.mark.parametrize("selected", ["info-px", "it", "all"])
+def test_mailbox_scope_filters_only_selected_mail_before_fetching_body(monkeypatch, selected):
     source_bodies = {"info-px": [], "it": []}
     client_class = httpx.AsyncClient
 
@@ -65,20 +67,23 @@ def test_info_px_filters_before_body_fetch_and_leaves_it_mail_eligible(monkeypat
 
     db = AsyncMock(spec=AsyncSession)
     db.get.side_effect = lambda _, token_id: "info-px" if token_id == 1 else "it"
-    db.scalars.return_value = [MailboxEmailRule(**RULE, source="info-px", is_active=True)]
+    def select_rules(statement):
+        compiled = statement.compile()
+        assert "mailbox_email_rules.is_active IS true" in str(compiled)
+        sources, = compiled.params.values()
+        assert "all" in sources
+        return [MailboxEmailRule(**RULE, source=selected, is_active=True)] if selected in sources else []
+
+    db.scalars.side_effect = select_rules
     monkeypatch.setattr(report_inboxes, "_configured", lambda _: True)
     monkeypatch.setattr(report_inboxes, "_access_token", AsyncMock(side_effect=lambda _, __, row, ___: row))
     monkeypatch.setattr(report_inboxes.httpx, "AsyncClient", lambda **_: client_class(transport=httpx.MockTransport(respond)))
 
-    info = asyncio.run(report_inboxes.read_report_inbox(db, "info-px", date(2026, 12, 7)))
-    it = asyncio.run(report_inboxes.read_report_inbox(db, "it", date(2026, 12, 7)))
-    assert [row["id"] for row in info["messages"]] == ["customer"]
-    assert [row["id"] for row in it["messages"]] == ["routine", "customer"]
-    assert source_bodies == {"info-px": ["customer"], "it": ["routine", "customer"]}
-    db.scalars.assert_awaited_once()
-    query = db.scalars.await_args.args[0].compile()
-    assert query.params == {"source_1": "info-px"}
-    assert "mailbox_email_rules.is_active IS true" in str(query)
+    for source in ("info-px", "it"):
+        inbox = asyncio.run(report_inboxes.read_report_inbox(db, source, date(2026, 12, 7)))
+        expected = ["customer"] if selected in (source, "all") else ["routine", "customer"]
+        assert [row["id"] for row in inbox["messages"]] == expected
+        assert source_bodies[source] == expected
 
 
 def test_preview_follows_pages_without_downloading_bodies():
@@ -142,15 +147,16 @@ def test_rule_list_explains_a_pending_database_migration():
 def test_signed_in_users_can_preview_create_edit_and_toggle_info_px_rules(monkeypatch, role):
     app = FastAPI()
     app.include_router(mail_api.router)
-    actor = SimpleNamespace(id=uuid4(), role=role)
+    actor = SimpleNamespace(id=uuid4(), role=role, full_name="Arta Berisha", username="arta")
     db = AsyncMock(spec=AsyncSession)
     app.dependency_overrides[mail_api.get_current_user] = lambda: actor
     app.dependency_overrides[mail_api.get_db] = lambda: db
-    preview = AsyncMock(return_value=[{
+    messages = [{
         "subject": "Raporti automatik", "sender": "robot@example.com", "received_datetime": "2026-12-07T11:00:00+01:00",
         "id": "internal", "original_email_url": "https://outlook.office.com/", "body": "never returned",
-    }] * (rules_api.PREVIEW_LIMIT + 1))
-    monkeypatch.setattr(rules_api, "preview_info_px_rule", preview)
+    }] * (rules_api.PREVIEW_LIMIT + 1)
+    preview = AsyncMock(return_value={"messages": messages, "connected": True})
+    monkeypatch.setattr(rules_api, "preview_mailbox_rule", preview)
     client = TestClient(app)
     base = "/rules/info-px"
     response = client.post(f"{base}/preview", json=RULE)
@@ -165,18 +171,61 @@ def test_signed_in_users_can_preview_create_edit_and_toggle_info_px_rules(monkey
     db.flush.side_effect = lambda: setattr(db.add.call_args.args[0], "id", rule_id)
     response = client.post(base, json=RULE)
     assert response.status_code == 201
-    assert response.json() == {**RULE, "id": str(rule_id), "is_active": False}
+    assert response.json() == {**RULE, "source": "info-px", "id": str(rule_id), "is_active": False, "creator_initials": "AB"}
     rule = db.add.call_args_list[0].args[0]
     assert db.add.call_args.args[0].actor_user_id == actor.id
     db.get.return_value = rule
     db.scalars.return_value = [rule]
+    db.execute.return_value = SimpleNamespace(all=lambda: [(rule_id, {}, "Arta Berisha", "arta")])
     assert rule.source == "info-px"
     assert client.get(base).json() == [response.json()]
 
+    actor.full_name = "Blerim Krasniqi"
+    db.execute.return_value = SimpleNamespace(all=lambda: [(rule_id, {"creator_initials": "AB"}, None, None)])
     assert client.patch(f"{base}/{rule_id}/status", json={"is_active": True}).json()["is_active"] is True
     edited = client.put(f"{base}/{rule_id}", json={**RULE, "name": "Alertet rutinë"}).json()
     assert edited["name"] == "Alertet rutinë"
+    assert edited["creator_initials"] == "AB"
     assert edited["is_active"] is True
     assert client.patch(f"{base}/{rule_id}/status", json={"is_active": False}).json()["is_active"] is False
     rule.source = "it"
     assert client.put(f"{base}/{rule_id}", json=RULE).status_code == 404
+
+    base = "/rules/mailboxes"
+    assert client.post(base, json=RULE).status_code == 422
+    without_name = {field: value for field, value in RULE.items() if field != "name"}
+    moved = client.put(f"{base}/{rule_id}", json={**without_name, "source": "all"}).json()
+    assert (moved["source"], moved["name"], moved["creator_initials"]) == ("all", "Alertet rutinë", "AB")
+    created = client.post(base, json={**without_name, "source": "hf"}).json()
+    assert (created["source"], created["name"], created["creator_initials"]) == ("hf", "Raporti automatik", "BK")
+
+
+def test_preview_all_returns_a_separate_result_for_each_mailbox(monkeypatch):
+    app = FastAPI()
+    app.include_router(mail_api.router)
+    app.dependency_overrides[mail_api.get_db] = lambda: None
+    app.dependency_overrides[mail_api.get_current_user] = lambda: SimpleNamespace(role=UserRole.STAFF)
+
+    @asynccontextmanager
+    async def new_session():
+        yield object()
+
+    async def read(db, source, rule, *, limit):
+        assert db is not None
+        assert rule.matches("Robot <robot@example.com>", "Raporti automatik")
+        if source == "hf":
+            return {"connected": False, "messages": []}
+        return {"connected": True, "messages": [{
+            "subject": source, "sender": "Robot", "received_datetime": "2026-12-07T11:00:00+01:00",
+        }]}
+
+    preview = AsyncMock(side_effect=read)
+    monkeypatch.setattr(rules_api, "SessionLocal", new_session)
+    monkeypatch.setattr(rules_api, "preview_mailbox_rule", preview)
+    response = TestClient(app).post("/rules/mailboxes/preview", json={**RULE, "source": "all"})
+
+    assert response.status_code == 200
+    assert [row["source"] for row in response.json()] == list(report_inboxes.REPORT_INBOX_SOURCES)
+    assert response.json()[2] == {"source": "hf", "messages": [], "has_more": False,
+                                  "error": "Kutia postare nuk është e lidhur me PrimeFlow."}
+    assert len({call.args[0] for call in preview.await_args_list}) == 4

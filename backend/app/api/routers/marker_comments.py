@@ -22,7 +22,7 @@ from app.models.user import User
 from app.services.ga_identity import is_ga_email, is_ga_username
 from app.services.meetings_report import weekly_planner_user_sort_keys
 from app.services.task_marker import one_h_marker_label
-from app.services.task_marker_comment_title import update_comment_in_title
+from app.services.task_marker_comment_title import task_comment_history, update_comment_in_title
 from app.services.task_marker_visibility import marker_alert_task
 
 router = APIRouter()
@@ -32,34 +32,41 @@ def source_key(task):
     return "task:" + cast(task.id, String)
 
 
-def inbox_task(task):
-    return or_(marker_alert_task(task), task.marker_discussed_at.is_not(None))
+def inbox_task(task, *, include_done=False):
+    visible = or_(marker_alert_task(task), task.marker_discussed_at.is_not(None))
+    if include_done:
+        visible = or_(visible, and_(
+            task.is_active.is_(True), task.status == "DONE", func.btrim(task.one_h_marker_comment) != "",
+        ))
+    return visible
 
 
-def task_membership(user_id):
+def task_membership(user_id, *, include_done=False):
     # Responsibility belongs to this task, including legacy shared receipts.
     # Being its creator or having an old observer receipt does not qualify.
     related = aliased(Task)
     return exists().where(
-        inbox_task(related), related.id == Inbox.task_id,
+        inbox_task(related, include_done=include_done), related.id == Inbox.task_id,
         or_(related.assigned_to == user_id, exists().where(
             TaskAssignee.task_id == related.id, TaskAssignee.user_id == user_id,
         )),
     )
 
 
-def current_comments():
+def current_comments(*, include_done=False):
     return select(Inbox).join(Task, Task.id == Inbox.task_id).where(
-        inbox_task(Task), Inbox.marker == func.coalesce(Task.one_h_marker, ""),
+        inbox_task(Task, include_done=include_done), Inbox.marker == func.coalesce(Task.one_h_marker, ""),
         Inbox.comment == func.btrim(func.coalesce(Task.one_h_marker_comment, "")),
     )
 
 
-def visible_comments(user_id):
-    return current_comments().where(Inbox.user_id == user_id, task_membership(user_id))
+def visible_comments(user_id, *, include_done=False):
+    return current_comments(include_done=include_done).where(
+        Inbox.user_id == user_id, task_membership(user_id, include_done=include_done),
+    )
 
 
-async def recipient_progress(db, items):
+async def recipient_progress(db, items, *, include_done=False):
     if not items:
         return {}
     current = {item.task_id: item for item in items}
@@ -69,7 +76,7 @@ async def recipient_progress(db, items):
         .select_from(Task).outerjoin(TaskAssignee, TaskAssignee.task_id == Task.id)
         .join(User, or_(User.id == Task.assigned_to, User.id == TaskAssignee.user_id))
         .outerjoin(Inbox, and_(Inbox.task_id == key, Inbox.user_id == User.id))
-        .where(inbox_task(Task), User.is_active.is_(True), key.in_(current))
+        .where(inbox_task(Task, include_done=include_done), User.is_active.is_(True), key.in_(current))
     )).all()
     recipients = {key: {} for key in current}
     for key, user_id, full_name, username, marker, comment, read_at in rows:
@@ -96,15 +103,18 @@ async def list_marker_comments(
     db: AsyncSession = Depends(get_db), user=Depends(get_current_user),
     scope: Literal["mine", "all"] = "mine",
     table_order: bool = False,
+    include_done: bool = False,
+    include_history: bool = False,
 ):
     # Task details and PX Notes are already readable by authenticated users.
     # Team browsing shows acknowledgement by current responsible recipients.
-    mine = and_(Inbox.user_id == user.id, task_membership(user.id))
-    stmt = visible_comments(user.id) if scope == "mine" else current_comments()
+    mine = and_(Inbox.user_id == user.id, task_membership(user.id, include_done=include_done))
+    stmt = (visible_comments(user.id, include_done=include_done) if scope == "mine"
+            else current_comments(include_done=include_done))
     discussed_by = aliased(User)
     stmt = stmt.add_columns(
         Task.title, User.full_name, Task.one_h_marker_by_ga, mine.label("is_mine"),
-        Task.marker_discussed_at, discussed_by.full_name, User.username, User.email,
+        Task.marker_discussed_at, discussed_by.full_name, User.username, User.email, Task.status,
     )
     stmt = stmt.outerjoin(User, User.id == Inbox.author_id).outerjoin(discussed_by, discussed_by.id == Task.marker_discussed_by)
     if scope == "all":
@@ -114,7 +124,7 @@ async def list_marker_comments(
         stmt = stmt.order_by(Inbox.updated_at.desc(), Inbox.id)
     rows = (await db.execute(stmt)).all()
     rows = sorted(rows, key=lambda row: row[0].updated_at, reverse=True)
-    progress = await recipient_progress(db, [row[0] for row in rows])
+    progress = await recipient_progress(db, [row[0] for row in rows], include_done=include_done)
     if scope == "all" and table_order:
         people = {
             uuid.UUID(person["user_id"]): person["name"]
@@ -131,10 +141,11 @@ async def list_marker_comments(
             )
     return {"items": [{
         "id": str(item.id), "source_key": item.source_key, "task_id": str(item.task_id), "task_ids": [str(item.task_id)],
-        "revision": str(item.revision), "title": title,
+        "revision": str(item.revision), "title": title, "task_status": task_status,
         "marker": item.marker, "marker_by_ga": bool(marker_by_ga), "symbol": one_h_marker_label(item.marker, bool(marker_by_ga)),
         "previous_symbol": item.previous_symbol,
         "comment": item.comment, "author_name": author_name,
+        **({"comment_history": task_comment_history(title, item.comment)} if include_history else {}),
         "author_id": str(item.author_id) if item.author_id else None,
         "author_is_ga": is_ga_username(author_username) or is_ga_email(author_email),
         "comment_created_at": item.comment_created_at,
@@ -143,7 +154,7 @@ async def list_marker_comments(
         "discussed_at": discussed_at, "discussed_by": discussed_name,
         "can_discuss": bool(item.comment or discussed_at),
         **progress[item.task_id],
-    } for item, title, author_name, marker_by_ga, is_mine, discussed_at, discussed_name, author_username, author_email in rows]}
+    } for item, title, author_name, marker_by_ga, is_mine, discussed_at, discussed_name, author_username, author_email, task_status in rows]}
 
 
 class DiscussComment(BaseModel):
@@ -162,7 +173,7 @@ async def set_marker_discussion(
     ).with_for_update())).scalar_one_or_none()
     if task is None:
         raise HTTPException(status_code=404, detail="Comment not found")
-    item = await db.scalar(current_comments().where(Inbox.id == comment_id))
+    item = await db.scalar(current_comments(include_done=True).where(Inbox.id == comment_id))
     if item is None or item.revision != payload.revision:
         raise HTTPException(status_code=409, detail="Comment changed; open the latest version")
     if payload.discussed and not item.comment:
@@ -215,7 +226,7 @@ async def read_marker_comment(
     db: AsyncSession = Depends(get_db), user=Depends(get_current_user),
 ):
     # Scope never grants permission to acknowledge somebody else's comment.
-    stmt = visible_comments(user.id)
+    stmt = visible_comments(user.id, include_done=True)
     item = (await db.execute(stmt.where(Inbox.id == comment_id).with_for_update(of=Inbox))).scalar_one_or_none()
     if item is None:
         raise HTTPException(status_code=404, detail="Comment not found")

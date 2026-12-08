@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { RecordingSessionFields, useRecordingSession } from "@/components/meeting-recordings/session-fields"
 import Link from "next/link"
 import { useParams } from "next/navigation"
 import { ArrowLeft, Eye, EyeOff, ImagePlus, ListTodo, Save } from "lucide-react"
@@ -68,7 +69,7 @@ export default function RecordingDetailPage() {
   }
   React.useEffect(() => {
     let active = true
-    const authorize = async () => {
+    const authorize = async (initial = false) => {
       try {
         const recording: MeetingRecording = await recordingJson(await apiFetch(`/meeting-recordings/${id}`, { cache: "no-store" }))
         if (!active) return
@@ -81,10 +82,14 @@ export default function RecordingDetailPage() {
         const grant = await recordingJson(await apiFetch(`/meeting-recordings/${id}/playback`, { method: "POST" }))
         const response = await fetch(`/api/meeting-recordings/${id}/playback`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(grant) })
         if (!response.ok) throw new Error("Autorizimi i regjistrimit dështoi.")
-        if (active) { setAuthorized(true); setError("") }
+        if (active) {
+          if (initial) setVideoVisible(new URLSearchParams(window.location.search).has("t"))
+          setAuthorized(true)
+          setError("")
+        }
       } catch (e) { if (active) setError(e instanceof Error ? e.message : String(e)) }
     }
-    void authorize()
+    void authorize(true)
     const timer = setInterval(() => { void authorize() }, 5 * 60_000)
     return () => { active = false; clearInterval(timer) }
   }, [id, apiFetch, recoveredHere])
@@ -99,8 +104,8 @@ export default function RecordingDetailPage() {
     {row && <Card><CardHeader><CardTitle>{row.title}</CardTitle></CardHeader><CardContent className="space-y-4">
       <p>{row.description}</p><p className="text-sm text-muted-foreground">{new Date(row.created_at).toLocaleString("sq-AL")} · {row.recorded_by_name} · {RECORDING_STATUS[row.status]}</p>
       {row.project_id && <p className="text-sm">Projekti: <Link className="underline" href={`/projects/${row.project_id}`}>{row.project_title || row.project_id}</Link></p>}
-      {!row.meeting_id && <LinkMeeting recording={row} onLinked={setRow} />}
-      {row.meeting_id ? <p className="text-sm">Takimi: <Link className="font-medium underline" href={`/meetings/${row.meeting_id}?date=${new Date(row.recording_started_at).toLocaleDateString("sv-SE")}`}>{row.meeting_title || "Hap takimin"}</Link></p>
+      <LinkMeeting key={`${row.id}:${row.meeting_id}:${row.occurrence_date}`} recording={row} onLinked={setRow} />
+      {row.meeting_id ? <p className="text-sm">Takimi: <Link className="font-medium underline" href={`/meetings/${row.meeting_id}${row.occurrence_date ? `?date=${row.occurrence_date}` : ""}`}>{row.meeting_title || "Hap takimin"}</Link></p>
         : row.meeting_title && <p className="text-sm">Takimi: {row.meeting_title}</p>}
       {row.is_partial && <p role="alert" className="text-sm text-amber-700 dark:text-amber-300">Pjesë e rikuperuar nga një regjistrim i ndërprerë. Fundi i takimit mund të mungojë.</p>}
       <div className="flex flex-wrap items-center gap-3">
@@ -145,10 +150,14 @@ export default function RecordingDetailPage() {
 /** Takimet: link a recording made without a meeting to the right meeting. */
 function LinkMeeting({ recording, onLinked }: { recording: MeetingRecording; onLinked: (row: MeetingRecording) => void }) {
   const { apiFetch } = useAuth()
+  const [open, setOpen] = React.useState(!recording.meeting_id)
   const [meetings, setMeetings] = React.useState<{ id: string; title: string }[]>([])
-  const [meetingId, setMeetingId] = React.useState("")
+  const [meetingId, setMeetingId] = React.useState(recording.meeting_id || "")
+  const [day, setDay] = React.useState(recording.occurrence_date || "")
+  const session = useRecordingSession(open ? meetingId : "", day)
   const [saving, setSaving] = React.useState(false)
   React.useEffect(() => {
+    if (!open) return
     let active = true
     void apiFetch("/meeting-notes/overview").then(async response => {
       if (!response.ok) return
@@ -156,23 +165,34 @@ function LinkMeeting({ recording, onLinked }: { recording: MeetingRecording; onL
       if (active) setMeetings(rows.map(r => r.meeting).sort((a, b) => a.title.localeCompare(b.title, "sq")))
     }).catch(() => {})
     return () => { active = false }
-  }, [apiFetch])
+  }, [apiFetch, open])
   const link = async () => {
     if (!meetingId) return
     setSaving(true)
     try {
       onLinked(await recordingJson(await apiFetch(`/meeting-recordings/${recording.id}`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: recording.title, meeting_id: meetingId }),
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+          title: recording.title, meeting_id: meetingId, ...session.registration,
+        }),
       })))
       toast.success("Regjistrimi u lidh me takimin.")
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)) }
     finally { setSaving(false) }
   }
-  return <div className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm">
-    <label htmlFor="link-meeting" className="text-muted-foreground">Takimi:</label>
-    <select id="link-meeting" className="h-9 min-w-64 rounded-md border bg-background px-3 text-sm" value={meetingId} onChange={e => setMeetingId(e.target.value)}>
+  return <details className="rounded-md border px-3 py-2 text-sm" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary className="cursor-pointer">{recording.meeting_id ? "Ndrysho lidhjen me seancën" : "Lidh me një takim"}</summary>
+    <div className="mt-3 grid items-end gap-3 md:grid-cols-3">
+    <div className="space-y-2">
+    <label htmlFor="link-meeting">Takimi</label>
+    <select id="link-meeting" className="h-9 w-full rounded-md border bg-background px-3 text-sm" value={meetingId}
+      disabled={saving} onChange={e => { setMeetingId(e.target.value); setDay("") }}>
       <option value="">Zgjidh takimin…</option>{meetings.map(m => <option key={m.id} value={m.id}>{m.title}</option>)}
+      {recording.meeting_id && !meetings.some(m => m.id === recording.meeting_id) &&
+        <option value={recording.meeting_id}>{recording.meeting_title || "Takimi i lidhur"}</option>}
     </select>
-    <Button size="sm" variant="outline" disabled={!meetingId || saving} onClick={() => void link()}>Lidh</Button>
-  </div>
+    </div>
+    {meetingId && <RecordingSessionFields session={session} idPrefix="link-recording" disabled={saving} setDay={setDay} allowOtherDate />}
+    <Button size="sm" variant="outline" disabled={!meetingId || !session.ready || saving} onClick={() => void link()}>Ruaj lidhjen</Button>
+    </div>
+  </details>
 }

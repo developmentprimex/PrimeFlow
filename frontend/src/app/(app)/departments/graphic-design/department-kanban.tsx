@@ -18,6 +18,7 @@ import { MyViewMarkerScope } from "@/components/marker-comments-context"
 import { miraDictationLabel } from "@/lib/mira"
 import { TaskOneHMarkerLegend } from "@/components/task-one-h-marker-legend"
 import { useVisibleRefresh } from "@/lib/use-visible-refresh"
+import { useActiveDepartmentUsers } from "@/lib/use-active-department-users"
 import Link from "next/link"
 import { usePathname, useSearchParams } from "next/navigation"
 
@@ -1160,7 +1161,7 @@ export default function DepartmentKanban() {
   const [systemCreatedTasks, setSystemCreatedTasks] = React.useState<Task[]>([])
   const [crossDepartmentAssignedTasks, setCrossDepartmentAssignedTasks] = React.useState<Task[]>([])
   const [crossDepartmentConfirmTasks, setCrossDepartmentConfirmTasks] = React.useState<Task[]>([])
-  const [users, setUsers] = React.useState<UserLookup[]>([])
+  const users = useActiveDepartmentUsers(apiFetch)
   const [internalNotes, setInternalNotes] = React.useState<InternalNote[]>([])
   const [meetings, setMeetings] = React.useState<Meeting[]>([])
   const [myMeetings, setMyMeetings] = React.useState<Meeting[]>([])
@@ -1228,7 +1229,6 @@ export default function DepartmentKanban() {
   type DepartmentBootstrapPayload = {
     departments: Department[]
     department: Department | null
-    users: UserLookup[]
     projects: Project[]
     templateProjects: Project[]
     systemTasks: SystemTaskTemplate[]
@@ -1246,7 +1246,6 @@ export default function DepartmentKanban() {
   const applyBootstrap = React.useCallback((payload: DepartmentBootstrapPayload) => {
     setDepartments(payload.departments)
     setDepartment(payload.department)
-    setUsers(payload.users)
     setProjects(payload.projects)
     setTemplateProjects(payload.templateProjects)
     setSystemTasks(payload.systemTasks)
@@ -1395,9 +1394,6 @@ export default function DepartmentKanban() {
       const { silent } = options
       if (!silent) setLoading(true)
       try {
-        const usersRequest = apiFetch("/users/lookup")
-          .then(async (res) => res.ok ? await res.json() as UserLookup[] : [])
-          .catch(() => [])
         const depRes = await apiFetch("/departments")
         if (!depRes.ok) return
         const deps = (await depRes.json()) as Department[]
@@ -1408,8 +1404,6 @@ export default function DepartmentKanban() {
         bootstrapSystemTasksKeyRef.current = `${dep.id}|${systemDateKey}`
         setDepartments(deps)
         setDepartment(dep)
-        const allUsers = await usersRequest
-        setUsers(allUsers)
 
         if (!silent) setLoadingExtras(true)
         // Show the page now; lists fill in when the bootstrap below arrives.
@@ -1439,7 +1433,6 @@ export default function DepartmentKanban() {
         const systemTaskRows = taskRows.filter((t) => Boolean(t.system_template_origin_id))
         setDepartments(deps)
         setDepartment(dep)
-        setUsers(allUsers)
         setProjects(projects)
         setTemplateProjects(templateProjects)
         setSystemTasks(systemTasks)
@@ -1458,7 +1451,6 @@ export default function DepartmentKanban() {
         const payload: DepartmentBootstrapPayload = {
           departments: deps,
           department: dep,
-          users: allUsers,
           projects,
           templateProjects,
           systemTasks,
@@ -1807,6 +1799,10 @@ export default function DepartmentKanban() {
         : [],
     [department, users]
   )
+  React.useEffect(() => {
+    if (selectedUserId === "__all__" || departmentUsers.some((member) => member.id === selectedUserId)) return
+    setSelectedUserId("__all__")
+  }, [departmentUsers, selectedUserId])
   const weeklyNotesColumns = Math.max(1, departmentUsers.length)
   const noProjectAssigneeLabel = React.useMemo(() => {
     if (noProjectAssignees.length === 0) return "Unassigned"

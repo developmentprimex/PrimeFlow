@@ -3,7 +3,6 @@ type ApiPrefetch = (path: string, init?: RequestInit) => Promise<Response>
 type DepartmentPrefetchConfig = {
   names: string[]
   codes: string[]
-  usersPath: "/users" | "/users/lookup"
   paths: (departmentId: string, dateKey: string) => string[]
 }
 
@@ -11,7 +10,6 @@ const configs: Record<string, DepartmentPrefetchConfig> = {
   "/departments/development": {
     names: ["development"],
     codes: ["dev"],
-    usersPath: "/users/lookup",
     paths: (departmentId, dateKey) => [
       `/projects?department_id=${departmentId}`,
       `/system-tasks?department_id=${departmentId}&occurrence_date=${dateKey}&include_overdue=true`,
@@ -24,7 +22,6 @@ const configs: Record<string, DepartmentPrefetchConfig> = {
   "/departments/project-content-manager": {
     names: ["project content manager"],
     codes: ["pcm"],
-    usersPath: "/users/lookup",
     paths: (departmentId, dateKey) => [
       `/projects?department_id=${departmentId}`,
       `/system-tasks?department_id=${departmentId}&occurrence_date=${dateKey}&include_overdue=true`,
@@ -37,7 +34,6 @@ const configs: Record<string, DepartmentPrefetchConfig> = {
   "/departments/graphic-design": {
     names: ["graphic design"],
     codes: ["gd"],
-    usersPath: "/users/lookup",
     paths: (departmentId, dateKey) => [
       `/projects?department_id=${departmentId}&include_templates=true`,
       `/system-tasks?department_id=${departmentId}&occurrence_date=${dateKey}&include_overdue=true`,
@@ -50,7 +46,6 @@ const configs: Record<string, DepartmentPrefetchConfig> = {
   "/departments/finance": {
     names: ["finance"],
     codes: ["fin"],
-    usersPath: "/users",
     paths: (departmentId) => [
       `/tasks?department_id=${encodeURIComponent(departmentId)}&include_done=true&include_all_done=true`,
       `/system-tasks?department_id=${encodeURIComponent(departmentId)}`,
@@ -79,10 +74,7 @@ export function prefetchDepartmentData(
   if (inFlight.has(prefetchKey)) return
 
   const request = (async () => {
-    const [departmentsRes] = await Promise.all([
-      prefetchApiFetch("/departments"),
-      prefetchApiFetch(config.usersPath),
-    ])
+    const departmentsRes = await prefetchApiFetch("/departments")
     if (!departmentsRes.ok) return
     const departments = (await departmentsRes.json()) as Array<{
       id: string

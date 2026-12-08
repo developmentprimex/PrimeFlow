@@ -1,10 +1,39 @@
 from datetime import date, datetime, timezone
 from types import SimpleNamespace
+from uuid import uuid4
 
 from sqlalchemy import Column, DateTime, MetaData, String, Table, create_engine, select
 
 from app.models.task import Task
 from app.services.daily_report_logic import completed_on_day, planned_range_for_daily_report
+
+
+def test_daily_report_task_includes_px_jav_source_for_inline_edits():
+    from app.api.routers.reports import _task_to_out
+
+    note_id = uuid4()
+    now = datetime(2026, 12, 8, tzinfo=timezone.utc)
+    task = Task(
+        id=uuid4(),
+        title="Project follow-up",
+        plan_note_origin_id=note_id,
+        status="IN_PROGRESS",
+        priority="NORMAL",
+        phase="PRODUCT",
+        progress_percentage=0,
+        is_deadline_important=False,
+        is_bllok=False,
+        is_1h_report=True,
+        is_r1=False,
+        is_personal=False,
+        is_active=True,
+        created_at=now,
+        updated_at=now,
+    )
+
+    payload = _task_to_out(task, []).model_dump(mode="json")
+
+    assert payload["plan_note_origin_id"] == str(note_id)
 
 
 def test_regular_task_query_keeps_the_same_day_and_overdue_rows():

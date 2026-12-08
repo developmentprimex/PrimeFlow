@@ -59,6 +59,7 @@ export type MeetingOverviewRow = {
 
 export type MeetingSession = {
   date: string
+  note_page_id?: string | null
   status: "planned" | "held" | "canceled" | string | null
   is_today: boolean
   recordings: { id: string; title: string; status: string; duration_seconds: number | null; mime_type: string }[]

@@ -18,11 +18,13 @@ export type MarkerComment = {
   task_ids: string[]
   revision: string
   title: string
+  task_status?: string
   marker: string
   marker_by_ga?: boolean
   symbol: string
   previous_symbol?: string | null
   comment: string
+  comment_history?: string[]
   author_id?: string | null
   author_name: string | null
   author_is_ga?: boolean
@@ -77,7 +79,7 @@ export function MarkerCommentsProvider({ children }: { children: React.ReactNode
     if (!user) return
     const version = ++requestVersion.current
     try {
-      const response = await apiFetch("/marker-comments")
+      const response = await apiFetch("/marker-comments?include_done=true&include_history=true")
       if (!response?.ok) throw new Error("Komentet nuk u ngarkuan. Provo përsëri.")
       const data = await response.json() as { items: MarkerComment[] }
       if (version !== requestVersion.current) return
@@ -96,6 +98,7 @@ export function MarkerCommentsProvider({ children }: { children: React.ReactNode
     const update = () => { if (document.visibilityState === "visible") void refresh() }
     window.addEventListener("primex:notification", update)
     window.addEventListener("primeflow:task-marker-updated", update)
+    window.addEventListener("primex:tasks-changed", update)
     window.addEventListener("focus", update)
     document.addEventListener("visibilitychange", update)
     const interval = window.setInterval(update, 30_000)
@@ -103,6 +106,7 @@ export function MarkerCommentsProvider({ children }: { children: React.ReactNode
       window.clearInterval(interval)
       window.removeEventListener("primex:notification", update)
       window.removeEventListener("primeflow:task-marker-updated", update)
+      window.removeEventListener("primex:tasks-changed", update)
       window.removeEventListener("focus", update)
       document.removeEventListener("visibilitychange", update)
     }
@@ -138,10 +142,13 @@ export function MarkerCommentsProvider({ children }: { children: React.ReactNode
 
   const byTask = React.useMemo(() => {
     const map = new Map<string, MarkerComment>()
-    for (const item of items) for (const id of item.task_ids) if (!map.has(id)) map.set(id, item)
+    for (const item of items) {
+      if (item.task_status === "DONE" && !item.discussed_at) continue
+      for (const id of item.task_ids) if (!map.has(id)) map.set(id, item)
+    }
     return map
   }, [items])
-  const unread = React.useMemo(() => items.filter((item) => !item.read_at && !item.discussed_at), [items])
+  const unread = React.useMemo(() => items.filter((item) => item.task_status !== "DONE" && !item.read_at && !item.discussed_at), [items])
   const open = React.useCallback((item: MarkerComment) => {
     setSelected(item)
     setReadError(null)
