@@ -107,6 +107,33 @@ class TestMcpReorganizationTools(unittest.IsolatedAsyncioTestCase):
                 "POST", "/api/ga-assistant/m1/reorg", json={"date": "2026-11-27", "answer": None},
             )
 
+    async def test_department_reorganization_reads_zhv_and_pcm_dg(self) -> None:
+        with patch.object(mcp_server, "_request", new_callable=AsyncMock) as request:
+            await mcp_server.ga_m1_reorg_departments("2026-12-08")
+            request.assert_awaited_once_with(
+                "GET", "/api/ga-assistant/m1/reorg/departments", params={"date": "2026-12-08"},
+            )
+
+    def test_department_reorganization_status(self) -> None:
+        import os
+
+        os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
+        os.environ.setdefault("JWT_SECRET", "test-secret-that-is-long-enough-for-tests")
+        from app.api.routers.ga_report_data import department_reorg_status
+
+        empty = department_reorg_status("x", None)
+        self.assertEqual((empty["filled"], empty["needs_reorganization"]), (False, None))
+        default = department_reorg_status("x", "(Ploteso manualisht)")
+        self.assertFalse(default["filled"])
+        commented = department_reorg_status(
+            "x", "BZ M1: JO\nKOMENT: ska nevoj\nNËNNGARKESË: JO\nMBINGARKESË: JO",
+        )
+        self.assertEqual((commented["filled"], commented["needs_reorganization"], commented["comment"]),
+                         (True, False, "ska nevoj"))
+        overloaded = department_reorg_status("x", "BZ M1: JO\nKOMENT:\nNËNNGARKESË: JO\nMBINGARKESË: PO")
+        self.assertEqual((overloaded["filled"], overloaded["needs_reorganization"], overloaded["overload"]),
+                         (True, True, "po"))
+
 
 class TestMcpTaskTools(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
