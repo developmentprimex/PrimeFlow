@@ -14,6 +14,8 @@ from app.models.ga_discord_channel_message import GaDiscordChannelMessage
 from app.models.ga_discord_mention import GaDiscordMention
 from app.schemas.ga_discord_mentions import (
     DISCORD_MESSAGE_ID_PATTERN,
+    DiscordPostIn,
+    DiscordPostResult,
     DiscordReactIn,
     DiscordReactResult,
     DiscordReplyIn,
@@ -126,6 +128,56 @@ async def create_reply(
         "reply_context_ids": anchor_ids,
     }
     return DiscordReplyResult(id=f"dc:{reply_id}", url=url), values
+
+
+CHANNEL_NOT_ALLOWED = "Kanali nuk lejohet për ga_discord_post"
+
+
+def channel_key(value: str) -> str:
+    """Compare channel names without case, spaces, hyphens or underscores."""
+    return re.sub(r"[\s\-_]+", "", value).casefold()
+
+
+def post_channel(requested: str) -> tuple[str, str]:
+    """The configured channel ID and its label, when the request names it by an alias or by that ID."""
+    channel_id = (settings.GA_DISCORD_POST_CHANNEL_ID or "").strip()
+    aliases = [alias.strip() for alias in (settings.GA_DISCORD_POST_CHANNEL_ALIASES or "").split(",") if alias.strip()]
+    label = aliases[0] if aliases else channel_id
+    requested = requested.strip()
+    if not (requested == channel_id or channel_key(requested) in {channel_key(alias) for alias in aliases}):
+        raise HTTPException(403, CHANNEL_NOT_ALLOWED)
+    if not channel_id:
+        raise HTTPException(424, "GA_DISCORD_POST_CHANNEL_ID nuk është i konfiguruar.")
+    return channel_id, label
+
+
+async def post_message(payload: DiscordPostIn) -> DiscordPostResult:
+    channel_id, label = post_channel(payload.channel)
+    guild_id = settings.DISCORD_GUILD_ID
+    if not guild_id:
+        raise HTTPException(424, "DISCORD_GUILD_ID nuk është i konfiguruar.")
+    async with discord_client() as client:
+        try:
+            response = await request_discord(client, "POST", f"/channels/{channel_id}/messages", json={
+                "content": f"GA: {payload.text}",
+                "allowed_mentions": {"parse": []},
+                "nonce": payload.nonce or uuid4().hex[:24],
+                "enforce_nonce": True,
+            })
+        except HTTPException as exc:
+            if exc.status_code == 424:
+                raise HTTPException(424, f"Boti nuk ka leje të shkruajë në “{label}” "
+                                         "(View Channel dhe Send Messages).") from None
+            if exc.status_code == 404:
+                raise HTTPException(404, f"Kanali “{label}” nuk u gjet në Discord ose boti nuk e sheh.") from None
+            raise
+    message = response.json()
+    message_id = message.get("id", "")
+    if not re.fullmatch(DISCORD_MESSAGE_ID_PATTERN, message_id) or message.get("channel_id") != channel_id:
+        raise HTTPException(502, "Discord nuk ktheu një mesazh që përputhet me kanalin.")
+    return DiscordPostResult(
+        id=message_id, url=f"https://discord.com/channels/{guild_id}/{channel_id}/{message_id}", channel=label,
+    )
 
 
 async def react(

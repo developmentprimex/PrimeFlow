@@ -301,6 +301,25 @@ class AssistantProfileTests(unittest.IsolatedAsyncioTestCase):
                 "POST", "/api/ga-assistant/discord/mentions/feed/191/react", json={"emoji": "👍", "remove": True},
             )
 
+    async def test_discord_post_registers_as_write_and_sends_channel_and_text(self) -> None:
+        tools = {tool.name: tool for tool in await self.server.mcp.list_tools()}
+        self.assertFalse(tools["ga_discord_post"].annotations.readOnlyHint)
+        self.assertEqual(set(tools["ga_discord_post"].inputSchema["required"]), {"channel", "text"})
+        posted = {"ok": True, "id": "300", "url": "https://discord.com/channels/10/20/300", "channel": "RLZ DIT JAV"}
+        with patch.object(self.server, "_request", AsyncMock(return_value=posted)) as request:
+            _, structured = await self.server.mcp.call_tool(
+                "ga_discord_post", {"channel": "RLZ DIT JAV", "text": " Test nga ASISTENTI GA "},
+            )
+        self.assertEqual(structured, posted)
+        self.assertEqual(request.await_args.args, ("POST", "/api/ga-assistant/discord/post"))
+        body = request.await_args.kwargs["json"]
+        self.assertEqual((body["channel"], body["text"]), ("RLZ DIT JAV", "Test nga ASISTENTI GA"))
+        self.assertRegex(body["nonce"], r"^[0-9a-f]{24}$")
+        with patch.object(self.server, "_request", AsyncMock()) as request:
+            with self.assertRaisesRegex(Exception, "at most 1900 characters"):
+                await self.server.mcp.call_tool("ga_discord_post", {"channel": "RLZ DIT JAV", "text": "x" * 1901})
+        request.assert_not_awaited()
+
 
 if __name__ == "__main__":
     unittest.main()

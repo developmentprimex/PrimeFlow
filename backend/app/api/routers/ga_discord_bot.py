@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.db import get_db
+from app.services.discord_private_channels import is_private_channel
 from app.services import ga_discord_channel_archive as archive
 from app.services import ga_discord_mentions as mentions
 
@@ -148,6 +149,8 @@ async def store_mentions(payload: MentionBatch, db: AsyncSession = Depends(get_d
     for message in payload.messages:
         if message.guild_id != settings.DISCORD_GUILD_ID or message.author_discord_id == ga_id:
             continue  # other servers and GA's own messages are never stored
+        if is_private_channel(message.channel_id, getattr(message, "parent_channel_id", None)):
+            continue  # write-only private channel
         if not message.jump_url.startswith("https://discord.com/channels/"):
             continue
         reasons = [reason for reason in message.reasons if reason in mentions.REASONS]
@@ -162,7 +165,8 @@ async def store_mentions(payload: MentionBatch, db: AsyncSession = Depends(get_d
 async def store_channel_messages(payload: ArchiveBatch, db: AsyncSession = Depends(get_db)) -> dict:
     accepted = []
     for message in payload.messages:
-        if archive.archive_scope(message.guild_id, message.channel_id, message.parent_channel_id):
+        if (archive.archive_scope(message.guild_id, message.channel_id, message.parent_channel_id)
+                and not is_private_channel(message.channel_id, message.parent_channel_id)):
             values = message.storage_values()
             values["jump_url"] = f"https://discord.com/channels/{message.guild_id}/{message.channel_id}/{message.id}"
             accepted.append(values)
@@ -184,7 +188,8 @@ async def store_reactions(payload: ReactionsUpdate, db: AsyncSession = Depends(g
 
 @router.post("/reaction-events", dependencies=[Depends(require_mentions_bot)])
 async def store_reaction_event(payload: ReactionEventIn, db: Annotated[AsyncSession, Depends(get_db)]) -> dict:
-    if not archive.archive_scope(payload.guild_id, payload.channel_id, payload.parent_channel_id):
+    if (not archive.archive_scope(payload.guild_id, payload.channel_id, payload.parent_channel_id)
+            or is_private_channel(payload.channel_id, payload.parent_channel_id)):
         raise HTTPException(422, "Reaction events must belong to the GA staff channel archive.")
     await archive.store_reaction_event(db, payload.model_dump(exclude={"guild_id", "channel_id", "parent_channel_id"}))
     return {"stored": True}

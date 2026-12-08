@@ -18,6 +18,7 @@ from discord import app_commands
 from discord.ext import tasks
 
 from app.config import settings
+from app.services.discord_private_channels import is_private_channel
 import discord_ui as ui
 import discord_agent_client as agent_client
 import discord_m2_client as m2_client
@@ -1001,7 +1002,7 @@ class PrimeFlowBot(discord.Client):
 
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
         observed_at = datetime.now(timezone.utc)
-        if payload.member is not None and payload.member.bot:
+        if (payload.member is not None and payload.member.bot) or is_private_channel(payload.channel_id):
             return
         try:
             await ga_replies_client.capture_reaction(self, payload, observed_at)
@@ -1011,6 +1012,8 @@ class PrimeFlowBot(discord.Client):
     async def on_message(self, message: discord.Message):
         if not settings.DISCORD_MESSAGE_CONTENT_ENABLED or message.author.bot or not message.guild or not message.content.strip():
             return
+        if is_private_channel(message.channel.id, getattr(message.channel, "parent_id", None)):
+            return  # write-only private channel: never read
         if str(message.guild.id) == settings.DISCORD_GUILD_ID and await discord_mira_ask.handle_mention(self, message):
             return
         if str(message.guild.id) != settings.DISCORD_GUILD_ID or getattr(message.channel, "topic", None) != f"PrimeFlow personal workspace: {message.author.id}":

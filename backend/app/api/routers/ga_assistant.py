@@ -40,6 +40,8 @@ from app.schemas.ga_discord_mentions import (
     DiscordMentionsFeed,
     DiscordReactIn,
     DiscordReactResult,
+    DiscordPostIn,
+    DiscordPostResult,
     DiscordReplyIn,
     DiscordReplyResult,
 )
@@ -1002,6 +1004,21 @@ async def discord_mention_reply(
     _audit(db, user, _audit_id(result.id), "GA_ASSISTANT_DISCORD_REPLY",
            {"discord_id": result.id, "target_id": f"dc:{message_id}"})
     await archive.store_messages(db, [archived_reply])
+    return result
+
+
+@router.post("/discord/post")
+async def discord_channel_post(
+    payload: DiscordPostIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_ga_discord_author),
+) -> DiscordPostResult:
+    from app.services import ga_discord_actions as actions
+
+    result = await actions.post_message(payload)
+    _audit(db, user, _audit_id(f"dc:{result.id}"), "GA_ASSISTANT_DISCORD_POST",
+           {"discord_id": f"dc:{result.id}", "channel": result.channel, "url": result.url})
+    await db.commit()
     return result
 
 

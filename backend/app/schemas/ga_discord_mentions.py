@@ -22,6 +22,23 @@ class DiscordReplyResult(BaseModel):
     url: str
 
 
+DiscordPostText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1900)]
+DiscordPostChannel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class DiscordPostIn(BaseModel):
+    channel: DiscordPostChannel
+    text: DiscordPostText
+    nonce: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{1,25}$")
+
+
+class DiscordPostResult(BaseModel):
+    ok: bool = True
+    id: str
+    url: str
+    channel: str
+
+
 class DiscordReactIn(BaseModel):
     emoji: DiscordReactionEmoji
     remove: bool = False
