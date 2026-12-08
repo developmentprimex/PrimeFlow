@@ -87,6 +87,10 @@ class Settings(BaseSettings):
     GA_DISCORD_MENTIONS_BACKFILL_HOURS: int = 72
     # Reactions that count as "reviewed" (ready_for_ga). Other emoji are shown but do not count.
     GA_DISCORD_APPROVAL_EMOJIS: str = "✅,👍,✔️,☑️"
+    # The private channel where ga_discord_post writes (#px-rlz-ditor-javor), by ID. The aliases
+    # (comma separated, first one is the label) also select it. Its messages are never collected.
+    GA_DISCORD_POST_CHANNEL_ID: str | None = None
+    GA_DISCORD_POST_CHANNEL_ALIASES: str = "RLZ DIT JAV,rlz-dit-jav,px-rlz-ditor-javor"
     GA_PERSONAL_ENABLED: bool = False
     GA_PERSONAL_UNLOCK_MINUTES: int = 60
     GA_PERSONAL_DISCORD_BRIDGE_SECRET: str | None = None

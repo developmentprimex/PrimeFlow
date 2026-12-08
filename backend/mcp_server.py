@@ -25,6 +25,9 @@ from app.schemas.ga_discord_mentions import (
     DISCORD_MESSAGE_ID_PATTERN,
     DiscordMentionAttachments,
     DiscordMentionsFeed,
+    DiscordPostChannel,
+    DiscordPostResult,
+    DiscordPostText,
     DiscordReactResult,
     DiscordReactionEmoji,
     DiscordReplyResult,
@@ -152,7 +155,7 @@ ASSISTANT_TOOLS = frozenset({
     "todo_list", "todo_create", "todo_update", "todo_complete", "todo_set_steps",
     "ga_time_table", "ga_discord_mentions", "ga_discord_mentions_feed", "ga_discord_mention_attachments", "ga_discord_mark",
     "ga_discord_attachment_content",
-    "ga_discord_reply", "ga_discord_react",
+    "ga_discord_reply", "ga_discord_react", "ga_discord_post",
     "ga_report_links", "ga_m1_reorg_get", "ga_m1_reorg_departments", "ga_m1_reorg", "ga_1h_comments", "ga_1h_comment_mark",
     "ga_devices", "ga_device_mark", "ga_px_tasks", "ga_iphone_notes", "ga_iphone_note_mark",
     "mira_status", "mira_start", "mira_stop", "get_meeting_transcript",
@@ -165,7 +168,7 @@ ASSISTANT_ONLY_TOOLS = frozenset({
     "todo_list", "todo_create", "todo_update", "todo_complete", "todo_set_steps",
     "ga_time_table", "ga_discord_mentions", "ga_discord_mentions_feed", "ga_discord_mention_attachments", "ga_discord_mark",
     "ga_discord_attachment_content",
-    "ga_discord_reply", "ga_discord_react",
+    "ga_discord_reply", "ga_discord_react", "ga_discord_post",
     "ga_report_links", "ga_m1_reorg_get", "ga_m1_reorg_departments", "ga_m1_reorg", "ga_1h_comments", "ga_1h_comment_mark",
     "ga_devices", "ga_device_mark", "ga_px_tasks", "ga_iphone_notes", "ga_iphone_note_mark",
     "mira_status", "mira_start", "mira_stop", "get_meeting_transcript",
@@ -3746,6 +3749,19 @@ async def ga_discord_reply(
         json={"text": text, "mention_author": mention_author, "nonce": uuid4().hex[:24]},
     )
     return DiscordReplyResult.model_validate(data)
+
+
+@_tool(read_only=False, destructive=False, open_world=True)
+async def ga_discord_post(channel: DiscordPostChannel, text: DiscordPostText) -> DiscordPostResult:
+    """Post a new message as the PrimeFlow Discord bot into an allowed text channel (e.g. RLZ DIT JAV). PrimeFlow adds the prefix 'GA: '. Call only after the user asked to send the given text.
+
+    channel is the channel name (case, spaces and hyphens ignored) or its numeric ID. Returns ok, id, url and channel.
+    """
+    data = await _request(
+        "POST", "/api/ga-assistant/discord/post",
+        json={"channel": channel, "text": text, "nonce": uuid4().hex[:24]},
+    )
+    return DiscordPostResult.model_validate(data)
 
 
 @_tool(read_only=False, destructive=False, idempotent=True)

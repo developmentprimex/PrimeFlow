@@ -6,6 +6,9 @@ What it stores (PrimEx server channels and public threads only, never DMs):
 * replies to one of the GA's messages.
 * every message in the configured staff channel and its public threads.
 
+Private write-only channels (GA_DISCORD_POST_CHANNEL_ID, #px-rlz-ditor-javor) are never
+read: their messages, edits and reactions are ignored and they are skipped in backfill.
+
 It also follows the reactions on stored mentions (who already reviewed a message):
 live through reaction add/remove events, and once over REST for older mentions.
 
@@ -27,6 +30,7 @@ import discord
 import httpx
 
 from app.config import settings
+from app.services.discord_private_channels import is_private_channel
 from app.services.ga_discord_mentions import bridge_secret
 
 log = logging.getLogger("primeflow.ga_discord_mentions")
@@ -35,6 +39,10 @@ HISTORY_LIMIT_PER_CHANNEL = 1000
 POST_BATCH = 100
 REACTION_DEBOUNCE_SECONDS = 2.0
 REACTION_USERS_LIMIT = 100
+
+
+def private_channel(channel) -> bool:
+    return channel is not None and is_private_channel(getattr(channel, "id", None), getattr(channel, "parent_id", None))
 
 
 def channel_label(channel) -> str:
@@ -240,6 +248,8 @@ class GaMentionsBot(discord.Client):
         return str(channel.id) == staff_channel
 
     async def handle(self, message) -> None:
+        if private_channel(message.channel):
+            return  # write-only channel: never read or stored
         if not await self.refresh_context():
             return
         if (message.guild and str(message.guild.id) == self.context.get("guild_id")
@@ -289,6 +299,8 @@ class GaMentionsBot(discord.Client):
         staff = self.context.get("staff_channel_id")
         channel_id = str(payload.channel_id)
         channel = self.get_channel(payload.channel_id)
+        if is_private_channel(channel_id) or private_channel(channel):
+            return
         archived = (channel_id == staff or self.is_staff_channel(channel)
                     or (channel is None and payload.channel_id in self.archive_channels))
         if not archived and payload.message_id not in self.tracked:
@@ -364,7 +376,8 @@ class GaMentionsBot(discord.Client):
         await self.handle(after)
 
     async def on_raw_message_edit(self, payload) -> None:
-        if payload.cached_message is not None or str(payload.guild_id) != self.context.get("guild_id"):
+        if (payload.cached_message is not None or str(payload.guild_id) != self.context.get("guild_id")
+                or is_private_channel(payload.channel_id)):
             return
         channel = self.get_channel(payload.channel_id)
         if (not self.is_staff_channel(channel) and payload.channel_id not in self.archive_channels
@@ -433,9 +446,10 @@ class GaMentionsBot(discord.Client):
             after = now - timedelta(hours=int(self.context.get("backfill_hours") or 72))
             if self.context.get("last_message_at"):
                 after = max(after, datetime.fromisoformat(self.context["last_message_at"]) - timedelta(minutes=5))
-            channels = [c for c in guild.text_channels if readable(c, guild.me)]
+            channels = [c for c in guild.text_channels if readable(c, guild.me) and not private_channel(c)]
             try:
-                channels += [t for t in await guild.active_threads() if not t.is_private() and readable(t, guild.me)]
+                channels += [t for t in await guild.active_threads()
+                             if not t.is_private() and readable(t, guild.me) and not private_channel(t)]
             except discord.DiscordException:
                 pass
             found = []

@@ -105,6 +105,7 @@ Sync-Service $assistant $assistantEnabled $assistantFingerprint $assistantMarker
 $mentionsFingerprint = Get-ReleaseFingerprint @(
     'backend/ecosystem.config.cjs', 'backend/discord_ga_mentions.py', 'backend/requirements.txt',
     'backend/app/config.py', 'backend/app/schemas/ga_discord_mentions.py',
-    'backend/app/services/ga_discord_mentions.py', 'backend/app/services/ga_discord_channel_archive.py'
-) 'GA_DISCORD_MENTIONS_BOT_TOKEN|GA_DISCORD_USER_ID|GA_DISCORD_MENTIONS_BACKFILL_HOURS|DISCORD_GUILD_ID|DISCORD_GA_REPLIES_CHANNEL_ID|JWT_SECRET'
+    'backend/app/services/ga_discord_mentions.py', 'backend/app/services/ga_discord_channel_archive.py',
+    'backend/app/services/discord_private_channels.py'
+) 'GA_DISCORD_MENTIONS_BOT_TOKEN|GA_DISCORD_USER_ID|GA_DISCORD_MENTIONS_BACKFILL_HOURS|DISCORD_GUILD_ID|DISCORD_GA_REPLIES_CHANNEL_ID|GA_DISCORD_POST_CHANNEL_ID|JWT_SECRET'
 Sync-Service $mentions ($gateway -contains 'discord_mentions_enabled') $mentionsFingerprint (Join-Path $stateDir "$mentions.release")
