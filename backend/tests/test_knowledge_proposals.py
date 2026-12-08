@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import json
 import os
 from types import SimpleNamespace
 from tempfile import TemporaryDirectory
@@ -116,6 +117,38 @@ class KnowledgeProposalReviewTests(IsolatedAsyncioTestCase):
         })
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "REJECTED")
+
+    async def test_reviewer_changes_type_and_folder_before_deciding(self):
+        placement = f"{self.path}/{self.proposal_id}/placement"
+        calls = []
+
+        def handle(request):
+            calls.append(request.method)
+            self.assertEqual(str(request.url), f"{self.service_url}/{self.proposal_id.hex}/placement")
+            if request.method == "GET":
+                return httpx.Response(200, json={"doc_type": "DEF", "folder": None, "folders": ["07_BURIME/BRANDING"]})
+            self.assertEqual(json.loads(request.content), {
+                "revision": 1, "doc_type": "BRM", "folder": "07_BURIME/BRANDING", "reviewer_id": str(self.user.id)})
+            return httpx.Response(200, json={"id": self.proposal_id.hex, "doc_type": "BRM",
+                                             "files_path": "00_PX_BASICS/07_BURIME/BRANDING/PX_BRANDING.pdf"})
+
+        client_class = httpx.AsyncClient
+        self.enterContext(patch.object(settings, "KNOWLEDGE_PROPOSALS_INTERNAL_URL", self.service_url))
+        self.enterContext(patch.object(settings, "KNOWLEDGE_PROPOSALS_INTERNAL_SECRET", SecretStr(self.service_secret)))
+        self.enterContext(patch("app.api.routers.knowledge_proposals.httpx.AsyncClient",
+                                side_effect=lambda **kwargs: client_class(transport=httpx.MockTransport(handle))))
+        self.assertEqual((await self.client.get(placement)).json()["folders"], ["07_BURIME/BRANDING"])
+        response = await self.client.post(placement, json={"revision": 1, "doc_type": "BRM",
+                                                           "folder": " 07_BURIME/BRANDING "})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["doc_type"], "BRM")
+        for payload in ({"revision": 1, "doc_type": "XYZ"}, {"revision": 1, "doc_type": "BRM", "reviewer_id": "x"},
+                        {"doc_type": "BRM"}):
+            with self.subTest(payload=payload):
+                self.assertEqual((await self.client.post(placement, json=payload)).status_code, 422)
+        self.assertEqual(calls, ["GET", "POST"])
+        self.user.role = UserRole.STAFF
+        self.assertEqual((await self.client.get(placement)).status_code, 403)
 
     async def test_conflicts_preserve_status_with_safe_detail(self):
         self.mock_service(lambda request: httpx.Response(409, json={"detail": self.service_secret}))

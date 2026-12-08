@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { Check, Download, FileText, Loader2, RotateCw, X } from "lucide-react"
+import { Check, Download, FileText, FolderInput, Loader2, RotateCw, X } from "lucide-react"
 
 import { KnowledgeDestination } from "@/components/knowledge/knowledge-destination"
 import { KnowledgeDiff } from "@/components/knowledge/knowledge-diff"
@@ -11,9 +11,10 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { useAuth } from "@/lib/auth"
-import { docType, knowledgeTitle } from "@/lib/knowledge-doc-types"
+import { DOC_TYPES, docType, knowledgeTitle, type DocTypeCode } from "@/lib/knowledge-doc-types"
 
 const proposalsPath = "/knowledge/proposals"
+const selectClass = "border-input bg-background focus-visible:ring-ring/50 h-9 w-full rounded-md border px-3 text-sm shadow-xs focus-visible:ring-[3px] focus-visible:outline-none disabled:opacity-50"
 const statusLabels = { PENDING: "Në pritje", PUBLISHED: "Të publikuara", REJECTED: "Të refuzuara" } as const
 type ProposalStatus = keyof typeof statusLabels
 type Decision = "APPROVE" | "REJECT"
@@ -267,6 +268,92 @@ function ProposalComparison({ proposal, options }: { proposal: ProposalDetail; o
   )
 }
 
+type PlacementOptions = { doc_type: string | null; folder: string | null; unit: string; folders: string[] }
+
+/** Before the decision: the reviewer may change the document type and the folder where it is saved. */
+function ProposalPlacement({ proposal, proposalPath, disabled, onChanged }: {
+  proposal: ProposalDetail
+  proposalPath: string
+  disabled: boolean
+  onChanged: (next: ProposalDetail) => void
+}) {
+  const { apiFetch } = useAuth()
+  const [options, setOptions] = useState<Result<PlacementOptions>>()
+  const [type, setType] = useState<DocTypeCode | "">(docType(proposal.doc_type)?.code ?? "")
+  const [folder, setFolder] = useState("")
+  const [saving, setSaving] = useState(false)
+  const [message, setMessage] = useState("")
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void readResult<PlacementOptions>(apiFetch(`${proposalPath}/placement`, { cache: "no-store", signal: controller.signal })).then((next) => {
+      if (controller.signal.aborted) return
+      setOptions(next)
+      if (next.ok) setFolder(next.value.folder ?? "")
+    })
+    return () => controller.abort()
+  }, [apiFetch, proposalPath])
+
+  if (!options) return <p role="status" className="text-sm text-muted-foreground">Po ngarkohen dosjet…</p>
+  if (!options.ok) return <p role="alert" className="text-sm text-destructive">Dosjet nuk u ngarkuan: {options.error}</p>
+  const { unit, folders } = options.value
+  const typeFolder = docType(type)?.folder
+  const changed = type !== (docType(proposal.doc_type)?.code ?? "") || folder !== (options.value.folder ?? "")
+
+  async function save() {
+    if (!type || saving) return
+    setSaving(true)
+    setMessage("")
+    const next = await readResult<ProposalDetail>(apiFetch(`${proposalPath}/placement`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ revision: proposal.revision, doc_type: type, folder }),
+    }))
+    setSaving(false)
+    if (!next.ok) {
+      setMessage(next.error)
+      return
+    }
+    setOptions((current) => current?.ok ? { ...current, value: { ...current.value, doc_type: type, folder: folder || null } } : current)
+    setMessage("U ruajt. Dokumenti publikohet aty pas miratimit.")
+    onChanged(next.value)
+  }
+
+  return (
+    <section className="space-y-3 rounded-md border p-4" aria-labelledby="proposal-placement-title">
+      <div>
+        <h3 id="proposal-placement-title" className="flex items-center gap-2 text-sm font-medium"><FolderInput className="size-4" aria-hidden="true" />Lloji dhe vendi në Files</h3>
+        <p className="text-xs text-muted-foreground">Ndryshoji para se ta miratosh ose refuzosh. ID-ja jepet sipas llojit (p.sh. PX-BRM-002).</p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-[14rem_minmax(0,1fr)]">
+        <div className="space-y-1">
+          <label htmlFor="placement-type" className="text-xs text-muted-foreground">Lloji</label>
+          <select id="placement-type" className={selectClass} value={type} disabled={disabled || saving}
+            onChange={(event) => setType(event.target.value as DocTypeCode)}>
+            {!type ? <option value="">Zgjidh llojin</option> : null}
+            {DOC_TYPES.map((item) => <option key={item.code} value={item.code}>{item.code} · {item.name}</option>)}
+          </select>
+        </div>
+        <div className="min-w-0 space-y-1">
+          <label htmlFor="placement-folder" className="text-xs text-muted-foreground">Ku ruhet</label>
+          <select id="placement-folder" className={selectClass} value={folder} disabled={disabled || saving}
+            onChange={(event) => setFolder(event.target.value)}>
+            <option value="">Dosja e llojit: {unit}/{typeFolder ?? "…"}</option>
+            {folder && !folders.includes(folder) ? <option value={folder}>{unit}/{folder}</option> : null}
+            {folders.map((item) => <option key={item} value={item}>{unit}/{item}</option>)}
+          </select>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button size="sm" variant="outline" disabled={disabled || saving || !changed || !type} onClick={() => void save()}>
+          {saving ? <Loader2 className="animate-spin" /> : <Check />} {saving ? "Po ruhet…" : "Ruaj llojin dhe vendin"}
+        </Button>
+        {message ? <span role="status" className="text-sm">{message}</span> : null}
+      </div>
+      <p className="text-xs text-muted-foreground">Një dosje e re krijohet te Dosjet e serverit; pastaj shfaqet këtu.</p>
+    </section>
+  )
+}
+
 function ProposalReview({ summary, onClose, onDecision, mine }: {
   summary: Proposal
   onClose: () => void
@@ -386,6 +473,12 @@ function ProposalReview({ summary, onClose, onDecision, mine }: {
                   ))}
                 </div>
               </details>
+            ) : null}
+            {!mine && proposal.status === "PENDING" && proposal.kind !== "UPDATE" && !stale ? (
+              <ProposalPlacement proposal={proposal} proposalPath={proposalPath} disabled={Boolean(saving)}
+                onChanged={(next) => setResult({ ok: true, status: 200, value: {
+                  ...proposal, ...next, history: next.history ?? proposal.history, attachments: next.attachments ?? proposal.attachments,
+                } })} />
             ) : null}
             {!mine && proposal.status === "PENDING" ? (
               <>

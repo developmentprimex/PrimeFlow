@@ -275,6 +275,42 @@ def attachment_response(result: dict, sha256: str, preview: bool = False) -> Res
     })
 
 
+class PlacementRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revision: Annotated[int, Field(strict=True, ge=1)]
+    doc_type: Literal["DEF", "RR", "CHK", "TRJ", "PRM", "TPL", "BRM"]
+    # A folder inside the unit, e.g. 07_BURIME/BRANDING; empty means the folder of the type.
+    folder: Annotated[str, Field(max_length=600)] = ""
+
+
+_placement_errors = {
+    **_decision_errors,
+    409: "Propozimi është shqyrtuar ose ka ndryshuar, ose është ndryshim i një dokumenti ekzistues. Rifresko propozimin.",
+    422: "Zgjidh llojin dhe një dosje të vlefshme brenda njësisë.",
+}
+
+
+@router.get("/{proposal_id}/placement")
+async def proposal_placement(proposal_id: UUID, _: Reviewer) -> JSONResponse:
+    """The type and folder of a new document, and the folders of its unit in Files to choose from."""
+    return await _service_request("GET", f"/{proposal_id.hex}/placement", errors=_placement_errors)
+
+
+@router.post("/{proposal_id}/placement")
+async def change_proposal_placement(
+    proposal_id: UUID, payload: PlacementRequest, reviewer: Reviewer, db: AsyncSession = Depends(get_db),
+) -> JSONResponse:
+    """Before the decision, the reviewer changes the document type and where it is saved."""
+    result = await with_people(db, await _service_json(
+        "POST", f"/{proposal_id.hex}/placement", errors=_placement_errors, json={
+            "revision": payload.revision, "doc_type": payload.doc_type, "folder": payload.folder.strip(),
+            "reviewer_id": str(reviewer.id),
+        },
+    ))
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
 @router.post("/{proposal_id}/decision")
 async def decide_proposal(
     proposal_id: UUID, payload: DecisionRequest, reviewer: Reviewer, db: AsyncSession = Depends(get_db),
