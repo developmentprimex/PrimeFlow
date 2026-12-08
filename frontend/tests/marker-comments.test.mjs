@@ -214,6 +214,20 @@ test("the dedicated inbox displays unread comments with authors and both filters
   assert.match(html, /option value="all" selected=""/)
 })
 
+test("both inbox tabs label a completed task beside its title", () => {
+  const completed = { ...item, title: "Finished task", task_status: "DONE", comment: "Saved comment" }
+  setContext([completed])
+  teamItems = [completed]
+  try {
+    for (const scope of ["mine", "all"]) {
+      searchParams = `scope=${scope}`
+      const html = renderToStaticMarkup(React.createElement(CommentsPage))
+      assert.match(html, /Finished task<\/span><span[^>]*>Done<\/span>/)
+      assert.match(html, /Saved comment/)
+    }
+  } finally { searchParams = ""; teamItems = []; setContext([]) }
+})
+
 test("team comments filter by recipient or author ID together with reading status", () => {
   setContext([])
   teamItems = [

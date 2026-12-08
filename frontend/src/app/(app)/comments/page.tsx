@@ -40,7 +40,7 @@ function CommentsInbox() {
   const loadAll = React.useCallback(async (signal: AbortSignal) => {
     const revision = teamRevision.current
     try {
-      const response = await apiFetch("/marker-comments?scope=all", { cache: "no-store", signal })
+      const response = await apiFetch("/marker-comments?scope=all&include_done=true", { cache: "no-store", signal })
       if (signal.aborted || revision !== teamRevision.current) return
       if (!response?.ok) throw new Error("Komentet e ekipit nuk u ngarkuan. Provo përsëri.")
       const body = await response.text()
@@ -215,6 +215,7 @@ function CommentsInbox() {
               <td className="border border-slate-600 px-2 py-2 align-top">
                 <button type="button" onClick={() => comments.open(item)} className="block w-full text-left text-[13px] font-medium leading-snug focus-visible:outline-2 focus-visible:outline-blue-700">
                   <span className="line-clamp-2 break-words">{getPlainMarkedText(item.title).split("\n")[0]}</span>
+                  {item.task_status === "DONE" && <span className="mt-1 inline-block rounded border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800">Done</span>}
                 </button>
               </td>
               <td className="border border-slate-600 px-2 py-2 align-top">

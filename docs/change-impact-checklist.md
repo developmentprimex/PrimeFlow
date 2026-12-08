@@ -1922,7 +1922,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Realization ditor/javor dhe Excel-in ditor, si edhe preview, emailin,
   eksportet e PIKAT dhe kufirin e aprovimit për raportet e dërguara.
 - Simbolet dhe komentet (`/comments`) lexon `/marker-comments` për datën
-  origjinale të shtimit të komentit, veç datës së përditësimit. Komentet e
+  e komentit dhe statusin e detyrës. «Të miat» dhe «Të gjitha» shfaqin edhe
+  komentet aktuale të detyrave Done, me etiketën Done pranë titullit.
+  Kontrollo leximin dhe diskutimin pas mbylljes. Numëruesit e njoftimeve
+  aktive vazhdojnë të përdorin filtrin për detyrat e hapura.
+  Data e shtimit ruhet veç datës së përditësimit. Komentet e
   vjetra pa datë origjinale shfaqin datën e përditësimit. Filtri
   “Çdo përdorues” te “Të gjitha” përputh autorin ose marrësin sipas ID-së.
   Filtri në kolonën “NGA” shfaq inicialet, përputh autorin sipas ID-së dhe
