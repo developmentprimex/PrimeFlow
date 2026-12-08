@@ -21,6 +21,7 @@ jobs:
     needs: check_migrations
     outputs:
       backend: ${{ steps.changes.outputs.backend_changed }}
+      tests_only: ${{ steps.changes.outputs.tests_only }}
       mira_restart: ${{ steps.changes.outputs.mira_restart }}
       frontend: ${{ steps.changes.outputs.frontend_changed }}
       runner: ${{ steps.changes.outputs.runner }}
@@ -128,7 +129,8 @@ jobs:
               Write-Host "${Name}: marker commit '$deployed' is unknown; deploying."
               return $true
             }
-            $files = @(git diff --name-only $deployed $after | Where-Object { $_ -and $_.Trim() -ne "" })
+            $files = @(git diff --no-renames --name-only $deployed $after)
+            if ($LASTEXITCODE -ne 0) { throw "Could not compare $Name with its deployed commit." }
             $relevant = @($files | Where-Object { $_ -like "$PathPrefix/*" -or $_ -like "deploy/*" -or $_ -eq ".github/workflows/deploy.yml" -or ($Name -eq "frontend" -and $_ -eq ".github/workflows/prepare-frontend.yml") })
             Write-Host "${Name}: last deployed $deployed, $($relevant.Count) relevant changed file(s)."
             $relevant | ForEach-Object { Write-Host " - $_" }
@@ -140,16 +142,19 @@ jobs:
           if ("${{ github.event_name }}" -eq "workflow_dispatch") { $backendChanged = $true }
           $miraRestart = $backendChanged
           $backendMarker = Join-Path $stateDir 'backend.sha'
+          $testsOnly = $false
           if ($backendChanged -and "${{ github.event_name }}" -ne 'workflow_dispatch' -and
               '${{ vars.INSTALL_BACKEND_REQUIREMENTS }}' -ne 'true' -and (Test-Path -LiteralPath $backendMarker)) {
             $deployed = (Get-Content -LiteralPath $backendMarker -Raw).Trim()
             $changed = @(git diff --name-only --no-renames $deployed $after)
             if ($LASTEXITCODE -eq 0) {
-              $serverOnly = '^(backend/app/(api/routers/(common_view|exports|ga_notes|mira|tasks)\.py$|jobs/|services/mira_voice_dictation\.py$)|backend/tests/)'
+              $backendFiles = @($changed | Where-Object { $_ -like 'backend/*' -or $_ -like 'deploy/*' -or $_ -eq '.github/workflows/deploy.yml' })
+              $testsOnly = $backendFiles.Count -gt 0 -and @($backendFiles | Where-Object { $_ -notlike 'backend/tests/*' }).Count -eq 0
+              $serverOnly = '^(backend/app/(api/routers/(common_view|exports|ga_notes|marker_comments|mira|task_reviews|task_statuses|tasks)\.py$|jobs/|services/mira_voice_dictation\.py$)|backend/tests/)'
               $shared = @($changed | Where-Object {
                 ($_ -like 'backend/*' -or $_ -like 'deploy/*' -or $_ -eq '.github/workflows/deploy.yml') -and $_ -notmatch $serverOnly
               })
-              if ($shared.Count -eq 0) {
+              if (-not $testsOnly -and $shared.Count -eq 0) {
                 try {
                   $processJson = @(cmd /d /c 'pm2.cmd jlist')
                   if ($LASTEXITCODE -ne 0) { throw 'Could not read PM2 state' }
@@ -182,7 +187,12 @@ jobs:
               }
             }
           }
+          if ($testsOnly) {
+            $backendChanged = $false
+            $miraRestart = $false
+          }
           Write-Host "Mira restart required: $miraRestart"
+          "tests_only=$($testsOnly.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           $frontendChanged = Test-SurfaceChanged -Name "frontend" -PathPrefix "frontend"
           # A reboot or a lost PM2 daemon leaves the frontend stopped while its
           # marker still says "deployed"; redeploy it instead of skipping.
@@ -197,6 +207,12 @@ jobs:
           "frontend_changed=$($frontendChanged.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           # A failed marker lookup above must not fail the step.
           exit 0
+
+      - name: Run backend deployment tests for test-only changes
+        if: steps.changes.outputs.tests_only == 'true'
+        shell: cmd
+        working-directory: backend
+        run: call ..\deploy\test-backend.cmd
 
       - name: Rehearse pending migrations on a copy of the production schema
         id: migration_rehearsal
@@ -217,7 +233,7 @@ jobs:
 
   deploy:
     needs: [plan, build_frontend]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build_frontend.result == 'success' || needs.build_frontend.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.tests_only != 'true' || needs.plan.outputs.frontend == 'true') && (needs.build_frontend.result == 'success' || needs.build_frontend.result == 'skipped') }}
     runs-on: self-hosted
     env:
       PM2_HOME: C:\pm2-system
@@ -507,11 +523,7 @@ jobs:
           REM process. This catches missing modules and startup-time config errors.
           "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" -c "from app.main import app; print('Backend application import: OK')"
           if errorlevel 1 exit /b 1
-          "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" -m unittest tests.test_mcp_server tests.test_migration_graph tests.test_mira_credentials tests.test_oauth_server tests.test_ga_assistant tests.test_ga_reminders_discord
-          if errorlevel 1 exit /b 1
-          "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" -m unittest tests.test_kujtesa_deploy tests.test_kujtesa_bridge
-          if errorlevel 1 exit /b 1
-          "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" -m unittest discover -s tests -p "test_discord*.py"
+          call ..\deploy\test-backend.cmd
           if errorlevel 1 exit /b 1
 
       - name: Apply Database Migrations
