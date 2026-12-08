@@ -245,7 +245,8 @@ def test_points_explanations_read_saved_report_and_manual_clear(api, section, an
     [row] = result["sections"][0]["rows"]
     assert row["reason"] == "Saved" and row["comment"] is None
     db.scalar.return_value = None
-    assert asyncio.run(api.get_task_explanations(DAY, db=db)) is None
+    unsaved = asyncio.run(api.get_task_explanations(DAY, db=db))
+    assert (unsaved["report_saved"], unsaved["sections"], unsaved["questions"][0]["answer"]) == (False, [], None)
     db.commit.assert_not_awaited()
 
 
@@ -271,5 +272,6 @@ def test_post_break_explanations_use_same_rows_as_the_report():
     [row] = result["sections"][0]["rows"]
     assert (row["nr"], row["kind"], row["reason"], row["comment"], row["discord_1h"]) == (3, "SYS", None, "A | B", None)
     db.scalar.return_value = None
-    assert asyncio.run(api.get_task_explanations(DAY, db=db)) is None
+    unsaved = asyncio.run(api.get_task_explanations(DAY, db=db))
+    assert (unsaved["report_saved"], unsaved["sections"], unsaved["questions"][0]["answer"]) == (False, [], None)
     db.commit.assert_not_awaited()

@@ -20,11 +20,10 @@ from app.config import settings
 from app.integrations import gmail_mail, homeface_mail, microsoft_mail as graph
 from app.models.mailbox_email_rule import MailboxEmailRule
 from app.models.microsoft_mail_token import MicrosoftMailToken
-from app.schemas.mailbox_email_rule import MailboxEmailConditions
+from app.schemas.mailbox_email_rule import MailboxEmailConditions, MailSource as MailSource
 from app.services.primeflow_report import report_timezone
 
 OAuthMailSource = Literal["info-px", "it", "px-eu"]
-MailSource = Literal["info-px", "it", "px-eu", "hf"]
 REPORT_INBOX_SOURCES: tuple[MailSource, ...] = ("info-px", "it", "hf", "px-eu")
 logger = logging.getLogger(__name__)
 
@@ -103,25 +102,22 @@ async def report_inbox_statuses(db: AsyncSession) -> dict[MailSource, dict[str, 
     return statuses
 
 
-async def preview_info_px_rule(db: AsyncSession, rule: MailboxEmailConditions, *, limit: int) -> list[dict] | None:
-    mailbox = report_mailbox("info-px")
-    if not _configured(mailbox):
-        return None
-    row = await db.get(MicrosoftMailToken, mailbox.token_id)
-    if row is None:
-        return None
-
+async def preview_mailbox_rule(db: AsyncSession, source: MailSource, rule: MailboxEmailConditions, *, limit: int) -> dict:
     now = datetime.now(timezone.utc)
-    async with asyncio.timeout(25), httpx.AsyncClient(timeout=12) as client:
-        token = await _access_token(db, client, row, mailbox)
-        return await graph.preview_inbox(
-            client, token, report_timezone(), window=(now - timedelta(days=7), now), matches=rule.matches, limit=limit,
-        )
+    try:
+        async with asyncio.timeout(25):
+            return await read_report_inbox(
+                db, source, now.date(), window=(now - timedelta(days=7), now), preview_rule=rule, preview_limit=limit,
+            )
+    except TimeoutError:
+        return {"connected": False, "messages": [], "error": "Prova mori shumë kohë. Provo përsëri."}
 
 
 async def read_report_inbox(
     db: AsyncSession, source: MailSource, report_day: date, *,
     window: tuple[datetime, datetime] | None = None,
+    preview_rule: MailboxEmailConditions | None = None,
+    preview_limit: int = 26,
 ) -> dict:
     app_password = settings.HOMEFACE_MAIL_APP_PASSWORD
     mailbox = report_mailbox(source)
@@ -131,10 +127,23 @@ async def read_report_inbox(
     if not configured:
         return payload
     read_options = {"window": window} if window is not None else {}
+    tz = report_timezone()
     try:
+        if preview_rule is not None:
+            read_options.update(include_message=preview_rule.matches, headers_only=True)
+        else:
+            rows = await db.scalars(select(MailboxEmailRule).where(
+                MailboxEmailRule.source.in_((source, "all")), MailboxEmailRule.is_active.is_(True),
+            ))
+            rules = [MailboxEmailConditions.model_validate(rule) for rule in rows]
+            if rules:
+                def include_message(sender: str | None, subject: str | None) -> bool:
+                    return not any(rule.matches(sender, subject) for rule in rules)
+
+                read_options["include_message"] = include_message
         if source == "hf":
             assert app_password is not None
-            args = (app_password.get_secret_value(), report_day, report_timezone())
+            args = (app_password.get_secret_value(), report_day, tz)
             try:
                 payload["messages"] = await asyncio.to_thread(homeface_mail.read_inbox, *args, **read_options)
             except (IMAP4.abort, ConnectionError, TimeoutError):
@@ -146,21 +155,14 @@ async def read_report_inbox(
             if row is None:
                 return payload
             payload["connected"] = True
-            if source == "info-px":
-                rows = await db.scalars(select(MailboxEmailRule).where(
-                    MailboxEmailRule.source == source, MailboxEmailRule.is_active.is_(True),
-                ))
-                rules = [MailboxEmailConditions.model_validate(rule) for rule in rows]
-                if rules:
-                    def include_message(sender: str | None, subject: str | None) -> bool:
-                        return not any(rule.matches(sender, subject) for rule in rules)
-
-                    read_options["include_message"] = include_message
             async with httpx.AsyncClient(timeout=12) as client:
                 access_token = await _access_token(db, client, row, mailbox)
-                payload["messages"] = await provider.read_inbox(
-                    client, access_token, report_day, report_timezone(), **read_options,
-                )
+                if source in ("info-px", "it") and preview_rule is not None and window is not None:
+                    payload["messages"] = await graph.preview_inbox(
+                        client, access_token, tz, window=window, matches=preview_rule.matches, limit=preview_limit,
+                    )
+                else:
+                    payload["messages"] = await provider.read_inbox(client, access_token, report_day, tz, **read_options)
     except (SQLAlchemyError, httpx.HTTPError, IMAP4.error, InvalidToken, KeyError, OSError, ValueError) as exc:
         status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
         logger.warning("Report inbox read failed: source=%s error=%s http_status=%s", source, type(exc).__name__, status)
