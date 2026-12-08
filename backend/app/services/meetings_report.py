@@ -86,7 +86,7 @@ SECTION_TITLES = [
     "PRODUKTE +/- SOT (PCM)",
     "N- DET PERSONALISHT ME KA/GENTIN?",
     "N- WFC INT ME KA/GENTIN?",
-    "SHIKO DET ME SIMBOLE NE 1H SHTYPI NESER",
+    "SHIKO DET ME SIMBOLE OSE KOMENTE NE 1H SHTYPI NESER",
     HV_DONE_TITLE,
     PAUSED_TOMORROW_TITLE,
 ]
@@ -352,7 +352,10 @@ def canonical_meetings_section_title(raw_title: str | None) -> str:
     raw = (raw_title or "").strip()
     if not raw:
         return raw
-    if re.sub(r"^(?:MANUAL)?\d*", "", _compact_section_title(raw)) == _compact_section_title(TOMORROW_SYMBOLS_TITLE):
+    if re.sub(r"^(?:MANUAL)?\d*", "", _compact_section_title(raw)) in {
+        _compact_section_title(TOMORROW_SYMBOLS_TITLE),
+        "SHIKODETMESIMBOLENE1HSHTYPINESER",
+    }:
         return TOMORROW_SYMBOLS_TITLE
     if raw in SECTION_TITLE_ALIASES:
         return SECTION_TITLE_ALIASES[raw]

@@ -1,5 +1,6 @@
 from pathlib import Path
 from io import StringIO
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 import warnings
@@ -12,6 +13,7 @@ import sqlalchemy as sa
 from alembic.util import CommandError
 
 from scripts.check_deploy_migrations import planned_head
+from scripts.check_revision_conflicts import validate_migrations
 
 
 def migration_scripts() -> ScriptDirectory:
@@ -21,6 +23,21 @@ def migration_scripts() -> ScriptDirectory:
 
 
 class MigrationGraphTests(unittest.TestCase):
+    def test_new_migration_numbers_cannot_be_reused_even_with_one_head(self) -> None:
+        with TemporaryDirectory() as folder:
+            alembic_dir = Path(folder)
+            versions = alembic_dir / "versions"
+            versions.mkdir()
+            (versions / "0240_first.py").write_text(
+                'revision = "0240_first"\ndown_revision = None\n', encoding="utf-8",
+            )
+            self.assertEqual(validate_migrations(alembic_dir), "0240_first")
+            (versions / "0240_second.py").write_text(
+                'revision = "0240_second"\ndown_revision = "0240_first"\n', encoding="utf-8",
+            )
+            with self.assertRaisesRegex(CommandError, "Migration number 0240"):
+                validate_migrations(alembic_dir)
+
     def test_deployed_meeting_note_pages_upgrade_to_mailbox_rules(self) -> None:
         scripts = migration_scripts()
         deployed = "0238_meeting_note_pages"

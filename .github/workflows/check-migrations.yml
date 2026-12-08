@@ -33,7 +33,9 @@ jobs:
       - name: Install migration test dependencies
         run: awk -F '==' '$1 == "SQLAlchemy[asyncio]" || $1 == "alembic" || $1 == "python-dotenv" || $1 == "psycopg2-binary" {print}' requirements.txt | xargs python -m pip install
       - name: Validate migration graph
-        run: python -m unittest tests.test_migration_graph
+        run: |
+          python -m scripts.check_revision_conflicts
+          python -m unittest tests.test_migration_graph
       - name: Rehearse recent migrations on PostgreSQL
         env:
           MIGRATION_TEST_DATABASE_URL: postgresql+psycopg2://postgres:migration-test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/primeflow_migration_test

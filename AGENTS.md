@@ -1,5 +1,29 @@
 # Udhëzime për punën në këtë projekt
 
+## Kontrolli i konflikteve para commit-it, push-it dhe deploy-it
+
+- Para commit-it, kontrollo `git status`, ndryshimet e staged dhe
+  `git diff --cached --check`. Për punë që do të publikohet, merr më parë
+  `main` aktual me `git fetch origin main` dhe kontrollo ndryshimet e kolegëve.
+- Para push-it, kontrollo sërish majën e `main`. Krahaso të dyja anët e
+  ndryshimit me `git merge-tree --write-tree origin/main HEAD`. Nëse del
+  konflikt, integro ndryshimet e kolegëve, zgjidhe në degën e punës dhe
+  përsërit kontrollet para push-it. Kontrollo edhe mbivendosjet logjike kur
+  Git mund t'i bashkojë skedarët. Ruaj ndryshimet e përdoruesit dhe të kolegëve.
+- Për Alembic, krahaso numrin, `revision` dhe `down_revision` e migrimit të
+  ri me `main`. Zgjidh një numër të lirë, kontrollo që grafi i bashkuar ka
+  vetëm një head dhe provo kalimin PostgreSQL para deploy-it. Ndrysho ID-në
+  vetëm për një migrim lokal të papublikuar. Për migrime të aplikuara ruaj
+  ID-të dhe përdor një migrim bashkues ose korrigjues.
+- Aktivizo hook-et e repos një herë në çdo klon me
+  `git config --local core.hooksPath .githooks`. `pre-commit` kontrollon
+  çfarë është staged. `pre-push` kontrollon bashkimin e commit-it që po
+  dërgohet me `main` aktual dhe grafikun Alembic kur push-i sjell migrime.
+  Përdor varësitë e backend-it për kontrollin lokal të migrimeve.
+- GitHub Actions verifikon grafikun dhe ekzekuton provën e migrimeve në
+  PostgreSQL para deploy-it. Zgjidh dështimet në kod dhe rixhiro kontrollet
+  para se të vazhdosh me publikimin.
+
 ## Ndryshimet në faqet e lidhura
 
 Për ndryshime funksionale ose vizuale në aplikacion, lexo pjesën përkatëse të

@@ -1042,8 +1042,8 @@ def _morning_follow_up_tables(tasks, names, owners, department_codes, report_day
 
 def _symbol_comment_table(rows: list[list[str]]) -> str:
     if not rows:
-        rows = [["-", "-", "-", "-", "-", "-", "-", "(Asnje koment te simbolet)", "-", "-"]]
-    return _normalize_section(_ascii_table("KOMENTET TE SIMBOLET", SYMBOL_COMMENT_COLUMNS, rows))
+        rows = [["-", "-", "-", "-", "-", "-", "-", "(Asnje koment ne PF)", "-", "-"]]
+    return _normalize_section(_ascii_table("KOMENTET E DETYRAVE", SYMBOL_COMMENT_COLUMNS, rows))
 
 
 async def _load_symbol_comments(
@@ -1082,7 +1082,7 @@ async def _load_symbol_comments(
         owners = assignee_ids_by_task.get(task.id, {task.assigned_to} if task.assigned_to else set())
         for event in by_task[task.id]:
             comment = " ".join(event.comment.split())
-            if not comment or not event.marker.strip():
+            if not comment:
                 continue
             key = (_marked_task_identity(task), event.marker, comment)
             representative, latest, combined = grouped.get(key, (task, event, set()))
@@ -1100,7 +1100,7 @@ async def _load_symbol_comments(
         rows.append([
             str(index), _task_owners(task, names, {task.id: owners}, show_all_assignees=True),
             _m3_department_label(task, department_codes), _m3_am_pm_label(task), _m3_task_type_label(task),
-            _normalize_report_status(task.status), one_h_marker_label(event.marker),
+            _normalize_report_status(task.status), one_h_marker_label(event.marker) or "-",
             _strip_status_markers(title).replace("|", "｜"),
             TECHNICAL_TAG.sub("", _strip_status_markers(event.comment)).replace("|", "｜"),
             event.created_at.astimezone(tz).strftime("%d.%m.%Y %H:%M"),

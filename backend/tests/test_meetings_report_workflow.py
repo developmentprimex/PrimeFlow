@@ -405,7 +405,8 @@ class ReportOwnerAndWfcTests(unittest.TestCase):
     def test_personal_and_wfc_sections_are_known_auto_sections(self) -> None:
         self.assertEqual(SECTION_TITLES[13], "N- DET PERSONALISHT ME KA/GENTIN?")
         self.assertEqual(SECTION_TITLES[14], "N- WFC INT ME KA/GENTIN?")
-        self.assertEqual(SECTION_TITLES[15], "SHIKO DET ME SIMBOLE NE 1H SHTYPI NESER")
+        self.assertEqual(SECTION_TITLES[15], "SHIKO DET ME SIMBOLE OSE KOMENTE NE 1H SHTYPI NESER")
+        self.assertFalse(is_manual_section_title("meetings", "SHIKO DET ME SIMBOLE NE 1H SHTYPI NESER"))
         self.assertFalse(is_manual_section_title("meetings", SECTION_TITLES[15]))
         self.assertFalse(is_manual_section_title("meetings", SECTION_TITLES[13]))
         self.assertFalse(is_manual_section_title("meetings", SECTION_TITLES[14]))
@@ -598,7 +599,7 @@ class MeetingsReportWorkflowTests(unittest.IsolatedAsyncioTestCase):
             second = await meetings_api.get_draft(draft.report_date, db, None)
         self.assertIn("Marked task", first["generated_snapshot"]["tomorrow_symbols_html"])
         self.assertEqual(second["generated_snapshot"]["tomorrow_symbols_html"], "")
-        self.assertEqual(second["sections"][0]["body"], "Asnjë detyrë me simbol.")
+        self.assertEqual(second["sections"][0]["body"], "Asnjë detyrë me simbol ose koment.")
         self.assertEqual(second["sections"][1]["body"], "Saved manual answer")
         self.assertEqual(draft.sections[0]["body"], "Previous symbol table")
         db.commit.assert_not_awaited()

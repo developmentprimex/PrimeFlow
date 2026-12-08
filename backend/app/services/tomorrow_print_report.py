@@ -1070,12 +1070,12 @@ def render_marked_tomorrow_tasks(payload: dict[str, Any], target_date: date) -> 
     marked_rows = [
         (label, marked, personal)
         for label, items, personal in rows
-        if (marked := [item for item in items if _task_marker_label(item)])
+        if (marked := [item for item in items if _task_marker_label(item) or _task_marker_comment(item)])
     ]
     if not marked_rows:
-        return "Asnjë detyrë me simbol.", ""
+        return "Asnjë detyrë me simbol ose koment.", ""
 
-    columns = ("LLOJI DHE SLOTI", "STATUS", "SIMBOLI", "TITULLI")
+    columns = ("LLOJI DHE SLOTI", "STATUS", "SIMBOLI", "TITULLI", "KOMENT")
     border = "+" + "+".join("-" * (len(column) + 2) for column in columns) + "+"
     lines = [border, f"| {' | '.join(columns)} |", border]
     for label, items, personal in marked_rows:
@@ -1083,7 +1083,9 @@ def render_marked_tomorrow_tasks(payload: dict[str, Any], target_date: date) -> 
             title = _task_title(item, personal=personal).replace("|", "¦")
             status = _task_status(item)
             status_label = "WFC INT" if status == "WAITING_CONFIRMATION" else status
-            lines.append(f"| {' '.join(label.splitlines())} | {status_label} | {_task_marker_text_token(item)} | {title} |")
+            symbol = _task_marker_text_token(item) or "-"
+            comment = " ".join(_task_marker_comment(item).split()).replace("|", "¦") or "-"
+            lines.append(f"| {' '.join(label.splitlines())} | {status_label} | {symbol} | {title} | {comment} |")
     lines.append(border)
     return "\n".join(lines), _html_table(marked_rows, report_date=target_date)
 

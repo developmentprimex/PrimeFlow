@@ -1,0 +1,53 @@
+#!/bin/sh
+set -eu
+
+remote_url=$2
+main_ref=refs/heads/main
+main_oid=
+migrations=backend/alembic/versions
+
+while read -r local_ref local_oid remote_ref remote_oid; do
+  case "$local_oid" in
+    *[!0]*) ;;
+    *) continue ;; # Deletion.
+  esac
+  case "$remote_ref" in
+    refs/heads/*) ;;
+    *) continue ;;
+  esac
+
+  if [ -z "$main_oid" ]; then
+    main_line=$(git ls-remote --exit-code "$remote_url" "$main_ref") || {
+      printf '%s\n' 'Push blocked: could not read main on the destination remote.' >&2
+      exit 1
+    }
+    main_oid=${main_line%%[[:space:]]*}
+    if ! git cat-file -e "$main_oid^{commit}" 2>/dev/null; then
+      git fetch --no-tags --no-write-fetch-head "$remote_url" "$main_oid" </dev/null
+    fi
+  fi
+
+  if [ "$remote_ref" = "$main_ref" ] && ! git merge-base --is-ancestor "$main_oid" "$local_oid"; then
+    printf '%s\n' 'Push blocked: main has commits absent from this push. Integrate main and retry.' >&2
+    exit 1
+  fi
+  if ! merged_tree=$(git merge-tree --write-tree --name-only "$main_oid" "$local_oid"); then
+    printf '%s\n' 'Push blocked: integrate main and resolve these Git conflicts:' "$merged_tree" >&2
+    exit 1
+  fi
+  if ! git diff --quiet "$main_oid" "$merged_tree" -- "$migrations"; then
+    if [ -x backend/.venv/Scripts/python.exe ]; then
+      python=backend/.venv/Scripts/python.exe
+    elif [ -x backend/.venv/bin/python ]; then
+      python=backend/.venv/bin/python
+    elif command -v python >/dev/null 2>&1 && python -c 'import alembic' >/dev/null 2>&1; then
+      python=python
+    elif command -v python3 >/dev/null 2>&1 && python3 -c 'import alembic' >/dev/null 2>&1; then
+      python=python3
+    else
+      printf '%s\n' 'Push blocked: install the backend Python dependencies to check the migration graph.' >&2
+      exit 1
+    fi
+    "$python" backend/scripts/check_revision_conflicts.py --tree "$merged_tree"
+  fi
+done

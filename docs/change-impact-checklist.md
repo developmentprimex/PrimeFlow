@@ -623,9 +623,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 - Renditja e pikave në M1 Start of Day përdoret edhe nga preview-ja, teksti
   dhe emaili me bashkëngjitjet Word/PNG, në dërgimin manual dhe automatik.
   Tabela automatike «A KA KOMENTE NE PF?» qëndron mes reagimeve të GA dhe
-  Notes. Gjenerimi merr ngjarjet e komentit te një simbol nga 16:30 e ditës
-  së mëparshme deri në kohën e gjenerimit për datën e raportit. Ndryshimi
-  vetëm i simbolit dhe komenti pa simbol nuk krijojnë rresht. Kontrollo që
+  Notes. Gjenerimi merr komentet e padiskutuara të detyrave, me ose pa
+  simbol, nga 16:30 e ditës së mëparshme deri në kohën e gjenerimit për
+  datën e raportit. Vetëm ndryshimi i simbolit nuk krijon rresht. Kontrollo që
   daljet e M1 përdorin tabelën e ruajtur, si edhe renditjen e pyetjeve të
   shtuara nga M1 ose Common View.
   Pyetja e fundit «A KA RIORGANIZIM?» ruan BZ M1 si checkbox PO/JO, komentin dhe përgjigjet
@@ -1076,11 +1076,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   ruajtura, rigjenerimi dhe importi i pyetjeve manuale. Kontrollo gjithashtu
   faqen M3, preview, emailin dhe bashkëngjitjet.
 
-- M3 End of Day: **SHIKO DET ME SIMBOLE NE 1H SHTYPI NESER** përdor të dhënat,
+- M3 End of Day: **SHIKO DET ME SIMBOLE OSE KOMENTE NE 1H SHTYPI NESER** përdor të dhënat,
   renditjen dhe tabelën e detyrave të SHTYPI Tomorrow për ditën tjetër të punës.
   Hapja dhe rifreskimi i raportit të sotëm marrin tabelën aktuale. Faqja krijon
   draftin e sotëm kur mungon. Raportet historike përdorin tabelën e ruajtur.
-  Fshehja e tabelës dhe zgjedhja e simboleve në faqen M3 veprojnë vetëm në pamjen e faqes.
+  Pamja e plotë përfshin edhe detyrat me koment pa simbol. Fshehja e tabelës dhe
+  zgjedhja e simboleve në faqen M3 veprojnë vetëm në pamjen e faqes.
   Kontrollo filtrin për të gjitha simbolet, faqen M3, preview, emailin, Word dhe PNG.
 
 - M2 Post-Break: **DET TE SHTYERA TE HV ME GA** lexon ndryshimet e auditit
@@ -1974,7 +1975,8 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Simbolet dhe komentet për të njëjtin tekst, si edhe njohjen e komenteve
   të redaktuara si të reja. Njoftimet dhe konfirmimet e përgjegjësve përdorin
   `task_marker_comment_inbox`. M1 «A KA KOMENTE NE PF?» përdor historikun
-  `task_symbol_comment_events`. SHTYPI lexon komentin e detyrës.
+  `task_symbol_comment_events`, përfshirë komentet e ruajtura pa simbol.
+  SHTYPI dhe tabela për nesër në M3 lexojnë komentin aktiv të detyrës.
 - `GET /api/tasks` dhe `GET /api/tasks/{id}` (edhe MCP `list_tasks` dhe
   `get_task`) kthejnë `frequency` dhe `days` të shabllonit për detyrat sistemore
   (`task_template_schedule.py`); `3_MONTHS` del `QUARTERLY`, `6_MONTHS`

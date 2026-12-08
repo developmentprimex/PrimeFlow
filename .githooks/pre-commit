@@ -10,3 +10,5 @@ if [ -n "$blocked" ]; then
   printf '%s\n' 'Remove these paths from staging; keep them on disk. Do not use git add -f for these folders.' >&2
   exit 1
 fi
+
+git diff --cached --check

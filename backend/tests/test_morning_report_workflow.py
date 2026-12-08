@@ -228,7 +228,7 @@ class GaHvDvTodayTaskRowsTests(unittest.TestCase):
         ]
         sections = normalize_morning_report_sections([manual, *saved])
         self.assertEqual([section["section_key"] for section in sections], [manual["section_key"], *expected])
-        self.assertIn("(Asnje koment te simbolet)", next(section["body"] for section in sections if section["title"] == comments))
+        self.assertIn("(Asnje koment ne PF)", next(section["body"] for section in sections if section["title"] == comments))
         self.assertEqual(section_group_label("morning", comments, comments), "AUTO-FILLED FROM PRIMEFLOW")
         report_day = date(2026, 9, 1)
         document = Document(BytesIO(render_section_report_docx("M1", "M1", report_day, sections)))
@@ -243,12 +243,12 @@ class GaHvDvTodayTaskRowsTests(unittest.TestCase):
         regenerated = preserve_manual_sections(normalize_morning_report_sections([]), [
             {"title": comments, "section_key": comments, "body": "Dy komente për diskutim"},
         ], MANUAL_SECTION_TITLES)
-        self.assertIn("(Asnje koment te simbolet)", next(section["body"] for section in normalize_morning_report_sections(regenerated) if section["title"] == comments))
+        self.assertIn("(Asnje koment ne PF)", next(section["body"] for section in normalize_morning_report_sections(regenerated) if section["title"] == comments))
 
     def test_symbol_comments_use_a_saved_table_in_every_m1_format(self) -> None:
         report_day = date(2026, 9, 1)
         body = _symbol_comment_table([[
-            "1", "GA", "DEV", "AM", "SYS", "TODO", "!", "Verify task",
+            "1", "GA", "DEV", "AM", "SYS", "TODO", "-", "Verify task",
             "Only the saved comment", "01.09.2026 08:35",
         ]])
         sections = [{"title": GA_PF_COMMENTS_TITLE, "section_key": GA_PF_COMMENTS_TITLE, "body": body}]
@@ -268,7 +268,7 @@ class GaHvDvTodayTaskRowsTests(unittest.TestCase):
         zone = ZoneInfo("Europe/Budapest")
         generated_at = datetime(2026, 9, 7, 8, 35, tzinfo=zone)
         event = SimpleNamespace(
-            task_id="task", marker="P!", comment="New | comment",
+            task_id="task", marker="", comment="New | comment",
             created_at=datetime(2026, 9, 6, 16, 30, tzinfo=zone),
         )
         task = self._task("Review task", id="task", one_h_marker="F")
@@ -284,6 +284,7 @@ class GaHvDvTodayTaskRowsTests(unittest.TestCase):
             datetime(2026, 9, 6, 16, 30, tzinfo=zone), generated_at, datetime(2026, 9, 8, tzinfo=zone),
         ])
         self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][6], "-")
         self.assertEqual(rows[0][7:], ["Review task", "New ｜ comment", "06.09.2026 16:30"])
 
     def test_physical_ga_includes_the_report_day_within_the_local_task_range(self) -> None:

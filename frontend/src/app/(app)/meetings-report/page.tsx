@@ -31,7 +31,7 @@ type Recipients = { to: string[]; cc: string[]; bcc: string[] }
 type RecipientInputs = { to: string; cc: string; bcc: string }
 type EditingSection = { index: number; title: string; lines: string[] }
 const MANUAL_PLACEHOLDER = "(Ploteso manualisht)"
-const TOMORROW_SYMBOLS_TITLE = "SHIKO DET ME SIMBOLE NE 1H SHTYPI NESER"
+const TOMORROW_SYMBOLS_TITLE = "SHIKO DET ME SIMBOLE OSE KOMENTE NE 1H SHTYPI NESER"
 const HV_DONE_TITLE = "DET DONE TE HV"
 const HV_TOMORROW_TITLE = "N- DET HV"
 const PAUSED_TOMORROW_TITLE = "N- DET NE PAUZE"
@@ -94,7 +94,8 @@ function compactSectionTitle(value: string) {
 
 function canonicalMeetingsSectionTitle(title: string) {
   const key = compactSectionTitle(title)
-  if (key.replace(/^(?:MANUAL)?\d*/, "") === compactSectionTitle(TOMORROW_SYMBOLS_TITLE)) {
+  const sectionKey = key.replace(/^(?:MANUAL)?\d*/, "")
+  if (sectionKey === compactSectionTitle(TOMORROW_SYMBOLS_TITLE) || sectionKey === "SHIKODETMESIMBOLENE1HSHTYPINESER") {
     return TOMORROW_SYMBOLS_TITLE
   }
   if (key === compactSectionTitle("DET NE PROCES SISTEMIT - SYSTEM TASKS REPORT - LATE?")) {
