@@ -256,3 +256,60 @@ class KnowledgeIntakeTests(IsolatedAsyncioTestCase):
             with self.subTest(payload=str(payload)[:60]):
                 response = await self.client.post(f"{self.path}/originals/submit", json=payload)
                 self.assertEqual(response.status_code, 422, response.text)
+
+    async def test_large_original_goes_in_parts_under_current_account(self):
+        self.authenticate()
+        upload = uuid4().hex
+        part = b"%PDF-1.7" + bytes(range(256)) * 100
+        calls = []
+
+        def handle(request):
+            calls.append(request.url.path.rsplit("/", 1)[-1])
+            self.assertEqual(request.headers["X-Knowledge-Proposals-Secret"], self.secret)
+            if request.url.path.endswith("/part"):
+                self.assertEqual(dict(request.url.params), {"author_id": str(self.user.id), "id": upload, "offset": "0"})
+                self.assertEqual(request.content, part)
+                return httpx.Response(409 if len(calls) > 2 else 200, json={"received": len(part)})
+            body = json.loads(request.content)
+            self.assertEqual(body["author_id"], str(self.user.id))
+            if request.url.path.endswith("/start"):
+                self.assertEqual(body, {"author_id": str(self.user.id), "project_id": "MST",
+                                        "name": "Agentic AI.pdf", "size": 98 * 1024 * 1024})
+                return httpx.Response(200, json={"id": upload, "chunk_size": 8 * 1024 * 1024, "received": 0})
+            self.assertEqual(body, {"author_id": str(self.user.id), "id": upload})
+            return httpx.Response(200, json={"draft_id": self.draft_id, "name": "Agentic AI.pdf"})
+
+        client_class = httpx.AsyncClient
+        self.enterContext(patch.object(settings, "KNOWLEDGE_PROPOSALS_INTERNAL_URL", self.service_url))
+        self.enterContext(patch.object(settings, "KNOWLEDGE_PROPOSALS_INTERNAL_SECRET", SecretStr(self.secret)))
+        self.enterContext(patch("app.api.routers.knowledge_proposals.httpx.AsyncClient",
+                                side_effect=lambda **kwargs: client_class(transport=httpx.MockTransport(handle))))
+        uploads = f"{self.path}/originals/uploads"
+        response = await self.client.post(uploads, json={"project_id": "MST", "name": "Agentic AI.pdf",
+                                                         "size": 98 * 1024 * 1024, "author_id": "x"})
+        self.assertEqual(response.status_code, 422, "the author comes from the session only")
+        response = await self.client.post(uploads, json={"project_id": "MST", "name": "Agentic AI.pdf",
+                                                         "size": 98 * 1024 * 1024})
+        self.assertEqual(response.json()["id"], upload)
+        response = await self.client.put(f"{uploads}/{upload}", params={"offset": 0}, content=part)
+        self.assertEqual((response.status_code, response.json()), (200, {"received": len(part)}))
+        # A part sent again after a lost answer: the browser learns how much has arrived.
+        response = await self.client.put(f"{uploads}/{upload}", params={"offset": 0}, content=part)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["received"], len(part))
+        response = await self.client.post(f"{uploads}/{upload}/finish")
+        self.assertEqual(response.json()["draft_id"], self.draft_id)
+        response = await self.client.delete(f"{uploads}/{upload}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(calls, ["start", "part", "part", "finish", "cancel"])
+        for method, url, kwargs in (
+            ("POST", uploads, {"json": {"project_id": "MST", "name": "virus.exe", "size": 5}}),
+            ("POST", uploads, {"json": {"project_id": "MST", "name": "a.pdf", "size": 9 * 1024 ** 3}}),
+            ("PUT", f"{uploads}/{upload}", {"params": {"offset": 0}, "content": b""}),
+            ("PUT", f"{uploads}/not-an-id", {"params": {"offset": 0}, "content": b"x"}),
+            ("PUT", f"{uploads}/{upload}", {"params": {"offset": 0}, "content": b"x" * (8 * 1024 * 1024 + 1)}),
+        ):
+            with self.subTest(url=url, kwargs=str(kwargs)[:50]):
+                response = await self.client.request(method, url, **kwargs)
+                self.assertIn(response.status_code, (413, 422), response.text)
+        self.assertEqual(len(calls), 5, "refused requests never reach the service")

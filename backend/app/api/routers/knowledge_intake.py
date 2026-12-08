@@ -18,7 +18,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 from app.api.deps import get_current_user
 from app.api.routers.knowledge_proposals import (
     ATTACHMENT_TIMEOUT, MAX_ATTACHMENT_BASE64_BYTES, MAX_ATTACHMENT_BYTES, _people_response, _service_json,
-    _service_request, attachment_response, valid_attachment_name,
+    _service_part, _service_request, attachment_response, valid_attachment_name,
 )
 from app.db import get_db
 from app.models.enums import UserRole
@@ -62,6 +62,26 @@ _original_errors = {
     422: "Skedari nuk u pranua. Kontrollo llojin dhe që hapet pa gabime.",
     503: "Shërbimi i Knowledge PX nuk është i disponueshëm. Provo përsëri pas pak.",
 }
+# Files of any size up to 8 GB go in parts: the gateway takes about 32 MiB per request.
+MAX_LARGE_ORIGINAL_BYTES = 8 * 1024 ** 3
+ORIGINAL_PART_BYTES = 8 * 1024 * 1024
+_upload_errors = {
+    404: "Ngarkimi nuk gjendet më. Ngarkoje skedarin përsëri.",
+    409: "Skedari nuk ka arritur plotësisht. Provo përsëri.",
+    413: "Skedari është bosh ose më i madh se 8 GB.",
+    422: "Skedari nuk u pranua. Kontrollo llojin (PDF, Word, Excel, PowerPoint, TXT, MD, CSV) dhe që hapet pa gabime.",
+    425: "Skedari po përpunohet. Prit pak.",
+    503: "Shërbimi i Knowledge PX nuk është i disponueshëm. Provo përsëri pas pak.",
+}
+UploadId = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]
+
+
+class UploadStart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: Annotated[str, StringConstraints(pattern=PROJECT_ID_PATTERN)]
+    name: Annotated[str, StringConstraints(min_length=1, max_length=255)]
+    size: Annotated[int, Field(strict=True, ge=1, le=MAX_LARGE_ORIGINAL_BYTES)]
 
 
 class OriginalItem(BaseModel):
@@ -180,6 +200,45 @@ async def stage_original(request: Request, author: Author) -> JSONResponse:
             "data": base64.b64encode(data).decode("ascii"),
         },
     )
+
+
+@router.post("/originals/uploads")
+async def start_original_upload(payload: UploadStart, author: Author) -> JSONResponse:
+    """Open an upload in parts for a file of any size; it is staged like a single upload when it is complete."""
+    if not valid_attachment_name(payload.name) or PurePath(payload.name).suffix.lower() not in ORIGINAL_EXTENSIONS:
+        raise HTTPException(422, _upload_errors[422])
+    return await _service_request("POST", "/intake/originals/upload/start", timeout=15, errors=_upload_errors, json={
+        "author_id": str(author.id), "project_id": payload.project_id, "name": payload.name, "size": payload.size,
+    })
+
+
+@router.put("/originals/uploads/{upload_id}")
+async def upload_original_part(upload_id: UploadId, request: Request, author: Author,
+                               offset: int = Query(ge=0, le=MAX_LARGE_ORIGINAL_BYTES)) -> JSONResponse:
+    data = bytearray()
+    try:
+        async for chunk in _body_chunks(request, ORIGINAL_PART_BYTES):
+            data.extend(chunk)
+    except BodyTooLarge:
+        raise HTTPException(413, "Pjesa e skedarit është më e madhe se 8 MB.") from None
+    if not data:
+        raise HTTPException(422, "Pjesa e skedarit është bosh.")
+    return await _service_part("/intake/originals/upload/part", errors=_upload_errors, content=bytes(data), params={
+        "author_id": str(author.id), "id": upload_id, "offset": offset,
+    })
+
+
+@router.post("/originals/uploads/{upload_id}/finish")
+async def finish_original_upload(upload_id: UploadId, author: Author) -> JSONResponse:
+    """The complete file is checked, its text read and its type suggested; asking again gives the same result."""
+    return await _service_request("POST", "/intake/originals/upload/finish", timeout=600, errors=_upload_errors,
+                                  json={"author_id": str(author.id), "id": upload_id})
+
+
+@router.delete("/originals/uploads/{upload_id}")
+async def cancel_original_upload(upload_id: UploadId, author: Author) -> JSONResponse:
+    return await _service_request("POST", "/intake/originals/upload/cancel", timeout=15, errors=_upload_errors,
+                                  json={"author_id": str(author.id), "id": upload_id})
 
 
 @router.post("/originals/submit")

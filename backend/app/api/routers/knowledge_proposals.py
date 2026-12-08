@@ -130,6 +130,30 @@ async def _service_request(method: str, suffix: str = "", **kwargs) -> JSONRespo
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
+async def _service_part(suffix: str, *, params: dict, content: bytes, errors: Mapping[int, str],
+                        timeout: int = 60) -> JSONResponse:
+    """Forward one part of a file. A 409 keeps how much the service already holds, so the browser can go on."""
+    url, secret = _service_config()
+    try:
+        async with asyncio.timeout(timeout):
+            async with httpx.AsyncClient(timeout=timeout, trust_env=False, follow_redirects=False) as client:
+                response = await client.post(f"{url}{suffix}", params=params, content=content, headers={
+                    "X-Knowledge-Proposals-Secret": secret, "Content-Type": "application/octet-stream"})
+        if response.status_code in (200, 409):
+            body = response.json()
+            if not isinstance(body, dict) or not isinstance(body.get("received"), int):
+                raise ValueError("Invalid proposal service response")
+            result = {"received": body["received"]}
+            if response.status_code == 409:
+                result["detail"] = errors[409]
+            return JSONResponse(result, status_code=response.status_code, headers={"Cache-Control": "no-store"})
+        if response.status_code in errors:
+            raise HTTPException(status_code=response.status_code, detail=errors[response.status_code])
+        raise ValueError("Unexpected proposal service status")
+    except (httpx.HTTPError, TimeoutError, ValueError):
+        raise HTTPException(status_code=503, detail=errors.get(503, _unavailable)) from None
+
+
 def _user_id(value: object) -> UUID | None:
     try:
         return UUID(str(value))

@@ -13,11 +13,14 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useAuth } from "@/lib/auth"
 import { DOC_TYPES, docType, knowledgeFolder, type DocTypeCode } from "@/lib/knowledge-doc-types"
+import { MAX_RETRIES, pause, responseDetail, retryable, sendParts } from "@/lib/upload-in-parts"
 
 const originalsPath = "/knowledge/intake/originals"
 const maxFiles = 50
 const megabyte = 1024 * 1024
-const maxFileSize = 30 * megabyte
+const maxFileSize = 8 * 1024 * megabyte
+// Above this a file goes in parts: the gateway takes about 32 MB per request.
+const partsFrom = 25 * megabyte
 const accepted = [".pdf", ".docx", ".xlsx", ".xlsm", ".pptx", ".txt", ".md", ".csv"]
 const selectClass = "border-input bg-background focus-visible:ring-ring/50 h-9 w-full rounded-md border px-3 text-sm shadow-xs focus-visible:ring-[3px] focus-visible:outline-none"
 
@@ -35,6 +38,7 @@ type Row = {
   key: string
   file: File
   state: "waiting" | "uploading" | "ready" | "failed" | "sending" | "sent"
+  sent?: number
   staged?: Staged
   title: string
   type: DocTypeCode | ""
@@ -50,7 +54,7 @@ const submitErrors: Record<number, string> = {
 const errorsByStatus: Record<number, string> = {
   401: "Sesioni ka skaduar. Hyr përsëri në PrimeFlow.",
   403: "Llogaria jote nuk ka qasje në këtë projekt.",
-  413: "Skedari është bosh ose më i madh se 30 MB.",
+  413: "Skedari është bosh ose më i madh se 8 GB.",
   429: "Ka shumë kërkesa. Provo përsëri pas pak.",
   503: "Shërbimi i Knowledge PX nuk është i disponueshëm. Provo përsëri pas pak.",
 }
@@ -69,6 +73,7 @@ async function readJson<T>(request: Promise<Response>, fallback: string): Promis
 
 function prettySize(bytes: number) {
   const size = bytes / 1024
+  if (size >= 1024 * 1024) return `${(size / 1024 / 1024).toFixed(1)} GB`
   return size < 1024 ? `${Math.max(1, Math.round(size))} KB` : `${(size / 1024).toFixed(1)} MB`
 }
 
@@ -77,13 +82,16 @@ function fileProblem(file: File) {
   if (isVideo(name)) return "Videot ngarkohen te Dosjet e serverit → Shto video, pa transkript dhe pa ndryshime."
   if (!accepted.some((extension) => name.endsWith(extension))) return "Ky lloj skedari nuk pranohet."
   if (file.size === 0) return "Skedari është bosh."
-  if (file.size > maxFileSize) return "Skedari është më i madh se 30 MB."
+  if (file.size > maxFileSize) return "Skedari është më i madh se 8 GB."
   return ""
 }
 
 function StateBadge({ row }: { row: Row }) {
   if (row.state === "waiting") return <Badge variant="outline">Në radhë</Badge>
-  if (row.state === "uploading") return <Badge variant="outline"><Loader2 className="size-3 animate-spin" aria-hidden="true" />Po ngarkohet</Badge>
+  if (row.state === "uploading") {
+    const percent = row.file.size > partsFrom && row.sent !== undefined ? ` ${Math.floor((row.sent / row.file.size) * 100)}%` : ""
+    return <Badge variant="outline"><Loader2 className="size-3 animate-spin" aria-hidden="true" />Po ngarkohet{percent}</Badge>
+  }
   if (row.state === "sending") return <Badge variant="outline"><Loader2 className="size-3 animate-spin" aria-hidden="true" />Po dërgohet</Badge>
   if (row.state === "sent") return <Badge className="bg-emerald-600 text-white"><CheckCircle2 className="size-3" aria-hidden="true" />U dërgua</Badge>
   if (row.state === "failed") return <Badge variant="destructive">Gabim</Badge>
@@ -120,17 +128,61 @@ export function BulkUpload() {
     setRows((current) => current.map((row) => row.key === key ? { ...row, ...change } : row))
   }
 
+  const uploading = rows.some((row) => row.state === "uploading")
+  useEffect(() => {
+    if (!uploading) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault() }
+    window.addEventListener("beforeunload", warn)
+    return () => window.removeEventListener("beforeunload", warn)
+  }, [uploading])
+
+  /** A large file goes in parts; the server then reads it like a single upload. Removing the row stops it. */
+  async function stageInParts(key: string, file: File, projectId: string): Promise<{ ok: true; value: Staged } | { ok: false; error: string }> {
+    const start = await readJson<{ id: string; chunk_size: number }>(apiFetch(`${originalsPath}/uploads`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project_id: projectId, name: file.name, size: file.size }),
+    }), "Ngarkimi nuk filloi.")
+    if (!start.ok) return start
+    const url = `${originalsPath}/uploads/${start.value.id}`
+    try {
+      await sendParts({ apiFetch, url, file, chunk: start.value.chunk_size, onProgress: (sent) => update(key, { sent }),
+        stopped: () => removed.current.has(key) })
+      for (let failures = 0, waits = 0; ;) {
+        const response = await apiFetch(`${url}/finish`, { method: "POST" }).catch(() => null)
+        if (response?.ok) return { ok: true, value: await response.json() as Staged }
+        if (response?.status === 425 && waits < 400) {
+          // The server is still reading the file (a large PDF can take a while).
+          waits += 1
+          await pause(2)
+          continue
+        }
+        if (!retryable(response)) return { ok: false, error: await responseDetail(response!, "Skedari nuk u ruajt.") }
+        failures += 1
+        if (failures > MAX_RETRIES) return { ok: false, error: "Skedari nuk u ruajt. Provo përsëri." }
+        await pause(failures)
+      }
+    } catch (failure) {
+      void apiFetch(url, { method: "DELETE" }).catch(() => null)
+      return { ok: false, error: failure instanceof Error ? failure.message : "Skedari nuk u ngarkua." }
+    }
+  }
+
   async function upload() {
     if (running.current) return
     running.current = true
     while (queue.current.length) {
       const next = queue.current.shift()!
       if (removed.current.has(next.key)) continue
-      update(next.key, { state: "uploading", error: undefined })
-      const form = new FormData()
-      form.set("project_id", next.project)
-      form.set("file", next.file)
-      const result = await readJson<Staged>(apiFetch(`${originalsPath}/stage`, { method: "POST", body: form }), "Skedari nuk u ngarkua.")
+      update(next.key, { state: "uploading", sent: 0, error: undefined })
+      let result: { ok: true; value: Staged } | { ok: false; error: string }
+      if (next.file.size > partsFrom) {
+        result = await stageInParts(next.key, next.file, next.project)
+      } else {
+        const form = new FormData()
+        form.set("project_id", next.project)
+        form.set("file", next.file)
+        result = await readJson<Staged>(apiFetch(`${originalsPath}/stage`, { method: "POST", body: form }), "Skedari nuk u ngarkua.")
+      }
       if (removed.current.has(next.key)) continue
       if (result.ok) {
         const staged = result.value
@@ -235,7 +287,7 @@ export function BulkUpload() {
           onDrop={(event) => { event.preventDefault(); setDragging(false); if (project) addFiles(Array.from(event.dataTransfer.files)) }}>
           <Upload className="size-6 text-muted-foreground" aria-hidden="true" />
           <span className="font-medium">{project ? "Tërhiq skedarët këtu ose kliko për t'i zgjedhur" : "Zgjidh fillimisht projektin"}</span>
-          <span className="text-xs text-muted-foreground">PDF, Word, Excel, PowerPoint, TXT, MD ose CSV, deri në 30 MB secili.</span>
+          <span className="text-xs text-muted-foreground">PDF, Word, Excel, PowerPoint, TXT, MD ose CSV, të çdo madhësie (deri në 8 GB secili).</span>
           <Input id="bulk-files" type="file" multiple accept={accepted.join(",")} className="sr-only" disabled={!project}
             onChange={(event) => { addFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = "" }} />
         </label>

@@ -6,13 +6,13 @@ import { CheckCircle2, Film, Upload } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useAuth } from "@/lib/auth"
+import { MAX_RETRIES, pause, responseDetail, retryable, sendParts } from "@/lib/upload-in-parts"
 import { cn } from "@/lib/utils"
 
 export const VIDEO_EXTENSIONS = [".mp4", ".mov", ".m4v", ".webm", ".avi", ".mkv", ".wmv", ".mpg", ".mpeg"]
 const MAX_VIDEO_BYTES = 8 * 1024 ** 3
 const TRAINING_FOLDER = "04_TRAJNIME"
 const VIDEO_FOLDER = "VIDEO"
-const MAX_RETRIES = 8
 
 export function isVideo(name: string) {
   const lower = name.toLowerCase()
@@ -36,8 +36,6 @@ function formatSize(bytes: number) {
   if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
   return `${Math.max(1, Math.round(bytes / 1024))} KB`
 }
-
-const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms))
 
 type Row = { file: File; sent: number; status: "waiting" | "sending" | "done" | "error"; error?: string }
 
@@ -68,11 +66,6 @@ export function VideoUpload({ files, path, structurePath, onClose }: {
   const update = (index: number, change: Partial<Row>) =>
     setRows((current) => current.map((row, i) => (i === index ? { ...row, ...change } : row)))
 
-  async function detail(response: Response, fallback: string) {
-    const body = await response.json().catch(() => null)
-    return typeof body?.detail === "string" ? body.detail : fallback
-  }
-
   async function folders(folder: string): Promise<string[] | null> {
     const response = await apiFetch(`${structurePath}/files?${new URLSearchParams({ path: folder })}`, { cache: "no-store" })
     if (response.status === 404) return null
@@ -84,7 +77,7 @@ export function VideoUpload({ files, path, structurePath, onClose }: {
     const response = await apiFetch(`${structurePath}/folders`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: parent, name }),
     })
-    if (!response.ok && response.status !== 409) throw new Error(await detail(response, `Dosja ${name} nuk u krijua.`))
+    if (!response.ok && response.status !== 409) throw new Error(await responseDetail(response, `Dosja ${name} nuk u krijua.`))
   }
 
   /** Make sure unit/04_TRAJNIME/VIDEO exists and return its real path. */
@@ -108,43 +101,19 @@ export function VideoUpload({ files, path, structurePath, onClose }: {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path: folder, name: file.name, size: file.size }),
     })
-    if (!start.ok) throw new Error(await detail(start, "Ngarkimi nuk filloi."))
+    if (!start.ok) throw new Error(await responseDetail(start, "Ngarkimi nuk filloi."))
     const { id, chunk_size: chunk } = await start.json() as { id: string; chunk_size: number }
     const url = `${structurePath}/videos/${id}`
     try {
-      let offset = 0
-      let failures = 0
-      const retry = async (message: string) => {
-        failures += 1
-        if (failures > MAX_RETRIES) throw new Error(message)
-        await sleep(Math.min(2000 * failures, 15000))
-      }
-      while (offset < file.size) {
-        if (stopped.current) throw new Error("U ndal.")
-        const response = await apiFetch(`${url}?offset=${offset}`, {
-          method: "PUT", headers: { "Content-Type": "application/octet-stream" },
-          body: file.slice(offset, Math.min(offset + chunk, file.size)),
-        }).catch(() => null)
-        const body = response ? await response.clone().json().catch(() => null) : null
-        if (response && (response.ok || response.status === 409) && typeof body?.received === "number") {
-          // 409: the server already holds more (a lost answer); continue from what it has.
-          offset = body.received
-          failures = 0
-          update(index, { sent: offset })
-          continue
-        }
-        if (response && response.status < 500 && ![408, 429].includes(response.status)) {
-          throw new Error(await detail(response, "Pjesa e videos nuk u pranua."))
-        }
-        await retry("Lidhja u ndërpre disa herë. Provo përsëri.")
-      }
+      await sendParts({ apiFetch, url, file, chunk, onProgress: (sent) => update(index, { sent }), stopped: () => stopped.current })
       for (let attempt = 0; ; attempt += 1) {
         const done = await apiFetch(`${url}/finish`, { method: "POST" }).catch(() => null)
         if (done?.ok) return
         // After a lost answer the upload may already be saved; then it is no longer open.
         if (done?.status === 404 && attempt > 0) return
-        if (done && done.status < 500) throw new Error(await detail(done, "Videoja nuk u ruajt."))
-        await retry("Videoja nuk u ruajt. Provo përsëri.")
+        if (!retryable(done)) throw new Error(await responseDetail(done!, "Videoja nuk u ruajt."))
+        if (attempt >= MAX_RETRIES) throw new Error("Videoja nuk u ruajt. Provo përsëri.")
+        await pause(attempt + 1)
       }
     } catch (failure) {
       void apiFetch(url, { method: "DELETE" }).catch(() => null)
