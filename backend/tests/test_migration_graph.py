@@ -21,6 +21,12 @@ def migration_scripts() -> ScriptDirectory:
 
 
 class MigrationGraphTests(unittest.TestCase):
+    def test_deployed_meeting_note_pages_upgrade_to_mailbox_rules(self) -> None:
+        scripts = migration_scripts()
+        deployed = "0238_meeting_note_pages"
+        rules = "0239_mailbox_email_rules"
+        self.assertEqual([step.revision.revision for step in scripts._upgrade_revs(rules, deployed)], [rules])
+
     def test_production_preflight_accepts_known_revisions(self) -> None:
         scripts = migration_scripts()
         head = scripts.get_current_head()

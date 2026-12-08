@@ -17,6 +17,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_admin
+from app.api.routers.mailbox_email_rules import router as mailbox_email_rules_router
 from app.auth.security import ALGORITHM
 from app.config import settings
 from app.db import get_db
@@ -42,6 +43,7 @@ from app.services.report_inboxes import (
 
 
 router = APIRouter()
+router.include_router(mailbox_email_rules_router)
 gmail_router = APIRouter()
 _CALLBACK_PATH = "/api/microsoft-mail/callback"
 _GMAIL_CALLBACK_PATH = "/api/gmail-mail/callback"

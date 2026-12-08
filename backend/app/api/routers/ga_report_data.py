@@ -25,6 +25,7 @@ from app.models.ga_device_reaction import GaDeviceReaction
 from app.models.discord_assistant import DiscordLink
 from app.models.discord_m3_question import DiscordM3Question
 from app.models.m1_reporting_points import M1ReportingPointsReport
+from app.models.morning_report_draft import MorningReportDraft
 from app.models.task import Task
 from app.models.task_assignee import TaskAssignee
 from app.models.user import User
@@ -36,6 +37,8 @@ from app.services.m1_reporting_points import (
     REORGANIZATION_FORM_KEY, REORGANIZATION_FORM_TEXT_LIMIT, locked_report,
     reorganization_form_body, reorganization_form_values,
 )
+from app.services.development_reorganization import read_development_reorganization
+from app.services.morning_report import REORGANIZATION_TITLE, _canonical_section_title
 from app.services.primeflow_report import report_timezone
 
 router = APIRouter()
@@ -117,6 +120,44 @@ async def m1_reorg_read(date: date, db: ReportDB, user: ReportUser) -> dict:
         select(M1ReportingPointsReport.manual_answers).where(M1ReportingPointsReport.report_date == date)
     )).scalar_one_or_none()
     return reorg_response(date, answers or {})
+
+
+def department_reorg_status(source: str, body: str | None) -> dict:
+    """Parse a saved "A KA RIORGANIZIM?" form. Unsaved forms report filled=false."""
+    saved = body is not None and body.strip() not in {"", "(Ploteso manualisht)"}
+    fields = reorganization_form_values(body or "")
+    for key in ("discussion", "underload", "overload"):
+        fields[key] = fields[key].lower()
+    fields = {key: value.strip() if key in {"comment", "plan", "cause"} else value for key, value in fields.items()}
+    flags = [fields[key] == "po" for key in ("discussion", "underload", "overload")]
+    filled = saved and (any(flags) or any(fields[key] for key in ("comment", "plan", "cause")))
+    return {
+        "source": source,
+        "filled": filled,
+        "needs_reorganization": (fields["underload"] == "po" or fields["overload"] == "po") if filled else None,
+        **fields,
+    }
+
+
+@router.get("/m1/reorg/departments")
+async def m1_reorg_departments(date: date, db: ReportDB, user: ReportUser) -> dict:
+    """ZHV: Development > Meetings form. PCM/DG: M1 Start of Day question "A KA RIORGANIZIM?"."""
+    ensure_assistant_user(user)
+    development = await read_development_reorganization(db, "m1", date) or None
+    sections = (await db.scalar(
+        select(MorningReportDraft.sections).where(MorningReportDraft.report_date == date)
+    )) or []
+    morning = next((
+        section.get("body") for section in sections
+        if REORGANIZATION_TITLE in {
+            _canonical_section_title(section.get("section_key") or ""),
+            _canonical_section_title(section.get("title") or ""),
+        }
+    ), None)
+    return {"date": date, "departments": [
+        {"department": "ZHV", **department_reorg_status("Development > Meetings: A KA RIORGANIZIM?", development)},
+        {"department": "PCM/DG", **department_reorg_status("M1 Start of Day: A KA RIORGANIZIM?", morning)},
+    ]}
 
 
 class ReorgInput(BaseModel):

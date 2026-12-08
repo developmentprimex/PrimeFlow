@@ -559,6 +559,21 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   M1 PIKAT, 1H Reports, 1H SHTYPI Tomorrow dhe Development M1/M2/M3.
   Tabelat burimore të M1 dhe M2 vazhdojnë të përdorin intervalet e raporteve.
 
+- «Rregullat e emailit» për INFO PX janë në menunë kryesore pranë PX Notes.
+  Çdo përdorues i kyçur mund të shohë, provojë, krijojë, editojë dhe ndryshojë
+  statusin e rregullave të përbashkëta. Rregullat e reja ruhen joaktive.
+  Prova përdor dërguesin dhe subjektin e
+  Inbox-it për 7 ditët e fundit. Leximi i përbashkët i INFO PX zbaton rregullat
+  aktive para kërkesës për trupin e mesazhit, si në sinkronizimin automatik,
+  ashtu edhe në M1 Start of Day dhe gjatë gjenerimit të M2 Post-Break. PX Notes
+  të importuara më herët dhe snapshot-et e ruajtura të M2 ruhen. Kontrollo
+  importin e ri, Excel-in e PX Notes, M1 PIKAT, 1H Reports, 1H SHTYPI Tomorrow
+  dhe shënimet në Development M1/M2/M3. Tabela e email-eve në Development M2
+  lexon vetëm EM IT, e cila përdor konfigurimin e vet. Verifiko edhe HOMEFACE,
+  PX EU dhe përjashtimin ekzistues të shënimeve të emailit nga API-ja publike.
+  Migrimi `0239_mailbox_email_rules` vjen pas `0238_meeting_note_pages`.
+  Kur mungon tabela, lista e rregullave shfaq statusin e migrimit në pritje.
+
 - Pika 5 e M1 shfaq tabelat e kutive postare. Normalizimi heq tabelat e
   vjetra të detyrave EM nga draftet e ruajtura, pamja paraprake dhe
   përmbajtja e email-it dhe e eksporteve të M1. Kontrollo që tabela e

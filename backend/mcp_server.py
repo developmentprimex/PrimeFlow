@@ -153,7 +153,7 @@ ASSISTANT_TOOLS = frozenset({
     "ga_time_table", "ga_discord_mentions", "ga_discord_mentions_feed", "ga_discord_mention_attachments", "ga_discord_mark",
     "ga_discord_attachment_content",
     "ga_discord_reply", "ga_discord_react",
-    "ga_report_links", "ga_m1_reorg_get", "ga_m1_reorg", "ga_1h_comments", "ga_1h_comment_mark",
+    "ga_report_links", "ga_m1_reorg_get", "ga_m1_reorg_departments", "ga_m1_reorg", "ga_1h_comments", "ga_1h_comment_mark",
     "ga_devices", "ga_device_mark", "ga_px_tasks", "ga_iphone_notes", "ga_iphone_note_mark",
     "mira_status", "mira_start", "mira_stop", "get_meeting_transcript",
 })
@@ -166,7 +166,7 @@ ASSISTANT_ONLY_TOOLS = frozenset({
     "ga_time_table", "ga_discord_mentions", "ga_discord_mentions_feed", "ga_discord_mention_attachments", "ga_discord_mark",
     "ga_discord_attachment_content",
     "ga_discord_reply", "ga_discord_react",
-    "ga_report_links", "ga_m1_reorg_get", "ga_m1_reorg", "ga_1h_comments", "ga_1h_comment_mark",
+    "ga_report_links", "ga_m1_reorg_get", "ga_m1_reorg_departments", "ga_m1_reorg", "ga_1h_comments", "ga_1h_comment_mark",
     "ga_devices", "ga_device_mark", "ga_px_tasks", "ga_iphone_notes", "ga_iphone_note_mark",
     "mira_status", "mira_start", "mira_stop", "get_meeting_transcript",
 })
@@ -3282,6 +3282,16 @@ async def ga_report_links(date: str) -> Any:
 async def ga_m1_reorg_get(date: str) -> Any:
     """Read M1 Pikat reorganization for an ISO date. Returns the legacy answer, comment and any saved form fields."""
     return await _request("GET", "/api/ga-assistant/m1/reorg", params={"date": date})
+
+
+@_tool(read_only=True)
+async def ga_m1_reorg_departments(date: str) -> Any:
+    """Read "A KA RIORGANIZIM?" by department for an ISO date: ZHV from Development > Meetings, PCM/DG from M1 Start of Day question 18.
+
+    Each row has filled (false when not completed), needs_reorganization (underload or overload is po; null when not filled),
+    discussion (BZ M1), comment, underload, overload, plan and cause.
+    """
+    return await _request("GET", "/api/ga-assistant/m1/reorg/departments", params={"date": date})
 
 
 @_tool()

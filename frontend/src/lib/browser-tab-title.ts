@@ -4,6 +4,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/dashboard": "Dashboard",
   "/common": "Common View",
   "/ga-ka-notes": "PX Notes",
+  "/email-rules": "Rregullat e emailit",
   "/next-week-plan": "PX JAV",
   "/admin-tasks": "Admin Tasks",
   "/waiting-confirmation-ga": "WFC INT",

@@ -12,12 +12,15 @@ from typing import Literal
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.integrations import gmail_mail, homeface_mail, microsoft_mail as graph
+from app.models.mailbox_email_rule import MailboxEmailRule
 from app.models.microsoft_mail_token import MicrosoftMailToken
+from app.schemas.mailbox_email_rule import MailboxEmailConditions
 from app.services.primeflow_report import report_timezone
 
 OAuthMailSource = Literal["info-px", "it", "px-eu"]
@@ -100,6 +103,22 @@ async def report_inbox_statuses(db: AsyncSession) -> dict[MailSource, dict[str, 
     return statuses
 
 
+async def preview_info_px_rule(db: AsyncSession, rule: MailboxEmailConditions, *, limit: int) -> list[dict] | None:
+    mailbox = report_mailbox("info-px")
+    if not _configured(mailbox):
+        return None
+    row = await db.get(MicrosoftMailToken, mailbox.token_id)
+    if row is None:
+        return None
+
+    now = datetime.now(timezone.utc)
+    async with asyncio.timeout(25), httpx.AsyncClient(timeout=12) as client:
+        token = await _access_token(db, client, row, mailbox)
+        return await graph.preview_inbox(
+            client, token, report_timezone(), window=(now - timedelta(days=7), now), matches=rule.matches, limit=limit,
+        )
+
+
 async def read_report_inbox(
     db: AsyncSession, source: MailSource, report_day: date, *,
     window: tuple[datetime, datetime] | None = None,
@@ -127,6 +146,16 @@ async def read_report_inbox(
             if row is None:
                 return payload
             payload["connected"] = True
+            if source == "info-px":
+                rows = await db.scalars(select(MailboxEmailRule).where(
+                    MailboxEmailRule.source == source, MailboxEmailRule.is_active.is_(True),
+                ))
+                rules = [MailboxEmailConditions.model_validate(rule) for rule in rows]
+                if rules:
+                    def include_message(sender: str | None, subject: str | None) -> bool:
+                        return not any(rule.matches(sender, subject) for rule in rules)
+
+                    read_options["include_message"] = include_message
             async with httpx.AsyncClient(timeout=12) as client:
                 access_token = await _access_token(db, client, row, mailbox)
                 payload["messages"] = await provider.read_inbox(

@@ -27,6 +27,7 @@ import {
   FolderLock,
   Clock3,
   MailCheck,
+  MailX,
   Shield,
   PanelLeftClose,
   Gem,
@@ -93,6 +94,7 @@ const primaryItems: NavItem[] = [
     label: "PX Notes",
     icon: StickyNote,
   },
+  { href: "/email-rules", label: "Rregullat e emailit", icon: MailX },
   { href: "/mira", label: "Mira", icon: Brain },
   {
     href: "/next-week-plan",
