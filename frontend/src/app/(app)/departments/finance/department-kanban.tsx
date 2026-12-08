@@ -323,7 +323,10 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
     setError(null)
 
     try {
-      const [departmentsRes, usersRes] = await Promise.all([apiFetch("/departments"), apiFetch("/users")])
+      const [departmentsRes, usersRes] = await Promise.all([
+        apiFetch("/departments"),
+        apiFetch("/users", { cache: "no-store" }),
+      ])
       if (!departmentsRes.ok || !usersRes.ok) {
         throw new Error("Unable to load Finance department data.")
       }
@@ -342,7 +345,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
       setDepartment(financeDepartment)
       setUsers(nextUsers)
       setSelectedUserId((prev) => {
-        if (prev !== ALL_USERS_VALUE && nextUsers.some((entry) => entry.id === prev)) return prev
+        if (prev !== ALL_USERS_VALUE && nextUsers.some((entry) => entry.id === prev && entry.is_active)) return prev
         if (financeUsers.length === 1) return financeUsers[0]!.id
         return ALL_USERS_VALUE
       })
@@ -413,7 +416,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
       department_id: department.id,
       user_id: dailyReportUserId,
     })
-    const response = await apiFetch(`/reports/daily?${query.toString()}`)
+    const response = await apiFetch(`/reports/daily?${query.toString()}`, { cache: "no-store" })
     if (!response.ok) throw new Error("Unable to load today's Daily Report details.")
     setDailyReport((await response.json()) as DailyReportResponse)
   }, [apiFetch, dailyReportUserId, department?.id, setDailyReport, todayIso])
@@ -540,7 +543,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
     }
 
     return users
-      .filter((entry) => ids.has(entry.id))
+      .filter((entry) => entry.is_active && ids.has(entry.id))
       .sort((a, b) => (userLabel(a) || a.email).localeCompare(userLabel(b) || b.email))
   }, [users, visibleFinanceRows])
 
@@ -1156,10 +1159,12 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
         onOpenChange={(open) => {
           if (!open) setEditingTask(null)
         }}
-        onUpdated={(updatedTask) => {
+        onUpdated={async (updatedTask) => {
           handleTaskUpdated(updatedTask)
           void loadData()
-          if (filteredDepartmentReport) void refreshDailyReport()
+          if (showingPersonDailyReport) {
+            await refreshDailyReport().catch((error) => console.warn("Failed to refresh Finance Daily Report after saving:", error))
+          }
           if (updatedTask.title !== editingTask?.title) window.dispatchEvent(new Event("primex:tasks-changed"))
         }}
         showDescriptionField

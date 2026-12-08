@@ -2443,6 +2443,11 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   të kolegut në departamentin e vet. Kontrollo ndërrimin e personit, raportin
   e zgjedhur në print/Excel, komentet RLZ, simbolin, slotin dhe PO/JO për PM.
   Autori i ndryshimit dhe personi të cilit i përket përgjigjja ruhen veç.
+- Filtri i personit në këto katër pamje përdor listën aktive nga API-ja.
+  Development, Graphic Design dhe Product Content e marrin listën veç nga
+  kopja e ruajtur e faqes. Finance e rifreskon nga `/users`. Kontrollo
+  çaktivizimin pa ia hequr departamentin, një faqe të lënë hapur dhe kthimin
+  te lista e përbashkët kur personi i zgjedhur hiqet nga filtri.
   M2 PIKAT dhe Discord marrin përgjigjen e personit të zgjedhur.
 
 - My View dhe Daily Report i personit të zgjedhur në Department ngarkojnë
