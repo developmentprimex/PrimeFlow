@@ -1,5 +1,6 @@
 """Manage the server folders exposed by Knowledge PX → Struktura."""
 
+import json
 import os
 import re
 import shutil
@@ -12,7 +13,8 @@ from threading import Lock
 from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -35,8 +37,8 @@ UNIT_FOLDERS = (
     ("03_CHECKLISTA", "CHK", "Si punohet një detyrë hap pas hapi, përfshirë KO1/KO2"),
     ("04_TRAJNIME", "TRJ", "Materiale për të mësuar punën"),
     ("05_PROMPTS", "PRM", "Prompts të miratuar për AI"),
-    ("06_TEMPLATES", "pa ID", "Modelet bazë; nuk punohet mbi origjinalin"),
-    ("07_BURIME", "pa ID", "Burime, të dhëna, llogaritje dhe shembuj"),
+    ("06_TEMPLATES", "TPL", "Modelet bazë; nuk punohet mbi origjinalin"),
+    ("07_BURIME", "BRM", "Burime, të dhëna, llogaritje dhe shembuj; lexohen, por nuk janë rregull"),
 )
 UNIT_FOLDER_KEYS = {folder.casefold() for folder, _, _ in UNIT_FOLDERS}
 # Files managers may add from PrimeFlow; the same formats the Knowledge service reads, plus images.
@@ -352,6 +354,159 @@ def upload_file(_: Reviewer, path: str = Form(..., min_length=1, max_length=4096
         file.file.close()
     return JSONResponse({"path": target.relative_to(root).as_posix(), "size": size},
                         status_code=201, headers=PRIVATE_HEADERS)
+
+
+# Videos are saved byte for byte, sent in parts that fit the gateway limit.
+VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm", ".avi", ".mkv", ".wmv", ".mpg", ".mpeg"}
+MAX_VIDEO_BYTES = 8 * 1024**3
+VIDEO_CHUNK_BYTES = 8 * 1024 * 1024
+VIDEO_UPLOADS = ".uploads"
+VIDEO_UPLOAD_ID = re.compile(r"[0-9a-f]{32}")
+STALE_UPLOAD_SECONDS = 2 * 24 * 3600
+_video_lock = Lock()
+
+
+class VideoStart(BaseModel, extra="forbid"):
+    path: str = Field(min_length=1, max_length=4096)
+    name: str = Field(min_length=1, max_length=255)
+    size: int = Field(gt=0)
+
+
+def uploads_dir(root: Path) -> Path:
+    folder = root / VIDEO_UPLOADS
+    folder.mkdir(exist_ok=True)
+    if not ordinary(folder.lstat(), stat.S_ISDIR):
+        raise HTTPException(503, "Ngarkimi i videos nuk është i disponueshëm.")
+    return folder
+
+
+def remove_stale_uploads(folder: Path) -> None:
+    limit = datetime.now().timestamp() - STALE_UPLOAD_SECONDS
+    for item in folder.iterdir():
+        try:
+            if item.is_file() and item.stat().st_mtime < limit:
+                item.unlink()
+        except OSError:
+            pass
+
+
+def user_key(user: User) -> str:
+    return str(getattr(user, "id", "") or "")
+
+
+def video_upload(root: Path, upload_id: str, user: User) -> tuple[dict, Path, Path]:
+    if not VIDEO_UPLOAD_ID.fullmatch(upload_id):
+        raise HTTPException(404, "Ngarkimi nuk u gjet.")
+    folder = root / VIDEO_UPLOADS
+    meta_path, part = folder / f"{upload_id}.json", folder / f"{upload_id}.part"
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        received = part.stat().st_size
+    except (OSError, ValueError):
+        raise HTTPException(404, "Ngarkimi nuk u gjet ose ka skaduar. Fillo përsëri.") from None
+    if meta.get("user") != user_key(user):
+        raise HTTPException(404, "Ngarkimi nuk u gjet.")
+    meta["received"] = received
+    return meta, meta_path, part
+
+
+def name_taken(directory: Path, name: str) -> bool:
+    with os.scandir(directory) as siblings:
+        return any(entry.name.casefold() == name.casefold() for entry in siblings)
+
+
+@router.post("/structure/videos", status_code=201)
+def start_video(change: VideoStart, user: Reviewer) -> JSONResponse:
+    """Open an upload; the video arrives in parts and is published unchanged on finish."""
+    name = change.name.strip()
+    if not visible_name(name) or name != change.name:
+        raise HTTPException(422, "Emri i videos nuk është i vlefshëm.")
+    if Path(name).suffix.casefold() not in VIDEO_EXTENSIONS:
+        raise HTTPException(415, "Lejohen video MP4, MOV, M4V, WEBM, AVI, MKV, WMV dhe MPG.")
+    if change.size > MAX_VIDEO_BYTES:
+        raise HTTPException(413, "Videoja kalon kufirin prej 8 GB.")
+    if not can_change_files(change.path):
+        raise HTTPException(403, "Në këtë dosje nuk shtohen skedarë.")
+    root = structure_root()
+    directory = existing_path(root, change.path)
+    upload_id = uuid.uuid4().hex
+    try:
+        if name_taken(directory, name):
+            raise HTTPException(409, "Një skedar me këtë emër ekziston. Riemërtoje dhe provo përsëri.")
+        folder = uploads_dir(root)
+        remove_stale_uploads(folder)
+        (folder / f"{upload_id}.part").touch(exist_ok=False)
+        meta = {"path": change.path, "name": name, "size": change.size, "user": user_key(user)}
+        (folder / f"{upload_id}.json").write_text(json.dumps(meta), encoding="utf-8")
+    except PermissionError:
+        raise HTTPException(403, "PrimeFlow nuk ka leje shkrimi në këtë dosje.") from None
+    except OSError:
+        raise HTTPException(503, "Ngarkimi i videos nuk filloi.") from None
+    return JSONResponse({"id": upload_id, "chunk_size": VIDEO_CHUNK_BYTES, "received": 0},
+                        status_code=201, headers=PRIVATE_HEADERS)
+
+
+def append_part(root: Path, upload_id: str, user: User, offset: int, data: bytes) -> JSONResponse:
+    with _video_lock:
+        meta, _meta_path, part = video_upload(root, upload_id, user)
+        if offset != meta["received"]:
+            return JSONResponse({"detail": "Pjesa nuk përputhet; vazhdo nga madhësia e ruajtur.",
+                                 "received": meta["received"]}, status_code=409, headers=PRIVATE_HEADERS)
+        if offset + len(data) > meta["size"]:
+            raise HTTPException(422, "Videoja është më e madhe se sa u deklarua.")
+        try:
+            with part.open("ab") as handle:
+                handle.write(data)
+        except OSError:
+            raise HTTPException(503, "Pjesa e videos nuk u ruajt.") from None
+    return JSONResponse({"received": offset + len(data)}, headers=PRIVATE_HEADERS)
+
+
+@router.put("/structure/videos/{upload_id}")
+async def upload_video_part(upload_id: str, request: Request, user: Reviewer,
+                            offset: int = Query(ge=0)) -> JSONResponse:
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > VIDEO_CHUNK_BYTES:
+            raise HTTPException(413, "Pjesa e videos është shumë e madhe.")
+    if not data:
+        raise HTTPException(422, "Pjesa e videos është bosh.")
+    return await run_in_threadpool(append_part, structure_root(), upload_id, user, offset, bytes(data))
+
+
+@router.post("/structure/videos/{upload_id}/finish", status_code=201)
+def finish_video(upload_id: str, user: Reviewer) -> JSONResponse:
+    root = structure_root()
+    with _video_lock:
+        meta, meta_path, part = video_upload(root, upload_id, user)
+        if meta["received"] != meta["size"]:
+            return JSONResponse({"detail": "Videoja nuk është ngarkuar e plotë.", "received": meta["received"]},
+                                status_code=409, headers=PRIVATE_HEADERS)
+        with _mutation_lock:
+            directory = existing_path(root, meta["path"])
+            target = directory / meta["name"]
+            try:
+                if name_taken(directory, meta["name"]):
+                    raise HTTPException(409, "Një skedar me këtë emër ekziston. Riemërtoje dhe provo përsëri.")
+                part.rename(target)
+                meta_path.unlink(missing_ok=True)
+            except PermissionError:
+                raise HTTPException(403, "PrimeFlow nuk ka leje shkrimi në këtë dosje.") from None
+            except OSError:
+                raise HTTPException(503, "Videoja nuk u ruajt.") from None
+    return JSONResponse({"path": target.relative_to(root).as_posix(), "size": meta["size"]},
+                        status_code=201, headers=PRIVATE_HEADERS)
+
+
+@router.delete("/structure/videos/{upload_id}")
+def cancel_video(upload_id: str, user: Reviewer) -> JSONResponse:
+    root = structure_root()
+    with _video_lock:
+        _meta, meta_path, part = video_upload(root, upload_id, user)
+        part.unlink(missing_ok=True)
+        meta_path.unlink(missing_ok=True)
+    return JSONResponse({"cancelled": upload_id}, headers=PRIVATE_HEADERS)
 
 
 @router.delete("/structure/file")

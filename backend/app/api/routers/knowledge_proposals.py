@@ -27,9 +27,12 @@ from app.models.user import User
 router = APIRouter()
 ProposalStatus = Literal["PENDING", "PUBLISHED", "REJECTED"]
 Reviewer = Annotated[User, Depends(require_manager_or_admin)]
-MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
+# Originals sent with a bulk upload are kept up to 30 MiB (the public gateway takes about 32 MiB).
+MAX_ATTACHMENT_BYTES = 30 * 1024 * 1024
 MAX_ATTACHMENT_BASE64_BYTES = 4 * ((MAX_ATTACHMENT_BYTES + 2) // 3)
-ATTACHMENT_EXTENSIONS = {".pdf", ".docx", ".xlsx"}
+ATTACHMENT_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".xlsm", ".pptx", ".txt", ".md", ".csv"}
+# Reading a 30 MiB attachment from the Knowledge service takes longer than a plain request.
+ATTACHMENT_TIMEOUT = 60
 
 _unavailable = "Shërbimi i propozimeve nuk është i disponueshëm."
 _decision_errors = {
@@ -218,7 +221,7 @@ async def download_attachment(
     _: Reviewer,
 ) -> Response:
     result = await _service_json(
-        "GET", f"/{proposal_id.hex}/attachments/{sha256}",
+        "GET", f"/{proposal_id.hex}/attachments/{sha256}", timeout=ATTACHMENT_TIMEOUT,
         max_response_bytes=MAX_ATTACHMENT_BASE64_BYTES + 16 * 1024,
     )
     return attachment_response(result, sha256)

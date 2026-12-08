@@ -243,3 +243,57 @@ class KnowledgeStructureTests(IsolatedAsyncioTestCase):
         listing = (await self.client.get(f"{self.url}/files", params={"path": "02_PROJECTS/NEW"})).json()
         self.assertEqual(listing["files"][0]["name"], "00_START_HERE.txt")
         self.assertFalse(listing["files"][0]["can_delete"])
+
+    async def test_video_arrives_in_parts_and_is_saved_unchanged(self):
+        target = "02_PROJECTS/MST/04_TRAJNIME/VIDEO"
+        (self.root / target).mkdir(parents=True)
+        video = bytes(range(256)) * 40
+        started = await self.client.post(f"{self.url}/videos",
+                                         json={"path": target, "name": "Trajnim VS.mp4", "size": len(video)})
+        self.assertEqual(started.status_code, 201, started.text)
+        upload_id = started.json()["id"]
+        part_url = f"{self.url}/videos/{upload_id}"
+
+        first = await self.client.put(part_url, params={"offset": 0}, content=video[:4000])
+        self.assertEqual(first.json()["received"], 4000)
+        # A repeated part (lost answer) is refused with the size already stored, so the client resumes.
+        repeated = await self.client.put(part_url, params={"offset": 0}, content=video[:4000])
+        self.assertEqual((repeated.status_code, repeated.json()["received"]), (409, 4000))
+        early = await self.client.post(f"{part_url}/finish")
+        self.assertEqual(early.status_code, 409)
+        self.assertEqual([p.name for p in (self.root / target).iterdir()], [])
+        too_much = await self.client.put(part_url, params={"offset": 4000}, content=video[4000:] + b"x")
+        self.assertEqual(too_much.status_code, 422)
+        rest = await self.client.put(part_url, params={"offset": 4000}, content=video[4000:])
+        self.assertEqual(rest.json()["received"], len(video))
+        finished = await self.client.post(f"{part_url}/finish")
+        self.assertEqual(finished.status_code, 201, finished.text)
+        self.assertEqual(finished.json()["path"], f"{target}/Trajnim VS.mp4")
+        self.assertEqual((self.root / target / "Trajnim VS.mp4").read_bytes(), video)
+        self.assertEqual(list((self.root / ".uploads").iterdir()), [])
+        self.assertEqual((await self.client.post(f"{part_url}/finish")).status_code, 404)
+
+        # Same name, wrong type, too big, outside Knowledge PX and other users are refused.
+        for request, status in (
+            ({"path": target, "name": "trajnim vs.MP4", "size": 5}, 409),
+            ({"path": target, "name": "skript.exe", "size": 5}, 415),
+            ({"path": target, "name": "x.mov", "size": 9 * 1024**3}, 413),
+            ({"path": "06_GA_PRIVATE/private", "name": "x.mov", "size": 5}, 404),
+            ({"path": target, "name": "../x.mov", "size": 5}, 422),
+        ):
+            result = await self.client.post(f"{self.url}/videos", json=request)
+            self.assertEqual(result.status_code, status, request)
+        other = (await self.client.post(f"{self.url}/videos", json={"path": target, "name": "b.mov", "size": 3})).json()
+        self.user.id = "someone-else"
+        self.assertEqual((await self.client.put(f"{self.url}/videos/{other['id']}", params={"offset": 0},
+                                                content=b"abc")).status_code, 404)
+        del self.user.id
+        cancelled = await self.client.delete(f"{self.url}/videos/{other['id']}")
+        self.assertEqual(cancelled.status_code, 200)
+        self.assertEqual(list((self.root / ".uploads").iterdir()), [])
+        tree = (await self.client.get(self.url)).json()["folders"]
+        self.assertNotIn(".uploads", [node["name"] for node in tree])
+
+        self.user.role = UserRole.STAFF
+        blocked = await self.client.post(f"{self.url}/videos", json={"path": target, "name": "c.mp4", "size": 3})
+        self.assertEqual(blocked.status_code, 403)

@@ -1,13 +1,15 @@
 """Authenticated intake of files for Knowledge PX proposal drafts."""
 
 import base64
+import re
 from collections.abc import AsyncIterator
+from pathlib import PurePath
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 from python_multipart.exceptions import MultipartParseError
 from starlette.datastructures import UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,7 +17,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 
 from app.api.deps import get_current_user
 from app.api.routers.knowledge_proposals import (
-    MAX_ATTACHMENT_BASE64_BYTES, MAX_ATTACHMENT_BYTES, _people_response, _service_json,
+    ATTACHMENT_TIMEOUT, MAX_ATTACHMENT_BASE64_BYTES, MAX_ATTACHMENT_BYTES, _people_response, _service_json,
     _service_request, attachment_response, valid_attachment_name,
 )
 from app.db import get_db
@@ -26,6 +28,7 @@ router = APIRouter()
 Author = Annotated[User, Depends(get_current_user)]
 
 MAX_FILES = 5
+DRAFT_FILE_BYTES = 8 * 1024 * 1024
 MAX_TOTAL_BYTES = 20 * 1024 * 1024
 # Allow multipart framing above the file data limit and escaped Unicode in JSON.
 MAX_DRAFT_BODY = MAX_TOTAL_BYTES + 64 * 1024
@@ -43,6 +46,38 @@ _intake_errors = {
 }
 
 
+# DEF definim, RR rregullore, CHK checklistë (also the work steps and KO1/KO2), TRJ trajnim, PRM prompt,
+# TPL template (a model to fill in), BRM burim (reference material: read and cited, never a rule).
+DocType = Literal["DEF", "RR", "CHK", "TRJ", "PRM", "TPL", "BRM"]
+
+# Bulk upload: each original is sent on its own and published unchanged after approval.
+MAX_ORIGINAL_BODY = MAX_ATTACHMENT_BYTES + 64 * 1024
+MAX_ORIGINALS = 50
+ORIGINAL_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".xlsm", ".pptx", ".txt", ".md", ".csv"}
+_original_invalid = "Zgjidh projektin dhe ngarko një skedar PDF, Word, Excel, PowerPoint, TXT, MD ose CSV deri në 30 MB."
+_original_errors = {
+    404: "Projekti ose skedari nuk u gjet, ose nuk ke qasje.",
+    409: "Skedari ka ndryshuar gjendje. Ngarkoje përsëri.",
+    413: "Skedari është bosh ose më i madh se 30 MB.",
+    422: "Skedari nuk u pranua. Kontrollo llojin dhe që hapet pa gabime.",
+    503: "Shërbimi i Knowledge PX nuk është i disponueshëm. Provo përsëri pas pak.",
+}
+
+
+class OriginalItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    draft_id: UUID
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+    doc_type: DocType
+
+
+class OriginalsInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: Annotated[list[OriginalItem], Field(min_length=1, max_length=MAX_ORIGINALS)]
+
+
 class DraftInput(BaseModel):
     """The destination is not chosen: after approval the document lands in the folder of its type."""
 
@@ -56,8 +91,7 @@ class SubmitInput(BaseModel):
     draft_id: UUID
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
     content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50_000)]
-    # DEF definim, RR rregullore, CHK checklistë (also the work steps and KO1/KO2), TRJ trajnim, PRM prompt.
-    doc_type: Literal["DEF", "RR", "CHK", "TRJ", "PRM"]
+    doc_type: DocType
 
 
 class BodyTooLarge(MultiPartException):
@@ -92,9 +126,9 @@ async def _draft_files(request: Request) -> tuple[DraftInput, list[dict[str, str
             for upload in form.getlist("files"):
                 if not isinstance(upload, UploadFile) or not upload.filename or not valid_attachment_name(upload.filename):
                     raise HTTPException(422, _draft_invalid)
-                data = await upload.read(min(MAX_ATTACHMENT_BYTES, MAX_TOTAL_BYTES - total) + 1)
+                data = await upload.read(min(DRAFT_FILE_BYTES, MAX_TOTAL_BYTES - total) + 1)
                 total += len(data)
-                if len(data) > MAX_ATTACHMENT_BYTES or total > MAX_TOTAL_BYTES:
+                if len(data) > DRAFT_FILE_BYTES or total > MAX_TOTAL_BYTES:
                     raise BodyTooLarge("File limit exceeded")
                 if not data:
                     raise HTTPException(422, "Skedarët duhet të kenë përmbajtje.")
@@ -106,6 +140,71 @@ async def _draft_files(request: Request) -> tuple[DraftInput, list[dict[str, str
         raise HTTPException(413, _upload_too_large) from None
     except (MultiPartException, MultipartParseError, ValueError):
         raise HTTPException(422, _draft_invalid) from None
+
+
+async def _original_file(request: Request) -> tuple[str, str, bytes]:
+    """The project and the one file of a bulk-upload request."""
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "multipart/form-data":
+        raise HTTPException(422, _original_invalid)
+    parser = MultiPartParser(request.headers, _body_chunks(request, MAX_ORIGINAL_BODY), max_files=1, max_fields=1)
+    try:
+        form = await parser.parse()
+        try:
+            upload, project_id = form.get("file"), form.get("project_id")
+            if (set(form) != {"project_id", "file"} or not isinstance(project_id, str)
+                    or not re.fullmatch(PROJECT_ID_PATTERN, project_id) or not isinstance(upload, UploadFile)
+                    or not upload.filename or not valid_attachment_name(upload.filename)
+                    or PurePath(upload.filename).suffix.lower() not in ORIGINAL_EXTENSIONS):
+                raise HTTPException(422, _original_invalid)
+            data = await upload.read(MAX_ATTACHMENT_BYTES + 1)
+            if len(data) > MAX_ATTACHMENT_BYTES:
+                raise BodyTooLarge("File limit exceeded")
+            if not data:
+                raise HTTPException(422, "Skedari është bosh.")
+            return project_id, upload.filename, data
+        finally:
+            await form.close()
+    except BodyTooLarge:
+        raise HTTPException(413, _original_errors[413]) from None
+    except (MultiPartException, MultipartParseError, ValueError):
+        raise HTTPException(422, _original_invalid) from None
+
+
+@router.post("/originals/stage")
+async def stage_original(request: Request, author: Author) -> JSONResponse:
+    """Keep one file for a bulk upload and suggest its type. Nothing goes for approval yet."""
+    project_id, name, data = await _original_file(request)
+    return await _service_request(
+        "POST", "/intake/originals/stage", timeout=90, errors=_original_errors, json={
+            "author_id": str(author.id), "project_id": project_id, "name": name,
+            "data": base64.b64encode(data).decode("ascii"),
+        },
+    )
+
+
+@router.post("/originals/submit")
+async def submit_originals(request: Request, author: Author) -> JSONResponse:
+    """Send the staged files for approval, one proposal each; the result lists each file's outcome."""
+    try:
+        body = bytearray()
+        async for chunk in _body_chunks(request, 64 * 1024):
+            body.extend(chunk)
+        payload = OriginalsInput.model_validate_json(body)
+    except BodyTooLarge:
+        raise HTTPException(413, "Ka shumë skedarë në një dërgim.") from None
+    except (ValidationError, ValueError):
+        raise HTTPException(422, "Kontrollo llojin dhe titullin e çdo skedari.") from None
+    response = await _service_request(
+        "POST", "/intake/originals/submit", timeout=30, errors=_original_errors, json={
+            "author_id": str(author.id),
+            "items": [{"draft_id": item.draft_id.hex, "title": item.title, "doc_type": item.doc_type}
+                      for item in payload.items],
+        },
+    )
+    from app.services.knowledge_proposal_notes import sync_knowledge_proposal_notes_safely
+
+    await sync_knowledge_proposal_notes_safely()
+    return response
 
 
 @router.get("/projects")
@@ -173,7 +272,7 @@ async def own_proposal(author: Author, proposal_id: UUID, db: AsyncSession = Dep
 async def own_attachment(author: Author, proposal_id: UUID,
                          sha256: Annotated[str, Path(pattern=r"^[a-f0-9]{64}$")]) -> Response:
     result = await _service_json(
-        "POST", "/intake/mine/attachment", errors=_intake_errors,
+        "POST", "/intake/mine/attachment", errors=_intake_errors, timeout=ATTACHMENT_TIMEOUT,
         max_response_bytes=MAX_ATTACHMENT_BASE64_BYTES + 16 * 1024,
         json={"author_id": str(author.id), "proposal_id": proposal_id.hex, "sha256": sha256},
     )
@@ -208,7 +307,7 @@ async def library_document(author: Author, project_id: Project, document_id: Doc
 async def library_attachment(author: Author, project_id: Project, document_id: Document,
                              sha256: Annotated[str, Query(pattern=r"^[a-f0-9]{64}$")], preview: bool = False) -> Response:
     result = await _service_json(
-        "POST", "/intake/library/attachment", errors=_intake_errors,
+        "POST", "/intake/library/attachment", errors=_intake_errors, timeout=ATTACHMENT_TIMEOUT,
         max_response_bytes=MAX_ATTACHMENT_BASE64_BYTES + 16 * 1024,
         json={**library_identity(author, project_id), "document_id": document_id, "sha256": sha256},
     )

@@ -8,6 +8,8 @@ export const DOC_TYPES = [
   { code: "CHK", name: "Checklistë", hint: "Si punohet një detyrë hap pas hapi, edhe KO1/KO2", folder: "03_CHECKLISTA" },
   { code: "TRJ", name: "Trajnim", hint: "Material për mësim", folder: "04_TRAJNIME" },
   { code: "PRM", name: "Prompt", hint: "Prompt për AI", folder: "05_PROMPTS" },
+  { code: "TPL", name: "Template", hint: "Model bazë për t'u plotësuar", folder: "06_TEMPLATES" },
+  { code: "BRM", name: "Burim", hint: "Material reference: lexohet e citohet, por nuk është rregull", folder: "07_BURIME" },
 ] as const
 
 export type DocTypeCode = (typeof DOC_TYPES)[number]["code"]

@@ -279,7 +279,7 @@ export function IntakeForm() {
     <Card>
       <CardHeader>
         <h2 className="font-semibold">Përgatit një draft</h2>
-        <CardDescription>Zgjidh projektin dhe bashkëngjit skedarët burimorë. Pas miratimit, drafti dhe skedarët publikohen bashkë te dosja e llojit të dokumentit (DEF, RR, CHK, TRJ ose PRM).</CardDescription>
+        <CardDescription>Zgjidh projektin dhe bashkëngjit skedarët burimorë. Pas miratimit, drafti dhe skedarët publikohen bashkë te dosja e llojit të dokumentit (DEF, RR, CHK, TRJ, PRM, TPL ose BRM).</CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={createDraft} aria-busy={busy}>

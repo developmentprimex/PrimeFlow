@@ -3,8 +3,9 @@
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { useEffect, useMemo, useState } from "react"
-import { BookOpen, ClipboardCheck, Download, Eye, FileText, FolderTree, History, Plus } from "lucide-react"
+import { BookOpen, ClipboardCheck, Download, Eye, FileText, FolderTree, History, Plus, Upload } from "lucide-react"
 
+import { BulkUpload } from "@/components/knowledge/knowledge-bulk-upload"
 import { IntakeForm } from "@/components/knowledge/knowledge-intake-page"
 import { KnowledgeName } from "@/components/knowledge/knowledge-name"
 import { ProposalList } from "@/components/knowledge/knowledge-proposals-page"
@@ -316,7 +317,7 @@ export function KnowledgeWorkspace() {
   const reviewer = user?.role === "ADMIN" || user?.role === "MANAGER"
   const visible = sections.filter((item) => !("reviewer" in item) || reviewer)
   const requested = params.get("pamja") || ""
-  const selected = requested === "propozo" || visible.some((section) => section.id === requested) ? requested : ""
+  const selected = requested === "propozo" || requested === "ngarko" || visible.some((section) => section.id === requested) ? requested : ""
   const pending = usePendingTotal(reviewer, selected)
 
   if (loading || !user) return <p role="status" className="text-sm text-muted-foreground">Po kontrollohet qasja…</p>
@@ -327,9 +328,14 @@ export function KnowledgeWorkspace() {
           <h1 className="text-3xl font-semibold tracking-tight">Knowledge PX</h1>
           <p className="text-sm text-muted-foreground">Shfleto knowledge-in e publikuar dhe ndiq propozimet e tua.</p>
         </div>
-        <Button asChild variant={selected === "propozo" ? "outline" : "default"}>
-          <Link href={sectionHref("propozo")} aria-current={selected === "propozo" ? "page" : undefined}><Plus /> Propozo knowledge</Link>
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild variant="outline">
+            <Link href={sectionHref("ngarko")} aria-current={selected === "ngarko" ? "page" : undefined}><Upload /> Ngarkim masiv</Link>
+          </Button>
+          <Button asChild variant={selected === "propozo" ? "outline" : "default"}>
+            <Link href={sectionHref("propozo")} aria-current={selected === "propozo" ? "page" : undefined}><Plus /> Propozo knowledge</Link>
+          </Button>
+        </div>
       </header>
       <nav aria-label="Pamjet e Knowledge PX" className="flex flex-wrap gap-x-5 gap-y-1 border-b">
         {visible.map(({ id, label, icon: Icon }) => (
@@ -343,6 +349,7 @@ export function KnowledgeWorkspace() {
         ))}
       </nav>
       {selected === "propozo" ? <div className="max-w-3xl"><IntakeForm key={user.id} /></div>
+        : selected === "ngarko" ? <div className="max-w-4xl"><BulkUpload key={user.id} /></div>
         : selected === "te-mijat" ? <section className="space-y-3" aria-label="Propozimet e mia"><ProposalList key="mine" mine /></section>
         : selected === "shqyrtim" ? <section className="space-y-3" aria-label="Për shqyrtim"><ProposalList key="review" /></section>
         : selected === "struktura" ? <StructureTree />

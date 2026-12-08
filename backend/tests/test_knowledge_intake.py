@@ -174,7 +174,7 @@ class KnowledgeIntakeTests(IsolatedAsyncioTestCase):
 
     async def test_submit_adds_current_author_and_preserves_safe_conflict(self):
         self.authenticate()
-        submitted = {"draft_id": self.draft_id, "title": "Specifikimet", "content": "Teksti"}
+        submitted = {"draft_id": self.draft_id, "title": "Specifikimet", "content": "Teksti", "doc_type": "DEF"}
 
         def handle(request):
             self.assertEqual(request.method, "POST")
@@ -189,3 +189,70 @@ class KnowledgeIntakeTests(IsolatedAsyncioTestCase):
         response = await self.client.post(f"{self.path}/submit", json=submitted)
         self.assertEqual(response.status_code, 409)
         self.assertNotIn(self.secret, response.text)
+
+    async def test_bulk_stage_forwards_one_unchanged_file_under_current_account(self):
+        self.authenticate()
+        data = b"%PDF-1.7 original bytes"
+        staged = {"draft_id": self.draft_id, "name": "Oferta 2026.pdf", "title": "Oferta 2026", "size": len(data),
+                  "sha256": "a" * 64, "text_chars": 10, "suggested_type": "BRM", "suggestion_reason": "Burim",
+                  "warnings": []}
+
+        def handle(request):
+            self.assertEqual(str(request.url), f"{self.service_url}/intake/originals/stage")
+            self.assertEqual(json.loads(request.content), {
+                "author_id": str(self.user.id), "project_id": "MST", "name": "Oferta 2026.pdf",
+                "data": base64.b64encode(data).decode(),
+            })
+            return httpx.Response(200, json=staged)
+
+        factory = self.mock_service(handle)
+        response = await self.client.post(f"{self.path}/originals/stage", data={"project_id": "MST"},
+                                          files=[("file", ("Oferta 2026.pdf", data, "application/pdf"))])
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), staged)
+        factory.assert_called_once_with(timeout=90, trust_env=False, follow_redirects=False)
+
+    async def test_bulk_stage_rejects_bad_requests_locally(self):
+        self.authenticate()
+        pdf = [("file", ("A.pdf", b"%PDF-1.7", "application/pdf"))]
+        for data, uploads, status in (
+            ({}, pdf, 422),
+            ({"project_id": "../MST"}, pdf, 422),
+            ({"project_id": "MST", "author_id": "x"}, pdf, 422),
+            ({"project_id": "MST"}, [("file", ("tool.exe", b"MZ", "application/octet-stream"))], 422),
+            ({"project_id": "MST"}, [("file", ("../A.pdf", b"x", "application/pdf"))], 422),
+            ({"project_id": "MST"}, [("file", ("A.pdf", b"", "application/pdf"))], 422),
+            ({"project_id": "MST"}, pdf * 2, 422),
+            ({"project_id": "MST"}, [("file", ("A.pdf", b"x" * (30 * 1024 * 1024 + 1)))], 413),
+        ):
+            with self.subTest(data=data, status=status):
+                response = await self.client.post(f"{self.path}/originals/stage", data=data, files=uploads)
+                self.assertEqual(response.status_code, status, response.text)
+
+    async def test_bulk_submit_sends_every_item_with_current_author(self):
+        self.authenticate()
+        second = uuid4()
+        items = [{"draft_id": self.draft_id, "title": " Oferta 2026 ", "doc_type": "BRM"},
+                 {"draft_id": str(second), "title": "Modeli i ofertës", "doc_type": "TPL"}]
+        result = {"results": [{"draft_id": self.draft_id, "ok": True, "proposal": {"id": self.draft_id}},
+                              {"draft_id": second.hex, "ok": False, "error": "Draft is unavailable for this identity."}]}
+
+        def handle(request):
+            self.assertEqual(str(request.url), f"{self.service_url}/intake/originals/submit")
+            self.assertEqual(json.loads(request.content), {"author_id": str(self.user.id), "items": [
+                {"draft_id": self.draft_id, "title": "Oferta 2026", "doc_type": "BRM"},
+                {"draft_id": second.hex, "title": "Modeli i ofertës", "doc_type": "TPL"},
+            ]})
+            return httpx.Response(200, json=result)
+
+        self.mock_service(handle)
+        with patch("app.services.knowledge_proposal_notes.sync_knowledge_proposal_notes_safely") as sync:
+            response = await self.client.post(f"{self.path}/originals/submit", json={"items": items})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), result)
+        sync.assert_awaited_once()
+        for payload in ({"items": []}, {"items": [{**items[0], "doc_type": "XYZ"}]},
+                        {"items": items, "author_id": "x"}, {"items": [items[0]] * 51}):
+            with self.subTest(payload=str(payload)[:60]):
+                response = await self.client.post(f"{self.path}/originals/submit", json=payload)
+                self.assertEqual(response.status_code, 422, response.text)

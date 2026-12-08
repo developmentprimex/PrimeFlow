@@ -1,10 +1,11 @@
 "use client"
 
 import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from "react"
-import { ChevronRight, Download, Eye, FileText, Folder, FolderOpen, FolderPlus, Pencil, RotateCw, Trash2, Upload } from "lucide-react"
+import { ChevronRight, Download, Eye, FileText, Film, Folder, FolderOpen, FolderPlus, Pencil, RotateCw, Trash2, Upload } from "lucide-react"
 
 import { DocTypeBadge } from "@/components/knowledge/knowledge-name"
 import { useKnowledgeIds } from "@/components/knowledge/use-knowledge-ids"
+import { isVideo, VIDEO_EXTENSIONS, VideoUpload } from "@/components/knowledge/knowledge-video-upload"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -207,7 +208,9 @@ function FolderContents({ path, revision, onSaved, onNavigate, onChanged, struct
   const [preview, setPreview] = useState<FilePreview | null>(null)
   const [uploading, setUploading] = useState(false)
   const [removing, setRemoving] = useState<StoredFile | null>(null)
+  const [videos, setVideos] = useState<File[] | null>(null)
   const uploadInput = useRef<HTMLInputElement>(null)
+  const videoInput = useRef<HTMLInputElement>(null)
   const knowledgeId = useKnowledgeIds(revision)
 
   async function failure(response: Response, fallback: string) {
@@ -216,8 +219,12 @@ function FolderContents({ path, revision, onSaved, onNavigate, onChanged, struct
   }
 
   async function upload(event: ChangeEvent<HTMLInputElement>) {
-    const chosen = Array.from(event.target.files ?? [])
+    const picked = Array.from(event.target.files ?? [])
     event.target.value = ""
+    // Videos go through the video upload, which sends them in parts and asks where to keep them.
+    const chosenVideos = picked.filter((file) => isVideo(file.name))
+    if (chosenVideos.length) setVideos(chosenVideos)
+    const chosen = picked.filter((file) => !isVideo(file.name))
     if (!chosen.length || uploading) return
     setUploading(true)
     setError("")
@@ -305,6 +312,26 @@ function FolderContents({ path, revision, onSaved, onNavigate, onChanged, struct
     }
   }
 
+  function chooseVideos(event: ChangeEvent<HTMLInputElement>) {
+    const picked = Array.from(event.target.files ?? [])
+    event.target.value = ""
+    const chosen = picked.filter((file) => isVideo(file.name))
+    if (chosen.length < picked.length) setError("Te “Shto video” pranohen vetëm video (MP4, MOV, M4V, WEBM, AVI, MKV, WMV, MPG).")
+    if (chosen.length) setVideos(chosen)
+  }
+
+  function videosClosed(folder: string | null) {
+    setVideos(null)
+    if (!folder) return
+    // Another folder (VIDEO may be new): open it and reload the tree.
+    if (folder !== path) {
+      onSaved(folder)
+      return
+    }
+    onChanged()
+    setNotice("Videot u ruajtën.")
+  }
+
   const saved = (nextPath: string) => {
     setAction(null)
     onSaved(nextPath)
@@ -324,9 +351,14 @@ function FolderContents({ path, revision, onSaved, onNavigate, onChanged, struct
           {state.kind === "ready" && state.data.can_upload && (
             <>
               <input ref={uploadInput} type="file" multiple hidden onChange={(event) => void upload(event)}
-                accept=".pdf,.docx,.xlsx,.xlsm,.pptx,.md,.txt,.csv,.json,.png,.jpg,.jpeg,.webp,.gif" />
+                accept={`.pdf,.docx,.xlsx,.xlsm,.pptx,.md,.txt,.csv,.json,.png,.jpg,.jpeg,.webp,.gif,${VIDEO_EXTENSIONS.join(",")}`} />
               <Button type="button" size="sm" disabled={uploading} onClick={() => uploadInput.current?.click()}>
                 <Upload /> {uploading ? "Po ngarkohet…" : "Shto skedarë"}
+              </Button>
+              <input ref={videoInput} type="file" multiple hidden onChange={chooseVideos}
+                accept={`video/*,${VIDEO_EXTENSIONS.join(",")}`} />
+              <Button type="button" variant="outline" size="sm" disabled={Boolean(videos)} onClick={() => videoInput.current?.click()}>
+                <Film /> Shto video
               </Button>
             </>
           )}
@@ -406,6 +438,7 @@ function FolderContents({ path, revision, onSaved, onNavigate, onChanged, struct
         </>
       )}
       {action && <FolderEditor path={path} action={action} onClose={() => setAction(null)} onSave={saved} />}
+      {videos && <VideoUpload files={videos} path={path} structurePath={structurePath} onClose={videosClosed} />}
       {removing && (
         <Dialog open onOpenChange={(open) => { if (!open && !pendingFile) setRemoving(null) }}>
           <DialogContent>

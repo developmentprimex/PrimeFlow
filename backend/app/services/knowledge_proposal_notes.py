@@ -45,7 +45,8 @@ def proposal_topic(proposal: Mapping) -> str:
     return "PX" if project == "PX_GLOBAL" else project
 
 
-DOC_TYPE_NAMES = {"DEF": "Definim", "RR": "Rregullore", "CHK": "Checklistë", "TRJ": "Trajnim", "PRM": "Prompt"}
+DOC_TYPE_NAMES = {"DEF": "Definim", "RR": "Rregullore", "CHK": "Checklistë", "TRJ": "Trajnim", "PRM": "Prompt",
+                  "TPL": "Template", "BRM": "Burim"}
 
 
 def proposal_note_content(proposal: Mapping, *, proposer: str | None, channel: str, account: str | None) -> str:
