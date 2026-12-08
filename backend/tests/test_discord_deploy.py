@@ -142,9 +142,14 @@ class DiscordDeployTests(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout), [{"args": "discord_bot.py", "instances": 1, "mode": "fork", "url": "http://127.0.0.1:18080"}])
 
     def test_agent_model_and_all_discord_tests_reach_deploy(self):
-        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/deploy.yml").read_text(encoding="utf-8")
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows/deploy.yml").read_text(encoding="utf-8")
         self.assertIn("DISCORD_AGENT_MODEL: ${{ vars.DISCORD_AGENT_MODEL }}", workflow)
-        self.assertIn('unittest discover -s tests -p "test_discord*.py"', workflow)
+        for step in ("Run backend deployment tests for test-only changes", "Prepare Backend"):
+            body = workflow.split(f"- name: {step}\n", 1)[1].split("- name:", 1)[0]
+            self.assertIn(r"call ..\deploy\test-backend.cmd", body)
+        script = (root / "deploy/test-backend.cmd").read_text(encoding="utf-8")
+        self.assertIn('unittest discover -s tests -p "test_discord*.py"', script)
         self.assertEqual(build_config(self.env())["DISCORD_AGENT_MODEL"], "gpt-6-luna")
         self.assertEqual(build_config({**self.env(), "DISCORD_AGENT_MODEL": "gpt-6-luna"})["DISCORD_AGENT_MODEL"], "gpt-6-luna")
 
