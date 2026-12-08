@@ -85,6 +85,29 @@ def _task(note_id: uuid.UUID, owner_id: uuid.UUID, status: TaskStatus) -> Task:
 
 
 class TestGaNoteTaskInstances(unittest.IsolatedAsyncioTestCase):
+    async def test_note_summary_returns_saved_comment_history_when_requested(self) -> None:
+        note_id = uuid.uuid4()
+        task = _task(note_id, uuid.uuid4(), TaskStatus.TODO)
+        task.created_at = task.updated_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        task.title = "Heading\nCOM: Current\nCOM: Earlier\nDetails"
+        task.one_h_marker_comment = "Current"
+        with patch("app.api.routers.tasks._assignees_for_tasks", new=AsyncMock(return_value={})):
+            summary, = await list_task_summaries_by_ga_notes(
+                GaNoteTaskBatchRequest(ga_note_origin_ids=[note_id], include_marker_comment_history=True),
+                db=_FakeSession([[task]]), _=None,
+            )
+            self.assertIsNone(summary.one_h_marker)
+            self.assertEqual(summary.one_h_marker_comment, "Current")
+            self.assertEqual(summary.one_h_marker_comment_history, ["Earlier"])
+
+            task.marker_discussed_at = task.updated_at
+            discussed, = await list_task_summaries_by_ga_notes(
+                GaNoteTaskBatchRequest(ga_note_origin_ids=[note_id], include_marker_comment_history=True),
+                db=_FakeSession([[task]]), _=None,
+            )
+            self.assertIsNone(discussed.one_h_marker_comment)
+            self.assertEqual(discussed.one_h_marker_comment_history, ["Current", "Earlier"])
+
     async def test_note_editor_reload_returns_active_and_scheduled_pause_ranges(self) -> None:
         today = date(2026, 12, 7)
         for source in ("ga_note_origin_id", "plan_note_origin_id"):

@@ -4,24 +4,37 @@ import { useEffect, useRef } from "react"
 
 // Refresh server-owned symbols when returning from another view/browser.
 // Poll only visible pages; never overlap requests or replace an open editor.
-export function useVisibleRefresh(refresh: () => void | Promise<void>, enabled = true, intervalMs = 120000) {
-  const latest = useRef(refresh)
-  useEffect(() => { latest.current = refresh }, [refresh])
+export function useVisibleRefresh(
+  refresh: () => void | Promise<void>,
+  enabled = true,
+  intervalMs = 120000,
+  refreshOnTaskChange = refresh,
+) {
+  const latest = useRef({ refresh, refreshOnTaskChange })
+  useEffect(() => { latest.current = { refresh, refreshOnTaskChange } }, [refresh, refreshOnTaskChange])
   useEffect(() => {
     if (!enabled) return
     let running = false
+    let disposed = false
+    let pendingTaskChange = false
     // The page has just loaded its own data; switching tabs or windows should
     // not trigger another full reload more than once a minute.
     let lastRefresh = Date.now()
     const run = async () => {
-      if (document.visibilityState !== "visible" || running || Date.now() - lastRefresh < 60000) return
+      if (disposed || document.visibilityState !== "visible" || running || (!pendingTaskChange && Date.now() - lastRefresh < 60000)) return
+      const taskChanged = pendingTaskChange
+      pendingTaskChange = false
       running = true
       lastRefresh = Date.now()
-      try { await latest.current() } catch { /* Keep the last successful data on network errors. */ }
-      finally { running = false }
+      const callback = taskChanged ? latest.current.refreshOnTaskChange : latest.current.refresh
+      try { await callback() } catch { /* Keep the last successful data on network errors. */ }
+      finally {
+        running = false
+        if (pendingTaskChange) void run()
+      }
     }
     window.addEventListener("focus", run)
-    const taskChanged = () => { lastRefresh = 0; void run() }
+    const taskChanged = () => { pendingTaskChange = true; void run() }
     window.addEventListener("primex:tasks-changed", taskChanged)
     document.addEventListener("visibilitychange", run)
     const timer = window.setInterval(run, intervalMs)
@@ -38,6 +51,7 @@ export function useVisibleRefresh(refresh: () => void | Promise<void>, enabled =
     }
     scheduleRollover()
     return () => {
+      disposed = true
       window.removeEventListener("focus", run)
       window.removeEventListener("primex:tasks-changed", taskChanged)
       document.removeEventListener("visibilitychange", run)

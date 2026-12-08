@@ -9,7 +9,7 @@ const owners = ["First owner", "Second owner", "Third owner"].map((full_name, in
   email: `owner${index}@example.com`, role: "STAFF", is_active: true, department_id: departmentId,
 }))
 
-async function openEditor(page: Page, source: "ga-notes" | "plan-notes", listedVersion?: string) {
+async function openEditor(page: Page, source: "ga-notes" | "plan-notes", listedVersion?: string, includeHistory = false) {
   const user = { ...owners[0], role: "ADMIN" }
   const now = new Date().toISOString()
   const note = { id: noteId, content: "Shared work", created_by: user.id, status: "OPEN", note_type: "GA",
@@ -21,6 +21,7 @@ async function openEditor(page: Page, source: "ga-notes" | "plan-notes", listedV
     [source === "ga-notes" ? "ga_note_origin_id" : "plan_note_origin_id"]: noteId,
     department_id: departmentId, one_h_marker: ["KA", "QUESTION", "GENT"][index],
     one_h_marker_comment: `Comment ${index}`, created_at: now, updated_at: now,
+    one_h_marker_comment_history: includeHistory && index === 0 ? ["Discussed earlier"] : [],
   }))
   const writes: Record<string, unknown>[] = []
   const markerWrites: { taskId: string; body: Record<string, unknown> }[] = []
@@ -100,7 +101,8 @@ test("PX Notes list shows read-only symbols and keeps editing inside Edit Note",
 })
 
 test("PX Notes filters by any task assignee on screen and keeps that filter out of print", async ({ page }) => {
-  await openEditor(page, "plan-notes")
+  const { editor } = await openEditor(page, "plan-notes", undefined, true)
+  await expect(editor.locator("textarea").first()).toHaveValue(/Shared work\nCOM: Comment 0[\s\S]*\nCOM: Discussed earlier/)
   await page.keyboard.press("Escape")
   await expect(page.getByRole("dialog", { name: "Edit Note", exact: true })).toHaveCount(0)
 
@@ -110,6 +112,7 @@ test("PX Notes filters by any task assignee on screen and keeps that filter out 
   await assignee.click()
   await page.getByRole("option", { name: "Second owner", exact: true }).click()
   await expect(table).toContainText("Shared work")
+  await expect(table.getByText("COM: Discussed earlier", { exact: true })).toBeVisible()
   await expect(table).not.toContainText("Note without a task")
 
   await page.evaluate(() => {
@@ -125,6 +128,7 @@ test("PX Notes filters by any task assignee on screen and keeps that filter out 
   })
   await page.getByRole("button", { name: "Print", exact: true }).click()
   await expect(page.locator("body")).toHaveAttribute("data-printed-notes", /Note without a task/)
+  await expect(page.locator("body")).toHaveAttribute("data-printed-notes", /COM: Discussed earlier/)
   await expect(table).not.toContainText("Note without a task")
 
   await page.getByRole("textbox", { name: "Search notes" }).fill("Note without a task")

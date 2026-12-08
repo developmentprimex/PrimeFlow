@@ -3,7 +3,7 @@
 import * as React from "react"
 import { toast } from "sonner"
 import { useAuth } from "@/lib/auth"
-import { getPlainMarkedText, parseMarkedNoteContent, renderParsedMarkedRange, toggleMarkedTextSelection, type TextMarkRange } from "@/lib/note-markup"
+import { getPlainMarkedText, parseMarkedNoteContent, renderParsedMarkedRange, taskTitleWithoutComments, toggleMarkedTextSelection, withTaskTitleComments, type TextMarkRange } from "@/lib/note-markup"
 import type { Task } from "@/lib/types"
 import { TableCell } from "@/components/ui/table"
 
@@ -46,13 +46,14 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
   const [saved, setSaved] = React.useState<{ title: string; content: string } | null>(null)
   const currentSaved = saved?.title === title ? saved : null
   const shown = currentSaved?.content ?? title
-  const parsed = parseMarkedNoteContent(shown)
+  const noteId = task?.ga_note_origin_id || task?.plan_note_origin_id
+  const sourceParsed = parseMarkedNoteContent(shown)
+  const { parsed, insertion } = withTaskTitleComments(sourceParsed, noteId ? task?.title : undefined)
   const firstLine = parsed.text.match(/^[^\S\n]*\S[^\n]*/m)
   const preview = firstLine?.[0].trim() ?? parsed.text
   const previewStart = firstLine ? (firstLine.index ?? 0) + firstLine[0].indexOf(preview) : 0
   const start = expanded ? 0 : previewStart
   const end = expanded ? parsed.text.length : previewStart + preview.length
-  const noteId = task?.ga_note_origin_id || task?.plan_note_origin_id
   const notePath = noteId ? `/${task?.ga_note_origin_id ? "ga-notes" : "plan-notes"}/${noteId}` : null
   const canExpand = preview !== parsed.text || Boolean(notePath)
   const canStrike = Boolean(task && task.is_active !== false && user?.id && (
@@ -62,7 +63,7 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
 
   function rememberSelection() {
     const range = getTextSelection(textRef.current)
-    setSelection(range ? { content: shown, range } : null)
+    setSelection(range ? { content: parsed.text, range } : null)
     return range
   }
 
@@ -90,16 +91,22 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
     if (!expanded && notePath && !currentSaved && !task?.title.startsWith("PROMPT:")) {
       void loadNote(notePath).then(({ content }) => {
         const sourceText = getPlainMarkedText(content).trimStart()
-        if (sourceText === parsed.text || sourceText.startsWith(parsed.text.trimEnd() + "\n")) {
+        const currentText = taskTitleWithoutComments(sourceParsed.text)
+        const noteText = taskTitleWithoutComments(sourceText)
+        if (noteText === currentText || noteText.startsWith(currentText + "\n")) {
           setSaved((current) => current?.title === title ? current : { title, content })
         }
       }).catch(() => {})
     }
   }
 
-  async function strike(range = getTextSelection(textRef.current) ?? (selection?.content === shown ? selection.range : null)) {
+  async function strike(range = getTextSelection(textRef.current) ?? (selection?.content === parsed.text ? selection.range : null)) {
     if (!task || !canStrike || !range || saving) return
-    const selectedRange = { start: start + range.start, end: start + range.end }
+    const sourceOffset = (offset: number) => insertion
+      ? offset - Math.max(0, Math.min(offset, insertion.end) - insertion.start)
+      : offset
+    const selectedRange = { start: sourceOffset(start + range.start), end: sourceOffset(start + range.end) }
+    if (selectedRange.start === selectedRange.end) return
     setSaving(true)
     try {
       const note = notePath ? await loadNote(notePath) : null
@@ -107,7 +114,7 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
       // The title returned by PATCH can reach the cell before the report refresh.
       const taskTitle = lastSave?.taskId === task.id && lastSave.previousTitle === task.title ? lastSave.title : task.title
       const source = note?.content ?? taskTitle
-      const content = toggleMarkedTextSelection(source, parsed.text, selectedRange)
+      const content = toggleMarkedTextSelection(source, sourceParsed.text, selectedRange)
       if (content === null) {
         toast.error("Teksti ka ndryshuar. Rifresko detyrën dhe përzgjidhe sërish.")
         return
@@ -128,9 +135,9 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
       const result = await response.json()
       const updatedContent = note ? result.note.content as string : (result as Task).title
       if (!note) savedTaskTitle.current = { taskId: task.id, previousTitle: task.title, title: updatedContent }
-      const displayContent = getPlainMarkedText(updatedContent).trim() === parsed.text.trim()
+      const displayContent = getPlainMarkedText(updatedContent).trim() === sourceParsed.text.trim()
         ? updatedContent
-        : toggleMarkedTextSelection(shown, parsed.text, selectedRange)
+        : toggleMarkedTextSelection(shown, sourceParsed.text, selectedRange)
       if (displayContent !== null) setSaved({ title, content: displayContent })
       const liveSelection = getTextSelection(textRef.current)
       if (liveSelection?.start === range.start && liveSelection.end === range.end) window.getSelection()?.removeAllRanges()

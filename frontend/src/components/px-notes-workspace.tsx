@@ -161,6 +161,11 @@ type ParsedMarkedNoteContent = {
 type GaAssigneeTaskStatus = "TODO" | "IN_PROGRESS" | "WAITING_CLIENT" | "WAITING_CONFIRMATION" | "DONE"
 type GaAssigneeTaskType = "NORMAL" | "HIGH" | "1H" | "R1" | "PERSONAL" | "BLLOK"
 type GaNotesTableNote = GaNote & { source?: "GA_KA" | "PX_JAV" }
+type LinkedTaskComments = {
+  taskId: string | null
+  oneHMarkerComment: string
+  oneHMarkerCommentHistory?: string[]
+}
 type GaAssigneeTaskState = {
   taskId: string | null
   type: GaAssigneeTaskType
@@ -195,7 +200,14 @@ type NoteTaskInfo = {
   taskCreatedAt?: string | null
   taskUpdatedAt?: string | null
   assigneeStates: Record<string, GaAssigneeTaskState>
+  linkedTaskComments: LinkedTaskComments[]
 }
+const noteCommentLines = (states: (LinkedTaskComments | undefined)[]) => {
+  const active = states.map(state => state?.oneHMarkerComment?.trim().replace(/\s+/g, " ")).filter(Boolean)
+  const history = states.flatMap(state => state?.oneHMarkerCommentHistory ?? [])
+  return [...new Set(active), ...history].map(comment => `COM: ${comment}`)
+}
+
 const noteDisplayMarkers = (note: GaNote, taskInfo?: NoteTaskInfo) => {
   if (taskInfo?.taskId || note.is_converted_to_task) {
     return Object.entries(taskInfo?.assigneeStates ?? {}).flatMap(([assigneeId, state]) => {
@@ -547,10 +559,11 @@ function getNoteMarkClass(isDone: boolean, isAdded: boolean) {
   return ""
 }
 
-function renderMarkedNoteContent(content?: string | null, showStrikeTimestamps = false) {
+function renderMarkedNoteContent(content?: string | null, showStrikeTimestamps = false, commentLines: string[] = []) {
   if (!content) return "-"
   const parsed = parseMarkedNoteContentWithProgress(content)
-  return renderNoteContentWithRanges(parsed.text, parsed.doneRanges, parsed.addedRanges, showStrikeTimestamps)
+  const display = projectNoteComments(parsed.text, commentLines)
+  return renderNoteContentWithRanges(display.text, display.displayRanges(parsed.doneRanges), display.displayRanges(parsed.addedRanges), showStrikeTimestamps)
 }
 
 // Mira notes start with their date and title, then a blank line before the notes.
@@ -1215,10 +1228,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   const [editTaskAssigneeStates, setEditTaskAssigneeStates] = React.useState<Record<string, GaAssigneeTaskState>>({})
   const editCommentLines = React.useMemo(() => {
     if (!editNoteId) return []
-    const states = editTaskAssigneeIds.map(id => editTaskAssigneeStates[id])
-    const active = states.map(state => state?.oneHMarkerComment.trim().replace(/\s+/g, " ")).filter(Boolean)
-    const history = states.flatMap(state => state?.oneHMarkerCommentHistory ?? [])
-    return [...new Set(active), ...history].map(comment => `COM: ${comment}`)
+    return noteCommentLines(editTaskAssigneeIds.map(id => editTaskAssigneeStates[id]))
   }, [editNoteId, editTaskAssigneeIds, editTaskAssigneeStates])
   const editProjection = projectNoteComments(editContent, editCommentLines)
   const [savingEdit, setSavingEdit] = React.useState(false)
@@ -1569,6 +1579,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
             ga_note_origin_ids: gaNoteIds,
             include_done: true,
             include_all_done: true,
+            include_marker_comment_history: true,
           }),
         })
       )
@@ -1583,6 +1594,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
             plan_note_origin_ids: planNoteIds,
             include_done: true,
             include_all_done: false,
+            include_marker_comment_history: true,
           }),
         })
       )
@@ -1682,6 +1694,11 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
           ...(existing?.assigneeStates ?? {}),
           ...assigneeState,
         },
+        linkedTaskComments: [...(existing?.linkedTaskComments ?? []), {
+          taskId: t.id,
+          oneHMarkerComment: t.one_h_marker_comment || "",
+          oneHMarkerCommentHistory: t.one_h_marker_comment_history,
+        }],
       })
     }
     if (noteIdsOverride) {
@@ -2288,6 +2305,11 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     const range = selection.getRangeAt(0)
     const containsNode = (node: Node) => node === container || container.contains(node)
     if (!containsNode(range.startContainer) || !containsNode(range.endContainer)) return null
+    const note = notes.find(item => item.id === noteId)
+    const parsed = parseMarkedNoteContentWithProgress(note?.content)
+    const comments = note?.email_preview || splitManualEmailNote(note?.content || "")
+      ? [] : noteCommentLines(noteTaskInfo.get(noteId)?.linkedTaskComments ?? [])
+    const display = projectNoteComments(parsed.text, comments)
 
     const lineElement = (node: Node) => {
       const element = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement
@@ -2298,11 +2320,11 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     if (startLine && endLine && startLine.dataset.noteLineIndex === endLine.dataset.noteLineIndex) {
       const lineIndex = Number(startLine.dataset.noteLineIndex)
       if (Number.isInteger(lineIndex) && lineIndex >= 0) {
-        const parsed = parseMarkedNoteContentWithProgress(notes.find((note) => note.id === noteId)?.content)
-        const lines = parsed.text.split("\n")
-        const start = lines.slice(0, lineIndex).reduce((total, line) => total + line.length + 1, 0)
-        const end = start + (lines[lineIndex]?.length ?? 0)
-        if (parsed.text.slice(start, end).trim()) return { start, end }
+        const lines = display.text.split("\n")
+        const displayStart = lines.slice(0, lineIndex).reduce((total, line) => total + line.length + 1, 0)
+        const start = display.toNote(displayStart)
+        const end = display.toNote(displayStart + (lines[lineIndex]?.length ?? 0))
+        return parsed.text.slice(start, end).trim() ? { start, end } : null
       }
     }
 
@@ -2312,11 +2334,9 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
 
     const start = beforeSelection.toString().length
     const end = start + range.toString().length
-    return completeLineRange(
-      parseMarkedNoteContentWithProgress(notes.find((note) => note.id === noteId)?.content).text,
-      start,
-      end
-    )
+    const noteStart = display.toNote(start)
+    const noteEnd = display.toNote(end)
+    return noteStart < noteEnd ? completeLineRange(parsed.text, noteStart, noteEnd) : null
   }
 
   const markSelectedNoteTextDone = async (note: GaNote) => {
@@ -4654,6 +4674,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                     const noteProject = note.project_id ? projectMap.get(note.project_id) : null
                     const taskInfo = noteTaskInfo.get(note.id)
                     const displayMarkers = noteDisplayMarkers(note, taskInfo)
+                    const commentLines = noteCommentLines(taskInfo?.linkedTaskComments ?? [])
                     const taskStates = Object.values(taskInfo?.assigneeStates ?? {})
                     const pauseDay = currentTaskPauseDay()
                     const pausedRanges = taskStates.map((state) => state.existingPause)
@@ -4769,6 +4790,9 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                     )}
                                   </button>
                                 ) : null}
+                                {miraCollapsed && commentLines.length > 0 && (
+                                  <div className="w-full whitespace-pre-wrap">{commentLines.join("\n")}</div>
+                                )}
                                 {showMobileDeptBadge || assignees.length > 0 ? (
                                   <span className="sm:hidden inline-flex items-center gap-1 mr-1">
                                     {showMobileDeptBadge ? (
@@ -4813,7 +4837,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                 {miraCollapsed ? null : (
                                   <div className="min-w-0 text-sm break-words">
                                     <div id={`ga-note-content-${note.id}`}>
-                                      {displayMarkers.map((symbol) => symbol.comment ? (
+                                      {!hasTask && displayMarkers.map((symbol) => symbol.comment ? (
                                         <span key={symbol.key}>
                                           {displayMarkers.length > 1 && symbol.person ? <span className="font-semibold">{symbol.person}: </span> : null}
                                           <TaskMarkerComment comment={symbol.comment} />
@@ -4821,7 +4845,10 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                       ) : null)}
                                       {note.email_preview ? <NoteEmailPreview email={note.email_preview} outlookClassic /> : manualEmail
                                         ? <EmailNoteDisclosure title={manualEmail.title} sourceUrl={manualEmail.sourceUrl} kind={manualEmail.kind}>{renderMarkedNoteContent(manualEmail.body, canViewStrikeTimestamps)}</EmailNoteDisclosure>
-                                        : renderMarkedNoteContent(note.content, canViewStrikeTimestamps)}
+                                        : renderMarkedNoteContent(note.content, canViewStrikeTimestamps, commentLines)}
+                                      {(note.email_preview || manualEmail) && commentLines.length > 0 && (
+                                        <div className="whitespace-pre-wrap">{commentLines.join("\n")}</div>
+                                      )}
                                       {dictationSource && <span className="mt-1 block text-xs text-muted-foreground">{dictationSource}</span>}
                                     </div>
                                     {plannedAssigneeId && <span title="Weekly Planner Short"

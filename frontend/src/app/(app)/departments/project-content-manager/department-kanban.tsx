@@ -47,7 +47,7 @@ import { getDepartmentBootstrapCache, setDepartmentBootstrapCache } from "@/lib/
 import { readPersistentPageCache, writePersistentPageCache } from "@/lib/persistent-page-cache"
 import { formatDepartmentName } from "@/lib/department-name"
 import { loadGaNoteTaskAssigneeIds, replaceGaNoteTaskAssignees } from "@/lib/ga-note-task-membership"
-import { getPlainMarkedText, renderMarkedNoteContent } from "@/lib/note-markup"
+import { getPlainMarkedText, mergeTaskTitleComments, renderMarkedNoteContent, taskTitleWithoutComments } from "@/lib/note-markup"
 import { SourceNoteTaskEditDialog } from "@/components/comment-task-edit-dialog"
 import { TaskTitleStrikeEditor } from "@/components/task-title-strike-editor"
 import { getConfirmerCandidates, isWaitingConfirmation, validateWaitingConfirmation } from "@/lib/task-confirmation"
@@ -1087,8 +1087,8 @@ function getCompleteTaskTitle(task: Task) {
   const description = (task.description || "").trim()
   if (!(task.ga_note_origin_id || task.plan_note_origin_id) || !description) return title || "-"
 
-  const normalizedTitle = title.replace(/[ \t\f\v]+/g, " ")
-  const descriptionFirstLine = description
+  const normalizedTitle = taskTitleWithoutComments(title).replace(/[ \t\f\v]+/g, " ")
+  const descriptionFirstLine = getPlainMarkedText(description)
     .split(/\r?\n/)
     .map((line) => line.replace(/[ \t\f\v]+/g, " ").trim())
     .find(Boolean) || ""
@@ -2248,7 +2248,7 @@ export default function DepartmentKanban() {
   const renderAllTodayTaskTitle = React.useCallback(
     (task: Task, systemTitleOnly = false) => (
       <CollapsibleTaskTitle
-        title={systemTitleOnly ? task.title || "-" : getCompleteTaskTitle(task)}
+        title={systemTitleOnly ? task.title || "-" : mergeTaskTitleComments(getCompleteTaskTitle(task), task.title)}
         enabled={viewMode === "mine"}
         alignToggle={viewMode === "mine"}
         renderTitle={(visibleTitle) => {
@@ -4800,7 +4800,9 @@ export default function DepartmentKanban() {
   useVisibleRefresh(async () => {
     if (activeTab === "all" || activeTab === "system") await refreshDailyReport()
     else await loadBootstrapData({ silent: true })
-  }, viewMode === "mine" && !editingTaskId)
+  }, viewMode === "mine" && !editingTaskId, undefined, async () => {
+    await Promise.all([refreshDailyReport(), loadBootstrapData({ silent: true })])
+  })
 
   React.useEffect(() => {
     let cancelled = false
