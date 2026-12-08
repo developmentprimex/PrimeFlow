@@ -156,7 +156,7 @@ ASSISTANT_TOOLS = frozenset({
     "ga_time_table", "ga_discord_mentions", "ga_discord_mentions_feed", "ga_discord_mention_attachments", "ga_discord_mark",
     "ga_discord_attachment_content",
     "ga_discord_reply", "ga_discord_react", "ga_discord_post",
-    "ga_report_links", "ga_m1_reorg_get", "ga_m1_reorg_departments", "ga_m1_reorg", "ga_1h_comments", "ga_1h_comment_mark",
+    "ga_report_links", "ga_m1_reorg_get", "ga_m1_reorg_departments", "ga_reorg_departments", "ga_m1_reorg", "ga_1h_comments", "ga_1h_comment_mark",
     "ga_devices", "ga_device_mark", "ga_px_tasks", "ga_iphone_notes", "ga_iphone_note_mark",
     "mira_status", "mira_start", "mira_stop", "get_meeting_transcript",
 })
@@ -169,7 +169,7 @@ ASSISTANT_ONLY_TOOLS = frozenset({
     "ga_time_table", "ga_discord_mentions", "ga_discord_mentions_feed", "ga_discord_mention_attachments", "ga_discord_mark",
     "ga_discord_attachment_content",
     "ga_discord_reply", "ga_discord_react", "ga_discord_post",
-    "ga_report_links", "ga_m1_reorg_get", "ga_m1_reorg_departments", "ga_m1_reorg", "ga_1h_comments", "ga_1h_comment_mark",
+    "ga_report_links", "ga_m1_reorg_get", "ga_m1_reorg_departments", "ga_reorg_departments", "ga_m1_reorg", "ga_1h_comments", "ga_1h_comment_mark",
     "ga_devices", "ga_device_mark", "ga_px_tasks", "ga_iphone_notes", "ga_iphone_note_mark",
     "mira_status", "mira_start", "mira_stop", "get_meeting_transcript",
 })
@@ -3295,6 +3295,21 @@ async def ga_m1_reorg_departments(date: str) -> Any:
     discussion (BZ M1), comment, underload, overload, plan and cause.
     """
     return await _request("GET", "/api/ga-assistant/m1/reorg/departments", params={"date": date})
+
+
+@_tool(read_only=True)
+async def ga_reorg_departments(
+    date: str, report: Literal["M1", "M2_PIKAT", "M2_POST_BREAK", "M3_PIKAT"],
+) -> Any:
+    """Read "A KA RIORGANIZIM?" by department (ZHV and PCM/DG) for an ISO date and one report.
+
+    ZHV comes from Development > Meetings (M1 form for M1, M2 form for both M2 reports; M3 has no ZHV form).
+    PCM/DG comes from the report's own question: M1 Start of Day, M2 Pikat point 7, M2 Post-Break Summary,
+    or M3 Pikat "RIORGANIZIM NESER?" (free text; needs_reorganization follows a leading PO/JO).
+    Each row has department, source, filled, needs_reorganization (null when not filled or unknown),
+    discussion, underload, overload, comment, plan and cause.
+    """
+    return await _request("GET", "/api/ga-assistant/reorg/departments", params={"date": date, "report": report})
 
 
 @_tool()

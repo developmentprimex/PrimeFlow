@@ -114,6 +114,66 @@ class TestMcpReorganizationTools(unittest.IsolatedAsyncioTestCase):
                 "GET", "/api/ga-assistant/m1/reorg/departments", params={"date": "2026-12-08"},
             )
 
+    async def test_report_reorganization_tool_routes_report(self) -> None:
+        with patch.object(mcp_server, "_request", new_callable=AsyncMock) as request:
+            await mcp_server.ga_reorg_departments("2026-12-08", "M2_PIKAT")
+            request.assert_awaited_once_with(
+                "GET", "/api/ga-assistant/reorg/departments",
+                params={"date": "2026-12-08", "report": "M2_PIKAT"},
+            )
+
+    async def test_report_reorganization_reads_each_report_source(self) -> None:
+        import os
+        from datetime import date
+
+        os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
+        os.environ.setdefault("JWT_SECRET", "test-secret-that-is-long-enough-for-tests")
+        from app.api.routers.ga_report_data import reorg_departments
+
+        from app.services.m1_reporting_points import reorganization_form_body
+
+        form = reorganization_form_body({"discussion": "PO", "comment": "TEST ME LH", "underload": "JO",
+                                         "overload": "PO", "plan": "TEST", "cause": "TEST"})
+        day = date(2026, 12, 8)
+        cases = {
+            "M2_PIKAT": [None, {"reorganization": form}],
+            "M2_POST_BREAK": ["", [{"section_key": "A KA RIORGANIZIM?", "body": form}]],
+        }
+        for report, values in cases.items():
+            with self.subTest(report=report):
+                db = AsyncMock()
+                db.scalar.side_effect = values
+                zhv, pcm = (await reorg_departments(db, day, report))["departments"]
+                self.assertEqual((zhv["department"], zhv["filled"]), ("ZHV", False))
+                self.assertEqual(pcm["department"], "PCM/DG")
+                self.assertEqual((pcm["filled"], pcm["needs_reorganization"], pcm["comment"]),
+                                 (True, True, "TEST ME LH"))
+
+        db = AsyncMock()
+        db.scalar.side_effect = [None, None]
+        _, pcm = (await reorg_departments(db, day, "M2_PIKAT"))["departments"]
+        self.assertEqual((pcm["filled"], pcm["needs_reorganization"]), (False, None))
+
+        db = AsyncMock()
+        db.scalar.side_effect = [{"reorganization": "PO: zhvendos detyrat"}]
+        zhv, pcm = (await reorg_departments(db, day, "M3_PIKAT"))["departments"]
+        self.assertFalse(zhv["filled"])
+        self.assertEqual((pcm["filled"], pcm["needs_reorganization"], pcm["comment"]),
+                         (True, True, "zhvendos detyrat"))
+
+    def test_unsaved_report_keeps_reorganization_question(self) -> None:
+        import os
+        from datetime import date
+
+        os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
+        os.environ.setdefault("JWT_SECRET", "test-secret-that-is-long-enough-for-tests")
+        from app.services.report_task_explanations import unsaved_report_explanations
+
+        result = unsaved_report_explanations(date(2026, 12, 8), "7. A KA RIORGANIZIM?", structured=True)
+        self.assertEqual((result["report_saved"], result["sections"]), (False, []))
+        self.assertEqual(result["questions"][0]["title"], "7. A KA RIORGANIZIM?")
+        self.assertIsNone(result["questions"][0]["discussion"])
+
     def test_department_reorganization_status(self) -> None:
         import os
 
