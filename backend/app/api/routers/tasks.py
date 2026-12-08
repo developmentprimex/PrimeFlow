@@ -1266,6 +1266,7 @@ class GaNoteTaskBatchRequest(BaseModel):
     include_done: bool = True
     include_all_done: bool = False
     include_inactive: bool = False
+    include_marker_comment_history: bool = False
 
 
 class DashboardTaskSummary(BaseModel):
@@ -1769,6 +1770,17 @@ async def list_task_summaries_by_ga_notes(
     stmt = _ga_note_task_batch_stmt(payload)
     if stmt is None:
         return []
+    from app.services.task_marker_comment_title import task_comment_history, update_comment_in_title
+
+    def marker_comment_history(task: Task) -> list[str]:
+        if not payload.include_marker_comment_history:
+            return []
+        title = task.title
+        if task.marker_discussed_title:
+            title = update_comment_in_title(title, None, task.one_h_marker_comment)
+        return task_comment_history(title, active_one_h_marker_comment(task))
+
+    comment_columns = (Task.title, Task.marker_discussed_title) if payload.include_marker_comment_history else ()
     stmt = stmt.options(
         load_only(
             Task.id,
@@ -1795,6 +1807,7 @@ async def list_task_summaries_by_ga_notes(
             Task.one_h_marker_by_ga,
             Task.one_h_marker_comment,
             Task.marker_discussed_at,
+            *comment_columns,
             Task.is_r1,
             Task.is_personal,
             Task.created_at,
@@ -1834,6 +1847,7 @@ async def list_task_summaries_by_ga_notes(
             one_h_marker=active_one_h_marker(task),
             one_h_marker_by_ga=bool(active_one_h_marker(task) and task.one_h_marker_by_ga),
             one_h_marker_comment=active_one_h_marker_comment(task),
+            one_h_marker_comment_history=marker_comment_history(task),
             is_r1=task.is_r1,
             is_personal=task.is_personal,
             created_at=task.created_at,

@@ -241,6 +241,52 @@ export function getPlainMarkedText(content?: string | null) {
   return parseMarkedNoteContent(content).text
 }
 
+function titleCommentBlock(text: string) {
+  const lines = text.split("\n")
+  const heading = lines.findIndex(line => line.trim())
+  let end = heading + 1
+  while (heading >= 0 && lines[end]?.trim().startsWith("COM: ")) end++
+  return { lines, heading, end }
+}
+
+export function taskTitleWithoutComments(title: string) {
+  const { lines, heading, end } = titleCommentBlock(getPlainMarkedText(title))
+  return [...lines.slice(0, heading + 1), ...lines.slice(end)].join("\n").trim()
+}
+
+export function withTaskTitleComments(source: ReturnType<typeof parseMarkedNoteContent>, taskTitle?: string) {
+  if (!taskTitle) return { parsed: source, insertion: null }
+  const taskBlock = titleCommentBlock(getPlainMarkedText(taskTitle))
+  const sourceBlock = titleCommentBlock(source.text)
+  if (sourceBlock.heading < 0) return { parsed: source, insertion: null }
+  const existing = sourceBlock.lines.slice(sourceBlock.heading + 1, sourceBlock.end).map(line => line.trim())
+  const missing = taskBlock.lines.slice(taskBlock.heading + 1, taskBlock.end).map(line => line.trim()).filter(line => {
+    const match = existing.indexOf(line)
+    if (match < 0) return true
+    existing.splice(match, 1)
+    return false
+  })
+  if (!missing.length) return { parsed: source, insertion: null }
+
+  const start = sourceBlock.lines.slice(0, sourceBlock.heading + 1).join("\n").length
+  const added = "\n" + missing.join("\n")
+  const text = source.text.slice(0, start) + added + source.text.slice(start)
+  return {
+    parsed: {
+      text,
+      doneRanges: adjustTextRangesForTextChange(source.text, text, source.doneRanges),
+      addedRanges: adjustTextRangesForTextChange(source.text, text, source.addedRanges),
+    },
+    insertion: { start, end: start + added.length },
+  }
+}
+
+export function mergeTaskTitleComments(content: string, taskTitle: string) {
+  if (content === taskTitle) return content
+  const { parsed, insertion } = withTaskTitleComments(parseMarkedNoteContent(content), taskTitle)
+  return insertion ? serializeMarkedNoteContent(parsed.text, parsed.doneRanges, parsed.addedRanges) : content
+}
+
 export function renderMarkedNoteContent(content?: string | null, emptyFallback: React.ReactNode = "-") {
   if (!content) return emptyFallback
 

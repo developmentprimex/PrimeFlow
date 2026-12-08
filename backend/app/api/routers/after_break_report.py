@@ -10,7 +10,7 @@ from app.services.report_reorganization_reasons import (
 
 from app.services.report_attendance import filter_report_sections
 from app.services.report_note_attachments import compact_report_note_html, section_note_controls
-from app.services.report_task_explanations import reorganization_question
+from app.services.report_task_explanations import reorganization_question, unsaved_report_explanations
 
 import uuid
 from datetime import date, datetime
@@ -290,7 +290,7 @@ async def get_task_explanations(
 ) -> dict | None:
     draft = await db.scalar(select(AfterBreakReportDraft).where(AfterBreakReportDraft.report_date == report_date))
     if draft is None:
-        return None
+        return unsaved_report_explanations(report_date, REORGANIZATION_TITLE, structured=True)
     explanations = []
     table = await build_unfinished_priority_task_rows(
         db, report_date, include_morning_progress=True, explanation_rows=explanations,

@@ -28,6 +28,7 @@ export async function saveTaskMarkerComment(
     discussionReopened: Boolean(item.discussion_reopened),
   }))
   for (const update of updates) window.dispatchEvent(new CustomEvent(TASK_MARKER_UPDATED_EVENT, { detail: update }))
+  window.dispatchEvent(new Event("primex:tasks-changed"))
   return updates
 }
 

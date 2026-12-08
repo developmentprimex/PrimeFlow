@@ -36,6 +36,12 @@ def reorganization_question(title: str, body: str | None, *, structured: bool = 
     return question
 
 
+def unsaved_report_explanations(day, title: str, *, structured: bool) -> dict:
+    """Keep the report's own reorganization question visible before task sections are saved."""
+    return {"date": day.isoformat(), "report_saved": False, "sections": [],
+            "questions": [reorganization_question(title, None, structured=structured)]}
+
+
 async def add_pm_answer_provenance(db, draft, result: dict) -> None:
     rows = next((section["rows"] for section in result["sections"] if section["section"] == "pm_continuation"), [])
     answered = {row["task_id"]: row for row in rows if row["task_id"] and (row["answer"] or row["comment"])}

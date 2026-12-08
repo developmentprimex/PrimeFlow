@@ -1968,8 +1968,15 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   nga e para. Redaktimi vetëm i simbolit e ruan gjendjen e diskutimit.
   Shënimi si diskutuar e mban rreshtin COM në titullin e detyrës. Komenti i
   radhës merr datë të re dhe shtohet menjëherë poshtë titullit, para historikut.
-  Ndryshimi i komentit aktiv zëvendëson rreshtin e tij. PX Notes e shfaq
-  historikun në pamjen e redaktuesit dhe PX JAV te «Historiku i komenteve».
+  Ndryshimi i komentit aktiv zëvendëson rreshtin e tij.
+  Pas ruajtjes, Development, Graphic Design, Product Content dhe Finance
+  rilexojnë titullin e ruajtur përmes rifreskimit të përbashkët të detyrave. Te detyrat e lidhura
+  me PX Notes ose PX JAV, pamja e zgjeruar shton rreshtat COM poshtë titullit
+  pa i shkruar në shënimin burimor. Kontrollo historikun, kopjet, mungesën e
+  dublimeve dhe vijëzimin e detajeve të shënimit. PX Notes kërkon historikun
+  nga `/tasks/by-ga-notes/summary` dhe shfaq rreshtat COM në listë, Print dhe
+  redaktues edhe kur detyra nuk ka simbol aktiv. Eksporti Excel përdor tekstin
+  e shënimit. PX JAV ka seksionin e vet «Historiku i komenteve».
   Në SHTYPI Sot/Nesër, historiku hapet nga dialogu i komentit në preview.
   Tabela e raportit dhe eksportet e SHTYPI vazhdojnë të lexojnë komentin aktiv.
   Raportet historike të ngrira dhe email-et e dërguara ruajnë kopjen origjinale.
@@ -2467,7 +2474,10 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
 
 - Editimi i titullit dhe strike nga **Department / My View** (Development,
   Graphic Design, Product Content, Finance) dhe Task Details përdor formatin e
-  PX Notes. Për detyrat me burim PX JAV ose PX Notes, dialogu hap shënimin
+  PX Notes. Pas Save në Daily Report, kontrollo që një rresht i shtuar në
+  titull të shfaqet pa ringarkuar faqen. Në Finance kontrollo My View, raportin
+  e personit të zgjedhur në Department dhe Excel-in që lexon rreshtat e tabelës.
+  Për detyrat me burim PX JAV ose PX Notes, dialogu hap shënimin
   origjinal dhe ruan me `/plan-notes/{id}/task-bundle` ose
   `/ga-notes/{id}/task-bundle`. Për detyrat e tjera të përbashkëta, `PATCH /tasks/{id}`
   ruan titullin te kopjet aktive të grupit dhe regjistron strike për secilën.

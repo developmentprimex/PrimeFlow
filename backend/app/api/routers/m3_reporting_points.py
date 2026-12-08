@@ -20,7 +20,7 @@ from app.services.audit import add_audit_log
 from app.services.meetings_report_scheduler import normalize_recipients
 from app.services.primeflow_report import report_timezone
 from app.services.reporting_points_settings import DeliverySettingsPayload, read_settings, save_settings
-from app.services.report_task_explanations import points_task_explanations
+from app.services.report_task_explanations import points_task_explanations, unsaved_report_explanations
 from app.services.m3_unheld_meetings import is_meeting_comment_key
 from app.services.m3_reporting_points import (
     MANUAL_POINTS, REALIZATION_COMMENT_MANAGERS, current_report_payload, get_settings, locked_report,
@@ -103,7 +103,7 @@ async def get_task_explanations(report_date: date, department: str | None = None
                                 _: User = Depends(get_current_user)) -> dict | None:
     row = await db.scalar(select(M3ReportingPointsReport).where(M3ReportingPointsReport.report_date == report_date))
     if row is None:
-        return None
+        return unsaved_report_explanations(report_date, MANUAL_POINTS["reorganization"], structured=False)
     return points_task_explanations(await current_report_payload(db, row), "M3", department)
 
 

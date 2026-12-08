@@ -17,7 +17,7 @@ test("system planning is read-only and regular rows retain deadline and strike c
   try {
     const page = await browser.newPage()
     page.setDefaultTimeout(5000)
-    await page.setContent('<div id="root"></div><section aria-label="System task planning"></section><input aria-label="Editable text" value="Keep Cut">')
+    await page.setContent('<div id="root"></div><section aria-label="System task planning"></section><input aria-label="Editable text" value="Keep Cut"><section aria-label="Linked note"></section>')
     await page.evaluate(({ sources, editorSource, planningSource }) => {
       const modules = {}
       const runtimeRequire = (name) => modules[name]
@@ -31,6 +31,8 @@ test("system planning is read-only and regular rows retain deadline and strike c
       for (const [name, source] of sources) load(name, source)
       const { createElement: h, useState } = modules.react
       const task = { id: "test-task", title: "Title\nSelect this text", assigned_to: "owner" }
+      const linkedTask = { id: "linked-task", title: "Title\nCOM: New comment", assigned_to: "owner", plan_note_origin_id: "note" }
+      const note = { content: "Title\nSource details", updated_at: "2026-12-08T08:00:00Z" }
       window.requests = []
       modules["@/lib/utils"] = { cn: (...classes) => classes.filter(Boolean).join(" ") }
       modules.sonner = { toast: { success() {}, error(message) { throw new Error(message) } } }
@@ -38,8 +40,10 @@ test("system planning is read-only and regular rows retain deadline and strike c
         useAuth: () => ({
           user: { id: "owner" },
           apiFetch: async (path, options) => {
+            if (path === "/plan-notes/note") return { ok: true, json: async () => note }
             const body = JSON.parse(options.body)
             window.requests.push({ path, ...body })
+            if (path === "/plan-notes/note/task-bundle") return { ok: true, json: async () => ({ note: { content: body.content } }) }
             return { ok: true, json: async () => ({ ...task, title: body.title }) }
           },
         }),
@@ -68,6 +72,11 @@ test("system planning is read-only and regular rows retain deadline and strike c
         }))))
       }
       modules["react-dom/client"].createRoot(document.querySelector("#root")).render(h(Fixture))
+      modules["react-dom/client"].createRoot(document.querySelector('[aria-label="Linked note"]')).render(
+        h("table", null, h("tbody", null, h("tr", null, h(modules.editor.DailyTaskTitleCell, {
+          title: note.content, task: linkedTask, onSaved: () => {},
+        })))),
+      )
       const systemTaskPlanning = {
         task: { id: "system-task", title: "System task", system_template_origin_id: "template", start_date: "2026-12-02", due_date: "2026-12-03" },
         editable: true,
@@ -95,7 +104,7 @@ test("system planning is read-only and regular rows retain deadline and strike c
     await systemPlanning.getByText("02/12/2026", { exact: true }).waitFor()
     await systemPlanning.getByText("03/12/2026", { exact: true }).waitFor()
     assert.equal(await systemPlanning.getByRole("button").count(), 0)
-    const cell = page.getByRole("cell")
+    const cell = page.locator("#root").getByRole("cell")
     const deadline = cell.getByRole("button", { name: "Deadline Important" })
     assert.equal(await deadline.textContent(), "DL")
     for (const pressed of [true, false]) {
@@ -109,8 +118,8 @@ test("system planning is read-only and regular rows retain deadline and strike c
     ])
     await cell.click({ position: { x: 4, y: 4 } })
     await page.getByRole("button", { name: "Palos detyrën" }).waitFor()
-    const selectText = async (text) => {
-      const { x, y, width, height } = await cell.evaluate((element, text) => {
+    const selectText = async (text, target = cell) => {
+      const { x, y, width, height } = await target.evaluate((element, text) => {
         const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
         let node
         while ((node = walker.nextNode())) {
@@ -156,6 +165,16 @@ test("system planning is read-only and regular rows retain deadline and strike c
       { path: "/tasks/test-task", expected_title: "Title\nSelect [[done]]this[[/done]] text", title: "Title\nSelect this text" },
       { path: "/tasks/test-task", expected_title: "Title\nSelect this text", title: "Title\nSelect [[done]]this[[/done]] text" },
     ])
+    const linkedCell = page.getByRole("region", { name: "Linked note" }).getByRole("cell")
+    await linkedCell.getByRole("button", { expanded: false }).click()
+    assert.match(await linkedCell.textContent(), /Title\nCOM: New comment\nSource details/)
+    await selectText("details", linkedCell)
+    await linkedCell.getByRole("button", { name: "Strike / Undo" }).click()
+    await linkedCell.locator(".line-through").waitFor()
+    assert.deepEqual(await page.evaluate(() => window.requests.at(-1)), {
+      path: "/plan-notes/note/task-bundle", expected_updated_at: "2026-12-08T08:00:00Z",
+      content: "Title\nSource [[done]]details[[/done]]",
+    })
   } finally {
     await browser.close()
   }

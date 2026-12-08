@@ -61,7 +61,7 @@ function load(relativePath, mockContextHook = false) {
     jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true,
   } })
   vm.runInNewContext(outputText, { module: loaded, exports: loaded.exports, require: localRequire, Map, Intl, URLSearchParams,
-    window: refreshWindow, document: refreshDocument, AbortController })
+    window: refreshWindow, document: refreshDocument, AbortController, Event, CustomEvent })
   return loaded.exports
 }
 
@@ -80,6 +80,35 @@ function setContext(values = [item]) {
     loading: false, error: null, open: noop, openTask: noop, refresh: noop, markRead: noop,
   }
 }
+
+test("saving a symbol comment refreshes the saved task through the shared task-change event", async () => {
+  const { saveTaskMarkerComment, TASK_MARKER_UPDATED_EVENT } = load("../src/lib/task-marker-updates.ts")
+  const events = []
+  const markerUpdated = event => events.push(event.detail.markerComment)
+  const tasksChanged = () => events.push("reload tasks")
+  refreshWindow.addEventListener(TASK_MARKER_UPDATED_EVENT, markerUpdated)
+  refreshWindow.addEventListener("primex:tasks-changed", tasksChanged)
+  try {
+    await saveTaskMarkerComment(async () => ({
+      ok: true, json: async () => [{ task_id: "task", one_h_marker_comment: "Saved comment" }],
+    }), "task", "Saved comment")
+    assert.deepEqual(events, ["Saved comment", "reload tasks"])
+  } finally {
+    refreshWindow.removeEventListener(TASK_MARKER_UPDATED_EVENT, markerUpdated)
+    refreshWindow.removeEventListener("primex:tasks-changed", tasksChanged)
+  }
+})
+
+test("linked notes insert task comments below the heading and retain marked source details", () => {
+  const { parseMarkedNoteContent, withTaskTitleComments } = load("../src/lib/note-markup.tsx")
+  const source = parseMarkedNoteContent("Source heading\nCOM: Discussed\n[[done]]Source details[[/done]]")
+  const title = "Task heading\nCOM: Follow-up\nCOM: Discussed\nTask details"
+  const { parsed, insertion } = withTaskTitleComments(source, title)
+  assert.equal(parsed.text, "Source heading\nCOM: Follow-up\nCOM: Discussed\nSource details")
+  assert.equal(parsed.text.slice(insertion.start, insertion.end), "\nCOM: Follow-up")
+  assert.equal(parsed.text.slice(parsed.doneRanges[0].start, parsed.doneRanges[0].end), "Source details")
+  assert.equal(withTaskTitleComments(source, "Task heading\nCOM: Discussed").parsed, source)
+})
 
 test("team refresh picks up changes independently, skips hidden polls, and coalesces writes during a read", async () => {
   const { startTeamMarkerCommentsRefresh } = load("../src/lib/team-marker-comments-refresh.ts")
