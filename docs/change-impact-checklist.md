@@ -99,6 +99,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 | Mira Zhvillim / hyrja automatike | Discord Mira Zhvillim (orari, prania, regjistrimi), mira-kontrolli (paneli Mira Zhvillim), Mira / shënimet, PX Notes (shikimi dhe ruajtja). Orari dhe request_id `autoai-` janë të veçantë nga regjistruesi 1H (`auto1h-`) dhe Mira Host. Finalizuesi i përbashkët ruan automatikisht shënimet e `auto1h-` dhe të `autoai-` me recorder `ai_agent`; nisjet manuale mbeten me ruajtje manuale. Kontrollo deduplikimin, lidhjen me transkriptin, statusin Ruajtur dhe kthimin te ruajtja manuale pas dështimit. |
 | Emri i takimeve ZHVILLIM dhe botit Mira Zhvillim | Mira → Takimet (filtri ZHVILLIM, lista, kërkimi, detajet dhe historiku), Discord (emri i botit, paneli, komandat dhe ftesat), PX Notes dhe printimi, Task Details, Common View, My View, Development, Graphic Design, Product Content, Finance dhe eksportet Excel që lexojnë burimin e diktimit. Kontrollo titujt e vjetër dhe shënimet e ruajtura me emrin e mëparshëm. |
 | Takimet (shënimet e takimeve) | Takimet, Takimi (seancat), Historia e klientit, Regjistrimet (Shënim / Injoro / screenshot), PX Notes (Dërgo / Bashko në PX), Meeting Scheduler (Trajnim), Sidebar |
+| Takimet externe → Session Summary | Regjistrimet përdorin datën e seancës së zgjedhur, me datën lokale të nisjes për regjistrimet e vjetra. Kontrollo nisjen nga seanca, rilidhjen nga Regjistrimet, historinë e klientit, shënimet/screenshot-et nga regjistrimi, faqen e zgjedhur të seancës dhe citimet që hapin audion. Përmbledhja lexon transkriptin origjinal. Veprimi në Answer përdor redaktimin ekzistues të shënimeve me kontroll të versionit. Verifiko historikun dhe çfarë dërgohet te PX Notes. |
 | Mira Host / takimet 1H | Mira (nisje/ndalim/status), Discord 1H (hyrja, prania, radha, audioja), PX Notes, Common View, 1H SHTYPI Today, 1H Reports (Done dhe strike), Task Details |
 | Raporte / email / eksporte | Reports, 1H SHTYPI Today, 1H SHTYPI Tomorrow, 1H Reports, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT, PX JAV Kontrolli, Weekly Planning Check, Kontrolli ditor RLZ, Print Preview, Print, Email, Exports, History |
 | Përdorues dhe përgjegjës | Users, My View, Department Views, Finance View, Projects, PX Notes, PX JAV, Common View, Weekly Planner, Monthly Planner, Meeting Scheduler, Reports |
@@ -1923,7 +1924,8 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   eksportet e PIKAT dhe kufirin e aprovimit për raportet e dërguara.
 - Simbolet dhe komentet (`/comments`) lexon `/marker-comments` për datën
   e komentit dhe statusin e detyrës. «Të miat» dhe «Të gjitha» shfaqin edhe
-  komentet aktuale të detyrave Done, me etiketën Done pranë titullit.
+  komentet e detyrave Done, me etiketën Done pranë titullit. Kolona KOMENTI
+  shfaq komentin aktual dhe historikun COM nga titulli i ruajtur i detyrës.
   Kontrollo leximin dhe diskutimin pas mbylljes. Numëruesit e njoftimeve
   aktive vazhdojnë të përdorin filtrin për detyrat e hapura.
   Data e shtimit ruhet veç datës së përditësimit. Komentet e

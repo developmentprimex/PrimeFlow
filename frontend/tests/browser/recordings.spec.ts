@@ -23,6 +23,56 @@ async function login(page: Page) {
   await expect(page.getByRole("heading", { name: "Regjistrimet e takimeve", exact: true })).toBeVisible()
 }
 
+test("external session summary reviews transcript answers before saving", async ({ page }) => {
+  await login(page)
+  const day = "2025-12-08"
+  const meeting = { id: "frg", title: "FRG review", meeting_type: "external" }
+  const recordingId = "rec-frg"
+  let note = { id: "note-logistics", meeting_id: meeting.id, occurrence_date: day, kind: "QUESTION",
+    content: "Which logistics centers cover complaints?", answer: "Waiting for the list.",
+    source: "MANUAL", updated_at: "2025-12-08T10:00:00Z", manual_status: "TODO", attachments: [], task_ids: [] }
+  let requested = false
+  await page.route("**/api/meeting-notes/**", async route => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith("/clients")) return route.fulfill({ json: [] })
+    if (url.pathname.endsWith("/session-summary")) {
+      if (route.request().method() === "POST") requested = true
+      return route.fulfill({ json: { status: requested ? "READY" : "NONE", configured: true, has_transcript: true,
+        partial: false, recordings: [{ id: recordingId, media_status: "READY", analysis_status: "READY" }],
+        result: requested ? { topics: [], notes: [{ id: note.id, content: note.content, findings: [
+          { topic: "Logistics centers", status: "PARTIAL", discussion: "The client discussed sending a list.",
+            answer: "The client will send the list on Friday.", remaining: "Waiting for the list of centers.",
+            evidence: [{ recording_id: recordingId, seconds: 120, quote: "We will send the list on Friday." }] },
+        ] }] } : null,
+      } })
+    }
+    if (url.pathname.endsWith("/notes")) return route.fulfill({ json: [note] })
+    if (url.pathname.endsWith(`/${note.id}`)) {
+      const body = route.request().postDataJSON()
+      expect(body.expected_updated_at).toBe(note.updated_at)
+      note = { ...note, answer: body.answer, updated_at: "2025-12-08T10:01:00Z" }
+      return route.fulfill({ json: note })
+    }
+    return route.fulfill({ json: { meeting, kind: "EXTERNAL", today: day, note_page_id: null, note_pages: [],
+      sessions: [{ date: day, status: "held", recordings: [
+        { id: recordingId, title: "FRG recording", status: "READY", duration_seconds: 180, mime_type: "audio/webm" },
+      ] }],
+    } })
+  })
+  await page.goto(`/meetings/${meeting.id}?date=${day}`)
+  await page.getByRole("button", { name: "Generate Session Summary" }).click()
+  const panel = page.getByRole("region", { name: "Session Summary" })
+  await panel.getByText(/Which logistics centers cover complaints/).click()
+  await expect(panel.getByText(/Waiting for the list of centers/)).toBeVisible()
+  await expect(panel.getByRole("link", { name: /00:02:00/ })).toHaveAttribute("href", `/meeting-recordings/${recordingId}?t=120`)
+  await page.getByText("From transcript", { exact: true }).click()
+  await page.getByRole("button", { name: "Add to Answer" }).click()
+  await expect(page.getByRole("textbox", { name: "Review answer" })).toHaveValue("Waiting for the list.\n\nThe client will send the list on Friday.")
+  expect(note.answer).toBe("Waiting for the list.")
+  await page.getByRole("button", { name: "Save Answer" }).click()
+  await expect.poll(() => note.answer).toContain("will send the list on Friday")
+})
+
 test("screen capture continues with slow uploads and yields playable video after manual stop", async ({ page, request, context }) => {
   await page.addInitScript(() => {
     const start = MediaRecorder.prototype.start

@@ -214,8 +214,8 @@ test("the dedicated inbox displays unread comments with authors and both filters
   assert.match(html, /option value="all" selected=""/)
 })
 
-test("both inbox tabs label a completed task beside its title", () => {
-  const completed = { ...item, title: "Finished task", task_status: "DONE", comment: "Saved comment" }
+test("both inbox tabs show the current comment and its saved history on a Done task", () => {
+  const completed = { ...item, title: "Finished task", task_status: "DONE", comment: "test 3 koment", comment_history: ["test 2 komente", "test 1 koment"] }
   setContext([completed])
   teamItems = [completed]
   try {
@@ -223,7 +223,7 @@ test("both inbox tabs label a completed task beside its title", () => {
       searchParams = `scope=${scope}`
       const html = renderToStaticMarkup(React.createElement(CommentsPage))
       assert.match(html, /Finished task<\/span><span[^>]*>Done<\/span>/)
-      assert.match(html, /Saved comment/)
+      assert.match(html, /test 3 koment<\/span>.*Historiku i komenteve.*test 2 komente<\/li>.*test 1 koment<\/li>/)
     }
   } finally { searchParams = ""; teamItems = []; setContext([]) }
 })

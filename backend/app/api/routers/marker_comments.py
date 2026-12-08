@@ -22,7 +22,7 @@ from app.models.user import User
 from app.services.ga_identity import is_ga_email, is_ga_username
 from app.services.meetings_report import weekly_planner_user_sort_keys
 from app.services.task_marker import one_h_marker_label
-from app.services.task_marker_comment_title import update_comment_in_title
+from app.services.task_marker_comment_title import task_comment_history, update_comment_in_title
 from app.services.task_marker_visibility import marker_alert_task
 
 router = APIRouter()
@@ -104,6 +104,7 @@ async def list_marker_comments(
     scope: Literal["mine", "all"] = "mine",
     table_order: bool = False,
     include_done: bool = False,
+    include_history: bool = False,
 ):
     # Task details and PX Notes are already readable by authenticated users.
     # Team browsing shows acknowledgement by current responsible recipients.
@@ -144,6 +145,7 @@ async def list_marker_comments(
         "marker": item.marker, "marker_by_ga": bool(marker_by_ga), "symbol": one_h_marker_label(item.marker, bool(marker_by_ga)),
         "previous_symbol": item.previous_symbol,
         "comment": item.comment, "author_name": author_name,
+        **({"comment_history": task_comment_history(title, item.comment)} if include_history else {}),
         "author_id": str(item.author_id) if item.author_id else None,
         "author_is_ga": is_ga_username(author_username) or is_ga_email(author_email),
         "comment_created_at": item.comment_created_at,

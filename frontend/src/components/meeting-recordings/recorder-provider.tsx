@@ -15,10 +15,11 @@ type View = {
   busy: boolean; saving: boolean; savedId: string | null; savedPartial: boolean; available: boolean
   uploadWaiting: boolean; uploadError: string | null; interruption: string | null
 }
+type MeetingRegistration = Pick<RecordingRegistration, "occurrence_date" | "note_page_id">
 type RecorderContextValue = View & {
   shareScreen: (source?: string) => Promise<void>
-  prepare: (device: string | false, source: string, recording: { title: string; meetingId: string; description: string; projectId?: string }) => Promise<void>
-  start: (title: string, meetingId: string, description: string, projectId?: string) => Promise<void>
+  prepare: (device: string | false, source: string, recording: { title: string; meetingId: string; description: string; projectId?: string; session?: MeetingRegistration }) => Promise<void>
+  start: (title: string, meetingId: string, description: string, projectId?: string, session?: MeetingRegistration) => Promise<void>
   cancel: () => void; stop: () => void; pause: () => void; resume: () => void
   toggle: (input: "microphone" | "system") => void
   retry: (id?: string, partial?: boolean) => Promise<void>; discard: (id: string) => Promise<void>
@@ -205,7 +206,7 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id])
 
-  const prepare = async (device: string | false, source: string, recording: { title: string; meetingId: string; description: string; projectId?: string }) => {
+  const prepare: RecorderContextValue["prepare"] = async (device, source, recording) => {
     const r = runtime.current
     if (!r || r.starting || r.id || r.finishing) return
     setView(v => ({ ...v, error: null, savedId: null, savedPartial: false, uploadWaiting: false, uploadError: null, interruption: null }))
@@ -224,10 +225,10 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
     } catch (error) { setView(v => ({ ...v, error: error instanceof Error ? error.message : String(error) })) }
     finally { r.starting = false }
     if (runtime.current === r && r.capture.state === "prepared" && (r.capture.info.system || r.capture.info.source === "microphone")) {
-      await start(recording.title, recording.meetingId, recording.description, recording.projectId)
+      await start(recording.title, recording.meetingId, recording.description, recording.projectId, recording.session)
     }
   }
-  const start = async (title: string, meetingId: string, description: string, projectId?: string) => {
+  const start: RecorderContextValue["start"] = async (title, meetingId, description, projectId, session) => {
     const r = runtime.current
     if (!r || !user || r.starting || r.id || r.capture.state !== "prepared") return
     r.starting = true
@@ -236,6 +237,7 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
       const id = crypto.randomUUID()
       const registration: RecordingRegistration = {
         title, description: description || null, meeting_id: meetingId || null, project_id: projectId || null,
+        ...session,
         capture_source_type: r.capture.info.source, mime_type: r.capture.info.mime.split(";")[0],
         has_microphone_audio: r.capture.info.microphone, has_system_audio: r.capture.info.system,
         consent_acknowledged: true, recording_started_at: new Date().toISOString(),

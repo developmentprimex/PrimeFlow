@@ -24,6 +24,7 @@ from app.models.user import User
 from app.models.project import Project
 from app.schemas.meeting_recording import LocalRecordingCreate, RecordingComplete, RecordingCreate, RecordingFailure, RecordingOut, RecordingUpdate
 from app.services.audit import add_audit_log
+from app.services.recording_session import recording_session_date, set_recording_session_page
 from app.services.meeting_recording_storage import LocalMeetingStorage, StorageBusy, StorageError, durable_replace, recording_extension
 
 router = APIRouter()
@@ -56,6 +57,8 @@ def audit(db, user, row, action, **details):
 
 async def recording_output(row):
     result = RecordingOut.model_validate(row)
+    if row.meeting_id:
+        result.occurrence_date = recording_session_date(row)
     if row.status == "READY":
         media = await asyncio.to_thread(storage().available_media, row.storage_key, row.mime_type, row.size_bytes)
         result.media_available = media is not None
@@ -101,14 +104,21 @@ async def create_recording_session(payload: RecordingCreate, db: AsyncSession, u
     if payload.meeting_id:
         # Shared meetings may be linked by every authenticated active user.
         stmt = select(Meeting).where(Meeting.id == payload.meeting_id)
-        if (await db.execute(stmt)).scalar_one_or_none() is None:
+        if payload.occurrence_date is not None or "note_page_id" in payload.model_fields_set:
+            stmt = stmt.with_for_update()
+        meeting = (await db.execute(stmt)).scalar_one_or_none()
+        if meeting is None:
             raise HTTPException(404, "Meeting not found")
+        await set_recording_session_page(db, meeting, payload.occurrence_date, payload.note_page_id,
+                                         explicit_page="note_page_id" in payload.model_fields_set)
+    elif payload.occurrence_date or payload.note_page_id:
+        raise HTTPException(422, "Choose a meeting before selecting its date or notes page.")
     now = datetime.now(timezone.utc)
     started_at = min(payload.recording_started_at, now) if isinstance(payload, LocalRecordingCreate) else now
     session_id = recording_id or uuid.uuid4()
     await validate_project(db, payload.project_id)
     row = Recording(id=session_id, created_by=user.id, recording_started_at=started_at,
-                    **payload.model_dump(exclude={"consent_acknowledged", "recording_started_at"}),
+                    **payload.model_dump(exclude={"consent_acknowledged", "recording_started_at", "note_page_id"}),
                     storage_key=f"{now:%Y/%m}/{session_id}", status="CREATED")
     db.add(row)
     audit(db, user, row, "recording_created", consent_acknowledged=True)
@@ -161,14 +171,24 @@ async def update_recording(recording_id: uuid.UUID, payload: RecordingUpdate,
             audit(db, user, row, "recording_project_updated",
                   previous_project_id=str(previous_project_id) if previous_project_id else None,
                   project_id=str(row.project_id) if row.project_id else None)
-    if "meeting_id" in payload.model_fields_set:
-        if payload.meeting_id is not None and await db.get(Meeting, payload.meeting_id) is None:
+    if {"meeting_id", "occurrence_date", "note_page_id"} & payload.model_fields_set:
+        meeting_id = payload.meeting_id if "meeting_id" in payload.model_fields_set else row.meeting_id
+        explicit_page = "note_page_id" in payload.model_fields_set
+        meeting = await db.get(Meeting, meeting_id, with_for_update=True) if meeting_id else None
+        if meeting_id and meeting is None:
             raise HTTPException(404, "Meeting not found")
-        if row.meeting_id != payload.meeting_id:
+        day = (payload.occurrence_date if "occurrence_date" in payload.model_fields_set
+               else getattr(row, "occurrence_date", None) if row.meeting_id == meeting_id else None)
+        if meeting:
+            await set_recording_session_page(db, meeting, day, payload.note_page_id, explicit_page=explicit_page)
+        elif day or payload.note_page_id:
+            raise HTTPException(422, "Choose a meeting before selecting its date or notes page.")
+        if row.meeting_id != meeting_id or getattr(row, "occurrence_date", None) != day:
             audit(db, user, row, "recording_meeting_updated",
                   previous_meeting_id=str(row.meeting_id) if row.meeting_id else None,
-                  meeting_id=str(payload.meeting_id) if payload.meeting_id else None)
-            row.meeting_id = payload.meeting_id
+                  meeting_id=str(meeting_id) if meeting_id else None,
+                  occurrence_date=day.isoformat() if day else None)
+            row.meeting_id, row.occurrence_date = meeting_id, day
     row.title = payload.title
     audit(db, user, row, "recording_title_updated", previous_title=previous_title, title=row.title)
     await db.commit()

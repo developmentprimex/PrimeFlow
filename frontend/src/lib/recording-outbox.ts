@@ -1,5 +1,6 @@
 export type RecordingRegistration = {
   title: string; description: string | null; meeting_id: string | null; project_id: string | null
+  occurrence_date?: string; note_page_id?: string | null
   capture_source_type: string; mime_type: string; has_microphone_audio: boolean; has_system_audio: boolean
   consent_acknowledged: true; recording_started_at: string
 }

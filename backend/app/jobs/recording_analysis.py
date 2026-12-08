@@ -191,9 +191,11 @@ async def _process_recording_analysis():
 
 
 async def run_worker():
+    from app.jobs.meeting_session_summary import process_meeting_session_summary
+
     while True:
         try:
-            worked = await process_recording_analyses()
+            worked = await process_recording_analyses() + await process_meeting_session_summary()
         except Exception:
             worked = 0
         await asyncio.sleep(0.1 if worked else 3)

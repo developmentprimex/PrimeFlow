@@ -24,6 +24,7 @@ export type MarkerComment = {
   symbol: string
   previous_symbol?: string | null
   comment: string
+  comment_history?: string[]
   author_id?: string | null
   author_name: string | null
   author_is_ga?: boolean
@@ -78,7 +79,7 @@ export function MarkerCommentsProvider({ children }: { children: React.ReactNode
     if (!user) return
     const version = ++requestVersion.current
     try {
-      const response = await apiFetch("/marker-comments?include_done=true")
+      const response = await apiFetch("/marker-comments?include_done=true&include_history=true")
       if (!response?.ok) throw new Error("Komentet nuk u ngarkuan. Provo përsëri.")
       const data = await response.json() as { items: MarkerComment[] }
       if (version !== requestVersion.current) return

@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Command, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { useRecorder } from "./recorder-provider"
+import { RecordingSessionFields, useRecordingSession } from "./session-fields"
 
 export function RecorderPanel() {
   const recorder = useRecorder()
@@ -26,6 +27,10 @@ export function RecorderPanel() {
   const [departments, setDepartments] = React.useState<Department[]>([])
   const [projectError, setProjectError] = React.useState("")
   const [meetingId, setMeetingId] = React.useState("")
+  const [sessionDay, setSessionDay] = React.useState("")
+  const [clientFilter, setClientFilter] = React.useState<string | null>(null)
+  const [clients, setClients] = React.useState<{ id: string; name: string }[]>([])
+  const session = useRecordingSession(meetingId, sessionDay)
   const [meetings, setMeetings] = React.useState<Meeting[]>([])
   const [meetingError, setMeetingError] = React.useState("")
   const [meetingSearch, setMeetingSearch] = React.useState("")
@@ -57,6 +62,7 @@ export function RecorderPanel() {
       if (iPhone || !supported || navigator.maxTouchPoints > 0 && window.matchMedia("(pointer: coarse)").matches) setMode("audio")
       if (params.get("project_id")) setProjectId(params.get("project_id")!)
       if (params.get("meeting_id")) setMeetingId(params.get("meeting_id")!)
+      if (params.get("date")) setSessionDay(params.get("date")!)
       if (params.get("title")) setTitle(params.get("title")!.slice(0, 200))
     }, 0)
     void navigator.mediaDevices?.enumerateDevices().then(all => setDevices(all.filter(d => d.kind === "audioinput"))).catch(() => {})
@@ -70,6 +76,13 @@ export function RecorderPanel() {
     void apiFetch("/meetings?include_all_departments=true").then(recordingJson).then((all: Meeting[]) => {
       if (active) { setMeetings(all); setMeetingError("") }
     }).catch(() => { if (active) setMeetingError("Takimet nuk u ngarkuan. Rifreskoni faqen.") })
+    return () => { active = false }
+  }, [apiFetch])
+  React.useEffect(() => {
+    let active = true
+    void apiFetch("/meeting-notes/clients").then(recordingJson)
+      .then((items: { id: string; name: string }[]) => { if (active) setClients(items) })
+      .catch(() => {})
     return () => { active = false }
   }, [apiFetch])
   React.useEffect(() => {
@@ -90,7 +103,9 @@ export function RecorderPanel() {
   const normalizeSearch = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase().trim()
   const searchTerms = normalizeSearch(meetingSearch).split(/\s+/).filter(Boolean)
   const departmentNames = new Map(departments.map(department => [department.id, `${department.name} ${department.code}`]))
+  const clientId = clientFilter ?? session.detail?.meeting.client_id ?? ""
   const filteredMeetings = meetings.filter(meeting => {
+    if (clientId && meeting.client_id !== clientId) return false
     const date = meeting.starts_at ? new Date(meeting.starts_at) : null
     const validDate = date && Number.isFinite(date.getTime())
     const searchable = normalizeSearch([
@@ -102,9 +117,11 @@ export function RecorderPanel() {
     return searchTerms.every(term => searchable.includes(term))
   })
   const canPrepare = !active && recorder.state !== "prepared"
-  const prepareDisabled = !consent || !title.trim() || locked || !recorder.available
-  const prepare = (captureSource: string) => { void recorder.prepare(device === "none" ? false : device === "default" ? "" : device, captureSource, { title: title.trim(), meetingId, description, projectId }) }
+  const validSession = !meetingId || Boolean(session.detail?.sessions.some(item => item.date === session.day))
+  const prepareDisabled = !consent || !title.trim() || locked || !recorder.available || !validSession
+  const prepare = (captureSource: string) => { void recorder.prepare(device === "none" ? false : device === "default" ? "" : device, captureSource, { title: title.trim(), meetingId, description, projectId, session: session.registration }) }
   const selectMeeting = (id: string) => {
+    if (id !== meetingId) setSessionDay("")
     setMeetingId(id)
     setMeetingOpen(false)
     meetingTriggerRef.current?.focus()
@@ -114,6 +131,13 @@ export function RecorderPanel() {
     <CardContent className="space-y-4">
       <div className="grid gap-4 md:grid-cols-2">
         <div className="space-y-2"><Label htmlFor="recording-title">Titulli</Label><Input id="recording-title" maxLength={200} value={title} disabled={locked} onChange={e => setTitle(e.target.value)} /></div>
+        <div className="space-y-2"><Label htmlFor="recording-client">Klienti i takimit</Label>
+          <select id="recording-client" value={clientId} disabled={locked} className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+            onChange={e => { setClientFilter(e.target.value); if (e.target.value && session.detail?.meeting.client_id !== e.target.value) selectMeeting("") }}>
+            <option value="">Të gjithë klientët</option>
+            {clients.map(client => <option key={client.id} value={client.id}>{client.name}</option>)}
+          </select>
+        </div>
         <div className="min-w-0 space-y-2"><Label htmlFor="recording-meeting">Takimi (opsional)</Label>
           <div ref={meetingPickerRef} className="relative" onBlur={event => {
             if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setMeetingOpen(false)
@@ -122,7 +146,7 @@ export function RecorderPanel() {
           }}>
             <Button ref={meetingTriggerRef} id="recording-meeting" type="button" variant="outline" className="w-full min-w-0 justify-between font-normal" disabled={locked} aria-expanded={meetingOpen && !locked} aria-controls={meetingOpen ? "recording-meeting-picker" : undefined} onClick={() => { setMeetingSearch(""); setMeetingOpen(open => !open) }} onKeyDown={event => {
               if (event.key === "ArrowDown") { event.preventDefault(); setMeetingSearch(""); setMeetingOpen(true) }
-            }}><span className="truncate">{meetings.find(meeting => meeting.id === meetingId)?.title || "Pa takim të lidhur"}</span><ChevronDown className="size-4 shrink-0 opacity-50" /></Button>
+            }}><span className="truncate">{session.detail?.meeting.title || meetings.find(meeting => meeting.id === meetingId)?.title || "Pa takim të lidhur"}</span><ChevronDown className="size-4 shrink-0 opacity-50" /></Button>
             {meetingOpen && !locked && <div id="recording-meeting-picker" className="absolute top-full right-0 left-0 z-[120] mt-1 overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md">
               <Command shouldFilter={false}>
                 <CommandInput autoFocus aria-label="Kërko takime" placeholder="Kërko me titull, departament, datë ose orë…" value={meetingSearch} onValueChange={setMeetingSearch} />
@@ -136,6 +160,7 @@ export function RecorderPanel() {
             </div>}
           </div>
           {meetingError && <p role="alert" className="text-sm text-destructive">{meetingError}</p>}</div>
+        {meetingId && <RecordingSessionFields session={session} idPrefix="recording-session" disabled={locked} setDay={setSessionDay} />}
         <div className="space-y-2"><Label htmlFor="recording-project">Projekti (opsional)</Label><select id="recording-project" className="h-9 w-full rounded-md border bg-background px-3 text-sm" value={projectId} disabled={locked} onChange={e => setProjectId(e.target.value)}>
           <option value="">Pa projekt të lidhur</option><RecordingProjectOptions projects={projects} departments={departments} />
         </select>{projectError && <p role="alert" className="text-sm text-destructive">{projectError}</p>}</div>
@@ -187,7 +212,7 @@ export function RecorderPanel() {
         {!audioCapture && ["recording", "paused"].includes(recorder.state) && !recorder.screenSharing && <Button variant="outline" disabled={recorder.selectingScreen} onClick={() => void recorder.shareScreen(source)}><Monitor className="mr-2 size-4" />Ndaj ekranin përsëri</Button>}
         {canPrepare && <Button disabled={prepareDisabled} onClick={() => prepare(mode === "audio" ? "microphone" : source)}>{mode === "audio" ? <><Mic className="mr-2 size-4" />Nis regjistrimin audio</> : <><Monitor className="mr-2 size-4" />Zgjidh ekranin</>}</Button>}
         {recorder.state === "prepared" && <>
-          <Button disabled={!consent || !title.trim() || recorder.busy} onClick={() => void recorder.start(title.trim(), meetingId, description, projectId)}><Play className="mr-2 size-4" />{recorder.info.system || audioCapture ? "Fillo regjistrimin" : "Vazhdo pa audio sistemi"}</Button>
+          <Button disabled={!consent || !title.trim() || recorder.busy || !validSession} onClick={() => void recorder.start(title.trim(), meetingId, description, projectId, session.registration)}><Play className="mr-2 size-4" />{recorder.info.system || audioCapture ? "Fillo regjistrimin" : "Vazhdo pa audio sistemi"}</Button>
           {!audioCapture && <Button variant="outline" disabled={recorder.busy} onClick={() => { recorder.cancel(); prepare(source) }}>Ndrysho burimin</Button>}
           <Button variant="outline" disabled={recorder.busy} onClick={recorder.cancel}>Anulo</Button>
         </>}
