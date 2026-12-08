@@ -116,11 +116,11 @@ type CommonType =
   | "problem"
   | "feedback"
   | "priority"
-  | "important"
   | "diamond"
   | "bz"
 
 const PERSONAL_ROW_IDS: readonly PersonalRowId[] = ["personalGA", "personalKA", "personalGENT", "personalPX"]
+const PRINT_PERSONAL_ROW_IDS = PERSONAL_ROW_IDS.filter((id) => id !== "personalPX")
 const PERSONAL_ROW_SCHEDULES: Readonly<Record<PersonalRowId, string>> = {
   personalGA: "08:15 / 13:15",
   personalKA: "08:30 / 13:15",
@@ -150,7 +150,6 @@ const COMMON_PRINT_ROW_ORDER: readonly CommonType[] = [
   "oneHNoSlot",
   "r1",
   ...PERSONAL_ROW_IDS,
-  "important",
   "priority",
   "diamond",
   "problem",
@@ -168,7 +167,7 @@ const COMMON_FAST_PRINT_ROW_IDS: readonly CommonType[] = [
   "oneH1550",
   "oneHNoSlot",
   "r1",
-  ...PERSONAL_ROW_IDS,
+  ...PRINT_PERSONAL_ROW_IDS,
 ]
 const COMMON_MEETING_PRINT_ROW_IDS: readonly CommonType[] = ["external", "internal"]
 const getCommonPrintRowRank = (id: CommonType) => {
@@ -685,7 +684,7 @@ type CommonBucket =
   | "priority"
   | "important"
   | "bz"
-type FastTaskRowId = "blocked" | "oneH" | "personal" | PersonalRowId | "r1" | "waitingClient" | "waitingConfirmation" | "paused" | "important"
+type FastTaskRowId = "blocked" | "oneH" | "personal" | PersonalRowId | "r1" | "waitingClient" | "waitingConfirmation" | "paused"
 type OneHSlotRowId = "oneH" | "oneH10" | "oneH11" | "oneH1150" | "oneH1420" | "oneH1550" | "oneHNoSlot"
 type FastTaskEntry = BlockedItem | OneHItem | PersonalItem | R1Item
 type CommonWeekTableEntry =
@@ -1383,7 +1382,7 @@ const entryAssignees = (entry: { assignees?: string[]; person?: string; owner?: 
     ? entry.assignees
     : normalizeAssigneeList(entry.person || entry.owner || "")
 const isFastTaskRowId = (rowId: CommonType): rowId is FastTaskRowId | OneHSlotRowId =>
-  rowId === "blocked" || isOneHSlotRowId(rowId) || rowId === "personal" || isPersonalRowId(rowId) || rowId === "r1" || rowId === "waitingClient" || rowId === "waitingConfirmation" || rowId === "paused" || rowId === "important"
+  rowId === "blocked" || isOneHSlotRowId(rowId) || rowId === "personal" || isPersonalRowId(rowId) || rowId === "r1" || rowId === "waitingClient" || rowId === "waitingConfirmation" || rowId === "paused"
 const isPrintDedupeTaskRowId = (rowId: CommonType) =>
   rowId === "blocked" || isOneHSlotRowId(rowId) || rowId === "personal" || isPersonalRowId(rowId) || rowId === "r1" || rowId === "waitingClient" || rowId === "paused"
 const isShtypiTaskRowId = (rowId: CommonType) =>
@@ -5390,7 +5389,7 @@ export default function CommonViewPage() {
   }, [computePrintMetrics])
 
   const applyWeekTablePrintFit = React.useCallback(() => {
-    if (!allDaysSelected) {
+    if (!allDaysSelected || shortWeek) {
       resetWeekTablePrintFit()
       return
     }
@@ -5421,7 +5420,7 @@ export default function CommonViewPage() {
     const safeScale = Number.isFinite(fitScale) && fitScale > 0 ? fitScale : 1
 
     root.style.setProperty("--week-table-print-scale", safeScale.toString())
-  }, [allDaysSelected, computePrintMetrics, getPrintOrientation, resetWeekTablePrintFit])
+  }, [allDaysSelected, computePrintMetrics, getPrintOrientation, resetWeekTablePrintFit, shortWeek])
 
   const applySingleDayPrintFit = React.useCallback(() => {
     const root = singleDayPrintRef.current
@@ -5603,7 +5602,7 @@ export default function CommonViewPage() {
           label: "R1=1H",
           items: normalizeTasks(payload.items.r1).filter((item) => !isRoutedWaitingConfirmation(item)),
         },
-        ...PERSONAL_ROW_IDS.map((id) => ({
+        ...PRINT_PERSONAL_ROW_IDS.map((id) => ({
           id,
           label: `P: ${getPersonalRowGroup(id)}`,
           items: personalTasksForRow(normalizedPersonalTasks, id),
@@ -5765,13 +5764,15 @@ export default function CommonViewPage() {
 
   const handlePrint = async () => {
     if (allDaysSelected) {
-      const orientation = getPrintOrientation()
-      if (orientation === "landscape") {
-        setPrintTotalPages(1)
-        applyWeekTablePrintFit()
-      } else {
-        resetWeekTablePrintFit()
-        setPrintTotalPages(calculateAllDaysPortraitPages())
+      if (!shortWeek) {
+        const orientation = getPrintOrientation()
+        if (orientation === "landscape") {
+          setPrintTotalPages(1)
+          applyWeekTablePrintFit()
+        } else {
+          resetWeekTablePrintFit()
+          setPrintTotalPages(calculateAllDaysPortraitPages())
+        }
       }
       window.print()
       return
@@ -5871,6 +5872,7 @@ export default function CommonViewPage() {
   React.useEffect(() => {
     const handleBeforePrint = () => {
       if (allDaysSelected) {
+        if (shortWeek) return
         window.requestAnimationFrame(() => {
           window.requestAnimationFrame(() => {
             const orientation = getPrintOrientation()
@@ -5911,6 +5913,7 @@ export default function CommonViewPage() {
     getPrintOrientation,
     resetSingleDayPrintFit,
     resetWeekTablePrintFit,
+    shortWeek,
   ])
 
   const today = new Date()
@@ -6175,7 +6178,7 @@ export default function CommonViewPage() {
       return []
     }
 
-    const visibleRows = swimlaneRows.filter((row) => showCard(row.id, row.items.length))
+    const visibleRows = swimlaneRows.filter((row) => row.id !== "personalPX" && showCard(row.id, row.items.length))
     const columns = ["NR", "LLOJI", ...exportISOs.map((iso) => `${getDayCode(fromISODate(iso))} = ${formatDateHuman(iso)}`)]
     const rows = visibleRows.map((row, rowIndex) => [
       String(rowIndex + 1),
@@ -8077,7 +8080,6 @@ export default function CommonViewPage() {
     problem: "Probleme",
     feedback: "Feedback Note",
     priority: "Projektet me prioritet- qe kane taska",
-    important: "Detyra pa rresht të dedikuar në Common View Short.",
     diamond: "Review-t e përfunduara me diamant",
     bz: "Barazime - AM: 08:00-09:00/ 10:00-10:30/ 11:30-12:15 / PM:13:30-14:00/ 14:30-15:00 (VETEM PER URGJENCA)",
   }
@@ -9042,7 +9044,6 @@ export default function CommonViewPage() {
       internal: InternalItem[]
       bz: BzItem[]
       r1: R1Item[]
-      important: OneHItem[]
       problems: ProblemItem[]
       feedback: FeedbackItem[]
       priority: PriorityItem[]
@@ -9098,7 +9099,6 @@ export default function CommonViewPage() {
           internal: [],
           bz: [],
           r1: [],
-          important: [],
           problems: dailyProblems,
           feedback: dailyFeedback,
           priority: [],
@@ -9122,7 +9122,6 @@ export default function CommonViewPage() {
         internal: sortByTime(filtered.internal.filter((x) => x.date === iso), (x) => x.time, (x) => x.title),
         bz: sortByTime(filtered.bz.filter((x) => x.date === iso), (x) => x.time, (x) => x.title),
         r1: sortTasksByOrder(r1.filter((x) => x.date === iso && !isPausedCommonTask(x) && !isWaitingClientTask(x)), false),
-        important: sortTasksByOrder(important.filter((x) => x.date === iso && !isPausedCommonTask(x) && !isWaitingClientTask(x)), false),
         problems: [
           ...filtered.problems.filter((x) => !x.everyday && x.date === iso),
           ...dailyProblems,
@@ -9463,14 +9462,10 @@ export default function CommonViewPage() {
         })
       })
 
-  const otherWeekTasksRow: SwimlaneRow = {
-    id: "important", label: "Detyra të tjera", count: filtered.important.length,
-    headerClass: "swimlane-header", badgeClass: "swimlane-badge", items: [],
-  }
   const weekTableRows = tableDataByDay
-    ? orderCommonRowsForPrint(shortWeek ? [...swimlaneRows, otherWeekTasksRow] : swimlaneRows).flatMap<{ row: SwimlaneRow; dayEntries: Record<string, CommonWeekTableEntry[]> }>((row) => {
-      if (shortWeek && !isFastTaskRowId(row.id)) return []
-      const shortRowWithDerivedCount = shortWeek && (row.id === "paused" || row.id === "waitingClient" || row.id === "important")
+    ? orderCommonRowsForPrint(swimlaneRows).flatMap<{ row: SwimlaneRow; dayEntries: Record<string, CommonWeekTableEntry[]> }>((row) => {
+      if (shortWeek && (!isFastTaskRowId(row.id) || row.id === "personalPX")) return []
+      const shortRowWithDerivedCount = shortWeek && (row.id === "paused" || row.id === "waitingClient")
       if (!shortRowWithDerivedCount && !showCard(row.id, row.items.length)) return []
       if (!shortWeek && collapsedWeekRows.has(row.id)) return [{ row, dayEntries: {} }]
       const includeOneH = typeFilters.size === 0 || typeFilters.has("oneH")
@@ -9485,7 +9480,6 @@ export default function CommonViewPage() {
         else if (row.id === "waitingClient") dayEntries[iso] = mergePrintTaskEntries(row.id, dayData?.waitingClient || [], true)
         else if (row.id === "paused") dayEntries[iso] = mergePrintTaskEntries(row.id, dayData?.paused || [], true)
         else if (row.id === "waitingConfirmation") dayEntries[iso] = dayData?.waitingConfirmation || []
-        else if (row.id === "important") dayEntries[iso] = dayData?.important || []
         else if (row.id === "blocked") dayEntries[iso] = mergePrintTaskEntries(row.id, dayData?.blocked || [], true)
         else if (isOneHSlotRowId(row.id)) {
           const oneHEntries = includeOneH ? dayData?.oneH || [] : []
@@ -9521,7 +9515,7 @@ export default function CommonViewPage() {
 
   return (
     <div
-      className="common-view-page-root"
+      className={shortWeek ? "common-view-page-root common-view-week-short" : "common-view-page-root"}
       style={{
         display: "flex",
         flexDirection: "column",
@@ -9720,6 +9714,22 @@ export default function CommonViewPage() {
           @page {
             margin: 0.45in 0.35in 0.51in 0.35in;
             size: landscape;
+            ${shortWeek && allDaysSelected ? `
+              @bottom-center {
+                content: counter(page) "/" counter(pages);
+                font-size: 8pt;
+                color: #334155;
+              }
+              @bottom-right {
+                content: ${JSON.stringify(`PUNOI: ${printInitials}`)};
+                font-size: 6pt;
+                color: #334155;
+              }
+            ` : ""}
+          }
+          .common-view-week-short {
+            display: block !important;
+            min-height: 0 !important;
           }
           .no-print { display: none !important; }
           .hide-in-print { display: none !important; }
@@ -9769,6 +9779,9 @@ export default function CommonViewPage() {
             overflow: visible;
             page-break-before: auto;
             page-break-inside: auto !important;
+          }
+          .common-view-week-short .week-table-view {
+            padding-bottom: 0;
           }
           .print-header {
             display: grid;
@@ -12583,6 +12596,9 @@ export default function CommonViewPage() {
           .week-table tr {
             break-inside: avoid-page;
             page-break-inside: avoid;
+          }
+          .common-view-week-short .week-table tbody tr {
+            break-inside: auto;
           }
           .week-table th,
           .week-table td {
@@ -16625,8 +16641,8 @@ export default function CommonViewPage() {
           </div>
         ) : null}
         {allDaysSelected ? (
-          <div className="week-table-view week-table-onepage neutral-all-days" ref={weekTablePrintRef}>
-            <div className="week-table-onepage-content" ref={weekTablePrintContentRef}>
+          <div className={`week-table-view neutral-all-days${shortWeek ? "" : " week-table-onepage"}`} ref={weekTablePrintRef}>
+            <div className={shortWeek ? undefined : "week-table-onepage-content"} ref={weekTablePrintContentRef}>
             <div className="print-header">
               <div />
               <div className="print-title">COMMON VIEW - WEEK PLAN{shortWeek ? " SHORT" : ""}</div>
@@ -16700,7 +16716,6 @@ export default function CommonViewPage() {
                       if (rowId === "internal") return "internal"
                       if (rowId === "bz") return "bz"
                       if (rowId === "r1") return "r1"
-                      if (rowId === "important") return "important"
                       if (rowId === "problem") return "problem"
                       if (rowId === "feedback") return "feedback"
                       if (rowId === "priority") return "priority"
@@ -16714,7 +16729,7 @@ export default function CommonViewPage() {
                       if (entries.length === 0) return null
                       const renderWeekTaskMarkers = (entry: FastTaskEntry) => {
                         const source = tableDataByDay?.[iso]
-                        const originals = row.id === "important" || row.id === "paused" || row.id === "waitingConfirmation"
+                        const originals = row.id === "paused" || row.id === "waitingConfirmation"
                           ? source?.[row.id] || []
                           : [
                               ...(source?.blocked || []), ...(source?.oneH || []),
@@ -16916,7 +16931,7 @@ export default function CommonViewPage() {
                             ) : null}
                           </div>
                         ))
-                      } else if (isOneHSlotRowId(row.id) || row.id === "r1" || row.id === "waitingClient" || row.id === "waitingConfirmation" || row.id === "paused" || row.id === "important") {
+                      } else if (isOneHSlotRowId(row.id) || row.id === "r1" || row.id === "waitingClient" || row.id === "waitingConfirmation" || row.id === "paused") {
                         const tasks = entries as FastTaskEntry[]
                         const renderTask = (e: FastTaskEntry, idx: number) => (
                           <div
@@ -17321,11 +17336,13 @@ export default function CommonViewPage() {
               </tbody>
             </table>
             </div>
-            <div className="print-footer">
-              <span />
-              <div className="print-page-count">1/{printTotalPages}</div>
-              <div className="print-initials">PUNOI: {printInitials}</div>
-            </div>
+            {!shortWeek && (
+              <div className="print-footer">
+                <span />
+                <div className="print-page-count">1/{printTotalPages}</div>
+                <div className="print-initials">PUNOI: {printInitials}</div>
+              </div>
+            )}
           </div>
         ) : null}
         <div

@@ -18,7 +18,8 @@ import { getPlainMarkedText } from "@/lib/note-markup"
 import { personInitials } from "@/lib/person-initials"
 import { isPxJavCommentDeferred } from "@/lib/px-jav-planning"
 import { taskDateKey } from "@/lib/task-calendar-date"
-import type { Meeting, MeetingOccurrenceStatus, PlanNote, Task, TaskAssignee, User } from "@/lib/types"
+import { dateObject, defaultShortWeek, monday, shiftDate } from "@/lib/weekly-planner-short-date"
+import type { Meeting, MeetingOccurrenceStatus, PlanNote, Task, User } from "@/lib/types"
 import { fetchUsersLookupCached } from "@/lib/users-cache"
 
 type Point = { point: number; decision: "check" | "o" | "x" | null; owner: string | null; due_date: string | null; task_id: string | null; task_title: string | null }
@@ -31,7 +32,7 @@ type RecordedDiscussion = {
   status: "processing" | "available" | "unavailable"
   items: { point: number; summary: string; segment_id: string }[]
 }
-type Finding = { id: string; label: string; href?: string; body?: string; isPxJavNote?: boolean; comment?: string; planning?: string; discussed?: boolean; waitingFor?: string; personalGroup?: "KA" | "GT" }
+type Finding = { id: string; label: string; href?: string; body?: string; isPxJavNote?: boolean; comment?: string; planning?: string; discussed?: boolean; personalGroup?: "KA" | "GT" }
 type NoteAction = "close" | "discuss" | "undiscuss"
 type NoteActions = { pendingId: string | null; run: (id: string, action: NoteAction) => Promise<void> }
 type MeetingFinding = ShortExternalMeeting & {
@@ -84,22 +85,8 @@ const meetingStartFormat = new Intl.DateTimeFormat("en-GB", {
 const fieldClass = "w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
 const cellClass = "min-w-0 [overflow-wrap:anywhere] @min-[60rem]:table-cell @min-[60rem]:px-4 @min-[60rem]:py-3"
 const mobileLabelClass = "mb-1.5 block text-xs font-semibold text-muted-foreground @min-[60rem]:hidden"
-const automaticPoints = [1, 2, 8, 9, 12, 18]
+const automaticPoints = [1, 2, 8, 12, 18]
 const calendarTopic = /(?:^|[^\p{L}\p{N}])(?:pv|fest(?:ë|a|at)?|pushim(?:e|et)?|(?:public )?holidays?|annual leave)(?=$|[^\p{L}\p{N}])/iu
-
-function dateObject(day: string) {
-  return new Date(`${day}T00:00:00Z`)
-}
-
-function shiftDate(day: string, days: number) {
-  const date = dateObject(day)
-  date.setUTCDate(date.getUTCDate() + days)
-  return date.toISOString().slice(0, 10)
-}
-
-function monday(day: string) {
-  return shiftDate(day, -((dateObject(day).getUTCDay() + 6) % 7))
-}
 
 async function request<T>(apiFetch: ApiFetch, path: string, init?: RequestInit): Promise<T> {
   const res = await apiFetch(path, init)
@@ -286,42 +273,6 @@ async function projectContinuationFindings(apiFetch: ApiFetch, week: string, rol
   return [...noContinuation.values()].map((project) => ({ id: project.project_id, label: project.project_title, href: `/projects/${project.project_id}` }))
 }
 
-async function waitingFindings(apiFetch: ApiFetch, week: string): Promise<Finding[]> {
-  const tasks = await request<Task[]>(apiFetch, "/tasks?status=WAITING_CLIENT&include_done=false")
-  const end = shiftDate(week, 13)
-  const waitingTasks = tasks.filter((task) => {
-    const starts = taskDateKey(task.start_date || task.created_at)
-    const due = taskDateKey(task.due_date)
-    return (!starts || starts <= end) && (!due || due <= end)
-  })
-  const ownersFor = (task: Task): TaskAssignee[] =>
-    task.assignees?.length ? task.assignees : task.assigned_to ? [{ id: task.assigned_to }] : []
-  const needsLookup = waitingTasks.some((task) => ownersFor(task).some((person) => !person.full_name?.trim() && !person.username?.trim()))
-  const lookup = needsLookup ? (await fetchUsersLookupCached(apiFetch).catch(() => null)) as TaskAssignee[] | null : null
-  const people = new Map((lookup ?? []).map((person) => [person.id, person]))
-
-  return waitingTasks.map((task) => {
-    const { label, body } = findingText(task.title, "Detyrë pa titull")
-    const initials = [...new Set(ownersFor(task).flatMap((person) => {
-      const known = people.get(person.id)
-      const name = person.full_name?.trim() || known?.full_name?.trim() || person.username?.trim() || known?.username?.trim()
-      return name ? [personInitials(name.replace(/[._-]+/g, " "))] : []
-    }))]
-    const prefix = /^([\p{Lu}]{2,4}(?:\s*\/\s*[\p{Lu}]{2,4})*)\s*:\s*(.+)$/u.exec(label)
-    const hasOwnerPrefix = prefix && prefix[1].split("/").some((part) => initials.includes(part.trim()))
-    const description = findingPlainText(task.description)
-    const due = taskDateKey(task.due_date)
-    return {
-      id: task.id,
-      label: hasOwnerPrefix ? prefix[2] : label,
-      waitingFor: initials.join(" / "),
-      body: [body, description].filter(Boolean).join("\n\n"),
-      planning: due ? `DL ${due}` : "Pa afat",
-      href: `/tasks/${task.id}`,
-    }
-  })
-}
-
 async function externalMeetingFindings(apiFetch: ApiFetch, week: string, source: Promise<Meeting[]>): Promise<MeetingFinding[]> {
   const days = Array.from({ length: 7 }, (_, index) => shiftDate(week, index))
   const meetings = await source
@@ -374,12 +325,6 @@ function ExpandableFinding({ item, noteActions }: { item: Finding; noteActions?:
               <ChevronRight aria-hidden="true" className={open ? "size-4 rotate-90" : "size-4"} />
             </button>
           ) : <span aria-hidden="true" className="size-5 shrink-0" />}
-          {item.waitingFor && (
-            <span className="shrink-0 rounded bg-muted px-1.5 text-xs font-semibold leading-5 text-foreground" title="Në pritje nga klienti"
-              aria-label={`Në pritje nga klienti për ${item.waitingFor}`}>
-              {item.waitingFor}
-            </span>
-          )}
           {item.personalGroup && (
             <span className="shrink-0 rounded bg-muted px-1.5 text-xs font-semibold leading-5">{item.personalGroup}</span>
           )}
@@ -1031,7 +976,6 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
     }
     void externalMeetingFindings(fetchForWeek, week, externalSource).then(publishShortMeetings, () => publishShortMeetings("error"))
     void noteFindings(fetchForWeek, week, today).then((items) => publish({ 8: items }), () => publish({ 8: "error" }))
-    void waitingFindings(fetchForWeek, week).then((items) => publish({ 9: items }), () => publish({ 9: "error" }))
     void projectContinuationFindings(fetchForWeek, week, role, departmentId)
       .then((items) => publish({ 12: items }), () => publish({ 12: "error" }))
     return () => controller.abort()
@@ -1129,7 +1073,7 @@ function WeeklyPlannerShort() {
   const requestedWeek = value && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(dateObject(value).getTime())
     ? monday(value) : null
   const [selectedWeek, setWeek] = useState<string | null>(null)
-  const week = selectedWeek ?? requestedWeek ?? shiftDate(monday(taskDateKey(new Date().toISOString())!), 7)
+  const week = selectedWeek ?? requestedWeek ?? defaultShortWeek()
 
   if (!user) return null
 

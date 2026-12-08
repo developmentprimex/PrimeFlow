@@ -970,6 +970,7 @@ def _task_rows(
     items: dict[str, Any], target_date: date, *, include_completed_today: bool = False,
     users: list[dict[str, Any]] | None = None,
     group_paused: bool = True,
+    include_personal_px: bool = False,
 ) -> list[tuple[str, list[dict[str, Any]], bool]]:
     policy = attendance_from_items(items, target_date, users or [])
     by_bucket = {
@@ -991,6 +992,8 @@ def _task_rows(
                 scheduled.append(item)
         by_bucket[bucket] = scheduled
     for bucket, label, requested_value in TASK_ROWS:
+        if bucket == "personal" and requested_value == "PX" and not include_personal_px:
+            continue
         if bucket == "paused":
             values = paused
             if not values:
@@ -1063,7 +1066,7 @@ def tomorrow_unslotted_one_h_task_ids(payload: dict[str, Any], target_date: date
 
 def render_marked_tomorrow_tasks(payload: dict[str, Any], target_date: date) -> tuple[str, str]:
     items = {key: value for key, value in (payload.get("items") or {}).items() if key != "waitingConfirmation"}
-    rows = _task_rows(items, target_date, users=payload.get("users"))
+    rows = _task_rows(items, target_date, users=payload.get("users"), include_personal_px=True)
     marked_rows = [
         (label, marked, personal)
         for label, items, personal in rows

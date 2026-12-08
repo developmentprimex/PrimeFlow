@@ -658,6 +658,7 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
           task(4, "GA: Personal review"),
           task(4, "KA: Other review"),
           task(4, "KA: Flagged personal", { one_h_marker: "FLAG" }),
+          task(4, "DV: Personal PX task", { one_h_marker: "FLAG" }),
         ],
         important: included.includes("short_tasks") ? [
           task(0, "Flagged project task", { one_h_marker: "FLAG" }),
@@ -699,8 +700,6 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
     ["R1=1H", "Flagged R1"],
     ["BLL", "Flagged BLL"],
     ["P: KA", "Flagged personal"],
-    ["DETYRA TË TJERA", "Flagged project task"],
-    ["DETYRA TË TJERA", "Urgent general task"],
     ["PAUZË", "Paused flagged task"],
     ["WFE", "Flagged task waiting for client"],
   ]
@@ -708,6 +707,7 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
     has: page.locator(".week-table-label").getByText(label, { exact: true }),
   })
   const excluded = ["Ordinary review", "Other review", "External meeting"]
+  const hiddenInShort = ["Personal PX task", "Flagged project task", "Urgent general task"]
   for (const week of ["This Week", "Next Week"]) {
     const short = page.getByRole("button", { name: `${week} Short`, exact: true })
     await short.click()
@@ -716,7 +716,9 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
     for (const [day, title] of matching.entries()) {
       await expect(table.locator(`tbody tr td:nth-child(${day + 3})`).getByText(title)).toBeVisible()
     }
-    for (const title of excluded) await expect(table.getByText(title)).toHaveCount(0)
+    for (const title of [...excluded, ...hiddenInShort]) await expect(table.getByText(title)).toHaveCount(0)
+    await expect(rowWithLabel("P: PX")).toHaveCount(0)
+    await expect(rowWithLabel("DETYRA TË TJERA")).toHaveCount(0)
     for (const title of matchingApprovals) await expect(confirmation.getByText(title, { exact: true })).toBeVisible()
     for (const [label, title] of markedTasks) await expect(rowWithLabel(label).getByText(title)).toBeVisible()
     await expect(table.getByText("Flagged approval", { exact: true })).toHaveCount(1)
@@ -729,6 +731,9 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
   await expect(table.getByText("COMMON VIEW - WEEK PLAN SHORT")).toBeVisible()
   await expect(table.getByText("Urgent review")).toBeVisible()
   await expect(table.getByText("Ordinary review")).toHaveCount(0)
+  for (const title of hiddenInShort) await expect(table.getByText(title)).toHaveCount(0)
+  await expect(rowWithLabel("P: PX")).toHaveCount(0)
+  await expect(rowWithLabel("DETYRA TË TJERA")).toHaveCount(0)
   for (const title of matchingApprovals) await expect(confirmation.getByText(title, { exact: true })).toBeVisible()
   for (const [label, title] of markedTasks) await expect(rowWithLabel(label).getByText(title)).toBeVisible()
   await expect(table.locator('[data-task-marker-print="ga-review"]')).toBeVisible()
@@ -738,8 +743,15 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
 
   await page.getByRole("button", { name: "Next Week", exact: true }).click()
   for (const title of excluded) await expect(table.getByText(title)).toBeVisible()
+  await expect(rowWithLabel("P: PX").getByText("Personal PX task")).toBeVisible()
   await expect(excludedApproval).toBeVisible()
   await expect(rowWithLabel("DETYRA TË TJERA")).toHaveCount(0)
+
+  const exportRequest = page.waitForRequest("**/api/exports/common-view.xlsx")
+  await page.getByRole("button", { name: "Export Excel", exact: true }).click()
+  const exportRows = (await exportRequest).postDataJSON().rows as string[][]
+  expect(exportRows.some(row => row[1].startsWith("P: GA"))).toBe(true)
+  expect(exportRows.some(row => row[1].startsWith("P: PX") || row[1] === "DETYRA TË TJERA")).toBe(false)
 
   includeShortConfirmations = false
   await page.reload()
@@ -747,6 +759,42 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
   await expect(excludedApproval).toBeVisible()
   await nextWeekShort.click()
   await expect(confirmation).toHaveCount(0)
+})
+
+test("Common View Short prints one sheet when it fits and two when it overflows", async ({ page }, testInfo) => {
+  await fixture(page)
+  let taskCount = 4
+  await page.route(/\/api\/common-view\?/, (route) => {
+    const url = new URL(route.request().url())
+    const date = url.searchParams.get("week_start")!
+    const included = url.searchParams.get("include")!.split(",")
+    return route.fulfill({ json: {
+      week_start: date, included, requested: included, missing: [], users: owners,
+      items: {
+        late: [], absent: [], leave: [], externalHoliday: [], problems: [], feedback: [],
+        priority: [], bz: [], internal: [], external: [], blocked: [], r1: [], personal: [],
+        waitingConfirmation: [],
+        oneH: Array.from({ length: taskCount }, (_, index) => ({
+          date, title: `Weekly review task ${index + 1} with a description for the printed column`,
+          status: "TODO", oneHMarker: "F", finishPeriod: index < taskCount / 2 ? "AM" : "PM",
+        })),
+      },
+    } })
+  })
+
+  await page.goto("/common")
+  const shortWeek = page.getByRole("button", { name: "This Week Short", exact: true })
+  const table = page.locator(".week-table-view")
+  await shortWeek.click()
+  await expect(table.getByText("Weekly review task 4 with")).toBeVisible()
+  const shortPdf = await page.pdf({ path: testInfo.outputPath("short-week.pdf"), preferCSSPageSize: true })
+  expect(shortPdf.toString("latin1").match(/\/Type\s*\/Page\b/g)).toHaveLength(1)
+
+  taskCount = 20
+  await page.getByRole("button", { name: "Next Week Short", exact: true }).click()
+  await expect(table.getByText("Weekly review task 20 with")).toBeVisible()
+  const longPdf = await page.pdf({ path: testInfo.outputPath("long-week.pdf"), preferCSSPageSize: true })
+  expect(longPdf.toString("latin1").match(/\/Type\s*\/Page\b/g)).toHaveLength(2)
 })
 
 test("Common View Short groups 1H by period and sorts each user's tasks by priority", async ({ page }) => {

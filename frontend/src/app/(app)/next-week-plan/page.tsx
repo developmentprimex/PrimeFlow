@@ -30,6 +30,7 @@ import { useAuth } from "@/lib/auth"
 import { formatDepartmentName } from "@/lib/department-name"
 import { formatPxJavDate, parsePxJavDate, pxJavCommentPlan } from "@/lib/px-jav-planning"
 import { taskDateKey as primeFlowDateKey } from "@/lib/task-calendar-date"
+import { defaultShortWeek, monday, shiftDate } from "@/lib/weekly-planner-short-date"
 import { fetchUsersLookupCached } from "@/lib/users-cache"
 import { hasNewNoteContent } from "@/lib/note-markup"
 import { useNewNoteDraft } from "@/lib/use-new-note-draft"
@@ -983,6 +984,11 @@ export default function NextWeekPlanPage() {
   const [shortNoteId, setShortNoteId] = React.useState<string | null>(null)
   const [shortNoteOwners, setShortNoteOwners] = React.useState<string[]>([])
   const [shortOwnerSearch, setShortOwnerSearch] = React.useState("")
+  const [shortNoteWeek, setShortNoteWeek] = React.useState("")
+  const shortNoteMonday = shortNoteWeek ? monday(shortNoteWeek) : ""
+  const shortNoteWeekLabel = shortNoteMonday
+    ? `${formatISODateDMY(shortNoteMonday)} – ${formatISODateDMY(shiftDate(shortNoteMonday, 4))}`
+    : ""
   const [savingShortNote, setSavingShortNote] = React.useState(false)
   const shortEligibleUsers = React.useMemo(() => users
     .filter((entry) => entry.is_active !== false && !entry.weekly_planner_hidden && entry.department_id)
@@ -1052,12 +1058,13 @@ export default function NextWeekPlanPage() {
     const previous = brief?.kush_user_ids?.length ? brief.kush_user_ids : planningUsers(brief?.kush, shortEligibleUsers)
     setShortNoteOwners(previous.filter((id) => shortEligibleUsers.some((entry) => entry.id === id)))
     setShortOwnerSearch("")
+    setShortNoteWeek(defaultShortWeek())
     setShortNoteId(note.id)
   }
 
   async function saveShortNote() {
-    if (!shortNoteId || !shortNoteOwners.length || savingShortNote) return
-    const targetWeek = mondayISO()
+    if (!shortNoteId || !shortNoteOwners.length || !shortNoteMonday || savingShortNote) return
+    const targetWeek = shortNoteMonday
     const noteId = shortNoteId
     const ids = shortNoteOwners
     setSavingShortNote(true)
@@ -1076,7 +1083,7 @@ export default function NextWeekPlanPage() {
         ...note, planning_brief: { ...note.planning_brief, kush: ids.map((id) => names.get(id)).join(", "), kush_user_ids: ids },
       } : note))
       setShortNoteId(null)
-      toast.success("Shënimi u shtua në planin Short.", {
+      toast.success(`Shënimi u shtua në Short për javën ${shortNoteWeekLabel}.`, {
         action: { label: "Hap planin", onClick: () => window.location.assign(`/weekly-planner-short?week=${targetWeek}#confirmed-week-plan`) },
       })
     } catch (error) {
@@ -4403,8 +4410,14 @@ export default function NextWeekPlanPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Shto në Weekly Planner Short</DialogTitle>
-            <DialogDescription>Zgjidh për kë është shënimi. Personat e zgjedhur plotësojnë fushën KUSH në PX JAV.</DialogDescription>
+            <DialogDescription>Zgjidh javën dhe përgjegjësit. Personat e zgjedhur plotësojnë fushën KUSH në PX JAV.</DialogDescription>
           </DialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor="short-note-week">Java në Short</Label>
+            <Input id="short-note-week" type="date" value={shortNoteWeek} disabled={savingShortNote}
+              onChange={(event) => setShortNoteWeek(event.target.value)} />
+            {shortNoteWeekLabel && <p className="text-xs text-muted-foreground">{shortNoteWeekLabel}</p>}
+          </div>
           <Input value={shortOwnerSearch} onChange={(event) => setShortOwnerSearch(event.target.value)}
             placeholder="Kërko përgjegjës" aria-label="Kërko përgjegjës" />
           <div className="max-h-64 space-y-1 overflow-y-auto">
@@ -4420,7 +4433,7 @@ export default function NextWeekPlanPage() {
             ))}
           </div>
           <div className="flex justify-end">
-            <Button type="button" disabled={!shortNoteOwners.length || savingShortNote} onClick={() => void saveShortNote()}>
+            <Button type="button" disabled={!shortNoteOwners.length || !shortNoteMonday || savingShortNote} onClick={() => void saveShortNote()}>
               {savingShortNote ? "Duke ruajtur…" : "Konfirmo dhe shto"}
             </Button>
           </div>

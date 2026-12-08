@@ -21,7 +21,6 @@ from app.models.task_assignee import TaskAssignee
 from app.models.user import User
 from app.models.weekly_planner_short import WeeklyPlannerShortSelection as Selection
 from app.models.weekly_planner_short import WeeklyPlannerShortWeek
-from app.services.task_date_window import task_date_window_filter
 from app.services.task_pause import pause_until_on_day
 
 SelectionKind = Literal["px_jav", "px_note", "task"]
@@ -180,14 +179,12 @@ def has_urgent_marker(marker: str | None) -> bool:
 
 async def urgent_tasks_for_week(db, week_start):
     friday = week_start + timedelta(days=4)
-    today = datetime.now(ZoneInfo(settings.APP_TIMEZONE)).date()
-    window_start = None if week_start <= today < week_start + timedelta(days=7) else week_start
     marker_tokens = func.string_to_array(func.replace(func.upper(Task.one_h_marker), " ", ""), ",")
+    marker_day = func.coalesce(Task.one_h_marker_date, func.date(func.timezone(settings.APP_TIMEZONE, Task.created_at)))
     rows = await db.execute(select(Task.id, Task.plan_note_origin_id, Task.fast_task_group_id).where(
         Task.is_active.is_(True), Task.work_staff_filter(), Task.status != "DONE", *manual_task_filters(),
         func.array_position(marker_tokens, "CLIENT_URGENT").is_not(None),
-        or_(Task.one_h_marker_date.is_(None), Task.one_h_marker_date <= friday),
-        task_date_window_filter(window_start, friday),
+        marker_day <= friday,
     ).order_by(Task.created_at, Task.id))
     return rows.all()
 

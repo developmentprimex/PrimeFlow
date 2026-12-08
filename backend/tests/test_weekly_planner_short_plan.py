@@ -223,7 +223,7 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
         start = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
         async with self.sessions() as db:
             urgent = Task(title="Urgjente", assigned_to=self.uid, department_id=self.did,
-                          start_date=start, due_date=start, one_h_marker="FLAG,CLIENT_URGENT")
+                          created_at=start, start_date=start, due_date=start, one_h_marker="FLAG,CLIENT_URGENT")
             normal = Task(title="Prioritet tjetër", assigned_to=self.uid, department_id=self.did,
                           start_date=start, due_date=start, one_h_marker="DOUBLE_EXCLAM")
             done = Task(title="E kryer", assigned_to=self.uid, department_id=self.did,
@@ -236,6 +236,11 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(automatic.assignments[0].automatic)
             self.assertEqual(automatic.task_id, urgent.id)
             self.assertEqual(await get_plan(week - timedelta(days=7), db, None), [])
+            for offset in (7, 14):
+                carried, = await get_plan(week + timedelta(days=offset), db, None)
+                self.assertEqual(carried.task_id, urgent.id)
+                self.assertTrue(carried.assignments[0].automatic)
+                self.assertIsNone(carried.placement)
             self.assertIsNone(await db.get(WeeklyPlannerShortSelection, (week, "task", urgent.id)))
             await move_assignment(week, "task", urgent.id, MoveAssignment(
                 task_id=urgent.id, user_id=self.uid, day=start.date(), period="pm",
@@ -255,6 +260,11 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             await db.commit()
             manual, = await get_plan(week, db, None)
             self.assertFalse(manual.assignments[0].urgent)
+            self.assertEqual(await get_plan(week + timedelta(days=7), db, None), [])
+            urgent.one_h_marker = "CLIENT_URGENT"
+            urgent.status = "DONE"
+            await db.commit()
+            self.assertEqual(await get_plan(week + timedelta(days=7), db, None), [])
 
     async def test_pin_note_sets_kush_without_creating_task_and_saves_range(self):
         week = date(2026, 11, 30)

@@ -387,10 +387,17 @@ function ShortCard({ entry: { task, assignments, taskId, status, range }, busy, 
       }}
       onDragEnd={onDragEnd}>
       <div className="space-y-0.5">
-        <Link draggable={false} className="block text-sm font-bold leading-tight [overflow-wrap:anywhere] hover:underline" title={heading}
-          href={isPxNote ? noteHref : task.is_note ? `/next-week-plan#ga-note-content-${task.reference_id}` : `/tasks/${taskId}`}>
-          {heading}{isPxNote && noteSchedule && <span className="ml-1 text-xs font-normal">· {noteSchedule}</span>}
-        </Link>
+        <div className="flex items-start justify-between gap-1">
+          <Link draggable={false} className="min-w-0 text-sm font-bold leading-tight [overflow-wrap:anywhere] hover:underline" title={heading}
+            href={isPxNote ? noteHref : task.is_note ? `/next-week-plan#ga-note-content-${task.reference_id}` : `/tasks/${taskId}`}>
+            {heading}{isPxNote && noteSchedule && <span className="ml-1 text-xs font-normal">· {noteSchedule}</span>}
+          </Link>
+          {onRemove && <button type="button" className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-black/10 focus-visible:outline focus-visible:outline-2 disabled:cursor-default disabled:opacity-50 dark:hover:bg-white/15"
+            aria-label={`${moveTarget?.slot ? "Hiqe nga kjo qelizë" : "Hiqe nga plani Short"}: ${heading}`}
+            title={moveTarget?.slot ? "Hiqe vetëm nga kjo qelizë" : "Hiqe përzgjedhjen nga plani"} disabled={busy} onClick={onRemove}>
+            <X className="size-3.5" aria-hidden="true" />
+          </button>}
+        </div>
         <div className="flex flex-wrap items-center gap-0.5">
           {isPxNote && <Link draggable={false} className="rounded px-1 py-0.5 font-medium underline-offset-2 hover:underline"
             href={task.converted_task_id ? `/tasks/${task.converted_task_id}` : createTaskHref}>
@@ -446,11 +453,6 @@ function ShortCard({ entry: { task, assignments, taskId, status, range }, busy, 
               ))}
             </DropdownMenuContent>
           </DropdownMenu>}
-          {onRemove && <button type="button" className="inline-flex size-5 items-center justify-center rounded hover:bg-black/10 disabled:opacity-50"
-            aria-label={`${moveTarget?.slot ? "Hiqe nga kjo qelizë" : "Hiqe nga plani Short"}: ${heading}`}
-            title={moveTarget?.slot ? "Hiqe vetëm nga kjo qelizë" : "Hiqe përzgjedhjen nga plani"} disabled={busy} onClick={onRemove}>
-            <X className="size-3.5" aria-hidden="true" />
-          </button>}
         </div>
       </div>
       {showOwner && task.project_title && <p className="[overflow-wrap:anywhere]">{task.project_title}</p>}

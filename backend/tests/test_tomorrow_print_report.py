@@ -1333,29 +1333,27 @@ def test_wfe_tasks_move_to_a_dedicated_row_without_duplicates() -> None:
     assert 'data-task-badge="one-h-marker"' in report_html
 
 
-def test_personal_tasks_are_split_exclusively_into_ga_ka_gent_and_px_rows() -> None:
-    rows = _task_rows(
-        {
-            "personal": [
-                {"title": "EF/GA: WFC", "date": "2026-08-14"},
-                    {"title": "GA/KA: KA wins", "date": "2026-08-14"},
-                {"title": "ER: KA: Teams", "date": "2026-08-14"},
-                {"title": "ER/GENT: Personal Gent", "date": "2026-08-14"},
-                {"title": "ER/GENTI: Personal Genti", "date": "2026-08-14"},
-                {"title": "ER/GT: Personal GT", "date": "2026-08-14"},
-                {"title": "EP/ESH: Personal PX", "date": "2026-08-14"},
-                {"title": "Personal task without initials", "date": "2026-08-14"},
-            ]
-        },
-        date(2026, 8, 14),
-    )
+def test_print_report_personal_rows_keep_ga_ka_and_gent_and_omit_px() -> None:
+    items = {
+        "personal": [
+            {"title": "EF/GA: WFC", "date": "2026-08-14"},
+            {"title": "GA/KA: KA wins", "date": "2026-08-14"},
+            {"title": "ER: KA: Teams", "date": "2026-08-14"},
+            {"title": "ER/GENT: Personal Gent", "date": "2026-08-14"},
+            {"title": "ER/GENTI: Personal Genti", "date": "2026-08-14"},
+            {"title": "ER/GT: Personal GT", "date": "2026-08-14"},
+            {"title": "EP/ESH: Personal PX", "date": "2026-08-14", "oneHMarker": "F"},
+            {"title": "Personal task without initials", "date": "2026-08-14"},
+        ]
+    }
+    report_date = date(2026, 8, 14)
+    rows = _task_rows(items, report_date)
     personal_rows = [row for row in rows if row[2]]
 
     assert [row[0] for row in personal_rows] == [
         "P: GA\n08:15 / 13:15",
         "P: KA\n08:30 / 13:15",
         "P: GENT",
-        "P: PX\n08:45 / 14:00",
     ]
     assert {item["title"] for item in personal_rows[0][1]} == {"EF/GA: WFC"}
     assert {item["title"] for item in personal_rows[1][1]} == {"GA/KA: KA wins", "ER: KA: Teams"}
@@ -1364,20 +1362,19 @@ def test_personal_tasks_are_split_exclusively_into_ga_ka_gent_and_px_rows() -> N
         "ER/GENTI: Personal Genti",
         "ER/GT: Personal GT",
     }
-    assert {item["title"] for item in personal_rows[3][1]} == {
-        "EP/ESH: Personal PX",
-        "Personal task without initials",
-    }
-    assert sum(len(row[1]) for row in personal_rows) == 8
+    assert sum(len(row[1]) for row in personal_rows) == 6
     report_html = _html_table(personal_rows)
     assert "font-size:10px" in report_html
     assert "P: GA" in report_html
     assert "P: KA" in report_html
     assert "P: GENT" in report_html
-    assert "P: PX" in report_html
+    assert "P: PX" not in report_html
+    assert "Personal PX" not in report_html
     assert 'P: GA<br><span style="font-size:13px;line-height:1.2;font-weight:800;white-space:nowrap">08:15 / 13:15</span>' in report_html
     assert 'P: KA<br><span style="font-size:13px;line-height:1.2;font-weight:800;white-space:nowrap">08:30 / 13:15</span>' in report_html
-    assert 'P: PX<br><span style="font-size:13px;line-height:1.2;font-weight:800;white-space:nowrap">08:45 / 14:00</span>' in report_html
+    _, m3_html = render_marked_tomorrow_tasks({"items": items}, report_date)
+    assert "P: PX" in m3_html
+    assert "Personal PX" in m3_html
 
 
 def test_wfc_tasks_are_appended_after_personal_tasks_and_removed_from_original_rows() -> None:

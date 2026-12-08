@@ -1333,11 +1333,15 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Week para grupimit të kartave. Kontrollo kolonat e hënë–e premte, përfshirjen
   sipas secilit kriter dhe printimin e së njëjtës tabelë. Simbolet `GA`, `F`
   dhe `!!!` përfshijnë detyrën në rreshtin e saj, edhe kur kombinohen me një
-  simbol tjetër. Detyrat pa rresht standard shfaqen te Detyra të tjera dhe
-  ato me status përkatës shfaqen te WFE, WFC INT ose PAUZË. WFC INT përfshin
+  simbol tjetër. Të dyja pamjet Short dhe printimi i tyre fshehin rreshtat
+  P: PX dhe Detyra të tjera. Detyrat me status përkatës vazhdojnë të shfaqen
+  te WFE, WFC INT ose PAUZË. WFC INT përfshin
   vetëm detyrat me deadline të shënuar, treguesin 08:00 ose një nga këto simbole.
   Rreshti WFC INT fshihet kur asnjë detyrë e javës nuk plotëson kriteret.
   Rreshti 1H ndahet në AM dhe PM në të dyja pamjet Short dhe në printim.
+  Printimi javor Short vazhdon në fletë të tjera kur tabela tejkalon hapësirën
+  e një flete. Kontrollo përsëritjen e datave dhe numrin real të fletëve në
+  preview dhe në PDF për të dyja javët.
   Titujt e periudhave rreshtohen njësoj në të pesë ditët, edhe te qelizat bosh.
   Kartat 1H nuk përsërisin etiketën AM ose PM të grupit në pamjet Short
   dhe në printimin e tyre. Karta me periudhë AM/PM e shfaq etiketën.
@@ -1347,9 +1351,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Për secilin përdorues rendi është 08:00, deadline i shënuar, `!!!`, pastaj `GA` dhe `F`.
   Detyrat pa periudhë të caktuar futen te AM me etiketën AM/PM të kartës.
   Common View kërkon `include=tasks,short_tasks` për të marrë edhe detyrat me
-  simbol pa rresht standard në `items.important`. Excel-i, Weekly Planner Short,
-  PX JAV, Admin Tasks, M1/M2/M3, 1H Reports dhe raportet SHTYPI përdorin rrjedhat
-  e tyre ekzistuese pa këtë zgjedhje.
+  simbol pa rresht standard në `items.important` për rreshtat sipas statusit.
+  P: PX fshihet gjithashtu në Excel dhe printimin ditor të Common View, si
+  edhe në raportet e gjeneruara 1H SHTYPI Sot/Nesër, përfshirë eksportet
+  dhe kopjen SHTYPI të integruar në 1H Reports. Common View i plotë në ekran
+  dhe tabela e simboleve për nesër në M3 vazhdojnë ta shfaqin P: PX.
 
 - **Planning → Weekly Planner Short** përdor tekstin dhe rendin e 18 pikave të
   checklistës “PLNF JAV SHORT- E ENJTE”. Ruajtja e vendimeve dhe komenteve
@@ -1366,8 +1372,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   ekzistuese sipas javës së zgjedhur. Kontrollo shtimin nga dritarja që
   hapet kur klikon titullin e detyrës në Weekly Planner,
   kërkimin në Short dhe zgjedhjen në Create Task nga PX JAV. Butoni
-  “Shto në Short” te PX JAV zgjedh përgjegjës, përditëson KUSH dhe ruan
-  lidhjen e shënimit në Short në të njëjtin transaksion. Kontrollo KUSH te
+  “Shto në Short” te PX JAV parazgjedh të njëjtën javë të ardhshme si Short,
+  lejon zgjedhjen e një jave tjetër dhe shfaq javën ku u ruajt shënimi.
+  Kontrollo që “Hap planin” hap pikërisht atë javë. Butoni përditëson KUSH dhe
+  ruan lidhjen e shënimit në Short në të njëjtin transaksion. Kontrollo KUSH te
   PX JAV dhe paraplotësimin e përgjegjësve në Create Task. Tabela Short
   përdor detyrat e përzgjedhura dhe vendosjet e ruajtura në Short. Kolonat
   përfshijnë përdoruesit aktivë të punës nga `/users/lookup`, edhe pa detyra.
@@ -1386,9 +1394,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Weekly Planner, PX JAV dhe Create Task me përfshirjen në Short. Komentet,
   transkripti dhe përditësimet e detyrave burimore vazhdojnë të shfaqen.
   Detyrat aktive me kodin `CLIENT_URGENT` (`!!!`) shfaqen automatikisht
-  sipas javës. Kontrollo simbolin e vetëm dhe atë të kombinuar, shmangien e
-  kopjeve kur detyra është zgjedhur tashmë, ruajtjen e vendosjes dhe heqjen e
-  shfaqjes automatike kur simboli hiqet. Java aktuale përfshin afatet e kaluara.
+  nga java kur hyn në fuqi simboli dhe në javët pasuese derisa detyra të
+  mbyllet ose simboli të hiqet. Për shenjat pa datë efektive përdoret data e
+  krijimit. Start date dhe Due date nuk kufizojnë përfshirjen automatike.
+  Kontrollo simbolin e vetëm dhe atë të kombinuar, javët pas afatit, mbylljen,
+  heqjen e simbolit, kopjet kur detyra është zgjedhur dhe ruajtjen e vendosjes.
   X në kalendar heq vetëm vendosjen në qelizën e zgjedhur, edhe kur detyra
   është futur automatikisht nga `CLIENT_URGENT`. Heqja e qelizës së fundit
   e heq kartën nga Short. Detyra mbetet në “Detyrat aktuale” dhe shënimi
@@ -1454,7 +1464,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   detyrë të hapur. API-ja shënon emrat e detyrave të hapura me `openAssignees`
   dhe përdor `null` për ditët pa detyrë të hapur. Mbulimi 1H dhe Admin Tasks
   përdorin të dhënat e plota të PRJK.
-  Pika 4 është kontroll manual. Pika 12 lexon Weekly Planner dhe Projects.
+  Pikat 4 dhe 9 janë kontrolle manuale. Pika 12 lexon Weekly Planner dhe Projects.
   Pikat 6 dhe 7 paraqiten
   bashkë me listën e plotë të takimeve externe të javës pasuese, me datën
   dhe orën e fillimit në zonën kohore të PrimeFlow për secilin takim. Klikimi
@@ -1468,12 +1478,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   nga burimi kur janë plotësuar. Shënimet pa “Planned for” dhe shënimet e
   diskutuara mbeten të dukshme. Përjashtohen shënimet me “Planned for” pas
   së dielës së javës së dytë që pason javën e zgjedhur. Kontrolli i taskave
-  përdor të njëjtën përmbledhje sipas origjinës si PX JAV. Pika 9 lexon
-  detyrat Waiting Client me inicialet e personave të caktuar në kopjen
-  që është ende në pritje. Kur titulli nis me inicialet e atij grupi,
-  ato zëvendësohen në këtë pamje nga inicialet e personave në pritje.
-  Pikat 8 dhe 9 shfaqin rreshtin e parë të secilit
-  shënim ose task si titull, i cili mbështillet sipas gjerësisë së kolonës.
+  përdor të njëjtën përmbledhje sipas origjinës si PX JAV.
+  Pika 8 shfaq rreshtin e parë të secilit shënim si titull, i cili
+  mbështillet sipas gjerësisë së kolonës.
   Shigjeta hap pjesën tjetër të tekstit dhe detajet direkt poshtë titullit.
   Te pika 8, titulli dhe vazhdimi i shënimit të hapur theksohen bashkë në
   një kartë të vetme. Lidhja çon te shënimi në PX JAV.
