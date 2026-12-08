@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy.orm import Session
 
 TEST_URL = os.environ.get("RECORDINGS_TEST_DATABASE_URL", "")
@@ -50,6 +51,7 @@ def prepare_database(*, full_schema=False):
                 "meeting_recordings", "meeting_recording_chunks", "recording_analyses",
                 "recording_transcripts", "recording_actions", "recording_protocols",
                 "meeting_notes", "meeting_note_attachments", "meeting_note_changes",
+                "meeting_session_summaries",
             }
             Base.metadata.create_all(connection, tables=[t for t in Base.metadata.tables.values() if t.name not in exclude and t.schema is None])
         else:
@@ -113,6 +115,12 @@ def prepare_database(*, full_schema=False):
             MeetingNote.__table__.create(connection)
             MeetingNoteAttachment.__table__.create(connection)
             MeetingNoteChange.__table__.create(connection)
+    session_migration = ScriptDirectory.from_config(config).get_revision("0241_meeting_session_summary").module
+    with engine.begin() as connection:
+        with Operations.context(MigrationContext.configure(connection)):
+            session_migration.upgrade()
+            session_migration.downgrade()
+            session_migration.upgrade()
     with Session(engine) as db:
         department = Department(name="Recorder test", code="REC")
         db.add(department); db.flush()

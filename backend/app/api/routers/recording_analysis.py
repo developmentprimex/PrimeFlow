@@ -188,10 +188,11 @@ async def confirm_task(recording_id: uuid.UUID, action_id: uuid.UUID, payload: T
         # Takimet: the confirmed task also shows in its meeting session as a
         # recording note linked to the same PX note, so its status reads back.
         from app.models.meeting_note import MeetingNote
-        from app.api.routers.meeting_notes import _action_seconds, _local_date
+        from app.api.routers.meeting_notes import _action_seconds
+        from app.services.recording_session import recording_session_date
         meeting_note = (await db.execute(select(MeetingNote).where(MeetingNote.recording_action_id == proposal.id))).scalars().first()
         if meeting_note is None:
-            meeting_note = MeetingNote(meeting_id=row.meeting_id, occurrence_date=_local_date(row.recording_started_at),
+            meeting_note = MeetingNote(meeting_id=row.meeting_id, occurrence_date=recording_session_date(row),
                 kind='NOTE', content=title, source='RECORDING', recording_id=row.id, recording_action_id=proposal.id,
                 recording_seconds=_action_seconds(await db.get(Analysis, row.id), proposal.id),
                 assignee_user_id=payload.assigned_to, due_date=payload.due_date.date() if payload.due_date else None,

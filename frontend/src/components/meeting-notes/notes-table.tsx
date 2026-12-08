@@ -146,7 +146,7 @@ export function SourceCell({ note, users, english }: { note: MeetingNote; users:
 }
 
 export function NotesTable({
-  notes, kind, users, selected, onToggleSelect, onChanged, onRemoved, onTasksChanged, showSessionDate = false, renderNoteContext,
+  notes, kind, users, selected, onToggleSelect, onChanged, onRemoved, onTasksChanged, showSessionDate = false, renderNoteContext, renderAnswerDetails,
 }: {
   notes: MeetingNote[]
   kind: MeetingKind
@@ -158,6 +158,7 @@ export function NotesTable({
   onTasksChanged?: () => void
   showSessionDate?: boolean
   renderNoteContext?: (note: MeetingNote) => React.ReactNode
+  renderAnswerDetails?: (note: MeetingNote) => React.ReactNode
 }) {
   const english = kind === "EXTERNAL"
   const t = meetingTranslator(english)
@@ -224,7 +225,7 @@ export function NotesTable({
         <tbody>
           {notes.map((note, index) => {
             const checked = selected?.has(note.id) ?? false
-            return <tr key={note.id} id={renderNoteContext ? `note-${note.id}` : undefined} className={checked ? "outline outline-2 -outline-offset-2 outline-blue-600" : "hover:bg-muted/40 target:outline target:outline-2 target:-outline-offset-2 target:outline-blue-600"}>
+            return <tr key={note.id} id={renderNoteContext || renderAnswerDetails ? `note-${note.id}` : undefined} className={checked ? "outline outline-2 -outline-offset-2 outline-blue-600" : "hover:bg-muted/40 target:outline target:outline-2 target:-outline-offset-2 target:outline-blue-600"}>
               {onToggleSelect && <td className={`${td} text-center`}>
                 <input type="checkbox" aria-label={`${english ? "Select note" : "Zgjidh shënimin"} ${index + 1}`} checked={checked} disabled={Boolean(note.ga_note_id)}
                   title={note.ga_note_id ? t("Është dërguar tashmë në PX Notes") : undefined} onChange={() => onToggleSelect(note.id)} />
@@ -237,7 +238,11 @@ export function NotesTable({
                 {renderNoteContext?.(note)}
                 {note.attachments.length > 0 && <div className="mt-1.5 flex flex-wrap gap-1.5">{note.attachments.map((attachment) => <AttachmentThumb english={english} key={attachment.id} attachment={attachment} />)}</div>}
               </td>
-              <td className={`${td} whitespace-pre-wrap break-words`}>{onChanged ? <NoteTextCell english={english} key={`${note.id}:answer:${note.answer || ""}`} note={note} field="answer" onChanged={onChanged} /> : note.answer}</td>
+              <td className={`${td} whitespace-pre-wrap break-words`}>
+                {renderAnswerDetails && <div className="mb-1 text-xs font-medium text-muted-foreground">Manual</div>}
+                {onChanged ? <NoteTextCell english={english} key={`${note.id}:answer:${note.answer || ""}`} note={note} field="answer" onChanged={onChanged} /> : note.answer}
+                {renderAnswerDetails?.(note)}
+              </td>
               <td className={td}>{onChanged ? <AssignmentCell english={english} key={`${note.id}:owner:${note.assignee_user_id || ""}`} note={note} field="assignee_user_id" people={people} users={users} onChanged={onChanged} /> : userName(users, note.assignee_user_id)}</td>
               <td className={`${td} tabular-nums`}>{onChanged ? <AssignmentCell english={english} key={`${note.id}:due:${note.due_date || ""}`} note={note} field="due_date" people={people} users={users} onChanged={onChanged} /> : dmy(note.due_date)}</td>
               <td className={`${td} p-1.5`}>
