@@ -46,7 +46,8 @@ def test_gmail_authorization_is_read_only_and_bound_to_its_callback(monkeypatch)
     assert TestClient(app, base_url="https://example.test").get("/api/gmail-mail/callback", params=state).status_code == 400
 
 
-def test_gmail_validates_address_and_reads_only_the_report_days_inbox():
+@pytest.mark.parametrize("mode", ["import", "excluded", "preview"])
+def test_gmail_validates_address_and_reads_only_the_report_days_inbox(mode):
     day = date(2026, 11, 23)
     tz = ZoneInfo("Europe/Tirane")
     midnight = int(datetime.combine(day, datetime.min.time(), tz).timestamp())
@@ -64,7 +65,10 @@ def test_gmail_validates_address_and_reads_only_the_report_days_inbox():
                 return httpx.Response(200, json={"messages": [{"id": "one"}, {"id": "archived"}, {"id": "old"}]})
             return httpx.Response(200, json={"messages": [{"id": "one"}], "nextPageToken": "page-two"})
         if path.endswith("/attachments/text-part"):
+            assert mode == "import"
             return httpx.Response(200, json={"data": "TWVzc2FnZSBib2R5"})
+        if mode != "import":
+            assert request.url.params["format"] == "metadata"
         return httpx.Response(200, json={
             "internalDate": str(midnight * 1000 - int(path.endswith("/old"))),
             "threadId": "thread-1",
@@ -80,13 +84,24 @@ def test_gmail_validates_address_and_reads_only_the_report_days_inbox():
             await gmail_mail.validate_mailbox(client, "sample", gmail_mail.mailbox_for_px_eu())
             with pytest.raises(ValueError):
                 await gmail_mail.validate_mailbox(client, "sample", api._mailbox("info-px"))
-            return await gmail_mail.read_inbox(client, "sample", day, tz)
+            return await gmail_mail.read_inbox(
+                client, "sample", day, tz,
+                include_message=(lambda sender, subject: subject != "Hello") if mode == "excluded" else None,
+                headers_only=mode == "preview",
+            )
 
-    assert asyncio.run(read()) == [{
-        "id": "one", "subject": "Hello", "sender": "sender@example.test", "received_at": "00:00",
-        "received_datetime": "2026-11-23T00:00:00+01:00", "body": "Message body",
-        "original_email_url": "https://mail.google.com/mail/?authuser=primex.eu%40gmail.com#all/thread-1",
-    }]
+    rows = asyncio.run(read())
+    if mode == "excluded":
+        assert rows == []
+    else:
+        expected = {
+            "id": "one", "subject": "Hello", "sender": "sender@example.test", "received_at": "00:00",
+            "received_datetime": "2026-11-23T00:00:00+01:00",
+            "original_email_url": "https://mail.google.com/mail/?authuser=primex.eu%40gmail.com#all/thread-1",
+        }
+        if mode == "import":
+            expected["body"] = "Message body"
+        assert rows == [expected]
 
 
 def test_gmail_retries_a_temporary_failure_then_returns_an_empty_inbox(monkeypatch):

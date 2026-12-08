@@ -559,18 +559,30 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   M1 PIKAT, 1H Reports, 1H SHTYPI Tomorrow dhe Development M1/M2/M3.
   Tabelat burimore të M1 dhe M2 vazhdojnë të përdorin intervalet e raporteve.
 
-- «Rregullat e emailit» për INFO PX janë në menunë kryesore pranë PX Notes.
+- «Rregullat e emailit» janë në menunë kryesore pranë PX Notes. Kur krijohet
+  një rregull, zgjidhet INFO PX, EM IT, HOMEFACE, PX EU ose «Të gjitha kutitë».
+  Ndryshimi i kutisë bëhet në të njëjtin formular. Rregullat ekzistuese
+  të INFO PX ruajnë kutinë e tyre.
   Çdo përdorues i kyçur mund të shohë, provojë, krijojë, editojë dhe ndryshojë
   statusin e rregullave të përbashkëta. Rregullat e reja ruhen joaktive.
-  Prova përdor dërguesin dhe subjektin e
-  Inbox-it për 7 ditët e fundit. Leximi i përbashkët i INFO PX zbaton rregullat
-  aktive para kërkesës për trupin e mesazhit, si në sinkronizimin automatik,
+  Formulari e krijon rregullin nga kategoria dhe kushtet, pa emër të shkruar
+  me dorë. Kolona «Krijuar nga» merr inicialet nga auditi i krijimit dhe
+  ruan autorin kur një përdorues tjetër editon ose ndryshon statusin.
+  Tabela shfaq rregullat aktive në hapje. Butoni «Shfaq joaktivet» përfshin
+  edhe ato joaktive. Filtrat e kutisë dhe të krijuesit veprojnë bashkë mbi listën.
+  Te filtri i kutisë, «Të gjitha» heq përzgjedhjen e kutisë, ndërsa
+  «Rregulla për çdo kuti» shfaq rregullat e përbashkëta për të gjitha kutitë.
+  Prova përdor dërguesin dhe subjektin e Inbox-it për 7 ditët e fundit dhe
+  i shfaq përputhjet ose gabimet për secilën kuti. Leximi i përbashkët zbaton
+  rregullat aktive të kutisë dhe ato të të gjitha kutive para kërkesës për
+  trupin e mesazhit, si në sinkronizimin automatik,
   ashtu edhe në M1 Start of Day dhe gjatë gjenerimit të M2 Post-Break. PX Notes
   të importuara më herët dhe snapshot-et e ruajtura të M2 ruhen. Kontrollo
   importin e ri, Excel-in e PX Notes, M1 PIKAT, 1H Reports, 1H SHTYPI Tomorrow
   dhe shënimet në Development M1/M2/M3. Tabela e email-eve në Development M2
-  lexon vetëm EM IT, e cila përdor konfigurimin e vet. Verifiko edhe HOMEFACE,
-  PX EU dhe përjashtimin ekzistues të shënimeve të emailit nga API-ja publike.
+  lexon EM IT dhe zbaton rregullat për EM IT ose të gjitha kutitë. Verifiko
+  filtrimin para trupit në Outlook, Gmail dhe Yandex, dhe përjashtimin
+  ekzistues të shënimeve të emailit nga API-ja publike.
   Migrimi `0239_mailbox_email_rules` vjen pas `0238_meeting_note_pages`.
   Kur mungon tabela, lista e rregullave shfaq statusin e migrimit në pritje.
 
@@ -2481,6 +2493,9 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   `expected_title`. Për PX Notes/PX JAV dërgon `expected_updated_at` në
   `task-bundle`. Kontrollo të njëjtën pjesë te dy përgjegjës, heqjen e
   vijëzimit dhe përplasjen e dy ndryshimeve.
+  `GET /reports/daily` duhet të ruajë `ga_note_origin_id` dhe
+  `plan_note_origin_id` në detyrat e raportit, që qeliza të ruajë vijëzimin
+  te shënimi burimor edhe kur raporti zëvendëson të dhënat nga lista e detyrave.
 
 - Lapsi lart në qelizën TITULLI të Daily Report në My View dhe në raportin e
   filtruar sipas personit në Development, Graphic Design dhe Product Content

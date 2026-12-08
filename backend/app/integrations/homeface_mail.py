@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 
-from app.integrations.microsoft_mail import Mailbox
+from app.integrations.microsoft_mail import Mailbox, MessageFilter
 from app.services.px_note_email import is_discord_mention_email
 
 
@@ -45,6 +45,8 @@ def _message_body(message: EmailMessage) -> str:
 def read_inbox(
     password: str, report_day: date, tz: ZoneInfo, *,
     window: tuple[datetime, datetime] | None = None,
+    include_message: MessageFilter | None = None,
+    headers_only: bool = False,
 ) -> list[dict]:
     start, end = window or (datetime.combine(report_day, time.min, tz), datetime.combine(report_day, time.max, tz))
     if end < start:
@@ -83,7 +85,21 @@ def read_inbox(
             if raw_headers is None:
                 continue
             headers = BytesParser(policy=policy.default).parsebytes(raw_headers, headersonly=True)
-            if is_discord_mention_email(str(headers.get("Subject") or ""), str(headers.get("From") or "")):
+            subject = str(headers.get("Subject") or "")
+            sender = str(headers.get("From") or "")
+            if is_discord_mention_email(subject, sender):
+                continue
+            if include_message is not None and not include_message(sender, subject):
+                continue
+            row = {
+                "id": f"{validity[-1].decode('ascii')}:{uid.decode('ascii')}",
+                "subject": subject or "(Pa subjekt)",
+                "sender": sender or "-",
+                "received_at": received.strftime("%H:%M"),
+                "received_datetime": received.isoformat(),
+            }
+            if headers_only:
+                rows.append(row)
                 continue
             status, data = inbox.uid("FETCH", uid, "(BODY.PEEK[])")
             if status != "OK":
@@ -97,11 +113,9 @@ def read_inbox(
             if is_discord_mention_email(subject, sender):
                 continue
             rows.append({
-                "id": f"{validity[-1].decode('ascii')}:{uid.decode('ascii')}",
+                **row,
                 "subject": subject,
                 "sender": sender,
-                "received_at": received.strftime("%H:%M"),
-                "received_datetime": received.isoformat(),
                 "body": _message_body(message),
                 **({"internet_message_id": str(message["Message-ID"])} if message.get("Message-ID") else {}),
             })

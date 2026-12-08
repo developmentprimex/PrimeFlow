@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from app.config import settings
-from app.integrations.microsoft_mail import Mailbox
+from app.integrations.microsoft_mail import Mailbox, MessageFilter
 from app.services.m1_gmail_pilot import extract_gmail_text, fetch_gmail_body_parts
 from app.services.px_note_email import (
     DISCORD_MAIL_DOMAINS, DISCORD_MENTION_SUBJECT, PX_EU_NOTE_ORIGIN, is_discord_mention_email,
@@ -89,6 +89,8 @@ async def validate_mailbox(client: httpx.AsyncClient, token: str, mailbox: Mailb
 async def read_inbox(
     client: httpx.AsyncClient, token: str, report_day: date, tz: ZoneInfo, *,
     window: tuple[datetime, datetime] | None = None,
+    include_message: MessageFilter | None = None,
+    headers_only: bool = False,
 ) -> list[dict]:
     start, end = window or (datetime.combine(report_day, time.min, tz), datetime.combine(report_day, time.max, tz))
     if end < start:
@@ -126,28 +128,32 @@ async def read_inbox(
                 continue
             payload = message.get("payload") or {}
             headers = {header["name"].casefold(): header["value"] for header in payload.get("headers", [])}
-            subject = headers.get("subject") or "(Pa subjekt)"
-            sender = headers.get("from") or "-"
+            subject = headers.get("subject")
+            sender = headers.get("from")
             if is_discord_mention_email(subject, sender):
                 continue
-            payload = (await get(path, format="full", fields="payload")).get("payload") or {}
-            await fetch_gmail_body_parts(get, message_id, payload)
+            if include_message is not None and not include_message(sender, subject):
+                continue
             thread_id = message.get("threadId")
             original_url = (
                 f"https://mail.google.com/mail/?{urlencode({'authuser': mailbox_for_px_eu().email})}"
                 f"#all/{quote(thread_id, safe='')}"
                 if thread_id else None
             )
-            rows.append({
+            row = {
                 "id": message_id,
-                "subject": subject,
-                "sender": sender,
+                "subject": subject or "(Pa subjekt)",
+                "sender": sender or "-",
                 "received_at": received_at.strftime("%H:%M"),
                 "received_datetime": received_at.isoformat(),
-                "body": extract_gmail_text(payload),
                 **({"original_email_url": original_url} if original_url else {}),
                 **({"internet_message_id": headers["message-id"]} if headers.get("message-id") else {}),
-            })
+            }
+            if not headers_only:
+                payload = (await get(path, format="full", fields="payload")).get("payload") or {}
+                await fetch_gmail_body_parts(get, message_id, payload)
+                row["body"] = extract_gmail_text(payload)
+            rows.append(row)
         next_page = page.get("nextPageToken")
         if not next_page:
             return sorted(rows, key=lambda row: datetime.fromisoformat(row["received_datetime"]).timestamp(), reverse=True)
