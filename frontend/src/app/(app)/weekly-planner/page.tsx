@@ -50,12 +50,13 @@ import {
   type LegendEntry,
 } from "@/components/weekly-planner-legend-table"
 import { WeeklyPlannerSnapshotsView } from "@/components/weekly-planner-snapshots-view"
-import { taskOneHMarkerLabel } from "@/components/task-one-h-marker"
+import { TaskOneHMarker, taskOneHMarkerLabel } from "@/components/task-one-h-marker"
 import { TaskOneHMarkerEditor } from "@/components/task-one-h-marker-editor"
 import { updateTaskMarkersInTree, useTaskMarkerUpdates } from "@/lib/task-marker-updates"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { WeeklyPlanPerformanceView, type WeeklyPlanPerformanceResponse } from "@/components/weekly-plan-performance-view"
 import type { Department, GaNote, Project, Task, UserLookup } from "@/lib/types"
+import { dateObject } from "@/lib/weekly-planner-short-date"
 
 type WeeklyTableProjectTaskEntry = {
   task_id: string
@@ -121,6 +122,15 @@ type WeeklyTableTaskEntry = {
   one_h_marker_comment?: string | null
 }
 
+type WeeklyTableShortAssignment = {
+  task_id: string
+  title: string
+  period: "am" | "pm"
+  project_id: string | null
+  due_date: string | null
+  eight_am: boolean
+}
+
 type WeeklyTableUserDay = {
   user_id: string
   user_name: string
@@ -130,6 +140,7 @@ type WeeklyTableUserDay = {
   pm_system_tasks: WeeklyTableTaskEntry[]
   am_fast_tasks: WeeklyTableTaskEntry[]
   pm_fast_tasks: WeeklyTableTaskEntry[]
+  short_assignments?: WeeklyTableShortAssignment[]
 }
 
 type WeeklyTableDay = {
@@ -148,6 +159,37 @@ type WeeklyTableResponse = {
   week_end: string
   departments: WeeklyTableDepartment[]
   saved_plan_id: string | null
+}
+
+const shortDueDateFormat = new Intl.DateTimeFormat("sq-AL", {
+  day: "numeric", month: "short", timeZone: "Europe/Budapest",
+})
+
+function ShortAssignmentDetails({ assignment, week }: { assignment: WeeklyTableShortAssignment; week: string }) {
+  return (
+    <span className="flex flex-wrap items-center gap-x-1 text-[10px]">
+      <Link href={`/weekly-planner-short?week=${week}#confirmed-week-plan`}
+        className="rounded border border-sky-300 bg-sky-50 px-1 font-semibold text-sky-900 hover:underline dark:border-sky-700 dark:bg-sky-950 dark:text-sky-100">
+        Nga Short
+      </Link>
+      {assignment.due_date && (
+        <span>Afati {shortDueDateFormat.format(new Date(assignment.due_date))}{assignment.eight_am && " · 08:00"}</span>
+      )}
+    </span>
+  )
+}
+
+function PlannerTaskMarker({ task, readOnly }: {
+  task: Pick<WeeklyTableTaskEntry, "task_id" | "one_h_marker" | "one_h_marker_by_ga" | "one_h_marker_comment">
+  readOnly: boolean
+}) {
+  const markerProps = {
+    marker: task.one_h_marker, markerByGa: task.one_h_marker_by_ga,
+    className: "h-4 min-h-4 min-w-4 rounded px-0.5 text-[10px] !text-red-600",
+  }
+  return readOnly
+    ? <TaskOneHMarker {...markerProps} comment={task.one_h_marker_comment} />
+    : <TaskOneHMarkerEditor {...markerProps} taskId={task.task_id} markerComment={task.one_h_marker_comment} />
 }
 
 const getWeeklyTableUserDayTasks = (userDay?: WeeklyTableUserDay) => {
@@ -353,6 +395,10 @@ export default function WeeklyPlannerPage() {
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
+  const shortPreview = searchParams.get("short_preview")
+  const previewDate = shortPreview && /^\d{4}-\d{2}-\d{2}$/.test(shortPreview) ? dateObject(shortPreview) : null
+  const previewWeek = previewDate?.getUTCDay() === 1 && previewDate.toISOString().slice(0, 10) === shortPreview
+    ? shortPreview : null
   const [departments, setDepartments] = React.useState<Department[]>([])
   const [projects, setProjects] = React.useState<Project[]>([])
   const [users, setUsers] = React.useState<UserLookup[]>([])
@@ -367,6 +413,8 @@ export default function WeeklyPlannerPage() {
     initialUrlWeek === "last" || initialUrlWeek === "next" ? initialUrlWeek : "this"
   )
   const [data, setData] = React.useState<WeeklyTableResponse | null>(null)
+  const hasPreviewIntervals = previewWeek && data?.week_start === previewWeek && data.departments.some((department) =>
+    department.days.some((day) => day.users.some((person) => Boolean(person.short_assignments?.length))))
   useTaskMarkerUpdates(update => setData(current => updateTaskMarkersInTree(current, update)))
   const [pvFestBlocks, setPvFestBlocks] = React.useState<WeeklyPlannerBlock[]>([])
   const [orderedUsersByDept, setOrderedUsersByDept] = React.useState<Record<string, WeeklyPrintUser[]>>({})
@@ -422,9 +470,9 @@ export default function WeeklyPlannerPage() {
   const [plannerTaskSaving, setPlannerTaskSaving] = React.useState(false)
   const [plannerTaskClearingId, setPlannerTaskClearingId] = React.useState<string | null>(null)
   const [isSavingToday, setIsSavingToday] = React.useState(false)
-  const canDeleteProjects = user?.role === "ADMIN"
+  const canDeleteProjects = !previewWeek && user?.role === "ADMIN"
   const canSaveSnapshots = user?.role === "ADMIN" || user?.role === "MANAGER"
-  const canReorderUsers = user?.role === "ADMIN" || user?.role === "MANAGER"
+  const canReorderUsers = !previewWeek && (user?.role === "ADMIN" || user?.role === "MANAGER")
   const canEditUserOrder = canReorderUsers && departmentId !== ALL_DEPARTMENTS_VALUE
   const canManageUserVisibility = canReorderUsers && departmentId !== ALL_DEPARTMENTS_VALUE
   const canSaveThisWeekFinal = selectedWeek === "this"
@@ -626,6 +674,7 @@ export default function WeeklyPlannerPage() {
       }
       toast.success("Task removed from this slot")
       const refreshParams = buildCurrentWeekParams()
+      refreshParams.set("include_short", "true")
       const tableRes = await apiFetch(`/planners/weekly-table?${refreshParams.toString()}`)
       if (tableRes.ok) {
         setData(await tableRes.json())
@@ -681,6 +730,7 @@ export default function WeeklyPlannerPage() {
       }
       toast.success("Project removed from this slot")
       const refreshParams = buildCurrentWeekParams()
+      refreshParams.set("include_short", "true")
       const tableRes = await apiFetch(`/planners/weekly-table?${refreshParams.toString()}`)
       if (tableRes.ok) {
         setData(await tableRes.json())
@@ -803,6 +853,13 @@ export default function WeeklyPlannerPage() {
     setError(null)
     try {
       const qs = buildCurrentWeekParams()
+      if (previewWeek) {
+        qs.delete("is_this_week")
+        qs.set("week_start", previewWeek)
+        qs.set("preview_short", "true")
+      } else {
+        qs.set("include_short", "true")
+      }
       const res = await apiFetch(`/planners/weekly-table?${qs.toString()}`)
       if (!res.ok) {
         const errorText = await res.text()
@@ -814,7 +871,7 @@ export default function WeeklyPlannerPage() {
       }
       const payload = (await res.json()) as WeeklyTableResponse
       setData(payload)
-      void loadPlanningInbox()
+      if (!previewWeek) void loadPlanningInbox()
       void (async () => {
         try {
           const blockParams = new URLSearchParams()
@@ -844,7 +901,7 @@ export default function WeeklyPlannerPage() {
     } finally {
       setIsLoading(false)
     }
-  }, [apiFetch, buildCurrentWeekParams, departmentId, loadPlanningInbox])
+  }, [apiFetch, buildCurrentWeekParams, departmentId, loadPlanningInbox, previewWeek])
 
   const toggleWeeklyPlannerUserVisibility = React.useCallback(
     async (targetUser: UserLookup, hidden: boolean) => {
@@ -919,9 +976,9 @@ export default function WeeklyPlannerPage() {
   }, [apiFetch, canEditUserOrder, departmentId, orderedUsersByDept, loadPlanner])
 
   React.useEffect(() => {
-    if (viewMode !== "current") return
+    if (viewMode !== "current" && !previewWeek) return
     void loadPlanner()
-  }, [loadPlanner, viewMode])
+  }, [loadPlanner, viewMode, previewWeek])
 
   React.useEffect(() => {
     if (!data) {
@@ -3775,7 +3832,10 @@ export default function WeeklyPlannerPage() {
       `}} />
       <div className="flex items-center justify-between">
         <div className="text-lg font-semibold">Weekly Planner</div>
-        {viewMode === "current" && data && (
+        {previewWeek && <Button asChild variant="outline">
+          <Link href={`/weekly-planner-short?week=${previewWeek}#confirmed-week-plan`}>Kthehu te Short</Link>
+        </Button>}
+        {!previewWeek && viewMode === "current" && data && (
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" onClick={() => setManualTaskOpen(true)}>
               <Plus className="mr-2 h-4 w-4" />
@@ -3923,8 +3983,15 @@ export default function WeeklyPlannerPage() {
         )}
       </div>
 
+      {previewWeek && <p role="status" className="rounded-md border border-sky-300 bg-sky-50 px-3 py-2 text-sm text-sky-950 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-100">
+        <strong>Parapamje nga Short</strong> · Vetëm për lexim. Hapja e parapamjes nuk e konfirmon javën.
+        {!isLoading && data?.week_start === previewWeek && !hasPreviewIntervals && <span className="mt-1 block">
+          Nuk ka intervale të ruajtura nga Short për departamentet që po shikon.
+        </span>}
+      </p>}
+
       <div className="grid gap-3 md:grid-cols-4">
-        <div className="space-y-2">
+        {!previewWeek && <div className="space-y-2">
           <Label>View</Label>
           <Select value={viewMode} onValueChange={(value) => setViewMode(value as "current" | "snapshots")}>
             <SelectTrigger>
@@ -3935,8 +4002,8 @@ export default function WeeklyPlannerPage() {
               <SelectItem value="snapshots">Saved Weekly Snapshots</SelectItem>
             </SelectContent>
           </Select>
-        </div>
-        {viewMode === "current" ? (
+        </div>}
+        {!previewWeek && viewMode === "current" ? (
         <div className="space-y-2">
           <Label>Week</Label>
           <Select value={selectedWeek} onValueChange={(value) => handleSelectedWeekChange(value as SelectedWeek)}>
@@ -3969,7 +4036,7 @@ export default function WeeklyPlannerPage() {
             </Select>
           </div>
         ) : null}
-        {viewMode === "current" && data ? (
+        {(previewWeek ? data?.week_start === previewWeek : viewMode === "current" && data) && data ? (
           <div className="space-y-2">
             <Label>Week Range</Label>
             <div className="text-sm text-muted-foreground pt-2">
@@ -3992,7 +4059,7 @@ export default function WeeklyPlannerPage() {
               {renderMarkedNoteContent(taskTitleDialog?.title, "Untitled task")}
             </div>
             <div className="flex justify-end gap-2">
-              {taskTitleDialog?.taskId && taskTitleDialog.week && (
+              {!previewWeek && taskTitleDialog?.taskId && taskTitleDialog.week && (
                 <AddToWeeklyShortButton key={`${taskTitleDialog.week}:${taskTitleDialog.taskId}`}
                   apiFetch={apiFetch} taskId={taskTitleDialog.taskId} week={taskTitleDialog.week} />
               )}
@@ -4008,7 +4075,7 @@ export default function WeeklyPlannerPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={manualTaskOpen} onOpenChange={setManualTaskOpen}>
+      <Dialog open={!previewWeek && manualTaskOpen} onOpenChange={setManualTaskOpen}>
         <DialogContent className="sm:max-w-[520px]">
           <DialogHeader>
             <DialogTitle>Add Task to Weekly Planner</DialogTitle>
@@ -4318,7 +4385,7 @@ export default function WeeklyPlannerPage() {
       </Dialog>
 
       <Dialog
-        open={plannerTaskDialogOpen}
+        open={!previewWeek && plannerTaskDialogOpen}
         onOpenChange={(open) => {
           setPlannerTaskDialogOpen(open)
           if (!open) setPlannerTask(null)
@@ -4601,7 +4668,7 @@ export default function WeeklyPlannerPage() {
         </DialogContent>
       </Dialog>
 
-      {viewMode === "snapshots" ? (
+      {!previewWeek && viewMode === "snapshots" ? (
         <WeeklyPlannerSnapshotsView
           departmentId={departmentId}
           allDepartmentsValue={ALL_DEPARTMENTS_VALUE}
@@ -4610,7 +4677,7 @@ export default function WeeklyPlannerPage() {
         <div className="text-center py-8 text-destructive">
           <p>{error}</p>
         </div>
-      ) : isLoading ? (
+      ) : isLoading || (previewWeek && data?.week_start !== previewWeek) ? (
         <div className="text-sm text-muted-foreground">Loading planner…</div>
       ) : data ? (
         data.departments.length === 0 ? (
@@ -4622,7 +4689,7 @@ export default function WeeklyPlannerPage() {
           <div className="space-y-6">
             {/* Show Legend Table only for Development, Graphic Design, or Product Content */}
             {(() => {
-              if (departmentId === ALL_DEPARTMENTS_VALUE) return null
+              if (previewWeek || departmentId === ALL_DEPARTMENTS_VALUE) return null
 
               const selectedDept = departments.find((d) => d.id === departmentId)
               const selectedKey = normalizeDepartmentKey(selectedDept?.name)
@@ -4651,14 +4718,14 @@ export default function WeeklyPlannerPage() {
               <Card key={dept.department_id}>
                 <CardHeader className="flex flex-row items-center justify-between gap-3">
                   <CardTitle>{formatDepartmentName(dept.department_name)}</CardTitle>
-                  <Button
+                  {!previewWeek && <Button
                     variant="outline"
                     size="sm"
                     onClick={() => void saveTodayProgress(dept.department_id)}
                     disabled={isSavingToday || !canSaveDepartmentToday}
                   >
                     {isSavingToday ? "Saving..." : "Save My Week So Far"}
-                  </Button>
+                  </Button>}
                 </CardHeader>
                 <CardContent>
                   {(() => {
@@ -4715,7 +4782,8 @@ export default function WeeklyPlannerPage() {
                             fastTasks: WeeklyTableTaskEntry[],
                             timeSlot: "am" | "pm",
                             dayDate: string,
-                            userId: string
+                            userId: string,
+                            row: "projects" | "system" | "fast" = "projects",
                           ) => {
                             // Ensure arrays are defined
                             const projectsList = (projects || []).filter(hasVisibleProjectTasks)
@@ -4731,9 +4799,30 @@ export default function WeeklyPlannerPage() {
                                 ? "[&_.weekly-task-title]:!text-[#9ca3af] [&_span]:!text-[#9ca3af]"
                                 : ""
 
-                            const hasContent = projectsList.length > 0 || systemTasksList.length > 0 || fastTasksList.length > 0
                             const block = getBlockForSlot(userId, dayDate, timeSlot)
                             const isBlocked = Boolean(block)
+                            const userDay = day.users.find((entry) => entry.user_id === userId)
+                            const confirmed = (userDay?.short_assignments ?? []).filter((entry) => entry.period === timeSlot)
+                            const confirmedByTask = new Map(confirmed.map((entry) => [entry.task_id, entry]))
+                            const nativeTaskIds = new Set(userDay && confirmed.length > 0 && !isBlocked ? [
+                              ...userDay[`${timeSlot}_projects`].flatMap((project) => project.tasks.map((task) => task.task_id)),
+                              ...userDay[`${timeSlot}_fast_tasks`].map((task) => task.task_id),
+                              ...userDay[`${timeSlot}_system_tasks`].map((task) => task.task_id),
+                            ] : [])
+                            const shortCards = confirmed.filter((entry) => !nativeTaskIds.has(entry.task_id) &&
+                              row === (entry.project_id ? "projects" : "fast")).map((entry) => (
+                              <div key={entry.task_id} className="space-y-0.5 rounded border border-sky-300 bg-sky-50 p-1.5 text-xs text-sky-950 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-100">
+                                <Link href={`/tasks/${entry.task_id}`} className="block break-words font-semibold hover:underline">
+                                  {getPlannerTaskDisplayTitle(entry)}
+                                </Link>
+                                <ShortAssignmentDetails assignment={entry} week={data.week_start} />
+                              </div>
+                            ))
+                            const shortDetails = (taskId: string | null) => {
+                              const assignment = taskId ? confirmedByTask.get(taskId) : undefined
+                              return assignment && <ShortAssignmentDetails assignment={assignment} week={data.week_start} />
+                            }
+                            const hasContent = projectsList.length > 0 || systemTasksList.length > 0 || fastTasksList.length > 0 || shortCards.length > 0
                             const blockTitle = isBlocked
                               ? `PV/FEST${block?.note ? `: ${block.note}` : ""}`
                               : undefined
@@ -4755,6 +4844,7 @@ export default function WeeklyPlannerPage() {
                                   <div className="relative z-0 px-2 py-1 text-xs font-semibold text-slate-600">
                                     {block?.note ?? null}
                                   </div>
+                                  {shortCards.length > 0 && <div className="relative space-y-1 px-2 pb-2 pt-5">{shortCards}</div>}
                                 </div>
                               )
                             }
@@ -4824,13 +4914,7 @@ export default function WeeklyPlannerPage() {
                                                   repeatedTaskCardClassName(task),
                                                 ].join(" ")}
                                               >
-                                                  <TaskOneHMarkerEditor
-                                                    taskId={task.task_id}
-                                                    marker={task.one_h_marker}
-                                                    markerByGa={task.one_h_marker_by_ga}
-                                                    markerComment={task.one_h_marker_comment}
-                                                    className="h-4 min-h-4 min-w-4 rounded px-0.5 text-[10px] !text-red-600"
-                                                  />
+                                                  <PlannerTaskMarker task={task} readOnly={Boolean(previewWeek)} />
                                                   <span className="min-w-0 flex-1">
                                                     <TaskMarkerComment comment={task.one_h_marker_comment} />
                                                     <button
@@ -4845,6 +4929,7 @@ export default function WeeklyPlannerPage() {
                                                   >
                                                     {taskNumber}. {displayTitle}
                                                     </button>
+                                                    {shortDetails(task.task_id)}
                                                   </span>
                                                 <div className="flex shrink-0 items-center gap-1">
                                                   {task.is_paused && <WeeklyPlannerPauseBadge reportLabel={task.pause_label} />}
@@ -4873,7 +4958,7 @@ export default function WeeklyPlannerPage() {
                                                       </span>
                                                     )
                                                   })()}
-                                                  <button
+                                                  {!previewWeek && <button
                                                     type="button"
                                                     onClick={(e) => {
                                                       e.stopPropagation()
@@ -4884,7 +4969,7 @@ export default function WeeklyPlannerPage() {
                                                     title="Delete task"
                                                   >
                                                     <X className="h-2.5 w-2.5" />
-                                                  </button>
+                                                  </button>}
                                                 </div>
                                               </div>
                                             )
@@ -4922,13 +5007,7 @@ export default function WeeklyPlannerPage() {
                                             repeatedTaskCardClassName(task),
                                           ].join(" ")}
                                         >
-                                            <TaskOneHMarkerEditor
-                                              taskId={task.task_id}
-                                              marker={task.one_h_marker}
-                                              markerByGa={task.one_h_marker_by_ga}
-                                              markerComment={task.one_h_marker_comment}
-                                              className="h-4 min-h-4 min-w-4 rounded px-0.5 text-[10px] !text-red-600"
-                                            />
+                                            <PlannerTaskMarker task={task} readOnly={Boolean(previewWeek)} />
                                             <span className="min-w-0 flex-1">
                                               <TaskMarkerComment comment={task.one_h_marker_comment} />
                                               <button
@@ -4943,6 +5022,7 @@ export default function WeeklyPlannerPage() {
                                             >
                                               {idx + 1}. {displayTitle}
                                               </button>
+                                              {shortDetails(task.task_id)}
                                             </span>
                                           <div className="flex shrink-0 items-center gap-1">
                                             {task.is_paused && <WeeklyPlannerPauseBadge reportLabel={task.pause_label} />}
@@ -4962,7 +5042,7 @@ export default function WeeklyPlannerPage() {
                                                 {statusBadge.label}
                                               </span>
                                             )}
-                                            {task.task_id && (
+                                            {!previewWeek && task.task_id && (
                                               <button
                                                 type="button"
                                                 onClick={(e) => {
@@ -5002,13 +5082,7 @@ export default function WeeklyPlannerPage() {
                                             repeatedTaskCardClassName(task),
                                           ].join(" ")}
                                         >
-                                        <TaskOneHMarkerEditor
-                                          taskId={task.task_id}
-                                          marker={task.one_h_marker}
-                                          markerByGa={task.one_h_marker_by_ga}
-                                          markerComment={task.one_h_marker_comment}
-                                          className="h-4 min-h-4 min-w-4 rounded px-0.5 text-[10px] !text-red-600"
-                                        />
+                                        <PlannerTaskMarker task={task} readOnly={Boolean(previewWeek)} />
                                         <span className="min-w-0 flex-1">
                                           <TaskMarkerComment comment={task.one_h_marker_comment} />
                                           <button
@@ -5023,6 +5097,7 @@ export default function WeeklyPlannerPage() {
                                         >
                                           {idx + 1}. {displayTitle}
                                           </button>
+                                          {shortDetails(task.task_id)}
                                         </span>
                                           <div className="flex shrink-0 items-center gap-1">
                                             {task.is_paused && <WeeklyPlannerPauseBadge reportLabel={task.pause_label} />}
@@ -5042,7 +5117,7 @@ export default function WeeklyPlannerPage() {
                                                 {statusBadge.label}
                                               </span>
                                             )}
-                                            {task.task_id && (
+                                            {!previewWeek && task.task_id && (
                                               <button
                                                 type="button"
                                                 onClick={(e) => {
@@ -5062,6 +5137,7 @@ export default function WeeklyPlannerPage() {
                                     })}
                                   </div>
                                 )}
+                                {shortCards}
                               </div>
                             )}
                           </div>
@@ -5074,7 +5150,7 @@ export default function WeeklyPlannerPage() {
                             timeSlot: "am" | "pm",
                             userId: string
                           ) => (
-                            renderCellContent([], [], fastTasks, timeSlot, dayDate, userId)
+                            renderCellContent([], [], fastTasks, timeSlot, dayDate, userId, "fast")
                           )
 
                           const renderSystemOnly = (
@@ -5083,7 +5159,7 @@ export default function WeeklyPlannerPage() {
                             timeSlot: "am" | "pm",
                             userId: string
                           ) => (
-                            renderCellContent([], systemTasks, [], timeSlot, dayDate, userId)
+                            renderCellContent([], systemTasks, [], timeSlot, dayDate, userId, "system")
                           )
 
                           const isGADepartment = dept.department_name === "GA"

@@ -27,7 +27,10 @@ type ShortTask = {
   project_id: string | null
   project_title: string | null
   department_id?: string | null
-  assignments: { user_id: string | null; name: string | null; task_id: string; due_date: string | null; status: string; urgent?: boolean; automatic?: boolean }[]
+  assignments: {
+    user_id: string | null; name: string | null; task_id: string; due_date: string | null; status: string
+    urgent?: boolean; automatic?: boolean; eight_am?: boolean; is_deadline_important?: boolean; deadline_slot?: SlotRange | null
+  }[]
   is_bllok: boolean
   is_r1: boolean
   is_1h_report: boolean
@@ -119,7 +122,7 @@ function arrangeWeek(week: string, cards: ShortTask[], roster: UserLookup[], dep
   const manual = new Map<string, { column: string; range: SlotRange; entry: PlacedTask }[]>()
   for (const task of cards) {
     for (const assignment of task.assignments) {
-      const range: SlotRange = task.placement?.overrides[assignmentKey(assignment)] ?? { day: week, period: "am" }
+      const range: SlotRange = task.placement?.overrides[assignmentKey(assignment)] ?? assignment.deadline_slot ?? { day: week, period: "am" }
       const ranges = contiguousRanges(slots, range)
       if (!ranges.length && range.excluded?.length) continue
       const column = assignment.user_id ?? ""
@@ -357,12 +360,14 @@ function ShortCard({ entry: { task, assignments, taskId, status, range }, busy, 
   onMove: (target: MoveTarget, slot: Slot) => void
 }) {
   const [addMenuOpen, setAddMenuOpen] = useState(false)
+  const deadlineImportant = assignments.some((entry) => entry.is_deadline_important ?? task.is_deadline_important)
   const flags = [
+    [assignments.some((entry) => entry.eight_am), "08:00", "border-red-300 bg-red-50 text-red-800"],
+    [deadlineImportant, "DEADLINE", "border-red-200 bg-red-50 text-red-800"],
     [assignments.some((entry) => entry.urgent), "!!!", "border-red-300 bg-red-50 text-red-800"],
     [task.is_bllok, "BLL", "border-red-200 bg-red-50 text-red-800"],
     [task.is_r1, "R1", "border-indigo-200 bg-indigo-50 text-indigo-800"],
     [task.is_1h_report, "1H", "border-amber-200 bg-amber-50 text-amber-800"],
-    [task.is_deadline_important, "DL", "border-red-200 bg-red-50 text-red-800"],
   ] as const
   const title = getPlainMarkedText(task.title.replace(/<br\s*\/?>|<\/(?:p|div)>/gi, "\n"))
   const heading = title.split(/\r?\n/).find((line) => line.trim())?.trim() || "Detyrë pa titull"
@@ -373,7 +378,7 @@ function ShortCard({ entry: { task, assignments, taskId, status, range }, busy, 
   })}`
   const noteSchedule = range && (range.through ? `${slotLabel(range)} – ${slotLabel(range.through)}` : slotLabel(range))
   const color = task.is_note ? "border-sky-300 bg-sky-50 text-sky-950 dark:border-sky-700 dark:bg-sky-950 dark:text-sky-100"
-    : task.is_deadline_important && status !== "DONE"
+    : deadlineImportant && status !== "DONE"
     ? "border-red-800 bg-red-600 text-white"
     : weeklyPlannerStatusClasses(status)
   return (
@@ -549,12 +554,12 @@ export function ShortTaskPicker({ week, linking = false, busy = false, revision 
   )
 }
 
-export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, canConfirm, onConfirmation,
+export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, canManage, onConfirmation,
   selectionRevision }: {
   week: string
   externalMeetings?: ShortExternalMeeting[] | "error"
   confirmation: ShortWeekConfirmation | undefined
-  canConfirm: boolean
+  canManage: boolean
   onConfirmation: (confirmation: ShortWeekConfirmation) => void
   selectionRevision: number
 }) {
@@ -729,7 +734,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
   }
 
   async function changeConfirmation() {
-    if (!confirmation || pending) return
+    if (!confirmation || pending || (confirmation.confirmed_at && !canManage)) return
     setPending("confirmation")
     try {
       const response = await apiFetch(`${root(week)}/confirmation`, {
@@ -855,16 +860,26 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
           {!readOnly && <Button type="button" size="sm" variant="outline" disabled={pending !== null} onClick={() => setOpen(true)}>
             <Plus aria-hidden="true" /> Shto detyrë ekzistuese
           </Button>}
-          {canConfirm && confirmation && <Button type="button" size="sm" onClick={() => void changeConfirmation()}
+          {confirmation && !confirmation.confirmed_at && <Button asChild size="sm" variant="outline">
+            <Link href={`/weekly-planner?short_preview=${week}`}>Parapamje në Weekly Planner</Link>
+          </Button>}
+          {confirmation && (!confirmation.confirmed_at || canManage) && <Button type="button" size="sm" onClick={() => void changeConfirmation()}
             disabled={pending !== null || (!confirmation.confirmed_at && (loading || failed || tableFailed || !cards.length || unplaced.length > 0))}>
             {confirmation.confirmed_at ? "Rihap javën" : "Konfirmo javën"}
           </Button>}
         </div>
       </div>
       {!readOnly && <p className="text-sm text-muted-foreground">
-        Detyrat pa orar shfaqen të hënën AM. Tërhiq “Shto interval” për një vendosje tjetër dhe zgjate nga këndi blu.
+        Pa orar në Short, detyrat 08:00 dhe DEADLINE shfaqen në ditën e afatit dhe kalojnë të hënën AM në javët pasuese derisa të mbyllen.
+        Detyrat e tjera pa orar shfaqen të hënën AM.
+        Tërhiq “Shto interval” për një vendosje tjetër dhe zgjate nga këndi blu.
       </p>}
-      {canConfirm && confirmation && !confirmation.confirmed_at && !tableFailed && unplaced.length > 0 &&
+      {confirmation && <p className="text-sm text-muted-foreground">
+        {confirmation.confirmed_at
+          ? "Intervalet e ruajtura shfaqen në Weekly Planner me etiketën “Nga Short”."
+          : "Pas konfirmimit të javës, intervalet e ruajtura shfaqen në Weekly Planner me etiketën “Nga Short”."}
+      </p>}
+      {confirmation && !confirmation.confirmed_at && !tableFailed && unplaced.length > 0 &&
         <p className="text-sm text-muted-foreground">Cakto orarin për të gjitha detyrat në listën “Pa planifikuar” para konfirmimit.</p>}
       {confirmation?.confirmed_at && !tableFailed && unplaced.length > 0 &&
         <p className="text-sm text-muted-foreground">Ka detyra pa orar. Java duhet të rihapet për t’i planifikuar.</p>}
@@ -925,7 +940,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
                                   const isWorkday = days.includes(row.day)
                                   const slot = { day: row.day, period }
                                   const canCreateNote = Boolean(id && isWorkday && !readOnly && !pending &&
-                                    (canConfirm || user?.department_id === department.id))
+                                    (canManage || user?.department_id === department.id))
                                   const openCellNote = () => setCellNote({
                                     id: crypto.randomUUID(), ownerId: id, ownerName: name, slot, content: "",
                                   })

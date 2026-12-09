@@ -46,6 +46,7 @@ from app.services.task_marker import active_one_h_marker_comment, historical_mar
 from app.services.task_pause import pause_label_on_day
 from app.services.system_task_schedule import matches_template_date
 from app.services.project_display_title import build_project_display_title_map
+from app.services.weekly_planner_short_plan import saved_assignments_by_user_day
 from app.services.project_classification import (
     is_mst_or_tt_project as _is_mst_or_tt_project,
     is_mst_project as _is_mst_project,
@@ -1800,6 +1801,8 @@ async def weekly_table_planner(
     is_this_week: bool = False,
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
+    include_short: bool = False,
+    preview_short: bool = False,
 ) -> WeeklyTableResponse:
     """Get weekly planner in table format organized by departments, users, days, and AM/PM"""
     today = datetime.now(timezone.utc).date()
@@ -2576,6 +2579,13 @@ async def weekly_table_planner(
             return "P:"
         return None
 
+    short_assignments = {}
+    if include_short or preview_short:
+        department_ids = {dept.id for dept in departments}
+        short_assignments = await saved_assignments_by_user_day(db, week_start_date, {
+            u.id for u in all_users if u.department_id in department_ids and not u.weekly_planner_hidden
+        }, include_draft=preview_short)
+
     departments_data: list[WeeklyTableDepartment] = []
     
     # Debug: Log task counts
@@ -3092,6 +3102,7 @@ async def weekly_table_planner(
                         pm_system_tasks=pm_system_tasks,
                         am_fast_tasks=am_fast_tasks,
                         pm_fast_tasks=pm_fast_tasks,
+                        short_assignments=short_assignments.get((dept_user.id, day_date), []),
                     )
                 )
             
