@@ -28,6 +28,7 @@ from app.models.after_break_report_draft import AfterBreakReportDraft
 from app.models.m1_reporting_points import M1ReportingPointsReport
 from app.models.m2_reporting_points import M2ReportingPointsReport
 from app.models.m3_reporting_points import M3ReportingPointsReport
+from app.models.meetings_report_draft import MeetingsReportDraft
 from app.models.morning_report_draft import MorningReportDraft
 from app.models.task import Task
 from app.models.task_assignee import TaskAssignee
@@ -41,6 +42,7 @@ from app.services.m1_reporting_points import (
     reorganization_form_body, reorganization_form_values,
 )
 from app.services.development_reorganization import read_development_reorganization
+from app.services.report_reorganization_reasons import is_reorganization_question
 from app.services.morning_report import REORGANIZATION_TITLE, _canonical_section_title
 from app.services.primeflow_report import report_timezone
 
@@ -190,9 +192,15 @@ async def reorg_departments(db: AsyncSession, day: date, report: str) -> dict:
     else:
         zhv = {**department_reorg_status("Development > Meetings nuk ka formular riorganizimi për M3", None),
                "discussion": None, "underload": None, "overload": None}
-        answers = await db.scalar(select(M3ReportingPointsReport.manual_answers)
-                                  .where(M3ReportingPointsReport.report_date == day))
-        pcm = free_text_reorg_status("M3 Pikat: 3. RIORGANIZIM NESER?", (answers or {}).get("reorganization"))
+        if report == "M3":
+            body = _section_body(await db.scalar(
+                select(MeetingsReportDraft.sections).where(MeetingsReportDraft.report_date == day)),
+                lambda title, key: is_reorganization_question({"title": title, "section_key": key}, closing=True))
+            pcm = department_reorg_status("M3 End of Day: 18. A KA RIORGANIZIM? (BZ M3)", body)
+        else:
+            answers = await db.scalar(select(M3ReportingPointsReport.manual_answers)
+                                      .where(M3ReportingPointsReport.report_date == day))
+            pcm = free_text_reorg_status("M3 Pikat: 3. RIORGANIZIM NESER?", (answers or {}).get("reorganization"))
     return {"date": day, "report": report, "departments": [
         {"department": "ZHV", **zhv}, {"department": "PCM/DG", **pcm},
     ]}
@@ -210,7 +218,7 @@ async def m1_reorg_departments(date: date, db: ReportDB, user: ReportUser) -> di
 @router.get("/reorg/departments")
 async def report_reorg_departments(
     date: date, db: ReportDB, user: ReportUser,
-    report: Literal["M1", "M2_PIKAT", "M2_POST_BREAK", "M3_PIKAT"] = "M1",
+    report: Literal["M1", "M2_PIKAT", "M2_POST_BREAK", "M3", "M3_PIKAT"] = "M1",
 ) -> dict:
     ensure_assistant_user(user)
     return await reorg_departments(db, date, report)

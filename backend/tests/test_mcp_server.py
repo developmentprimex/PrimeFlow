@@ -138,6 +138,7 @@ class TestMcpReorganizationTools(unittest.IsolatedAsyncioTestCase):
         cases = {
             "M2_PIKAT": [None, {"reorganization": form}],
             "M2_POST_BREAK": ["", [{"section_key": "A KA RIORGANIZIM?", "body": form}]],
+            "M3": [[{"title": "Other", "body": "x"}, {"section_key": "A KA RIORGANIZIM?", "body": form}]],
         }
         for report, values in cases.items():
             with self.subTest(report=report):

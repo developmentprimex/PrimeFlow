@@ -3299,13 +3299,15 @@ async def ga_m1_reorg_departments(date: str) -> Any:
 
 @_tool(read_only=True)
 async def ga_reorg_departments(
-    date: str, report: Literal["M1", "M2_PIKAT", "M2_POST_BREAK", "M3_PIKAT"],
+    date: str, report: Literal["M1", "M2_PIKAT", "M2_POST_BREAK", "M3", "M3_PIKAT"],
 ) -> Any:
     """Read "A KA RIORGANIZIM?" by department (ZHV and PCM/DG) for an ISO date and one report.
 
     ZHV comes from Development > Meetings (M1 form for M1, M2 form for both M2 reports; M3 has no ZHV form).
-    PCM/DG comes from the report's own question: M1 Start of Day, M2 Pikat point 7, M2 Post-Break Summary,
-    or M3 Pikat "RIORGANIZIM NESER?" (free text; needs_reorganization follows a leading PO/JO).
+    PCM/DG comes from the report's own question: M1 = M1 Start of Day (BZ M1), M2_POST_BREAK = M2 Post-Break
+    Summary, M2_PIKAT = M2 Pikat point 7, M3 = M3 End of Day question 18 (BZ M3), or M3_PIKAT = M3 Pikat
+    "RIORGANIZIM NESER?" (free text; needs_reorganization follows a leading PO/JO).
+    For the M3 meeting answer use M3; use M3_PIKAT only for the M3 Pikat report.
     Each row has department, source, filled, needs_reorganization (null when not filled or unknown),
     discussion, underload, overload, comment, plan and cause.
     """
