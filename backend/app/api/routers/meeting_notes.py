@@ -591,10 +591,13 @@ async def meeting_detail(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_d
 
 def _summary_output(job, source):
     ready = ready_recordings(source)
-    current = bool(job and job.fingerprint == fingerprint(source))
+    legacy = bool(job and (job.source or {}).get("version") == 1
+                  and job.fingerprint == fingerprint({**source, "version": 1}))
+    current = bool(job and (job.fingerprint == fingerprint(source) or legacy))
     return {
         "status": (job.status if current else "STALE") if job and job.status else "NONE",
         "result": job.result if current and job.status == "READY" else None,
+        "can_shorten": legacy and job.status == "READY",
         "note_page_id": source["page_id"],
         "recordings": source["recordings"],
         "configured": bool(settings.RECORDING_ANALYSIS_ENABLED and settings.OPENAI_API_KEY),
@@ -625,7 +628,7 @@ async def start_session_summary(meeting_id: uuid.UUID, session: date, db: AsyncS
     output = _summary_output(job, source)
     if not output["has_transcript"]:
         raise HTTPException(409, "Transcribe a recording from this session first.")
-    if output["status"] in ("QUEUED", "GENERATING", "READY"):
+    if output["status"] in ("QUEUED", "GENERATING") or (output["status"] == "READY" and not output["can_shorten"]):
         return output
     if not output["configured"]:
         raise HTTPException(503, "The recording analysis service is unavailable.")

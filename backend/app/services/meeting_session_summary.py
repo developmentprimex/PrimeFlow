@@ -15,6 +15,8 @@ from app.models.meeting_recording import MeetingRecording
 from app.models.recording_analysis import RecordingAnalysis
 from app.services.recording_session import recording_session_date_sql
 
+SUMMARY_VERSION = 2
+
 
 async def summary_inputs(db, meeting, day, session):
     page_id = session.note_page_id if session and not session.inherits_page else meeting.note_page_id
@@ -44,7 +46,7 @@ async def summary_inputs(db, meeting, day, session):
     recordings = [{"id": str(r[0]), "title": r[1], "media_status": r[2], "partial": r[3],
                    "analysis_status": r[4], "analysis_created_at": r[5].isoformat() if r[5] else None} for r in rows]
     return {
-        "version": 1, "title": meeting.title, "date": day.isoformat(),
+        "version": SUMMARY_VERSION, "title": meeting.title, "date": day.isoformat(),
         "page_id": str(page_id) if page_id else None,
         "notes": [{"id": str(note.id), "content": note.content, "reference": note.reference} for note in notes],
         "recordings": recordings,
@@ -91,7 +93,13 @@ question open; put the missing part in remaining. Do not upgrade suggestions to 
 Omit agenda items without direct evidence. Each item must cite at least one short contiguous,
 verbatim quote using its supplied segment ID. The quotes must support the outcome and follow-up.
 For a missing detail supported by the scope of a partial answer, say what is still needed.
-Keep each text field to at most 450 characters. Deduplicate repeated findings."""
+Use plain, everyday English and short topic labels (at most 8 words).
+Write answer as the direct reply in one short sentence, usually under 25 words. Lead with the
+decision, person, date or action. Write remaining as one short phrase naming exactly what is
+still open. For example: answer "Send Amica a reminder after two days." and remaining
+"Decide if reminders need approval." Keep conditions, names and dates that change the meaning.
+Use discussion only for essential context not already in answer or remaining. It may be empty.
+When a clear answer leaves part of the question open, use PARTIAL. Deduplicate repeated findings."""
 
 
 def _windows(items, max_chars):
