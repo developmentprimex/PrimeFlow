@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -98,6 +99,15 @@ class WeeklyTableTaskEntry(BaseModel):
     plan_note_origin_id: uuid.UUID | None = None
 
 
+class WeeklyTableShortAssignment(BaseModel):
+    task_id: uuid.UUID
+    title: str
+    period: Literal["am", "pm"]
+    project_id: uuid.UUID | None
+    due_date: datetime | None
+    eight_am: bool
+
+
 class WeeklyTableUserDay(BaseModel):
     """Items for a user on a specific day and time slot"""
     user_id: uuid.UUID
@@ -108,6 +118,7 @@ class WeeklyTableUserDay(BaseModel):
     pm_system_tasks: list[WeeklyTableTaskEntry] = []
     am_fast_tasks: list[WeeklyTableTaskEntry] = []
     pm_fast_tasks: list[WeeklyTableTaskEntry] = []
+    short_assignments: list[WeeklyTableShortAssignment] = []
 
 
 class WeeklyTableDay(BaseModel):

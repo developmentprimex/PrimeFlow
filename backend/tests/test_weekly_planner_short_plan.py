@@ -5,8 +5,10 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
 from unittest.mock import AsyncMock, patch
+from zoneinfo import ZoneInfo
 
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -14,25 +16,54 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@127.0.0.1/primeflow_test")
 os.environ.setdefault("JWT_SECRET", "short-planner-tests")
 
+from app.api.deps import get_current_user
 from app.api.routers.tasks import create_task_in_session
 from app.api.routers.ga_notes import get_ga_note, list_ga_notes
 from app.api.routers.exports import export_ga_notes_xlsx
+from app.api.routers.planners import weekly_table_planner
 from app.api.routers.weekly_planner_short import (
     CreateCellNoteInput, NoteSelectionInput, PlaceTaskInput, PointInput, confirm_week, create_cell_note,
     current_tasks, exclude_task, get_plan, get_week,
-    include_note, include_task, move_assignment, place_task, reopen_week, save_point, task_candidates,
+    include_note, include_task, move_assignment, place_task, reopen_week, router, save_point, task_candidates,
 )
-from app.db import Base
+from app.config import settings
+from app.db import Base, get_db
 from app.models.department import Department
+from app.models.enums import GaNoteStatus, UserRole
 from app.models.ga_note import GaNote
 from app.models.plan_note import PlanNote
 from app.models.system_task_template import SystemTaskTemplate
 from app.models.task import Task
 from app.models.user import User
-from app.models.weekly_planner_short import WeeklyPlannerShortSelection
+from app.models.weekly_planner_short import WeeklyPlannerShortSelection, WeeklyPlannerShortWeek
 from app.schemas.task import TaskCreate
 from app.services.m1_reporting_points import select_sections
-from app.services.weekly_planner_short_plan import MoveAssignment, Slot, note_slot_date
+from app.services.weekly_planner_short_plan import MoveAssignment, Slot, SlotRange, note_slot_date
+
+
+class ShortConfirmationAccessTests(unittest.TestCase):
+    def test_staff_can_confirm_but_only_manager_or_admin_can_reopen(self):
+        app = FastAPI()
+        app.include_router(router)
+        db = AsyncMock()
+        app.dependency_overrides[get_db] = lambda: db
+        week = WeeklyPlannerShortWeek(week_start=date(2026, 12, 14))
+        staff = User(id=uuid.uuid4(), full_name="Staff test", role=UserRole.STAFF)
+        path = "/2026-12-14/confirmation"
+        with TestClient(app) as client:
+            self.assertEqual(client.put(path).status_code, 401)
+            app.dependency_overrides[get_current_user] = lambda: staff
+            with (
+                patch("app.services.weekly_planner_short_plan.lock_week", new=AsyncMock(return_value=week)),
+                patch("app.services.weekly_planner_short_plan.confirmation_problem", new=AsyncMock(return_value=None)),
+            ):
+                response = client.put(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["confirmed_by_name"], staff.full_name)
+                self.assertEqual(week.confirmed_by, staff.id)
+                self.assertEqual(client.delete(path).status_code, 403)
+                staff.role = UserRole.MANAGER
+                self.assertIsNone(client.delete(path).json()["confirmed_at"])
 
 
 @unittest.skipUnless(os.environ.get("VOICE_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
@@ -109,6 +140,52 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             await save_point(week, 3, PointInput(task_id=None), db, manager)
             self.assertIsNone((await get_week(week, db, manager)).points[0].task_id)
             self.assertEqual((await get_plan(week, db, manager))[0].task_id, task_id)
+
+    async def test_weekly_planner_reads_only_saved_slots_from_confirmed_short_week(self):
+        week = date(2026, 12, 14)
+        tuesday = week + timedelta(days=1)
+        wednesday = week + timedelta(days=2)
+        thursday = week + timedelta(days=3)
+        friday_due = datetime(2026, 12, 18, 8, tzinfo=ZoneInfo(settings.APP_TIMEZONE))
+        async with self.sessions() as db:
+            user = await db.get(User, self.uid)
+            planned = Task(title="08:00 Detyrë e planifikuar", due_date=friday_due,
+                           assigned_to=self.uid, department_id=self.did)
+            automatic_only = Task(title="Afat automatik", due_date=friday_due, is_deadline_important=True,
+                                  assigned_to=self.uid, department_id=self.did)
+            db.add_all([planned, automatic_only])
+            await db.commit()
+            await place_task(week, planned.id, PlaceTaskInput(day=tuesday, period="pm", user_id=self.uid), db, user)
+            await move_assignment(week, "task", planned.id, MoveAssignment(
+                task_id=planned.id, user_id=self.uid, day=tuesday, period="pm",
+                through=Slot(day=thursday, period="am"), source=SlotRange(day=tuesday, period="pm"),
+            ), db, user)
+            await move_assignment(week, "task", planned.id, MoveAssignment(
+                task_id=planned.id, user_id=self.uid, day=wednesday, period="am", remove_slot=True,
+            ), db, user)
+
+            async def weekly_slots(*, include_short=True, preview_short=False):
+                table = await weekly_table_planner(week_start=week, department_id=self.did, db=db,
+                                                   user=user, include_short=include_short, preview_short=preview_short)
+                return {(day.date, entry.period): entry for dept in table.departments for day in dept.days
+                        for person in day.users for entry in person.short_assignments}
+
+            self.assertEqual(await weekly_slots(), {})
+            preview = await weekly_slots(include_short=False, preview_short=True)
+            self.assertEqual(set(preview), {(tuesday, "pm"), (wednesday, "pm"), (thursday, "am")})
+            self.assertIsNone((await get_week(week, db, user)).confirmation.confirmed_at)
+            self.assertEqual(await weekly_slots(), {})
+            await confirm_week(week, db, user)
+            slots = await weekly_slots()
+            self.assertEqual(slots, preview)
+            for entry in slots.values():
+                self.assertEqual((entry.task_id, entry.title, entry.due_date, entry.eight_am),
+                                 (planned.id, planned.title, friday_due, True))
+            self.assertEqual(await weekly_slots(include_short=False), {})
+            self.assertEqual((await db.get(Task, planned.id)).due_date, friday_due)
+            await reopen_week(week, db, user)
+            self.assertEqual(await weekly_slots(), {})
+            self.assertEqual(await weekly_slots(preview_short=True), preview)
 
     async def test_cell_note_is_visible_in_px_notes_and_convertible_after_rescheduling(self):
         week = date(2026, 12, 14)
@@ -218,6 +295,60 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(removed.overrides[key].includes(wednesday))
             self.assertFalse(removed.overrides[key].includes(friday))
 
+    async def test_deadlines_appear_in_the_due_slot_and_respect_saved_placement(self):
+        week = date(2026, 12, 14)
+        tuesday = week + timedelta(days=1)
+        friday = week + timedelta(days=4)
+        zone = ZoneInfo(settings.APP_TIMEZONE)
+        tuesday_due = datetime(2026, 12, 15, 0, 30, tzinfo=zone)
+        friday_due = datetime(2026, 12, 18, 17, tzinfo=zone)
+        async with self.sessions() as db:
+            morning = Task(title="EM FURNITORI", due_date=tuesday_due, finish_period="PM",
+                           is_deadline_important=True, one_h_marker="CLIENT_URGENT", created_at=tuesday_due,
+                           assigned_to=self.uid, department_id=self.did)
+            deadline = Task(title="Afat i shënuar", due_date=friday_due, finish_period="PM",
+                            is_deadline_important=True, assigned_to=self.uid, department_id=self.did)
+            morning_only = Task(title="08:00 Telefonatë", due_date=friday_due, assigned_to=self.uid)
+            overdue = Task(title="08:00 e bartur", due_date=tuesday_due - timedelta(days=7), assigned_to=self.uid)
+            undated = Task(title="08:00 Pa afat", start_date=tuesday_due, assigned_to=self.uid)
+            weekend = Task(title="08:00 Fundjavë", due_date=friday_due + timedelta(days=1), assigned_to=self.uid)
+            db.add_all([morning, deadline, morning_only, overdue, undated, weekend,
+                        Task(title="Afat i zakonshëm", due_date=tuesday_due, assigned_to=self.uid),
+                        Task(title="Tekst i zakonshëm\n08:00 në përshkrim", due_date=tuesday_due, assigned_to=self.uid),
+                        Task(title="08:00 E kryer", due_date=tuesday_due, status="DONE", assigned_to=self.uid)])
+            await db.commit()
+
+            cards = {card.task_id: card for card in await get_plan(week, db, None)}
+            self.assertEqual(cards.keys(), {morning.id, deadline.id, morning_only.id, overdue.id, undated.id})
+            entry, = cards[morning.id].assignments
+            self.assertTrue(entry.automatic and entry.eight_am and entry.is_deadline_important)
+            self.assertEqual(entry.deadline_slot, SlotRange(day=tuesday, period="am"))
+            self.assertEqual(cards[deadline.id].assignments[0].deadline_slot, SlotRange(day=friday, period="pm"))
+            self.assertEqual(cards[morning_only.id].assignments[0].deadline_slot, SlotRange(day=friday, period="am"))
+
+            await include_task(week, deadline.id, db, None)
+            moved = await move_assignment(week, "task", deadline.id, MoveAssignment(
+                day=week, period="pm", source=SlotRange(day=friday, period="pm"),
+                task_id=deadline.id, user_id=self.uid,
+            ), db, None)
+            self.assertEqual(moved.overrides[f"{deadline.id}:{self.uid}"], SlotRange(day=week, period="pm"))
+            await move_assignment(week, "task", morning.id, MoveAssignment(
+                day=tuesday, period="am", task_id=morning.id, user_id=self.uid, remove_slot=True,
+            ), db, None)
+            self.assertEqual({card.task_id for card in await get_plan(week, db, None)},
+                             {deadline.id, morning_only.id, overdue.id, undated.id})
+            next_week = week + timedelta(days=7)
+            carried = {card.task_id: card for card in await get_plan(next_week, db, None)}
+            self.assertEqual(carried.keys(), {morning.id, deadline.id, morning_only.id, overdue.id, undated.id, weekend.id})
+            self.assertTrue(all(card.assignments[0].deadline_slot is None for card in carried.values()))
+
+            overdue.status = "DONE"
+            deadline.is_deadline_important = False
+            morning_only.title = "Telefonatë"
+            await db.commit()
+            self.assertEqual({card.task_id for card in await get_plan(next_week, db, None)},
+                             {morning.id, undated.id, weekend.id})
+
     async def test_urgent_tasks_appear_without_duplicate_and_keep_short_position(self):
         week = date(2026, 11, 30)
         start = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
@@ -265,6 +396,60 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             urgent.status = "DONE"
             await db.commit()
             self.assertEqual(await get_plan(week + timedelta(days=7), db, None), [])
+
+    async def test_open_px_jav_urgent_note_follows_kush_and_stops_after_conversion(self):
+        week = date(2026, 12, 14)
+        tuesday = week + timedelta(days=1)
+        async with self.sessions() as db:
+            other = User(username="short_other", full_name="Përgjegjës tjetër",
+                         email="other@example.com", password_hash="test", department_id=self.did)
+            db.add(other)
+            await db.flush()
+            note = PlanNote(content="Pikë urgjente PX JAV", department_id=self.did,
+                            one_h_marker="FLAG,CLIENT_URGENT", one_h_marker_date=tuesday,
+                            planning_brief={"kush_user_ids": [str(self.uid)], "kush": other.full_name})
+            db.add_all([note, PlanNote(content="Pa KUSH", one_h_marker="CLIENT_URGENT", one_h_marker_date=tuesday),
+                        PlanNote(content="Mbyllur", one_h_marker="CLIENT_URGENT", one_h_marker_date=tuesday,
+                                 status=GaNoteStatus.CLOSED, planning_brief={"kush_user_ids": [str(self.uid)]})])
+            await db.commit()
+
+            self.assertEqual(await get_plan(week - timedelta(days=7), db, None), [])
+            card, = await get_plan(week, db, None)
+            assignment, = card.assignments
+            self.assertTrue(card.is_note and assignment.urgent and assignment.automatic)
+            self.assertEqual((card.kind, card.reference_id, assignment.user_id), ("px_jav", note.id, self.uid))
+            self.assertIsNone(await db.get(WeeklyPlannerShortSelection, (week, "px_jav", note.id)))
+
+            await move_assignment(week, "px_jav", note.id, MoveAssignment(
+                day=tuesday, period="pm", task_id=note.id, user_id=self.uid,
+            ), db, None)
+            moved, = await get_plan(week, db, None)
+            self.assertEqual(moved.placement.overrides[f"{note.id}:{self.uid}"], SlotRange(day=tuesday, period="pm"))
+
+            note.planning_brief = {"kush": f"@{other.username}"}
+            await db.commit()
+            reassigned, = await get_plan(week, db, None)
+            self.assertEqual([entry.user_id for entry in reassigned.assignments], [other.id])
+            await include_note(week, note.id, NoteSelectionInput(user_ids=[other.id]), db, None)
+            pinned, = await get_plan(week, db, None)
+            self.assertFalse(pinned.assignments[0].automatic)
+            next_week = week + timedelta(days=7)
+            carried, = await get_plan(next_week, db, None)
+            self.assertEqual(carried.assignments[0].user_id, other.id)
+
+            note.one_h_marker = "FLAG"
+            await db.commit()
+            self.assertEqual(await get_plan(next_week, db, None), [])
+
+            note.one_h_marker = "CLIENT_URGENT"
+            note.is_converted_to_task = True
+            task = Task(title=note.content, plan_note_origin_id=note.id, assigned_to=other.id,
+                        one_h_marker="CLIENT_URGENT", one_h_marker_date=tuesday)
+            db.add(task)
+            await db.commit()
+            converted, = await get_plan(next_week, db, None)
+            self.assertFalse(converted.is_note)
+            self.assertEqual(converted.task_id, task.id)
 
     async def test_pin_note_sets_kush_without_creating_task_and_saves_range(self):
         week = date(2026, 11, 30)

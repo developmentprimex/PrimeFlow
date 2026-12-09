@@ -1417,8 +1417,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   lidhjes e përfshin detyrën në Short pa ndryshuar afatin ose përgjegjësit
   e saj. Kontrollo detyrat e përzgjedhura më parë dhe shënimin PX JAV që
   bashkëjeton me detyrën e krijuar prej tij.
-  Menaxheri ose administratori konfirmon javën pasi të jenë vendosur
-  detyrat, ose e rihap për ndryshime. Konfirmimi ruan emrin dhe datën.
+  Çdo përdorues i autentikuar mund ta konfirmojë javën pasi të jenë vendosur
+  detyrat. Menaxheri ose administratori mund ta rihapë për ndryshime.
+  Konfirmimi ruan emrin dhe datën.
   Kontrollo refuzimin e shkrimeve kur java është e konfirmuar nga
   Weekly Planner, PX JAV dhe Create Task me përfshirjen në Short. Komentet,
   transkripti dhe përditësimet e detyrave burimore vazhdojnë të shfaqen.
@@ -1428,6 +1429,21 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   krijimit. Start date dhe Due date nuk kufizojnë përfshirjen automatike.
   Kontrollo simbolin e vetëm dhe atë të kombinuar, javët pas afatit, mbylljen,
   heqjen e simbolit, kopjet kur detyra është zgjedhur dhe ruajtjen e vendosjes.
+  Shënimet e hapura PX JAV me `!!!` dhe person të caktuar te `KUSH` përfshihen
+  automatikisht te ai person nga java e simbolit. Short përdor ID-të e ruajtura
+  dhe njeh emrin e plotë ose username-in unik në shënimet e vjetra. Kontrollo
+  ricaktimin e personit, zhvendosjen në Short, përdoruesit e fshehur, heqjen e
+  simbolit dhe mbylljen. Shënimet e shtuara manualisht ruajnë vendosjet e tyre.
+  Pas konvertimit përfshirjen automatike e merr detyra e lidhur.
+  Short përfshin edhe detyrat aktive josistemore me treguesin `08:00` në titull
+  ose me `is_deadline_important` nga java e afatit dhe në javët pasuese derisa
+  të mbyllen ose të hiqen të dyja shenjat. Kur mungon afati, përdoret fillimi
+  ose data e krijimit. Afatet e fundjavës hyjnë të hënën pasuese. Datat
+  llogariten sipas zonës së aplikacionit. Pa vendosje të ruajtur, në ditën e
+  afatit `08:00` shfaqet në AM dhe `DEADLINE` ndjek periudhën e përfundimit.
+  AM përdoret kur periudha mungon. Detyrat e bartura ose pa afat shfaqen të hënën AM.
+  Kontrollo detyrën me të dyja shenjat, kopjet sipas përgjegjësit, kufijtë e javës,
+  dhe zhvendosjen, shtimin ose heqjen e intervalit fillestar.
   X në kalendar heq vetëm vendosjen në qelizën e zgjedhur, edhe kur detyra
   është futur automatikisht nga `CLIENT_URGENT`. Heqja e qelizës së fundit
   e heq kartën nga Short. Detyra mbetet në “Detyrat aktuale” dhe shënimi
@@ -1438,8 +1454,18 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   shtrin vetëm intervalin e kartës deri në qelizën ku lëshohet. Kontrollo dy
   intervale me një hapësirë bosh ndërmjet, lëvizjen dhe zgjatjen e secilit
   veçmas, lëshimin e përsëritur në të njëjtën qelizë dhe rifreskimin.
-  Intervalet përdorin `placement` në Short. Weekly Planner, PX JAV dhe
-  raportet lexojnë orarin dhe afatet nga burimet e tyre.
+  Pas konfirmimit, Weekly Planner merr intervalet e ruajtura në `placement`
+  përmes `include_short=true`. Detyrat reale shfaqen te përgjegjësi, data dhe
+  AM/PM i ruajtur. Nëse karta është tashmë në të njëjtën qelizë, merr etiketën
+  “Nga Short”. Kontrollo një qelizë bosh, disa intervale, qelizat e hequra,
+  një interval që përkon me kartën ekzistuese, PV/FEST, rihapjen e javës dhe
+  konfirmimin pas ndryshimit. Vendosjet automatike të paruajtura dhe kartat
+  e shënimeve në Short nuk hyjnë në Weekly Planner. Printimi, Excel-i, PX JAV
+  dhe raportet përdorin planifikimin burimor të detyrës.
+  “Parapamje në Weekly Planner” hap javën e zgjedhur të Short vetëm për lexim.
+  `preview_short=true` shfaq të njëjtat intervale të ruajtura ndërsa java është
+  Draft. Kontrollo kthimin te e njëjta javë dhe që parapamja nuk konfirmon javën
+  ose nuk i shfaq intervalet Draft në pamjen e zakonshme.
   Klikimi në qelizën e stafit krijon një PX Note me datën dhe periudhën
   e qelizës. Karta me ngjyrë të kaltër dhe lidhja me shënimin ruhen në Short.
   Në ekran dhe në printim, PX Notes shfaq chip-in “Nga plani javor Short” poshtë tekstit dhe

@@ -1060,7 +1060,7 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
         </div>
       )}
       <WeeklyPlannerShortPlan week={week}
-        confirmation={data?.confirmation} canConfirm={canDecide} selectionRevision={selectionRevision}
+        confirmation={data?.confirmation} canManage={canDecide} selectionRevision={selectionRevision}
         onConfirmation={(confirmation) => setData((current) => current && { ...current, confirmation })}
         externalMeetings={shortMeetingBatch?.revision === findingsRevision ? shortMeetingBatch.results : undefined} />
     </>

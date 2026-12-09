@@ -196,7 +196,7 @@ async def place_task(
         placement.assignment_keys = []
     if placement.assignment_keys is not None and key not in placement.assignment_keys:
         placement.assignment_keys.append(key)
-    current = placement.overrides.get(key)
+    current = placement.overrides.get(key) or plan.deadline_slot(task, week_start)
     placement.overrides[key] = plan.update_slot_range(week_start, current, slot) if payload.append and current else slot
     row.placement = placement.model_dump(mode="json")
     await db.commit()
@@ -302,10 +302,11 @@ async def move_assignment(
     if placement.automatic_only or (placement.assignment_keys is not None and key not in placement.assignment_keys):
         cards = await plan.cards_for_week(db, week_start)
     else:
-        cards = await plan.load_cards(db, [(kind, reference_id)], {(kind, reference_id): placement})
-    if not any(entry.task_id == payload.task_id and entry.user_id == payload.user_id
-               for card in cards if (card.kind, card.reference_id) == (kind, reference_id)
-               for entry in card.assignments):
+        cards = await plan.load_cards(db, [(kind, reference_id)], {(kind, reference_id): placement}, week_start=week_start)
+    assignment = next((entry for card in cards if (card.kind, card.reference_id) == (kind, reference_id)
+                       for entry in card.assignments
+                       if entry.task_id == payload.task_id and entry.user_id == payload.user_id), None)
+    if assignment is None:
         raise HTTPException(404, "Përgjegjësi i detyrës nuk u gjet.")
     if row is None:
         await db.execute(insert(WeeklyPlannerShortSelection).values(
@@ -315,7 +316,7 @@ async def move_assignment(
         if row is None:
             raise HTTPException(409, "Plani u ndryshua ndërkohë. Provo përsëri.")
         placement = plan.Placement.model_validate(row.placement or {})
-    current = placement.overrides.get(key) or plan.SlotRange(day=week_start, period="am")
+    current = placement.overrides.get(key) or assignment.deadline_slot or plan.SlotRange(day=week_start, period="am")
     if payload.remove_slot:
         slot = plan.Slot(day=payload.day, period=payload.period)
         if current.includes(slot):
@@ -388,7 +389,7 @@ async def get_week(
 async def confirm_week(
     week_start: Annotated[date, Depends(monday)],
     db: Annotated[AsyncSession, Depends(get_db)],
-    user: Annotated[User, Depends(require_manager_or_admin)],
+    user: Annotated[User, Depends(get_current_user)],
 ):
     week = await plan.lock_week(db, week_start)
     if week.confirmed_at is None:
