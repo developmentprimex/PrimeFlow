@@ -39,6 +39,7 @@ from app.services.oauth_server import (
     available_scopes,
     hash_secret,
     issuer,
+    keeps_refresh_token,
     knowledge_introspection_secret,
     knowledge_resource,
     new_secret,
@@ -170,7 +171,7 @@ async def authorize(request: Request, db: AsyncSession = Depends(get_db)):
         return fail("invalid_request", "PKCE with code_challenge_method=S256 is required.")
     targets = params.getlist("resource")
     resource = params.get("resource")
-    grant = resolve_resource(resource)
+    grant = resolve_resource(resource, client.scope)
     if len(targets) > 1 or grant is None:
         return fail("invalid_target", "Select exactly one configured resource.")
     if not grant.allows_redirect(redirect_uri):
@@ -278,16 +279,18 @@ async def deny_authorization_request(
 
 
 async def _issue_tokens(
-    db: AsyncSession, *, client_id: str, user_id: uuid.UUID, grant: ResourceGrant, family_id: uuid.UUID
+    db: AsyncSession, *, client_id: str, user_id: uuid.UUID, grant: ResourceGrant, family_id: uuid.UUID,
+    kept_refresh: str | None = None,
 ) -> dict:
+    """New access token; a new refresh token too, unless the client keeps its current one."""
     access = new_secret(ACCESS_TOKEN_PREFIX)
-    refresh = new_secret(REFRESH_TOKEN_PREFIX)
+    refresh = kept_refresh or new_secret(REFRESH_TOKEN_PREFIX)
     now = _now()
     access_ttl = timedelta(minutes=settings.OAUTH_ACCESS_TOKEN_MINUTES)
-    for raw, kind, ttl in (
-        (access, "access", access_ttl),
-        (refresh, "refresh", timedelta(days=settings.OAUTH_REFRESH_TOKEN_DAYS)),
-    ):
+    issued = [(access, "access", access_ttl)]
+    if kept_refresh is None:
+        issued.append((refresh, "refresh", timedelta(days=settings.OAUTH_REFRESH_TOKEN_DAYS)))
+    for raw, kind, ttl in issued:
         db.add(
             OAuthToken(
                 token_hash=hash_secret(raw), token_type=kind, client_id=client_id, user_id=user_id,
@@ -395,9 +398,16 @@ async def token(request: Request, db: AsyncSession = Depends(get_db)) -> JSONRes
             await _revoke_family(db, row.family_id)
             await db.commit()
             return _oauth_error("invalid_grant", "The user is no longer allowed to use this resource.")
-        row.revoked_at = _now()
+        kept = None
+        if keeps_refresh_token(client.redirect_uris):
+            # Gemini keeps using the refresh token it got first: extend it instead of rotating.
+            row.expires_at = _now() + timedelta(days=settings.OAUTH_REFRESH_TOKEN_DAYS)
+            kept = raw
+        else:
+            row.revoked_at = _now()
         body = await _issue_tokens(
-            db, client_id=client.client_id, user_id=row.user_id, grant=grant, family_id=row.family_id
+            db, client_id=client.client_id, user_id=row.user_id, grant=grant, family_id=row.family_id,
+            kept_refresh=kept,
         )
         await db.commit()
         return JSONResponse(body, headers=NO_STORE)

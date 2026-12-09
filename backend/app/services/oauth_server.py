@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import re
 import secrets
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,13 @@ SUPPORTED_SCOPE = "primeflow"
 KNOWLEDGE_SCOPE = "knowledge.read"
 KNOWN_SCOPES = {SUPPORTED_SCOPE, KNOWLEDGE_SCOPE}
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
+# Gemini custom apps call back on Google's hosts with a per-connection last segment.
+PERSISTENT_REFRESH_HOSTS = {
+    "oauth-redirect.googleusercontent.com",
+    "oauth-redirect-sandbox.googleusercontent.com",
+    "oauth-redirect-test.googleusercontent.com",
+}
+_CALLBACK_SEGMENT = re.compile(r"[A-Za-z0-9._~-]{1,200}")
 
 
 def new_secret(prefix: str) -> str:
@@ -56,6 +64,31 @@ def allowed_emails() -> set[str]:
 
 def email_is_allowed(email: str | None) -> bool:
     return bool(email) and email.strip().casefold() in allowed_emails()
+
+
+def redirect_is_listed(uri: str, configured: str | None) -> bool:
+    """Exact match, or an entry ending in "/*" that admits one plain path segment after it."""
+    if not uri or "#" in uri or "?" in uri:
+        return False
+    for entry in _csv(configured):
+        if uri == entry:
+            return True
+        if entry.endswith("/*") and entry.startswith("https://") and uri.startswith(entry[:-1]):
+            if _CALLBACK_SEGMENT.fullmatch(uri[len(entry) - 1:]):
+                return True
+    return False
+
+
+def keeps_refresh_token(redirect_uris: list[str] | None) -> bool:
+    """Google asks connected apps not to rotate refresh tokens (persistent linking)."""
+    for uri in redirect_uris or []:
+        try:
+            parts = urlsplit(uri)
+        except ValueError:
+            continue
+        if parts.scheme == "https" and (parts.hostname or "") in PERSISTENT_REFRESH_HOSTS:
+            return True
+    return False
 
 
 def redirect_uri_is_allowed(uri: str, configured: str | None = None) -> bool:
@@ -93,7 +126,7 @@ class ResourceGrant:
 
     def allows_redirect(self, uri: str) -> bool:
         if self.scope == KNOWLEDGE_SCOPE:
-            return uri.startswith("https://") and "#" not in uri and uri in _csv(self.redirects)
+            return uri.startswith("https://") and redirect_is_listed(uri, self.redirects)
         return redirect_uri_is_allowed(uri, self.redirects)
 
     def allows_user(self, email: str | None) -> bool:
@@ -157,9 +190,12 @@ def available_resources() -> list[ResourceGrant]:
     return [grant for grant in (assistant_resource(), knowledge_resource()) if grant is not None]
 
 
-def resolve_resource(resource: str | None) -> ResourceGrant | None:
-    """An omitted or empty indicator retains the assistant's historical default."""
+def resolve_resource(resource: str | None, client_scope: str | None = None) -> ResourceGrant | None:
+    """An omitted or empty indicator retains the assistant's historical default,
+    except for a client registered only for Knowledge (e.g. Gemini sends no resource)."""
     if not resource:
+        if (client_scope or "").split() == [KNOWLEDGE_SCOPE]:
+            return knowledge_resource()
         return assistant_resource()
     return next((grant for grant in available_resources() if grant.url == resource.rstrip("/")), None)
 
