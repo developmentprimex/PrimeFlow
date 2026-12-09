@@ -29,7 +29,7 @@ from app.api.routers.weekly_planner_short import (
 from app.config import settings
 from app.db import Base, get_db
 from app.models.department import Department
-from app.models.enums import UserRole
+from app.models.enums import GaNoteStatus, UserRole
 from app.models.ga_note import GaNote
 from app.models.plan_note import PlanNote
 from app.models.system_task_template import SystemTaskTemplate
@@ -396,6 +396,60 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             urgent.status = "DONE"
             await db.commit()
             self.assertEqual(await get_plan(week + timedelta(days=7), db, None), [])
+
+    async def test_open_px_jav_urgent_note_follows_kush_and_stops_after_conversion(self):
+        week = date(2026, 12, 14)
+        tuesday = week + timedelta(days=1)
+        async with self.sessions() as db:
+            other = User(username="short_other", full_name="Përgjegjës tjetër",
+                         email="other@example.com", password_hash="test", department_id=self.did)
+            db.add(other)
+            await db.flush()
+            note = PlanNote(content="Pikë urgjente PX JAV", department_id=self.did,
+                            one_h_marker="FLAG,CLIENT_URGENT", one_h_marker_date=tuesday,
+                            planning_brief={"kush_user_ids": [str(self.uid)], "kush": other.full_name})
+            db.add_all([note, PlanNote(content="Pa KUSH", one_h_marker="CLIENT_URGENT", one_h_marker_date=tuesday),
+                        PlanNote(content="Mbyllur", one_h_marker="CLIENT_URGENT", one_h_marker_date=tuesday,
+                                 status=GaNoteStatus.CLOSED, planning_brief={"kush_user_ids": [str(self.uid)]})])
+            await db.commit()
+
+            self.assertEqual(await get_plan(week - timedelta(days=7), db, None), [])
+            card, = await get_plan(week, db, None)
+            assignment, = card.assignments
+            self.assertTrue(card.is_note and assignment.urgent and assignment.automatic)
+            self.assertEqual((card.kind, card.reference_id, assignment.user_id), ("px_jav", note.id, self.uid))
+            self.assertIsNone(await db.get(WeeklyPlannerShortSelection, (week, "px_jav", note.id)))
+
+            await move_assignment(week, "px_jav", note.id, MoveAssignment(
+                day=tuesday, period="pm", task_id=note.id, user_id=self.uid,
+            ), db, None)
+            moved, = await get_plan(week, db, None)
+            self.assertEqual(moved.placement.overrides[f"{note.id}:{self.uid}"], SlotRange(day=tuesday, period="pm"))
+
+            note.planning_brief = {"kush": f"@{other.username}"}
+            await db.commit()
+            reassigned, = await get_plan(week, db, None)
+            self.assertEqual([entry.user_id for entry in reassigned.assignments], [other.id])
+            await include_note(week, note.id, NoteSelectionInput(user_ids=[other.id]), db, None)
+            pinned, = await get_plan(week, db, None)
+            self.assertFalse(pinned.assignments[0].automatic)
+            next_week = week + timedelta(days=7)
+            carried, = await get_plan(next_week, db, None)
+            self.assertEqual(carried.assignments[0].user_id, other.id)
+
+            note.one_h_marker = "FLAG"
+            await db.commit()
+            self.assertEqual(await get_plan(next_week, db, None), [])
+
+            note.one_h_marker = "CLIENT_URGENT"
+            note.is_converted_to_task = True
+            task = Task(title=note.content, plan_note_origin_id=note.id, assigned_to=other.id,
+                        one_h_marker="CLIENT_URGENT", one_h_marker_date=tuesday)
+            db.add(task)
+            await db.commit()
+            converted, = await get_plan(next_week, db, None)
+            self.assertFalse(converted.is_note)
+            self.assertEqual(converted.task_id, task.id)
 
     async def test_pin_note_sets_kush_without_creating_task_and_saves_range(self):
         week = date(2026, 11, 30)

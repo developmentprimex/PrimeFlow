@@ -1429,6 +1429,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   krijimit. Start date dhe Due date nuk kufizojnë përfshirjen automatike.
   Kontrollo simbolin e vetëm dhe atë të kombinuar, javët pas afatit, mbylljen,
   heqjen e simbolit, kopjet kur detyra është zgjedhur dhe ruajtjen e vendosjes.
+  Shënimet e hapura PX JAV me `!!!` dhe person të caktuar te `KUSH` përfshihen
+  automatikisht te ai person nga java e simbolit. Short përdor ID-të e ruajtura
+  dhe njeh emrin e plotë ose username-in unik në shënimet e vjetra. Kontrollo
+  ricaktimin e personit, zhvendosjen në Short, përdoruesit e fshehur, heqjen e
+  simbolit dhe mbylljen. Shënimet e shtuara manualisht ruajnë vendosjet e tyre.
+  Pas konvertimit përfshirjen automatike e merr detyra e lidhur.
   Short përfshin edhe detyrat aktive josistemore me treguesin `08:00` në titull
   ose me `is_deadline_important` nga java e afatit dhe në javët pasuese derisa
   të mbyllen ose të hiqen të dyja shenjat. Kur mungon afati, përdoret fillimi

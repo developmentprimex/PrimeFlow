@@ -183,6 +183,12 @@ def has_urgent_marker(marker: str | None) -> bool:
     return "CLIENT_URGENT" in (marker or "").upper().replace(" ", "").split(",")
 
 
+def urgent_in_week(model, saturday: date):
+    marker_tokens = func.string_to_array(func.replace(func.upper(model.one_h_marker), " ", ""), ",")
+    marker_day = func.coalesce(model.one_h_marker_date, func.date(func.timezone(settings.APP_TIMEZONE, model.created_at)))
+    return func.array_position(marker_tokens, "CLIENT_URGENT").is_not(None) & (marker_day < saturday)
+
+
 def deadline_slot(task, week_start: date) -> SlotRange | None:
     if task.due_date is None or task.status == "DONE":
         return None
@@ -198,9 +204,7 @@ def deadline_slot(task, week_start: date) -> SlotRange | None:
 async def automatic_tasks_for_week(db, week_start):
     saturday = week_start + timedelta(days=5)
     zone = ZoneInfo(settings.APP_TIMEZONE)
-    marker_tokens = func.string_to_array(func.replace(func.upper(Task.one_h_marker), " ", ""), ",")
-    marker_day = func.coalesce(Task.one_h_marker_date, func.date(func.timezone(settings.APP_TIMEZONE, Task.created_at)))
-    urgent = (func.array_position(marker_tokens, "CLIENT_URGENT").is_not(None)) & (marker_day < saturday)
+    urgent = urgent_in_week(Task, saturday)
     priority_date = func.coalesce(Task.due_date, Task.start_date, Task.created_at)
     # Match candidates in SQL, then apply the shared title rule to the first nonblank line.
     priority_candidate = (priority_date < datetime.combine(saturday, time.min, zone)) & or_(
@@ -216,6 +220,39 @@ async def automatic_tasks_for_week(db, week_start):
     return [task for task in rows if task.urgent_in_week or (
         task.priority_candidate and (task.is_deadline_important or title_has_eight_am_indicator(task.title))
     )]
+
+
+async def automatic_px_jav_owners(db, week_start: date) -> dict[UUID, list[UUID]]:
+    linked_task = exists(select(Task.id).where(Task.plan_note_origin_id == PlanNote.id, Task.is_active.is_(True)))
+    notes = (await db.execute(select(PlanNote.id, PlanNote.planning_brief).where(
+        PlanNote.status == GaNoteStatus.OPEN, PlanNote.is_converted_to_task.is_(False), ~linked_task,
+        urgent_in_week(PlanNote, week_start + timedelta(days=5)),
+    ).order_by(PlanNote.created_at, PlanNote.id))).all()
+    if not notes:
+        return {}
+    users = (await db.execute(select(User.id, User.full_name, User.username).where(
+        User.work_staff_filter(), User.is_active.is_(True),
+    ))).all()
+    user_by_id = {str(user.id): user.id for user in users}
+    users_by_name = defaultdict(set)
+    for user in users:
+        for name in (user.full_name, user.username):
+            if name:
+                users_by_name[name.strip().casefold()].add(user.id)
+
+    owners = {}
+    for note_id, value in notes:
+        brief = value or {}
+        if saved_ids := brief.get("kush_user_ids"):
+            ids = [user_by_id[str(value)] for value in saved_ids if str(value) in user_by_id]
+        else:
+            # Older PX JAV entries may only have the name or username from the KUSH field.
+            names = re.split(r"[,;\n]", brief.get("kush") or "")
+            groups = [users_by_name.get(name.strip().removeprefix("@").casefold(), ()) for name in names]
+            ids = [next(iter(group)) for group in groups if len(group) == 1]
+        if ids:
+            owners[note_id] = list(dict.fromkeys(ids))
+    return owners
 
 
 async def lock_week(db, week_start):
@@ -262,7 +299,14 @@ async def cards_for_week(db, week_start):
         if direct in placements or (placements.get(reference) and placements[reference].note_assignee_ids is not None):
             reference = direct
         automatic_ids[reference].add(task.id)
-    cards = await load_cards(db, list(dict.fromkeys([*placements, *automatic_ids])), placements, week_start=week_start)
+    card_placements = dict(placements)
+    for note_id, owner_ids in (await automatic_px_jav_owners(db, week_start)).items():
+        ref = ("px_jav", note_id)
+        saved = placements.get(ref)
+        if saved is None or saved.note_assignee_ids is None:
+            card_placements[ref] = Placement(note_assignee_ids=owner_ids)
+        automatic_ids[ref].add(note_id)
+    cards = await load_cards(db, list(dict.fromkeys([*placements, *automatic_ids])), card_placements, week_start=week_start)
     slots = workweek_slots(week_start)
     for card in cards:
         ref = (card.kind, card.reference_id)
@@ -276,7 +320,8 @@ async def cards_for_week(db, week_start):
             if slot_range and slot_range.excluded and not any(slot_range.includes(slot) for slot in slots):
                 continue
             selected = manual and (allowed is None or key in allowed)
-            if selected or entry.task_id in automatic_ids.get(ref, ()):
+            automatic = entry.task_id in automatic_ids.get(ref, ()) and (not card.is_note or entry.user_id is not None)
+            if selected or automatic:
                 entry.automatic = not selected
                 visible.append(entry)
         card.assignments = visible
@@ -439,7 +484,8 @@ async def load_cards(db, references, placements=None, *, week_start=None):
                 note, project_title = notes[ref]
                 assignments = [
                     Assignment(user_id=user_id, name=note_owners[user_id], task_id=note.id,
-                               due_date=note.due_date, status="TODO")
+                               due_date=note.due_date, status="TODO",
+                               urgent=kind == "px_jav" and has_urgent_marker(note.one_h_marker))
                     for user_id in planned_owners[ref] if user_id in note_owners
                 ]
                 cards.append(ShortTask(
