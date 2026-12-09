@@ -34,6 +34,7 @@ MIN_SPEECH_SECONDS = 1.0
 MAX_ACTIONS = 20
 MAX_DECISIONS = 30
 AUDIO_FILTER = 'highpass=f=80,lowpass=f=7600,dynaudnorm=f=150:g=15:m=10'
+SAMPLE_RATE = 16000
 
 # Phrases transcription models invent on noise or music (YouTube outros, subtitle credits).
 HALLUCINATIONS = re.compile(
@@ -53,12 +54,15 @@ def extract_audio(source: Path, start: int, duration: int):
     if start < 0 or not 0 < duration <= SEGMENT_SECONDS:
         raise ValueError('invalid_audio_segment')
     lead = min(OVERLAP_SECONDS, start)
+    length = duration + lead
+    # Container timestamps can make -t emit extra samples. Bound the resampled audio too.
+    filters = f'{AUDIO_FILTER},aresample={SAMPLE_RATE},atrim=end_sample={length * SAMPLE_RATE}'
     with tempfile.TemporaryDirectory(prefix='primeflow-audio-') as directory:
         target = Path(directory) / 'segment.wav'
         try:
             subprocess.run([settings.MEETING_RECORDINGS_FFMPEG, '-nostdin', '-v', 'error',
-                '-protocol_whitelist', 'file', '-ss', str(start - lead), '-i', str(source), '-t', str(duration + lead),
-                '-map', '0:a:0', '-vn', '-af', AUDIO_FILTER, '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', str(target)],
+                '-protocol_whitelist', 'file', '-ss', str(start - lead), '-i', str(source), '-t', str(length),
+                '-map', '0:a:0', '-vn', '-af', filters, '-ac', '1', '-ar', str(SAMPLE_RATE), '-c:a', 'pcm_s16le', str(target)],
                 check=True, timeout=180, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if not 44 < target.stat().st_size < 10_000_000:
                 raise ValueError('invalid_audio_segment_size')
@@ -77,7 +81,7 @@ def speech_seconds(pcm: bytes):
         frame = samples[offset:offset + FRAME_SAMPLES]
         if sum(x * x for x in frame) >= SPEECH_RMS * SPEECH_RMS * FRAME_SAMPLES:
             loud += 1
-    return loud * FRAME_SAMPLES / 16000
+    return loud * FRAME_SAMPLES / SAMPLE_RATE
 
 
 def clean_transcript(text):
@@ -121,9 +125,9 @@ async def transcribe(wav: bytes, language: str, *, vocabulary=(), previous='', r
     if len(wav) > 10_000_000:
         raise ValueError('audio_too_large')
     with wave.open(io.BytesIO(wav), 'rb') as audio:
-        if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, 16000):
+        if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, SAMPLE_RATE):
             raise ValueError('invalid_audio_format')
-        if not 0 < audio.getnframes() <= 16000 * (SEGMENT_SECONDS + OVERLAP_SECONDS):
+        if not 0 < audio.getnframes() <= SAMPLE_RATE * (SEGMENT_SECONDS + OVERLAP_SECONDS):
             raise ValueError('invalid_audio_duration')
         pcm = audio.readframes(audio.getnframes())
     # Near-silence makes transcription models invent text; skip it entirely.
