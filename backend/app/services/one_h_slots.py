@@ -1,14 +1,19 @@
 """Effective-date logic for 1H report slots.
 
-The slot workday ends at 16:00 in the app timezone. From 16:00 onward, the
-slot column for today targets the next working day. Other selected dates keep
-their own date.
+The slot workday ends at 16:00 in the app timezone, and at 15:50 on Friday.
+From that time onward, the slot column for today targets the next working day.
+Other selected dates keep their own date.
 """
 
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 SLOT_ROLLOVER_TIME = time(16, 0)
+FRIDAY_SLOT_ROLLOVER_TIME = time(15, 50)
+
+
+def slot_rollover_time(day: date) -> time:
+    return FRIDAY_SLOT_ROLLOVER_TIME if day.weekday() == 4 else SLOT_ROLLOVER_TIME
 
 
 def _next_working_day(day: date) -> date:
@@ -26,7 +31,7 @@ def effective_slot_date(view_date: date, now: datetime | None = None) -> date:
     current = now
     if view_date != current.date():
         return view_date
-    if current.time() < SLOT_ROLLOVER_TIME:
+    if current.time() < slot_rollover_time(view_date):
         return view_date
     return _next_working_day(view_date)
 

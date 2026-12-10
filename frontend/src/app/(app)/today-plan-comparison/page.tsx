@@ -11,6 +11,7 @@ import { useAuth } from "@/lib/auth"
 import { ONE_H_PRINT_COMPARISON_TITLE } from "@/lib/browser-tab-title"
 import { reportPlannerNameOrder } from "@/lib/one-h-report-users"
 import { personInitials } from "@/lib/person-initials"
+import { shtypiFreezeTime } from "@/lib/shtypi-freeze"
 import { useReportLinkDate } from "@/lib/report-link-date"
 import type { Department, UserLookup } from "@/lib/types"
 import { weeklyPlanStatusBgClass } from "@/lib/weekly-plan-status"
@@ -234,7 +235,7 @@ export default function TodayPlanComparisonPage() {
               {formatDate(reportDate)}
               {comparison?.status === "ready" && (
                 <> · Plani i {formatDate(comparison.saved_at)}
-                  {comparison.is_frozen ? " · Gjendja në 16:00" : ""}
+                  {comparison.is_frozen ? ` · Gjendja në ${shtypiFreezeTime(reportDate)}` : ""}
                 </>
               )}
             </p>

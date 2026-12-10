@@ -93,6 +93,27 @@ function leavePeriods(block: LeaveBlock): readonly Period[] {
   return periods.filter((period) => period === "am" ? start < noon : end > noon)
 }
 
+// Nobody gets work on a PV/FEST half-day. The confirmation uses the same rule
+// (backend avoid_leave): leave half-days are dropped, and an interval that was
+// only leave moves to the nearest free half-day of that person.
+function avoidLeave(range: SlotRange, slots: Slot[], onLeave: (slot: Slot) => boolean): SlotRange | null {
+  const covered = slots.filter((slot) => slotIsIncluded(range, slot))
+  const kept = covered.filter((slot) => !onLeave(slot))
+  if (!covered.length || kept.length === covered.length) return range
+  if (!kept.length) {
+    const free = slots.filter((slot) => !onLeave(slot))
+    return free.find((slot) => slotKey(slot) >= slotKey(covered[0])) ?? free.at(-1) ?? null
+  }
+  const first = kept[0]
+  const last = kept[kept.length - 1]
+  const keptKeys = new Set(kept.map(slotKey))
+  return {
+    ...first,
+    through: slotKey(first) === slotKey(last) ? null : last,
+    excluded: slots.filter((slot) => slotKey(slot) > slotKey(first) && slotKey(slot) < slotKey(last) && !keptKeys.has(slotKey(slot))),
+  }
+}
+
 function dragSlot(target: DragTarget, slot: Slot): Slot {
   return "taskId" in target || !target.slot ? slot : { ...slot, period: target.slot.period }
 }
@@ -155,7 +176,7 @@ function weekDays(week: string) {
   })
 }
 
-function arrangeWeek(week: string, cards: ShortTask[], roster: UserLookup[], departments: Department[]) {
+function arrangeWeek(week: string, cards: ShortTask[], roster: UserLookup[], departments: Department[], leaveCells: ReadonlyMap<string, unknown>) {
   const days = weekDays(week)
   const slots = weekSlots(days)
   const departmentById = new Map(departments.map((department) => [department.id, department]))
@@ -178,9 +199,11 @@ function arrangeWeek(week: string, cards: ShortTask[], roster: UserLookup[], dep
   const manual = new Map<string, { column: string; range: SlotRange; entry: PlacedTask }[]>()
   for (const task of cards) {
     for (const assignment of task.assignments) {
-      const range: SlotRange = task.placement?.overrides[assignmentKey(assignment)] ?? assignment.deadline_slot ?? { day: week, period: "am" }
-      const ranges = contiguousRanges(slots, range)
-      if (!ranges.length && range.excluded?.length) continue
+      const planned: SlotRange = task.placement?.overrides[assignmentKey(assignment)] ?? assignment.deadline_slot ?? { day: week, period: "am" }
+      const owner = assignment.user_id
+      const range = owner ? avoidLeave(planned, slots, (slot) => leaveCells.has(meetingCell(slot.day, slot.period, owner))) : planned
+      const ranges = range ? contiguousRanges(slots, range) : []
+      if (range && !ranges.length && range.excluded?.length) continue
       const column = assignment.user_id ?? ""
       const department = assignment.user_id ? departmentByUser.get(assignment.user_id) : task.department_id || (task.is_note ? noteSection : null)
       const entry = { task, assignments: [assignment], taskId: assignment.task_id, status: assignment.status }
@@ -949,7 +972,8 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
     return cells
   }, [leaveBlocks, week])
   const dragPreview = dragged && dragHover ? dragDestination(dragged, dragSlot(dragged, dragHover.slot), slots) : null
-  const { sections, unplaced } = useMemo(() => arrangeWeek(week, cards, roster, departments), [week, cards, roster, departments])
+  const { sections, unplaced } = useMemo(() => arrangeWeek(week, cards, roster, departments, leaveCells),
+    [week, cards, roster, departments, leaveCells])
   const { meetingsByCell, sharedMeetings, outsideMeetings, meetingDaysByUser } = useMemo(() => {
     const users = new Set(sections.flatMap((section) => section.columns.map(([id]) => id)))
     const meetingsByCell = new Map<string, ShortExternalMeeting[]>()
@@ -1170,7 +1194,10 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
                                   const column = `${department.id}:${id}`
                                   const isWorkday = days.includes(row.day)
                                   const slot = { day: row.day, period }
-                                  const canCreateNote = Boolean(id && isWorkday && !readOnly && !pending &&
+                                  const cellKey = meetingCell(row.day, period, id)
+                                  const leave = leaveCells.get(cellKey)
+                                  const onLeave = Boolean(leave)
+                                  const canCreateNote = Boolean(id && isWorkday && !readOnly && !pending && !onLeave &&
                                     (canManage || user?.department_id === department.id))
                                   const openCellNote = () => setCellNote({
                                     id: crypto.randomUUID(), ownerId: id, ownerName: name, startDay: slot.day, startPeriods: [period],
@@ -1179,17 +1206,15 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
                                   const acceptsDrag = (target: DragTarget | null): target is DragTarget => Boolean(
                                     target && !readOnly && isWorkday && !pending &&
                                     ("taskId" in target && target.kind === "px_jav" ? id : target.column === column) &&
-                                    ("taskId" in target || !target.slot || slotKey(target.slot) !== slotKey(dragSlot(target, slot))),
+                                    ("taskId" in target || !target.slot || slotKey(target.slot) !== slotKey(dragSlot(target, slot))) &&
+                                    !leaveCells.has(meetingCell(dragSlot(target, slot).day, dragSlot(target, slot).period, id)),
                                   )
                                   const canDrop = acceptsDrag(dragged) && dragSlot(dragged, slot).period === period
                                   const visualHover = dragged && dragHover?.column === column && dragSlot(dragged, dragHover.slot)
                                   const isHover = visualHover && slotKey(visualHover) === slotKey(slot)
                                   const preview = dragHover?.column === column ? dragPreview : null
                                   const inPreview = Boolean(preview && slotIsIncluded(preview, slot))
-                                  const cellKey = meetingCell(row.day, period, id)
                                   const meetings = meetingsByCell.get(cellKey) ?? []
-                                  const leave = leaveCells.get(cellKey)
-                                  const onLeave = Boolean(leave)
                                   const groups = row.periods[period].get(id) ?? []
                                   return <td key={id} className={cn(
                                     "relative space-y-1 border-b px-1.5 py-1.5 align-top",

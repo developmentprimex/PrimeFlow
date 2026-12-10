@@ -3866,6 +3866,7 @@ async def export_department_internal_meetings_xlsx(
         ("M1", "M1 PER ZHVILLIM (BLIC 08:05 - 08:15 MAX)"),
         ("M2", "M2 PER ZHVILLIM (11:45-12:00 MAX)"),
         ("M3", "M3 (ME TRELLO) PER ZHVILLIM (15:45-16:00 MAX)"),
+        *([("NT", "NT · TAK INT NEW TESTINGS/ZHV (E PREMTE 16:00)")] if group_key == DEVELOPMENT_CHECKLIST_KEY else []),
         ("TESTIMI_I_AGENT", "TESTIMI I AGENT"),
     ]
     all_items = [

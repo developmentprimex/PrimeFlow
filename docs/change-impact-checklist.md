@@ -260,7 +260,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 - 1H SHTYPI Today/Tomorrow dhe 1H Reports lexojnë Common View nga databaza
   brenda procesit të autorizuar. Kontrollo preview, printimin nga Common
   View, gjenerimin e raporteve, javët e njëpasnjëshme dhe arkivin e Today
-  në 16:00. Kur arkivi mungon, printimi shfaq gabimin e API-së.
+  në 16:00 (të premten 15:50). Kur arkivi mungon, printimi shfaq gabimin e API-së.
 
 - Common View dhe 1H SHTYPI Today/Tomorrow përdorin `waitingConfirmation`
   për rreshtin WFC INT në ekran, printim dhe eksport. WFC INT ka ngjyrë
@@ -513,7 +513,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   PX Notes/PX JAV dhe Discord që përdorin burimet e tyre të raportimit.
   Pika 3 liston detyrat aktive 1H pa slot sipas datës dhe përgjegjësit.
   Kontrollon zgjedhjen individuale, slotin e ruajtur për datën dhe slotin
-  bazë në këtë radhë. Data e slotit ndjek kalimin e Common View pas 16:00.
+  bazë në këtë radhë. Data e slotit ndjek kalimin e Common View pas 16:00,
+  dhe të premten pas 15:50 (`backend/app/services/one_h_slots.py` dhe
+  rifreskimi në `frontend/src/lib/use-visible-refresh.ts`). Ngrirja e
+  1H SHTYPI Today/Tomorrow ndjek të njëjtën orë: 16:00, të premten 15:50
+  (`today_print_report_freeze.freeze_at`, skripti i deploy-it dhe
+  `frontend/src/lib/shtypi-freeze.ts` për tekstet). Kontrolloji bashkë kur ndryshon ora.
   M3 End of Day, pika 12, përdor përzgjedhjen 1H NO SLOT të SHTYPI Tomorrow
   për ditën e ardhshme të punës. Kontrollo caktimin dhe heqjen e slotit për
   atë datë, si edhe preview, emailin dhe eksportet e M3 pas rigjenerimit.
@@ -1075,6 +1080,15 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   për datën e raportit. Kontrollo titujt me tekst para dhe pas fjalës.
   Kontrollo faqen, pamjen paraprake, emailin dhe bashkëngjitjet HTML, Word dhe PNG.
 
+- Development > Meetings, “Pikat e diskutimit (Zhvillim M1, M2, M3)”: tab-i
+  **NT** pas M3 mban pikat e takimit të së premtes TAK INT NEW TESTINGS/ZHV
+  (16:00). Pikat janë në të njëjtën checklistë (`development_internal_meetings`)
+  me `day = "NT"`, shtohen dhe redaktohen si M1/M2/M3 dhe nuk kanë raport
+  automatik. Pikat fillestare vijnë një herë nga migrimi 0245 dhe nga
+  `INTERNAL_MEETING.slots.NT` për checklistë të re. Të premten 16:00–18:00 tab-i
+  hapet vetë te NT. Kontrollo edhe Export Excel (seksioni NT pas M3, vetëm për
+  Development) dhe ndryshimin e orës ose ditës së takimit te Meetings.
+
 - M3: **DET DONE TE HV** përdor kalimin në DONE të regjistruar nga Haxhere
   Spahiu gjatë datës së raportit. Përfshin detyrat sistemore dhe të zakonshme.
   Kolona GA shfaq ASSIGNED GA për caktimin në detyrë (edhe në kopjen e lidhur me të njëjtin
@@ -1450,6 +1464,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Qeliza me pushim te Short ndjek pamjen e Weekly Planner: sfond gri,
   etiketa “PV/FEST” dhe shënimi i pushimit. Kur ndryshon pamja te njëra,
   kontrollo edhe tjetrën, printimin e Weekly Planner dhe Snapshots.
+  Në gjysmëditët PV/FEST te Short nuk dalin dhe nuk vendosen detyra: intervali
+  i heq ato gjysmëditë, dhe detyra që binte vetëm në PV kalon te gjysmëdita e
+  parë e lirë e personit. I njëjti rregull (`avoid_leave`) përdoret në
+  konfirmim, që nisja dhe pauzat në Weekly Planner të mos bien në pushim.
   Shënimet që kanë datën e javës së hapur në Short dalin në krye të listës
   anësore “Shënime nga PX JAV”, me etiketën This Week. Ato pa interval të
   ruajtur theksohen me të kuqe dhe numërohen në krye. Pas vendosjes te një
@@ -1696,7 +1714,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   PV rindërtohet nga Common View gjatë hapjes dhe preview-t. Kontrollo edhe
   emailin dhe bashkëngjitjet Word/PNG të gjeneruara nga M1 dhe M3.
   Snapshot-et aktuale të SHTYPI kanë `attendance_filter_version=2`; kopjet e
-  vjetra aktualizohen para mbylljes. Arkivat e ngrira në 16:00 dhe skedarët e
+  vjetra aktualizohen para mbylljes. Arkivat e ngrira në 16:00 (të premten 15:50) dhe skedarët e
   dërguar më parë mbeten dokumente historike dhe nuk rishkruhen me të dhëna të reja.
   Formulari Common View ka “All day” edhe për Mungese: ruan intervalin ekzistues
   `From: 08:00 - To: 23:00`, që lexohet nga pamja, printimi, eksportet dhe
@@ -2330,12 +2348,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 - Shtyrja, mbyllja, strike-et dhe ndryshimet e afateve mund të ndikojnë te
   Realization, bazat e planit, numërimet dhe raportet, përveç paraqitjes së taskut.
 - Kopjet historike/snapshot-et nuk krahasohen si të dhëna live. SHTYPI Today
-  ka kopje të ngrirë në 16:00; ruaj historikun dhe dallimin para/pas cutoff-it.
+  ka kopje të ngrirë në 16:00, të premten në 15:50; ruaj historikun dhe dallimin para/pas cutoff-it.
 - Faqja KRAHASIMI I 1H SHTYPIT përdor kopjen e detyrave të
   Tomorrow të ruajtur automatikisht në 16:30, sipas datës së planifikuar
   (e premtja ruan të hënën). Kontrollo ruajtjen e vetme edhe me disa procese,
-  Regenerate dhe emailin e Tomorrow, gjendjen aktuale para 16:00 dhe krahasimin
-  e arkivuar pas 16:00. Mos rindërto një kopje të humbur me të dhënat e reja.
+  Regenerate dhe emailin e Tomorrow, gjendjen aktuale para ngrirjes (16:00, të premten 15:50) dhe krahasimin
+  e arkivuar pas saj. Mos rindërto një kopje të humbur me të dhënat e reja.
   Deploy-i kontrollon orën lokale të raportit para migrimeve dhe para rinisjes
   së backend-it. Kontrolli fillestar para ndaljes së shërbimeve pret nga 15:45
   deri në 16:03 çdo ditë dhe nga 16:15 deri në 16:33 në ditët e punës.

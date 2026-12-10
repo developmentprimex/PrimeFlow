@@ -121,10 +121,16 @@ async def apply_confirmed_week(db, week_start, user):
     notifications = []
     week_slots = plan.workweek_slots(week_start)
     scheduled = defaultdict(set)
+    leave = await plan.leave_slots_for_week(db, week_start)
+
+    def interval_for(card, entry):
+        # Nobody is scheduled on a PV/FEST half-day; Short shows the same adjusted interval.
+        return plan.avoid_leave(plan.entry_range(card, entry, week_start), leave.get(entry.user_id, set()), week_start)
+
     for card in await plan.cards_for_week(db, week_start):
         if card.is_note:
-            ranges = {entry.user_id: plan.entry_range(card, entry, week_start) for entry in card.assignments
-                      if entry.user_id is not None}
+            ranges = {entry.user_id: interval for entry in card.assignments
+                      if entry.user_id is not None and (interval := interval_for(card, entry)) is not None}
             slots = [slot for slot in week_slots if any(interval.includes(slot) for interval in ranges.values())]
             if not ranges or not slots:
                 raise HTTPException(409, "Cakto përgjegjësit dhe intervalin e shënimit para konfirmimit.")
@@ -149,7 +155,9 @@ async def apply_confirmed_week(db, week_start, user):
             for entry in card.assignments:
                 if entry.status == "DONE":
                     continue
-                interval = plan.entry_range(card, entry, week_start)
+                interval = interval_for(card, entry)
+                if interval is None:
+                    continue
                 ranges[plan.assignment_key(entry.task_id, entry.user_id)] = interval
                 scheduled[entry.task_id].update((slot.day, slot.period) for slot in week_slots if interval.includes(slot))
             if ranges:

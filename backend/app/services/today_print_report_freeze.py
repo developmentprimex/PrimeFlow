@@ -1,6 +1,7 @@
-"""The daily 16:00 archive for 1H SHTYPI Today, independent of email delivery.
+"""The daily archive for 1H SHTYPI Today, independent of email delivery.
 
-Read the source in one PostgreSQL snapshot during the last second before 16:00.
+The cutoff is 16:00, and 15:50 on Friday, matching the 1H slot rollover.
+Read the source in one PostgreSQL snapshot during the last second before it.
 Rendering can finish later: neither HTML nor attachments query live data again.
 Never backfill a missed cutoff with the current (post-cutoff) state.
 """
@@ -24,8 +25,9 @@ from app.services.today_print_strikes import payload_task_ids, report_task_ids, 
 logger = logging.getLogger(__name__)
 FROZEN_KIND = "TODAY_FROZEN"
 FREEZE_TIME = time(16)
-CAPTURE_TIME = time(15, 59, 59)
-PREPARE_TIME = time(15, 59, 55)
+FRIDAY_FREEZE_TIME = time(15, 50)
+CAPTURE_LEAD = timedelta(seconds=1)
+PREPARE_LEAD = timedelta(seconds=5)
 
 
 class TodayPrintFreezeMissing(ValueError):
@@ -37,8 +39,16 @@ def local_now(now: datetime | None = None) -> datetime:
     return now.astimezone(report_timezone()) if now.tzinfo else now.replace(tzinfo=report_timezone())
 
 
+def freeze_time(day: date) -> time:
+    return FRIDAY_FREEZE_TIME if day.weekday() == 4 else FREEZE_TIME
+
+
+def freeze_label(day: date) -> str:
+    return freeze_time(day).strftime("%H:%M")
+
+
 def freeze_at(day: date) -> datetime:
-    return datetime.combine(day, FREEZE_TIME, report_timezone())
+    return datetime.combine(day, freeze_time(day), report_timezone())
 
 
 def is_closed(day: date, now: datetime | None = None) -> bool:
@@ -68,9 +78,10 @@ def pack_report(report: dict) -> dict:
 async def frozen_report(db: AsyncSession, day: date, *, include_attachment: bool = False) -> dict:
     row = await get_one_h_print_snapshot(db, FROZEN_KIND, day)
     if row is None:
+        cutoff = freeze_label(day)
         raise TodayPrintFreezeMissing(
-            "Kopja e ngrirë në 16:00 nuk është ende në dispozicion për këtë datë. "
-            "Raporti nuk rindërtohet me ndryshimet pas 16:00."
+            f"Kopja e ngrirë në {cutoff} nuk është ende në dispozicion për këtë datë. "
+            f"Raporti nuk rindërtohet me ndryshimet pas {cutoff}."
         )
     if (row.report_payload or {}).get("freeze_source"):
         row = await _finish_frozen_report(db, day)
@@ -141,13 +152,13 @@ async def capture_today_print_report(now: datetime | None = None) -> bool:
     current = local_now(now)
     day = current.date()
     boundary = freeze_at(day)
-    if not boundary - timedelta(seconds=5) <= current < boundary:
+    if not boundary - PREPARE_LEAD <= current < boundary:
         return False
     async with SessionLocal() as db:
         # Establish a repeatable read before the cutoff. Advisory locking makes
         # captures from multiple API workers idempotent, including the absent-row case.
         await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
-        delay = (datetime.combine(day, CAPTURE_TIME, report_timezone()) - local_now()).total_seconds()
+        delay = (boundary - CAPTURE_LEAD - local_now()).total_seconds()
         if delay > 0:
             await asyncio.sleep(delay)
         acquired = (await db.execute(text("SELECT pg_try_advisory_xact_lock(hashtext(:key))"),
@@ -159,7 +170,7 @@ async def capture_today_print_report(now: datetime | None = None) -> bool:
             return False
         if await get_one_h_print_snapshot(db, FROZEN_KIND, day) is not None:
             return False
-        # Time spent reading the database can cross 16:00. Keep today's slot mapping.
+        # Time spent reading the database can cross the cutoff. Keep today's slot mapping.
         payload = await _source_payload(db, day, freeze_one_h_slots=True)
         if day.weekday() == 0:
             previous = await _source_payload(db, previous_working_day(day))
@@ -168,7 +179,7 @@ async def capture_today_print_report(now: datetime | None = None) -> bool:
         # Friday's next-day meetings also come from the same frozen transaction.
         next_day = next_working_day(day)
         next_payload = await _source_payload(db, next_day) if next_day > date.fromisoformat(payload["week_end"]) else payload
-        # Capture strike evidence in the same pre-16:00 transaction. Rendering
+        # Capture strike evidence in the same pre-cutoff transaction. Rendering
         # and historical reads must never query newer task or event state.
         payload["one_h_strikes"] = await task_strike_summary(
             db, day, payload_task_ids(payload), now=captured_at, completed_through=boundary,
@@ -205,9 +216,9 @@ async def run_today_print_report_freeze_scheduler_forever() -> None:
         except Exception:
             logger.exception("today_print_report_freeze_failed")
         now = local_now()
-        capture = datetime.combine(now.date(), PREPARE_TIME, report_timezone())
+        capture = freeze_at(now.date()) - PREPARE_LEAD
         if now >= freeze_at(now.date()):
-            capture += timedelta(days=1)
+            capture = freeze_at(now.date() + timedelta(days=1)) - PREPARE_LEAD
         # Wake precisely for the final pre-cutoff second, not at a 30-second polling offset.
         await asyncio.sleep(min(60, max(0.05, (capture - now).total_seconds())))
 

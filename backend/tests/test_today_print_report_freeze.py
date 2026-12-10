@@ -13,11 +13,11 @@ from fastapi import HTTPException
 from app.api.routers import today_print_report as routes
 from app.services import today_print_report_freeze as freeze
 
-DAY = date(2026, 10, 2)
+DAY = date(2026, 10, 2)  # Friday: the cutoff is 15:50
 TZ = ZoneInfo("Europe/Tirane")
 
 
-def clock(hour=16, minute=0, second=0, day=2):
+def clock(hour=15, minute=50, second=0, day=2):
     return datetime(2026, 10, day, hour, minute, second, tzinfo=TZ)
 
 
@@ -31,7 +31,7 @@ def report():
 
 def row():
     stored = freeze.pack_report(report())
-    stored.update({"frozen_at": clock().isoformat(), "source_captured_at": clock(15, 59, 59).isoformat()})
+    stored.update({"frozen_at": clock().isoformat(), "source_captured_at": clock(15, 49, 59).isoformat()})
     return SimpleNamespace(id=uuid.uuid4(), report_kind=freeze.FROZEN_KIND, report_date=DAY,
                            report_payload=stored, generated_by_user_id=None, updated_at=clock())
 
@@ -52,12 +52,29 @@ class FreezeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item["date"] for item in result["items"]["oneH"]], [monday.isoformat(), friday.isoformat()])
 
     def test_cutoff_timezone_and_next_day_are_date_scoped(self):
-        self.assertFalse(freeze.is_closed(DAY, clock(15, 59, 59)))
+        self.assertFalse(freeze.is_closed(DAY, clock(15, 49, 59)))
         self.assertTrue(freeze.is_closed(DAY, clock()))
         self.assertTrue(freeze.is_closed(DAY, clock().astimezone(ZoneInfo("UTC"))))
         self.assertFalse(freeze.is_closed(date(2026, 10, 3), clock(0, 0, day=3)))
         self.assertTrue(freeze.is_closed(DAY, clock(0, 0, day=3)))
         self.assertEqual(freeze.view_metadata(DAY, clock())["next_day_at"], clock(0, 0, day=3).isoformat())
+
+    def test_friday_freezes_at_1550_and_other_days_at_1600(self):
+        thursday = date(2026, 10, 1)
+        self.assertEqual(freeze.freeze_at(DAY), clock(15, 50))
+        self.assertFalse(freeze.is_closed(DAY, clock(15, 49, 59)))
+        self.assertTrue(freeze.is_closed(DAY, clock(15, 50)))
+        self.assertEqual(freeze.freeze_at(thursday), clock(16, 0, day=1))
+        self.assertFalse(freeze.is_closed(thursday, clock(15, 59, 59, day=1)))
+        self.assertTrue(freeze.is_closed(thursday, clock(16, 0, day=1)))
+        self.assertEqual(freeze.freeze_label(DAY), "15:50")
+        self.assertEqual(freeze.freeze_label(thursday), "16:00")
+
+    async def test_thursday_capture_runs_in_the_last_second_before_1600(self):
+        with patch.object(freeze, "local_now", return_value=clock(15, 50, day=1)), \
+             patch.object(freeze, "SessionLocal") as session:
+            self.assertFalse(await freeze.capture_today_print_report())
+        session.assert_not_called()
 
     async def test_after_cutoff_html_and_attachment_bytes_are_immutable(self):
         stored = row()
@@ -76,7 +93,7 @@ class FreezeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stored.report_payload, before)
 
     async def test_before_cutoff_uses_latest_data_and_next_day_is_live(self):
-        for day, now in [(DAY, clock(15, 59)), (date(2026, 10, 3), clock(8, day=3))]:
+        for day, now in [(DAY, clock(15, 49)), (date(2026, 10, 3), clock(8, day=3))]:
             db = AsyncMock()
             with patch.object(freeze, "local_now", return_value=now), \
                  patch.object(freeze, "build_today_print_report", AsyncMock(return_value=report())) as live, \
@@ -88,7 +105,7 @@ class FreezeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_in_flight_generation_crossing_cutoff_returns_frozen_data(self):
         with patch.object(freeze, "is_closed", side_effect=[False, True]), \
-             patch.object(freeze, "local_now", return_value=clock(15, 59)), \
+             patch.object(freeze, "local_now", return_value=clock(15, 49)), \
              patch.object(freeze, "build_today_print_report", AsyncMock(return_value={"html": "Late"})), \
              patch.object(freeze, "frozen_report", AsyncMock(return_value={"html": "Before", "is_frozen": True})) as frozen:
             result = await freeze.today_report(AsyncMock(), DAY)
@@ -113,7 +130,7 @@ class FreezeTests(unittest.IsolatedAsyncioTestCase):
         payload = {"week_end": "2026-10-04", "items": {}}
         async def get_snapshot(*args):
             return db.add.call_args.args[0] if db.add.called else None
-        with patch.object(freeze, "local_now", return_value=clock(15, 59, 59)), \
+        with patch.object(freeze, "local_now", return_value=clock(15, 49, 59)), \
              patch.object(freeze, "SessionLocal", return_value=context), \
              patch.object(freeze, "get_one_h_print_snapshot", side_effect=get_snapshot), \
              patch.object(freeze, "_source_payload", AsyncMock(return_value=payload)) as source, \
@@ -126,9 +143,9 @@ class FreezeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(render.await_args.kwargs["next_day_payload"], payload)
         saved = db.add.call_args.args[0]
         self.assertEqual(saved.report_kind, freeze.FROZEN_KIND)
-        self.assertEqual(saved.report_payload["source_captured_at"], clock(15, 59, 59).isoformat())
+        self.assertEqual(saved.report_payload["source_captured_at"], clock(15, 49, 59).isoformat())
         self.assertTrue(saved.report_payload["frozen_attachments"])
-        self.assertEqual(saved.report_payload["one_h_strikes"]["captured_at"], clock(15, 59, 59).isoformat())
+        self.assertEqual(saved.report_payload["one_h_strikes"]["captured_at"], clock(15, 49, 59).isoformat())
         self.assertEqual(db.commit.await_count, 2)
         self.assertNotIn("freeze_source", saved.report_payload)
 
@@ -136,7 +153,7 @@ class FreezeTests(unittest.IsolatedAsyncioTestCase):
         db = AsyncMock()
         pending = row()
         pending.report_payload = {
-            "frozen_at": clock().isoformat(), "source_captured_at": clock(15, 59, 59).isoformat(),
+            "frozen_at": clock().isoformat(), "source_captured_at": clock(15, 49, 59).isoformat(),
             "freeze_source": {"payload": {"items": {"before": []}}, "next_day_payload": {"items": {}}},
         }
         with patch.object(freeze, "local_now", return_value=clock(18)), \
@@ -160,7 +177,7 @@ class FreezeTests(unittest.IsolatedAsyncioTestCase):
         }
         pending = row()
         pending.report_payload = {
-            "frozen_at": clock().isoformat(), "source_captured_at": clock(15, 59, 59).isoformat(),
+            "frozen_at": clock().isoformat(), "source_captured_at": clock(15, 49, 59).isoformat(),
             "freeze_source": {"payload": {"items": {}, "one_h_strikes": summary}, "next_day_payload": {}},
         }
         rendered = {**report(), "html": f'<td data-task-id="{shown_id}">Task</td><td data-task-id="{shown_id}">Repeated</td>'}
@@ -179,7 +196,7 @@ class FreezeTests(unittest.IsolatedAsyncioTestCase):
         context = MagicMock()
         context.__aenter__ = AsyncMock(return_value=db)
         context.__aexit__ = AsyncMock(return_value=None)
-        for times in ([clock(15, 59, 59)] * 3, [clock(15, 59, 59), clock(), clock()]):
+        for times in ([clock(15, 49, 59)] * 3, [clock(15, 49, 59), clock(), clock()]):
             with patch.object(freeze, "local_now", side_effect=times), \
                  patch.object(freeze, "SessionLocal", return_value=context), \
                  patch.object(freeze, "get_one_h_print_snapshot", AsyncMock(return_value=row())), \
@@ -198,7 +215,7 @@ class FreezeTests(unittest.IsolatedAsyncioTestCase):
         context = MagicMock()
         context.__aenter__ = AsyncMock(return_value=db)
         context.__aexit__ = AsyncMock(return_value=None)
-        with patch.object(freeze, "local_now", return_value=clock(15, 59, 59)), \
+        with patch.object(freeze, "local_now", return_value=clock(15, 49, 59)), \
              patch.object(freeze, "SessionLocal", return_value=context), \
              patch.object(freeze, "_source_payload", AsyncMock()) as source:
             self.assertFalse(await freeze.capture_today_print_report())

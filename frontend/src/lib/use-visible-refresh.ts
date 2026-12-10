@@ -39,11 +39,21 @@ export function useVisibleRefresh(
     document.addEventListener("visibilitychange", run)
     const timer = window.setInterval(run, intervalMs)
     let rolloverTimer: number
+    // 1H slots move to the next workday at 16:00, and at 15:50 on Friday.
+    const rolloverOn = (day: Date) => {
+      const rollover = new Date(day)
+      if (rollover.getDay() === 5) rollover.setHours(15, 50, 0, 0)
+      else rollover.setHours(16, 0, 0, 0)
+      return rollover
+    }
     const scheduleRollover = () => {
       const now = new Date()
-      const rollover = new Date(now)
-      rollover.setHours(16, 0, 0, 0)
-      if (rollover.getTime() <= now.getTime()) rollover.setDate(rollover.getDate() + 1)
+      let rollover = rolloverOn(now)
+      if (rollover.getTime() <= now.getTime()) {
+        const tomorrow = new Date(now)
+        tomorrow.setDate(tomorrow.getDate() + 1)
+        rollover = rolloverOn(tomorrow)
+      }
       rolloverTimer = window.setTimeout(async () => {
         await run()
         scheduleRollover()

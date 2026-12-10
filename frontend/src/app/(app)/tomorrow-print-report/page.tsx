@@ -19,6 +19,7 @@ import { installReportNoteControls, ReportNoteAttachmentDialog, type ReportNoteA
 import type { NoteEmailHeadings, NoteEmailPreviews } from "@/lib/types"
 import { isReportTaskDone, reportTaskUsers, reportSummaryUser, reportUserOptions, reportPlannerUserOrder, isReportSummaryTask, collapseEmptyReportTaskRows } from "@/lib/one-h-report-users"
 import { applyTaskStrikeBadges, taskHasStrikes, reportActivityTotals, type OneHStrikeSummary } from "@/lib/one-h-strikes"
+import { shtypiFreezeTime, shtypiLastLiveMinute } from "@/lib/shtypi-freeze"
 
 type Recipients = { to: string[]; cc: string[]; bcc: string[] }
 type SettingsState = {
@@ -409,7 +410,7 @@ export function PrintReportPage({
     if (!request || request.key !== key) {
       const promise = (async (): Promise<Preview | null> => {
         // Opening a current report always rebuilds it. Today's endpoint returns
-        // the frozen copy after 16:00; historical dates are read without writes.
+        // the frozen copy after the cutoff (16:00, Friday 15:50); historical dates are read without writes.
         const response = selectedReportDate
           ? await apiFetch(`${API}/snapshot?report_date=${selectedReportDate}`, { cache: "no-store" })
           : await apiFetch(`${API}/generate`, { method: "POST" })
@@ -505,7 +506,7 @@ export function PrintReportPage({
           // Remove yesterday/live data immediately, including its marker editors.
           setPreview(null)
           if (!state.is_frozen || state.freeze_ready) await loadSnapshot()
-          else setSnapshotError("Raporti po ngrihet në 16:00. Kopja e ngrirë do të hapet sapo të jetë gati.")
+          else setSnapshotError(`Raporti po ngrihet në ${shtypiFreezeTime(state.report_date)}. Kopja e ngrirë do të hapet sapo të jetë gati.`)
         }
       } catch { /* Retry on the next tick after temporary network failures. */ }
       finally { pending = false }
@@ -1154,7 +1155,7 @@ export function PrintReportPage({
   const generatedPreview = preview ? (
     <div className="space-y-3 rounded-lg border bg-white p-4">
       {today ? <p className={`rounded-md px-3 py-2 text-sm font-semibold ${preview.is_frozen ? "bg-blue-50 text-blue-900" : "bg-amber-50 text-amber-900"}`}>
-        {preview.is_frozen ? `Raport i ngrirë në 16:00 — ${preview.report_date}. Ndryshimet e mëvonshme nuk përfshihen.` : "Në 16:00 ruhet gjendja deri në 15:59. Nesër hapet raporti i ditës së re."}
+        {preview.is_frozen ? `Raport i ngrirë në ${shtypiFreezeTime(preview.report_date)} — ${preview.report_date}. Ndryshimet e mëvonshme nuk përfshihen.` : `Në ${shtypiFreezeTime(preview.report_date)} ruhet gjendja deri në ${shtypiLastLiveMinute(preview.report_date)}. Nesër hapet raporti i ditës së re.`}
       </p> : null}
       <div className="flex items-center gap-3">
         <Button
@@ -1314,7 +1315,7 @@ export function PrintReportPage({
         <select id="today-frozen-history" className="h-9 rounded-md border px-3 text-sm" value={selectedReportDate} onChange={(event) => { setPreview(null); setSelectedReportDate(event.target.value) }}>
           <option value="">Raporti i sotëm</option>
           {selectedReportDate && !frozenHistory.some((row) => row.report_date === selectedReportDate) ? <option value={selectedReportDate}>{selectedReportDate}</option> : null}
-          {frozenHistory.map((row) => <option key={row.report_date} value={row.report_date}>{row.report_date} — 16:00</option>)}
+          {frozenHistory.map((row) => <option key={row.report_date} value={row.report_date}>{row.report_date} — {shtypiFreezeTime(row.report_date)}</option>)}
         </select>
       </div> : selectedReportDate ? <div className="flex items-center gap-3 rounded-lg border bg-white p-4">
         <span>{selectedReportDate}</span>

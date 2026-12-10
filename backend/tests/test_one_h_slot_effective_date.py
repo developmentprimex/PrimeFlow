@@ -33,6 +33,18 @@ def test_friday_at_1600_rolls_to_monday():
     assert effective_slot_date(FRI, at(FRI, 16, 0)) == date(2026, 7, 13)
 
 
+def test_friday_before_1550_stays_friday():
+    assert effective_slot_date(FRI, at(FRI, 15, 49)) == FRI
+
+
+def test_friday_at_1550_rolls_to_monday():
+    assert effective_slot_date(FRI, at(FRI, 15, 50)) == date(2026, 7, 13)
+
+
+def test_other_days_still_wait_until_1600():
+    assert effective_slot_date(MON, at(MON, 15, 50)) == MON
+
+
 def test_saturday_at_1600_rolls_to_monday():
     assert effective_slot_date(SAT, at(SAT, 16, 0)) == date(2026, 7, 13)
 

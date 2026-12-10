@@ -33,6 +33,12 @@ class ShtypiDeployWindowTests(unittest.TestCase):
         self.assertIsNotNone(until)
         self.assertEqual(until.isoformat(), "2026-07-03T16:33:00+02:00")
 
+    def test_friday_today_freeze_is_protected_from_1540(self):
+        # 2026-11-27 is a Friday: the Today freeze is at 15:50 local time.
+        self.assertIsNone(wait_for_shtypi_deploy.protected_until(datetime.fromisoformat("2026-11-27T15:39:59+01:00")))
+        until = wait_for_shtypi_deploy.protected_until(datetime.fromisoformat("2026-11-27T15:40:00+01:00"))
+        self.assertEqual(until.isoformat(), "2026-11-27T15:53:00+01:00")
+
     def test_initial_check_leaves_extra_time_for_stopping_other_services(self):
         earlier = datetime.fromisoformat("2026-11-30T16:15:00+01:00")
         self.assertIsNone(wait_for_shtypi_deploy.protected_until(earlier))

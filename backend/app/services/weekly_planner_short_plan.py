@@ -96,6 +96,65 @@ def entry_range(card, entry, week_start):
             or SlotRange(day=week_start, period="am"))
 
 
+LeaveSlots = dict[UUID, set[tuple[date, str]]]
+
+
+def _clock_minutes(value: str | None) -> int | None:
+    try:
+        hour, minute = (int(part) for part in (value or "").split(":"))
+    except ValueError:
+        return None
+    return hour * 60 + minute
+
+
+def leave_periods(full_day: bool, start_time: str | None, end_time: str | None) -> tuple[str, ...]:
+    """Same AM/PM rule as the Short table: a timed leave covers the half-days it touches."""
+    start, end = _clock_minutes(start_time), _clock_minutes(end_time)
+    if full_day or start is None or end is None or end <= start:
+        return ("am", "pm")
+    return tuple(period for period in ("am", "pm") if (start < 12 * 60 if period == "am" else end > 12 * 60))
+
+
+async def leave_slots_for_week(db, week_start: date) -> LeaveSlots:
+    """PV/FEST (annual leave) half-days per person, as /common-entries/blocks shows them."""
+    from app.api.routers.common_entries import _parse_annual_leave
+    from app.models.common_entry import CommonEntry
+    from app.models.enums import CommonCategory
+
+    week_end = week_start + timedelta(days=4)
+    result: LeaveSlots = defaultdict(set)
+    entries = (await db.scalars(select(CommonEntry).where(CommonEntry.category == CommonCategory.annual_leave))).all()
+    for entry in entries:
+        owner = entry.assigned_to_user_id or entry.created_by_user_id
+        start, end, full_day, start_time, end_time, _ = _parse_annual_leave(entry)
+        if owner is None or end < week_start or start > week_end:
+            continue
+        for slot in workweek_slots(week_start):
+            if start <= slot.day <= end and slot.period in leave_periods(full_day, start_time, end_time):
+                result[owner].add((slot.day, slot.period))
+    return result
+
+
+def avoid_leave(interval: SlotRange, leave: set[tuple[date, str]], week_start: date) -> SlotRange | None:
+    """Drop leave half-days from an interval; if it was only leave, use the nearest free half-day."""
+    if not leave:
+        return interval
+    week = workweek_slots(week_start)
+    covered = [slot for slot in week if interval.includes(slot)]
+    kept = [slot for slot in covered if (slot.day, slot.period) not in leave]
+    if not covered or len(kept) == len(covered):
+        return interval
+    if not kept:
+        free = [slot for slot in week if (slot.day, slot.period) not in leave]
+        later = [slot for slot in free if (slot.day, slot.period) >= (covered[0].day, covered[0].period)]
+        chosen = later[0] if later else (free[-1] if free else None)
+        return SlotRange(day=chosen.day, period=chosen.period) if chosen else None
+    first, last = kept[0], kept[-1]
+    between = [slot for slot in week if (first.day, first.period) < (slot.day, slot.period) < (last.day, last.period)]
+    return SlotRange(day=first.day, period=first.period, through=None if first == last else last,
+                     excluded=[slot for slot in between if slot not in kept])
+
+
 class MoveAssignment(SlotRange):
     remove_slot: bool = False
     append: bool = False

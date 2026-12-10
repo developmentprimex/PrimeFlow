@@ -350,6 +350,17 @@ const INTERNAL_MEETING = {
         "Takime externe për nesër",
       ],
     },
+    // Friday's TAK INT NEW TESTINGS/ZHV. Existing checklists get these defaults
+    // once from migration 0243; new checklists get them from the seeding below.
+    NT: {
+      tabLabel: "NT",
+      label: "NT · TAK INT NEW TESTINGS/ZHV (E PREMTE 16:00)",
+      items: [
+        "Çka kemi zhvillime të reja?",
+        "Probleme",
+        "AI TOOLS të reja",
+      ],
+    },
     TESTIMI_I_AGENT: {
       tabLabel: "Testimi i Agent",
       label: "TESTIMI I AGENT",
@@ -364,11 +375,17 @@ const meetingHourFormatter = new Intl.DateTimeFormat("en-GB", {
   hour: "2-digit",
   hourCycle: "h23",
 })
+const meetingWeekdayFormatter = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/Budapest",
+  weekday: "short",
+})
 
 function scheduledMeetingSlot(now: Date) {
   const hour = Number(meetingHourFormatter.format(now))
   if (hour < 11) return "M1"
   if (hour < 14) return "M2"
+  // Friday's NEW TESTINGS meeting starts at 16:00.
+  if (hour >= 16 && hour < 18 && meetingWeekdayFormatter.format(now) === "Fri") return "NT"
   if (hour < 18) return "M3"
   return null
 }

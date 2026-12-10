@@ -5,7 +5,7 @@ from time import sleep
 
 from app.services.primeflow_report import report_timezone
 from app.services.today_print_plan import SAVE_TIME
-from app.services.today_print_report_freeze import FREEZE_TIME
+from app.services.today_print_report_freeze import freeze_time
 
 
 DEFAULT_LEAD_MINUTES = 10
@@ -15,7 +15,8 @@ CAPTURE_BUFFER = timedelta(minutes=3)
 def protected_until(now: datetime, *, lead_minutes: int = DEFAULT_LEAD_MINUTES) -> datetime | None:
     timezone = report_timezone()
     local = now.astimezone(timezone)
-    cutoffs = (FREEZE_TIME, SAVE_TIME) if local.weekday() < 5 else (FREEZE_TIME,)
+    freeze = freeze_time(local.date())
+    cutoffs = (freeze, SAVE_TIME) if local.weekday() < 5 else (freeze,)
     for cutoff in cutoffs:
         boundary = datetime.combine(local.date(), cutoff, timezone)
         release_at = boundary + CAPTURE_BUFFER
