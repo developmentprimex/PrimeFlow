@@ -9,6 +9,7 @@ if (-not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq '192
     throw 'This production workflow can run only on 192.168.10.20.'
 }
 foreach ($path in @('runtime\Python313\python.exe', 'runtime\node\node.exe',
+                     'runtime\PostgreSQL16\bin\pg_dump.exe', 'runtime\PostgreSQL16\bin\pg_restore.exe',
                      'runtime\pm2\node_modules\pm2\bin\pm2', 'ops\pm2\pm2.pid',
                      'ops\backend-production.env', 'ops\gateway-state\deployment-ready')) {
     if (-not (Test-Path -LiteralPath (Join-Path $root $path))) { throw "Production preflight missing: $path" }
