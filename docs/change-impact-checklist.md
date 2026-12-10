@@ -1257,6 +1257,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   personin e filtruar ose përgjegjësin kryesor. **BZ ME** bashkon inicialet
   nga detyra dhe shablloni sistemor. Kontrollo shkarkimin nga Open Tasks dhe
   MCP, si dhe importin e planifikimit me kolonat ekzistuese dhe TASK ID.
+  Dërgesa për Ganën në Discord te `#det-nga-stafi-per-ga` çdo të enjte në
+  12:15 përdor të njëjtin gjenerues me lejet e llogarisë GA dhe filtrat
+  standard. Planifikuesi provon sërish në 12:20 dhe 12:30 kur dërgesa nuk
+  është konfirmuar. Kontrollo bashkëngjitjen Excel në Discord dhe statusin e
+  dërgesës në historikun e raporteve.
 
 - Pamja **Nesër** te **Finance** për HV dhe **Admin Tasks** për GA përdor
   një buton të veçantë. Admin mund të redaktojë planin e HV kur zgjedh

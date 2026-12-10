@@ -15,6 +15,7 @@ from app.models.primeflow_report_schedule import PrimeFlowReportSchedule
 from app.services.primeflow_report import previous_working_day, report_timezone
 from app.services.primeflow_report_delivery import deliver_report, execute_chain, validate_report_config
 from app.services.daily_rlz_control_delivery import deliver_daily_rlz_control
+from app.services.open_tasks_delivery import REPORT_TIME as OPEN_TASKS_REPORT_TIME, deliver_open_tasks_to_ga
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("primeflow-report-scheduler")
@@ -126,6 +127,14 @@ async def main() -> None:
     scheduler.add_job(
         sync_jobs, "interval", seconds=45, args=[scheduler], id="primeflow-1h-config-refresh",
         max_instances=1, coalesce=True, replace_existing=True,
+    )
+    scheduler.add_job(
+        deliver_open_tasks_to_ga,
+        CronTrigger(
+            day_of_week="thu", hour=OPEN_TASKS_REPORT_TIME.hour,
+            minute=f"{OPEN_TASKS_REPORT_TIME.minute},20,30", timezone=timezone,
+        ),
+        id="open-tasks-ga", max_instances=1, coalesce=True, misfire_grace_time=60,
     )
     scheduler.start()
     logger.info("scheduler_ready jobs=%s timezone=%s refresh_seconds=45", count, timezone)

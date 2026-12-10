@@ -2892,6 +2892,41 @@ async def export_open_tasks_xlsx(
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
 ):
+    filename, workbook = await build_open_tasks_xlsx(
+        db,
+        user,
+        department_id=department_id,
+        user_id=user_id,
+        filter=filter,
+        status_filter=status_filter,
+        paused_only=paused_only,
+        type_filter=type_filter,
+        search=search,
+        this_week_start=this_week_start,
+    )
+    return StreamingResponse(
+        workbook,
+        media_type=OPEN_TASKS_XLSX_MEDIA_TYPE,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+OPEN_TASKS_XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+async def build_open_tasks_xlsx(
+    db: AsyncSession,
+    user: User,
+    *,
+    department_id: uuid.UUID | None = None,
+    user_id: uuid.UUID | None = None,
+    filter: str = "all",
+    status_filter: str = "all",
+    paused_only: bool = False,
+    type_filter: list[str] | None = None,
+    search: str | None = None,
+    this_week_start: date | None = None,
+) -> tuple[str, io.BytesIO]:
     ensure_reports_access(user)
 
     monday = this_week_start or (datetime.now(timezone.utc).date() - timedelta(days=datetime.now(timezone.utc).date().weekday()))
@@ -3322,11 +3357,7 @@ async def export_open_tasks_xlsx(
 
     filename_date = f"{monday.day:02d}_{monday.month:02d}_{str(monday.year)[-2:]}"
     filename = f"OPEN_TASKS_{filename_date}_EF ({user_initials}).xlsx"
-    return StreamingResponse(
-        bio,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename=\"{filename}\"'},
-    )
+    return filename, bio
 
 @router.post("/common-view.xlsx")
 async def export_common_view_xlsx(
