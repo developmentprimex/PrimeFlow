@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -138,8 +139,15 @@ class DiscordDeployTests(unittest.TestCase):
     def test_pm2_has_exactly_one_worker_and_uses_private_api(self):
         backend = Path(__file__).resolve().parents[1]
         script = "const c=require('./ecosystem.config.cjs'); console.log(JSON.stringify(c.apps.filter(a=>a.name==='primeflow-discord').map(a=>({args:a.args,instances:a.instances,mode:a.exec_mode,url:a.env.PRIMEFLOW_API_BASE_URL}))));"
-        result = subprocess.run(["node", "-e", script], cwd=backend, capture_output=True, text=True, check=True)
-        self.assertEqual(json.loads(result.stdout), [{"args": "discord_bot.py", "instances": 1, "mode": "fork", "url": "http://127.0.0.1:18080"}])
+        environment = dict(os.environ)
+        environment.pop("PRIMEFLOW_API_GATEWAY_PORT", None)
+        for overrides, expected in (({}, "http://127.0.0.1:18080"),
+                                    ({"PRIMEFLOW_API_GATEWAY_PORT": "18081"}, "http://127.0.0.1:18081")):
+            with self.subTest(gateway=expected):
+                result = subprocess.run(["node", "-e", script], cwd=backend,
+                                        env={**environment, **overrides}, capture_output=True, text=True, check=True)
+                self.assertEqual(json.loads(result.stdout), [{"args": "discord_bot.py", "instances": 1,
+                                                             "mode": "fork", "url": expected}])
 
     def test_agent_model_and_all_discord_tests_reach_deploy(self):
         root = Path(__file__).resolve().parents[2]

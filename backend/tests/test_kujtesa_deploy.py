@@ -73,7 +73,11 @@ class KujtesaDeployTests(unittest.TestCase):
     def test_pm2_has_one_isolated_supervised_kujtesa_and_mira_is_preserved(self):
         backend = Path(__file__).resolve().parents[1]
         js = "const c=require('./ecosystem.config.cjs');console.log(JSON.stringify(c.apps.filter(a=>['primeflow-kujtesa','primeflow-discord'].includes(a.name))));"
-        result = subprocess.run(["node", "-e", js], cwd=backend, capture_output=True, text=True, check=True)
+        private_state = Path(tempfile.gettempdir()).resolve() / "kujtesa-private-state"
+        environment = {**os.environ, "KUJTESA_STATE_DIR": str(private_state),
+                       "KUJTESA_ENV_FILE": str(private_state / ".env")}
+        result = subprocess.run(["node", "-e", js], cwd=backend, env=environment,
+                                capture_output=True, text=True, check=True)
         apps = {app["name"]: app for app in json.loads(result.stdout)}
         self.assertEqual(len(apps), 2)
         worker = apps["primeflow-kujtesa"]
@@ -81,7 +85,9 @@ class KujtesaDeployTests(unittest.TestCase):
         self.assertEqual(worker["instances"], 1)
         self.assertEqual(worker["exec_mode"], "fork")
         self.assertTrue(worker["autorestart"])
-        self.assertIn("PrimeFlowData", worker["env"]["KUJTESA_ENV_FILE"])
+        self.assertEqual(worker["env"]["KUJTESA_ENV_FILE"], str(private_state / ".env"))
+        self.assertEqual(worker["env"]["KUJTESA_STATE_DIR"], str(private_state))
+        self.assertFalse(private_state.is_relative_to(backend))
         self.assertNotIn("DISCORD_TOKEN", worker["env"])
         self.assertEqual(apps["primeflow-discord"]["args"], "discord_bot.py")
 
