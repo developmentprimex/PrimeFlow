@@ -1440,10 +1440,18 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   planifikimit dhe listë me shumë përgjegjës. Përzgjedhësi i përbashkët tregon
   inicialet edhe në listën e hapur. Kontrollo kërkimin me iniciale dhe emër,
   si dhe përzgjedhjen te “Shto në Short” dhe “Cakto detyrën edhe te persona të tjerë”.
-  This Week dhe Next Week ruajnë datën e së hënës.
+  Në PX JAV, This Week është java e ardhshme që hap Short si parazgjedhje.
+  Next Week është java pas saj. Zgjedhjet ruajnë datën e së hënës dhe pika 8
+  i shfaq në raport me javën e hapur në Short. Shenja e vjetër J.T. pa datë
+  shfaqet si This Week për javën që hap Short si parazgjedhje.
+  Tabela e Short lexon pushimet nga `/common-entries/blocks`, si Weekly
+  Planner. Kontrollo që shenja PV të dalë te personi dhe datat përkatëse,
+  në të dyja qelizat për pushimin gjithëditor dhe sipas orarit për AM ose PM.
   Shënimet që kanë datën e javës së hapur në Short dalin në krye të listës
-  anësore “Shënime nga PX JAV”, me etiketën This Week. Kontrollo renditjen
-  kur ndërrohet java dhe kur ndryshohet shenja te pika 8.
+  anësore “Shënime nga PX JAV”, me etiketën This Week. Ato pa interval të
+  ruajtur theksohen me të kuqe dhe numërohen në krye. Pas vendosjes te një
+  person dhe një interval, etiketa tregon “Në plan”. Kontrollo renditjen kur
+  ndërrohet java, kur ndryshohet shenja te pika 8 dhe pas vendosjes në plan.
   Raporti PX JAV Kontrolli e lexon shenjën sipas datës së raportit dhe e
   shfaq në Excel, Word, PDF dhe në përmbledhjen e emailit. Kontrollo kalimin në javën e re
   dhe shënimet e vjetra me J.T.

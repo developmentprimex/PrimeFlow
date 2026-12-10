@@ -59,6 +59,7 @@ type PlacedTask = { task: ShortTask; assignments: Assignment[]; taskId: string; 
 const periods = ["am", "pm"] as const
 type Period = typeof periods[number]
 type Slot = { day: string; period: Period }
+type LeaveBlock = { user_id: string; start_date: string; end_date: string; full_day: boolean; start_time?: string | null; end_time?: string | null }
 type CellNote = { id: string; ownerId: string; ownerName: string; startDay: string; startPeriods: Period[]; due: Slot; content: string }
 type SlotRange = Slot & { through?: Slot | null; excluded?: Slot[] }
 type MoveTarget = { task: ShortTask; assignment: Assignment; column: string; slot?: Slot; range?: SlotRange; fill?: boolean; append?: boolean }
@@ -80,6 +81,17 @@ const slotIsIncluded = (range: SlotRange, slot: Slot) => {
 const hasWeekSlot = (days: string[], range: SlotRange | undefined) =>
   Boolean(range && days.some((day) => periods.some((period) => slotIsIncluded(range, { day, period }))))
 const weekSlots = (days: string[]): Slot[] => days.flatMap((day) => periods.map((period) => ({ day, period })))
+
+function leavePeriods(block: LeaveBlock): readonly Period[] {
+  if (block.full_day || !block.start_time || !block.end_time) return periods
+  const [startHour, startMinute] = block.start_time.split(":").map(Number)
+  const [endHour, endMinute] = block.end_time.split(":").map(Number)
+  const start = startHour * 60 + startMinute
+  const end = endHour * 60 + endMinute
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return periods
+  const noon = 12 * 60
+  return periods.filter((period) => period === "am" ? start < noon : end > noon)
+}
 
 function dragSlot(target: DragTarget, slot: Slot): Slot {
   return "taskId" in target || !target.slot ? slot : { ...slot, period: target.slot.period }
@@ -652,6 +664,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
   const [tableFailed, setTableFailed] = useState(false)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
+  const [leaveBlocks, setLeaveBlocks] = useState<LeaveBlock[]>([])
   const [revision, setRevision] = useState(0)
   const [open, setOpen] = useState(false)
   const [cellNote, setCellNote] = useState<CellNote | null>(null)
@@ -714,6 +727,23 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
     window.addEventListener("focus", load)
     return () => { controller.abort(); window.removeEventListener("focus", load) }
   }, [apiFetch, week, revision, selectionRevision])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const end = weekDays(week)[4]
+    async function loadLeave() {
+      try {
+        const response = await apiFetch(`/common-entries/blocks?start=${week}&end=${end}`, { signal: controller.signal })
+        if (!response.ok) throw new Error()
+        const blocks = await response.json() as LeaveBlock[]
+        if (!controller.signal.aborted) setLeaveBlocks(blocks)
+      } catch {
+        if (!controller.signal.aborted) setLeaveBlocks([])
+      }
+    }
+    void loadLeave()
+    return () => controller.abort()
+  }, [apiFetch, week])
 
   const sourceSaved = () => setRevision((value) => value + 1)
 
@@ -903,6 +933,18 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
 
   const days = weekDays(week)
   const slots = weekSlots(days)
+  const leaveCells = useMemo(() => {
+    const cells = new Set<string>()
+    const workdays = weekDays(week)
+    for (const block of leaveBlocks) {
+      const coveredDays = workdays.filter((day) => day >= block.start_date && day <= block.end_date)
+      const coveredPeriods = leavePeriods(block)
+      for (const day of coveredDays) {
+        for (const period of coveredPeriods) cells.add(meetingCell(day, period, block.user_id))
+      }
+    }
+    return cells
+  }, [leaveBlocks, week])
   const dragPreview = dragged && dragHover ? dragDestination(dragged, dragSlot(dragged, dragHover.slot), slots) : null
   const { sections, unplaced } = useMemo(() => arrangeWeek(week, cards, roster, departments), [week, cards, roster, departments])
   const { meetingsByCell, sharedMeetings, outsideMeetings, meetingDaysByUser } = useMemo(() => {
@@ -978,6 +1020,15 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
       return entry.user_id === pickedOwner?.id && (!range || hasWeekSlot(days, range))
     })
     .map((entry) => entry.task_id)))
+  const placedPxJavIds = new Set(cards.filter((card) => card.kind === "px_jav" && card.assignments.some((entry) =>
+    entry.user_id && hasWeekSlot(days, card.placement?.overrides[assignmentKey(entry)])))
+    .map((card) => card.reference_id))
+  const sidebarNotes = Array.isArray(pxJavNotes) ? pxJavNotes.map((note) => ({
+    ...note,
+    placed: placedPxJavIds.has(note.id),
+    needsPlacement: note.thisWeek && !loading && !failed && !placedPxJavIds.has(note.id),
+  })).sort((a, b) => Number(b.needsPlacement) - Number(a.needsPlacement) || Number(b.thisWeek) - Number(a.thisWeek)) : []
+  const notesToPlace = sidebarNotes.filter((note) => note.needsPlacement).length
   const visibleUnplaced = pickedOwner ? unplaced.filter((entry) => entry.assignments[0].user_id === pickedOwner.id) : unplaced
   const renderTask = (entry: PlacedTask, cell?: { column: string; slot: Slot }) => {
     const assignment = entry.assignments[0]
@@ -1132,7 +1183,9 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
                                   const isHover = visualHover && slotKey(visualHover) === slotKey(slot)
                                   const preview = dragHover?.column === column ? dragPreview : null
                                   const inPreview = Boolean(preview && slotIsIncluded(preview, slot))
-                                  const meetings = meetingsByCell.get(meetingCell(row.day, period, id)) ?? []
+                                  const cellKey = meetingCell(row.day, period, id)
+                                  const meetings = meetingsByCell.get(cellKey) ?? []
+                                  const onLeave = leaveCells.has(cellKey)
                                   const groups = row.periods[period].get(id) ?? []
                                   return <td key={id} className={cn(
                                     "relative space-y-1 border-b px-1.5 py-1.5 align-top",
@@ -1180,6 +1233,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
                                         ? `${slotLabel(preview)} – ${slotLabel(preview.through)}` : slotLabel(preview))
                                         : "Jashtë javës"}
                                     </span>}
+                                    {onLeave && <span className="inline-flex rounded border border-violet-300 bg-violet-100 px-2 py-0.5 text-xs font-semibold text-violet-900 dark:border-violet-700 dark:bg-violet-950 dark:text-violet-200">PV</span>}
                                     {meetings.map((meeting) => <ExternalMeetingCard key={meeting.id} meeting={meeting} />)}
                                     {groups.map((group) => group.title ? (
                                       <div key={group.id} className="min-w-0 rounded-md border bg-muted/60 p-1">
@@ -1192,7 +1246,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
                                         title="Shto shënim" aria-label={`Shto shënim për ${name}, ${slotLabel(slot)}`} onClick={openCellNote}>
                                         <Plus className="size-3.5" aria-hidden="true" />
                                       </button>
-                                    ) : meetings.length === 0 && groups.length === 0 && <span className="px-1 text-muted-foreground">—</span>}
+                                    ) : !onLeave && meetings.length === 0 && groups.length === 0 && <span className="px-1 text-muted-foreground">—</span>}
                                   </td>
                                 })}
                               </tr>
@@ -1209,13 +1263,18 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
         <aside className="min-w-0 space-y-3">
           <section aria-labelledby="short-px-jav-title" className="space-y-2 rounded-lg border bg-muted/30 p-3">
             <h3 id="short-px-jav-title" className="text-sm font-semibold">Shënime nga PX JAV</h3>
+            {notesToPlace > 0 && <p role="status" className="rounded-md bg-red-100 px-2 py-1.5 text-xs font-semibold text-red-900 dark:bg-red-950 dark:text-red-200">
+              {notesToPlace} për t’u vendosur këtë javë
+            </p>}
             {pxJavNotes === undefined && <p className="text-xs text-muted-foreground">Duke ngarkuar shënimet…</p>}
             {pxJavNotes === "error" && <p className="text-xs text-destructive">Shënimet nuk u ngarkuan.</p>}
-            {Array.isArray(pxJavNotes) && (pxJavNotes.length ? <ul className="max-h-64 space-y-1 overflow-y-auto">
-              {[...pxJavNotes].sort((a, b) => Number(b.thisWeek) - Number(a.thisWeek)).map((note) => (
+            {Array.isArray(pxJavNotes) && (sidebarNotes.length ? <ul className="max-h-64 space-y-1 overflow-y-auto">
+              {sidebarNotes.map((note) => (
                 <li key={note.id} draggable={!readOnly && !pending}
                   className={cn("flex items-center gap-1 rounded border p-1.5 text-xs", !readOnly && "cursor-grab",
-                    note.thisWeek ? "border-amber-400 bg-amber-50 dark:border-amber-600 dark:bg-amber-950" : "bg-background")}
+                    note.needsPlacement
+                      ? "border-red-400 border-s-4 border-s-red-600 bg-red-50 dark:border-red-700 dark:border-s-red-400 dark:bg-red-950"
+                      : "bg-background")}
                   onDragStart={(event) => {
                     event.dataTransfer.effectAllowed = "copy"
                     event.dataTransfer.setData("text/plain", note.id)
@@ -1223,11 +1282,15 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
                   }} onDragEnd={() => markDrag(null)}>
                   {!readOnly && <GripVertical className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
                   <div className="min-w-0 flex-1">
-                    {note.thisWeek && <span className="block text-[10px] font-semibold text-amber-900 dark:text-amber-200">This Week</span>}
+                    {note.thisWeek && <span className={cn("block text-[11px] font-semibold",
+                      note.needsPlacement ? "text-red-900 dark:text-red-200" : "text-muted-foreground")}>
+                      This Week{note.needsPlacement ? " · Pa vendosje" : note.placed ? " · Në plan" : ""}
+                    </span>}
                     <Link href={`/next-week-plan#ga-note-content-${note.id}`} draggable={false}
                       className="font-medium [overflow-wrap:anywhere] hover:underline">{note.label}</Link>
                   </div>
-                  {!readOnly && <button type="button" disabled={pending !== null} className="rounded p-1 hover:bg-muted"
+                  {!readOnly && <button type="button" disabled={pending !== null} className={cn("rounded p-1 hover:bg-muted",
+                    note.needsPlacement && "bg-red-100 text-red-900 hover:bg-red-200 dark:bg-red-900 dark:text-red-100 dark:hover:bg-red-800")}
                     aria-label={`Vendose në plan: ${note.label}`}
                     onClick={() => setNotePlacement({ note, ownerId: pickedOwner?.id ?? "", slot: { day: week, period: "am" } })}>
                     <CalendarDays className="size-4" aria-hidden="true" />

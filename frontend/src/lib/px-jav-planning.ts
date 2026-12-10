@@ -105,14 +105,15 @@ export function isPxJavCommentDeferred(comment: string | null | undefined, today
   const plan = pxJavCommentPlan(comment, referenceDay)
   return plan?.reviewDate ? today < plan.reviewDate : plan?.waiting === true
 }
-export function pxJavWeekChoice(note: PlanNote, week: string) {
-  const reviewWeek = note.planning_brief?.review_week
-  if (reviewWeek) {
-    if (reviewWeek === week) return "this"
-    if (reviewWeek === shiftDate(week, 7)) return "next"
-    return null
-  }
-  return note.next_week ? "next" : null
+export function pxJavReviewWeek(note: PlanNote, planningWeek: string) {
+  return note.planning_brief?.review_week ?? (note.next_week ? planningWeek : null)
+}
+
+export function pxJavWeekChoice(note: PlanNote, week: string, planningWeek = week) {
+  const reviewWeek = pxJavReviewWeek(note, planningWeek)
+  if (reviewWeek === week) return "this"
+  if (reviewWeek === shiftDate(week, 7)) return "next"
+  return null
 }
 export function pxJavPlanningUsers(value: string | null | undefined, users: UserLookup[]): string[] {
   return [...new Set((value || "").split(/[,;\n]/).flatMap((text) => {
