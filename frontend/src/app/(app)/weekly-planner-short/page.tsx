@@ -21,7 +21,7 @@ import { getPersonalTaskGroup } from "@/lib/common-personal-task"
 import { internalMeetingDateOn } from "@/lib/internal-meeting-list"
 import { getPlainMarkedText } from "@/lib/note-markup"
 import { personInitials } from "@/lib/person-initials"
-import { isPxJavCommentDeferred } from "@/lib/px-jav-planning"
+import { isPxJavCommentDeferred, pxJavReviewWeek } from "@/lib/px-jav-planning"
 import { taskDateKey } from "@/lib/task-calendar-date"
 import { dateObject, defaultShortWeek, monday, shiftDate } from "@/lib/weekly-planner-short-date"
 import type { Meeting, MeetingOccurrenceStatus, PlanNote, Task, User, UserLookup } from "@/lib/types"
@@ -43,6 +43,7 @@ type NoteActions = {
   pendingId: string | null
   users: UserLookup[]
   week: string
+  planningWeek: string
   today: string
   run: (id: string, patch: NotePatch) => Promise<boolean>
   saved: (id: string, patch: Partial<PlanNote>) => void
@@ -189,10 +190,11 @@ function findingText(value: string, fallback: string) {
 
 async function noteFindings(apiFetch: ApiFetch, week: string, today: string): Promise<Finding[]> {
   const end = shiftDate(week, 20)
+  const planningWeek = shiftDate(monday(today), 7)
   const notes = await request<PlanNote[]>(apiFetch, "/plan-notes?include_attachments=false")
   const candidates = notes.filter((note) => {
     if (note.status !== "OPEN" || note.is_converted_to_task) return false
-    const reviewWeek = note.planning_brief?.review_week
+    const reviewWeek = pxJavReviewWeek(note, planningWeek)
     if (reviewWeek === week || reviewWeek === shiftDate(week, 7)) return true
     if (reviewWeek && reviewWeek > week) return false
     return (!note.planned_for_date || note.planned_for_date <= end) &&
@@ -402,7 +404,7 @@ function PxJavFindingEditor({ note, actions }: { note: PlanNote; actions: NoteAc
       <TaskOneHMarkerEditor noteId={note.id} noteSource="plan-notes" marker={note.one_h_marker}
         markerByGa={note.one_h_marker_by_ga} markerComment={note.one_h_marker_comment}
         onSaved={(fields) => actions.saved(note.id, fields)} />
-      <PxJavWeekCheckboxes note={note} week={actions.week} disabled={busy}
+      <PxJavWeekCheckboxes note={note} week={actions.week} planningWeek={actions.planningWeek} disabled={busy}
         onChange={(week) => void actions.run(note.id, { review_week: week })} />
     </div>
     <PxJavPlanningEditor note={note} users={actions.users} disabled={busy}
@@ -865,6 +867,7 @@ function PointRow({ entries, result, canDecide, path, week, apiFetch, meetingLis
 function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetch; user: User }) {
   const confirm = useConfirm()
   const [today, setToday] = useState(() => taskDateKey(new Date().toISOString())!)
+  const planningWeek = shiftDate(monday(today), 7)
   const [data, setData] = useState<Week | null>(null)
   const [error, setError] = useState(false)
   const [discussions, setDiscussions] = useState<RecordedDiscussion[]>([])
@@ -1108,7 +1111,7 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
                           </ul>}
                         </div>
                       ) : undefined}
-                    noteActions={number === 8 ? { pendingId: pendingNoteId, users: noteUsers, week, today, run: updateNote, saved: applyNoteUpdate } : undefined}
+                    noteActions={number === 8 ? { pendingId: pendingNoteId, users: noteUsers, week, planningWeek, today, run: updateNote, saved: applyNoteUpdate } : undefined}
                   />
                 )
               })}
@@ -1119,7 +1122,7 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
       <WeeklyPlannerShortPlan week={week}
         confirmation={data?.confirmation} canManage={canDecide} selectionRevision={selectionRevision}
         pxJavNotes={findings[8] === "error" ? "error" : Array.isArray(findings[8]) ? findings[8].map(({ id, label, note }) => ({
-          id, label, thisWeek: note?.planning_brief?.review_week === week,
+          id, label, thisWeek: Boolean(note && pxJavReviewWeek(note, planningWeek) === week),
         })) : undefined}
         onPxJavPlaced={async (id) => {
           const saved = await request<PlanNote>(apiFetch, `/plan-notes/${id}`)

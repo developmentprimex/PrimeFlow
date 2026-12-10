@@ -2588,9 +2588,9 @@ export default function NextWeekPlanPage() {
       setTaskPriority("NORMAL")
     }
   }, [availablePriorityOptions, taskDialogNoteId, taskPriority])
-  const [currentWeek, setCurrentWeek] = React.useState(() => monday(primeFlowDateKey(new Date().toISOString())!))
+  const [planningWeek, setPlanningWeek] = React.useState(defaultShortWeek)
   React.useEffect(() => {
-    const refresh = () => setCurrentWeek(monday(primeFlowDateKey(new Date().toISOString())!))
+    const refresh = () => setPlanningWeek(defaultShortWeek())
     const interval = window.setInterval(refresh, 60_000)
     window.addEventListener("focus", refresh)
     return () => { window.clearInterval(interval); window.removeEventListener("focus", refresh) }
@@ -2632,7 +2632,7 @@ export default function NextWeekPlanPage() {
     }
     const matchesNextWeekFilter = (note: PlanNote) => {
       if (nextWeekFilter === "all") return true
-      const choice = pxJavWeekChoice(note, currentWeek)
+      const choice = pxJavWeekChoice(note, planningWeek)
       return nextWeekFilter === "unchecked" ? choice === null : choice === nextWeekFilter
     }
     const matchesSearchQuery = (note: PlanNote) => {
@@ -2704,7 +2704,7 @@ export default function NextWeekPlanPage() {
         return bCreated - aCreated
       })
     return sorted
-  }, [notes, currentWeek, taskStatusFilter, contentFilter, nextWeekFilter, deferredSearchQuery, noteTaskInfo, users, departments, projects])
+  }, [notes, planningWeek, taskStatusFilter, contentFilter, nextWeekFilter, deferredSearchQuery, noteTaskInfo, users, departments, projects])
 
   React.useEffect(() => {
     setNotesRenderLimit(INITIAL_NOTES_RENDER_LIMIT)
@@ -3770,7 +3770,7 @@ export default function NextWeekPlanPage() {
                           </div>
                         </td>
                         <td className="w-[104px] border border-slate-600 p-1 align-bottom">
-                          <PxJavWeekCheckboxes note={note} week={currentWeek} disabled={isSavingNextWeek || isClosed}
+                          <PxJavWeekCheckboxes note={note} week={planningWeek} disabled={isSavingNextWeek || isClosed}
                             onChange={(week) => void setNoteReviewWeek(note.id, week)} />
                         </td>
                         <td className="border border-slate-600 p-2 align-middle whitespace-nowrap w-[96px]" style={{ verticalAlign: 'bottom' }}>
