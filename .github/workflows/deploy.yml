@@ -403,6 +403,14 @@ jobs:
             "early_public=true" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
           }
 
+      - name: Prepare isolated Mira release
+        if: ${{ steps.changes.outputs.mira_restart == 'true' }}
+        shell: powershell
+        working-directory: backend
+        run: |
+          & 'B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe' -m scripts.deploy_mira_release prepare
+          if ($LASTEXITCODE -ne 0) { throw 'Mira preparation failed. The running bot was not stopped.' }
+
       - name: Plan GA assistant release
         id: ga_assistant
         if: ${{ steps.changes.outputs.backend_changed == 'true' }}
@@ -450,14 +458,6 @@ jobs:
           if errorlevel 1 exit /b 1
           call ..\deploy\test-backend.cmd
           if errorlevel 1 exit /b 1
-
-      - name: Prepare isolated Mira release
-        if: ${{ steps.changes.outputs.mira_restart == 'true' }}
-        shell: powershell
-        working-directory: backend
-        run: |
-          & 'B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe' -m scripts.deploy_mira_release prepare
-          if ($LASTEXITCODE -ne 0) { throw 'Mira preparation failed. The running bot was not stopped.' }
 
       - name: Apply Database Migrations
         if: ${{ steps.changes.outputs.backend_changed == 'true' }}
