@@ -81,6 +81,10 @@ api_router.include_router(mira_desktop_router, prefix="/mira-desktop", tags=["mi
 api_router.include_router(discord_voice_meetings_router, prefix="/discord/bot/voice-meetings", tags=["discord"])
 api_router.include_router(private_profile_photo_router, prefix="/profile-photo", tags=["profile-photo"])
 api_router.include_router(mira_memory_router, prefix="/mira-memory", tags=["mira-memory"])
+from app.api.routers.mira_note_ledger import router as mira_note_ledger_router
+api_router.include_router(mira_note_ledger_router, prefix="/mira-note-ledger", tags=["mira-memory"])
+from app.api.routers.mira_prompts import router as mira_prompts_router
+api_router.include_router(mira_prompts_router, prefix="/mira-prompts", tags=["mira-memory"])
 from app.api.routers.mira_host_bot import router as mira_host_bot_router
 from app.api.routers.mira import router as mira_router
 api_router.include_router(mira_host_bot_router, prefix="/discord/bot/mira-host", tags=["discord"])

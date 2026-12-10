@@ -36,20 +36,58 @@ def postgres_tools(major: int) -> dict[str, str]:
     raise RuntimeError(f"PostgreSQL {major} tools are missing. Set MIGRATION_POSTGRES_BIN on the runner.")
 
 
-def _run(stage, args, *, env, timeout, cwd=None, quiet=False):
+def _tail(text, limit=1500):
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", "replace")
+    text = (text or "").strip()
+    return text[-limit:]
+
+
+def _run(stage, args, *, env, timeout, cwd=None, quiet=False, log=None):
+    """Quiet tools still report why they failed, so a runner problem can be fixed from the job log.
+
+    Tools that keep a server running (pg_ctl start, with log=) must not get a pipe: the server inherits it
+    and the call would wait for it forever. Their failures are read from the log file instead."""
+    capture = quiet and log is None
     try:
         subprocess.run(
             args, env=env, cwd=cwd, timeout=timeout, check=True,
-            stdout=subprocess.DEVNULL if quiet else None,
-            stderr=subprocess.DEVNULL if quiet else None,
+            stdout=subprocess.PIPE if capture else subprocess.DEVNULL if quiet else None,
+            stderr=subprocess.STDOUT if capture else subprocess.DEVNULL if quiet else None,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
     except (OSError, subprocess.SubprocessError) as error:
+        output = getattr(error, "output", None)
+        details = _tail(output) if output else _tail(str(error)) if isinstance(error, OSError) else ""
+        if log is not None and Path(log).is_file():
+            details = (details + "\n" + _tail(Path(log).read_text(encoding="utf-8", errors="replace"))).strip()
+        if details:
+            print(f"{stage} output:\n{details}", file=sys.stderr, flush=True)
         raise RuntimeError(f"{stage} failed ({type(error).__name__}).") from None
 
 
 def _pg_environment():
     return {key: value for key, value in os.environ.items() if not key.upper().startswith("PG")}
+
+
+def _allow_postgres_tools(directory, env):
+    """Let initdb and postgres read the scratch folder when they drop administrator rights on Windows.
+
+    Python creates temporary folders for the owner only; under an elevated runner that owner is the
+    Administrators group, which PostgreSQL's restricted token cannot use. The current user keeps access."""
+    if os.name != "nt":
+        return
+    try:
+        row = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True, check=True,
+                             timeout=30, creationflags=subprocess.CREATE_NO_WINDOW).stdout.strip()
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError(f"Read the runner user failed ({type(error).__name__}).") from None
+    sid = row.rsplit(",", 1)[-1].strip().strip('"')
+    if not sid.startswith("S-1-"):
+        raise RuntimeError("Read the runner user failed (no SID).")
+    _run("Allow PostgreSQL tools to use the scratch folder", [
+        "icacls", str(directory), "/grant", f"*{sid}:(OI)(CI)F",
+    ], env=env, timeout=30, quiet=True)
 
 
 @contextmanager
@@ -74,7 +112,7 @@ def _scratch_database(tools, directory, env):
         _run("Start scratch PostgreSQL", [
             tools["pg_ctl"], "-D", str(cluster), "-l", str(log), "-w", "-t", "25", "-o",
             f"-h 127.0.0.1 -p {port} -c unix_socket_directories= -c shared_buffers=32MB -c max_connections=10", "start",
-        ], env=env, timeout=35, quiet=True)
+        ], env=env, timeout=35, quiet=True, log=log)
         yield sa.URL.create(
             "postgresql+psycopg2", username="postgres", password=password,
             host="127.0.0.1", port=port, database="postgres",
@@ -99,6 +137,7 @@ def rehearse(connection, source_url, current, head, backend):
 
     with tempfile.TemporaryDirectory(prefix="primeflow-migration-") as scratch:
         directory = Path(scratch).resolve()
+        _allow_postgres_tools(directory, env)
         archive = directory / "schema.dump"
         snapshot = connection.scalar(sa.text("SELECT pg_export_snapshot()"))
         _, parameters = connection.dialect.create_connect_args(source_url)

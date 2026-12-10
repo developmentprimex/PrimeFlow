@@ -35,6 +35,7 @@ from app.models.mira_host import (Mira1HEvent, Mira1HMeeting, Mira1HMention, Mir
 from app.models.task import Task
 from app.models.task_strike_event import TaskStrikeEvent
 from app.models.user import User
+from app.services import mira_prompts
 from app.services.mira_development_name import meeting_note_heading, meeting_title
 from app.services.mira_host_speech import speech_text as albanian_speech
 from app.services.discord_task_status import is_wfe, settled_for_questions
@@ -944,7 +945,7 @@ async def write_turn_notes(db: AsyncSession, meeting: Mira1HMeeting) -> None:
     if not wanted:
         return
     payload = {"model": settings.DISCORD_AI_MODEL, "store": False, "text": {"format": {"type": "json_object"}},
-               "input": [{"role": "system", "content": TURN_NOTES_SYSTEM},
+               "input": [{"role": "system", "content": await mira_prompts.text("host_turn_notes")},
                          {"role": "user", "content": json.dumps(wanted, ensure_ascii=False)}]}
     notes = json.loads(provider.output_text(await provider.request("responses", scope='host', json=payload))).get("notes") or {}
     for turn, _ in turns:

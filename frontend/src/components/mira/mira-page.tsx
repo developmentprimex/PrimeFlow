@@ -9,18 +9,22 @@ import { MiraMemoryPage } from "@/components/mira-memory/mira-memory-page"
 import { KnowledgeTab } from "@/components/mira/knowledge-tab"
 import { GaReportsTab } from "@/components/mira/ga-reports-tab"
 import { MiraReportInbox } from "@/components/mira/report-proposals"
+import { InstructionsTab } from "@/components/mira/instructions-tab"
+import { NotesLedgerTab } from "@/components/mira/notes-ledger-tab"
 import { MeetingNotes, UnlinkedNotes, type MeetingNote } from "@/components/mira/notes-tab"
 import { miraMeetingUrl, NotetakerTab, type MeetingSource } from "@/components/mira/notetaker-tab"
 import { SettingsTab } from "@/components/mira/settings-tab"
 import { clock, json, type HostStatus, type MiraTab } from "@/lib/mira"
 
 const ACCENT = "#2f5d8a"
-const TABS: { id: MiraTab; label: string }[] = [
+const TABS: { id: MiraTab; label: string; managers?: boolean }[] = [
   { id: "takimet", label: "Takimet" },
+  { id: "bz-shenimeve", label: "BZ i shënimeve" },
   { id: "raportet-ga", label: "Raportet e Ganës" },
   { id: "propozimet", label: "Propozimet" },
   { id: "knowledge", label: "Knowledge" },
   { id: "kujtesa", label: "Kujtesa" },
+  { id: "udhezimet", label: "Udhëzimet", managers: true },
   { id: "cilesimet", label: "Cilësimet" },
 ]
 
@@ -103,7 +107,7 @@ export function MiraPage() {
       </header>
 
       <div role="tablist" aria-label="Mira" className="flex gap-6 overflow-x-auto border-b text-sm">
-        {TABS.map((t) => (
+        {TABS.filter((t) => !t.managers || canManage).map((t) => (
           <button key={t.id} role="tab" aria-selected={tab === t.id} type="button"
             onClick={() => router.replace(t.id === "takimet" ? "/mira" : `/mira?tab=${t.id}`)}
             className={cn("-mb-px whitespace-nowrap border-b-2 pb-2.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
@@ -116,11 +120,13 @@ export function MiraPage() {
       {tab === "takimet" && (noteId ? <NoteMeeting key={noteId} id={noteId} /> :
         params.get("archive") === "1" ? <UnlinkedNotes /> :
           <NotetakerTab meetingId={params.get("meeting")} source={source} view={view} filter={params.get("filter")} />)}
+      {tab === "bz-shenimeve" && <NotesLedgerTab key={reportDate} initialDay={reportDate} />}
       {tab === "raportet-ga" && <GaReportsTab key={`${reportDate}:${gaReportId ?? ""}`}
         initialDate={reportDate} initialReportId={gaReportId} />}
       {tab === "propozimet" && <MiraReportInbox key={`${reportDate}:${proposalKind}`}
         initialDay={reportDate} initialKind={proposalKind} />}
       {tab === "knowledge" && <KnowledgeTab canManage={canManage} />}
+      {tab === "udhezimet" && <InstructionsTab canManage={canManage} />}
       {tab === "kujtesa" && <div className="-mx-4 md:-mx-8"><MiraMemoryPage itemId={params.get("item")} /></div>}
       {/* The form starts from the loaded settings; it remounts once they arrive. */}
       {tab === "cilesimet" && <SettingsTab key={status ? "ready" : "loading"} canManage={canManage} status={status}

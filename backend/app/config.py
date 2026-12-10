@@ -236,6 +236,10 @@ class Settings(BaseSettings):
     MIRA_MEMORY_MAX_ATTEMPTS: int = 5
     MIRA_MEMORY_WAIT_MINUTES: int = 15
     MIRA_MEMORY_CONTEXT_CHARS: int = 40000
+    # BZ i shënimeve: match open meeting points to the tasks, comments and PX Notes written after them.
+    MIRA_NOTE_LEDGER_AUTO_MATCH: bool = True
+    # Mira → Udhëzimet: read the instructions managers saved; off uses only the code text.
+    MIRA_PROMPTS_DYNAMIC: bool = True
     # Mira Host (test): a second Discord bot that speaks and leads the 1H meetings.
     # Off by default; even when on it only runs after /mira mbaj-takimet.
     MIRA_HOST_ENABLED: bool = False
