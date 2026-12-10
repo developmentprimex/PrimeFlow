@@ -1482,9 +1482,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   përgjegjësve në draft. Filtri i departamentit kufizon tabelën Short dhe
   listën e personave te Detyrat aktuale. Konfirmimi krijon detyrat e
   munguara nga PX JAV dhe PX Notes në të njëjtin transaksion, ruan intervalet
-  për detyrat reale dhe cakton nisjen nga intervali i parë. Kur detyra ka
-  nisur para javës që po konfirmohet, ruan Start Date dhe intervalet e javës
-  së mëparshme. Kontrollo një detyrë të enjten dhe të premten që vazhdon të
+  për detyrat reale dhe ruan Start Date dhe progresin kur detyra ka një
+  nisje ekzistuese. Nisja nga intervali i parë caktohet për detyrat e reja
+  ose pa Start Date. Kontrollo një detyrë të enjten dhe të premten që vazhdon të
   hënën. Ditët e punës pas nisjes pa interval marrin pauzë brenda javës që po
   konfirmohet. Për një detyrë të përbashkët me një
   rresht të vetëm, pauza përdor ditët e lira për të gjithë përgjegjësit.

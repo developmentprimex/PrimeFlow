@@ -1132,7 +1132,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
       {confirmation && <p className="text-sm text-muted-foreground">
         {confirmation.confirmed_at
           ? "Intervalet e ruajtura shfaqen në Weekly Planner me etiketën “Nga Short”."
-          : "Konfirmimi krijon detyrat që mungojnë dhe cakton nisjen nga intervali i parë, duke ruajtur nisjet e javëve të mëparshme. Ditët pa interval pas nisjes marrin pauzë brenda kësaj jave. Intervalet shfaqen në Weekly Planner me etiketën “Nga Short”."}
+          : "Konfirmimi ruan Start Date dhe progresin e detyrave ekzistuese. Detyrat e reja ose pa Start Date marrin nisjen nga intervali i parë. Ditët pa interval pas nisjes marrin pauzë brenda kësaj jave. Intervalet shfaqen në Weekly Planner me etiketën “Nga Short”."}
       </p>}
       {confirmation && !confirmation.confirmed_at && !tableFailed && unplaced.length > 0 &&
         <p className="text-sm text-muted-foreground">Cakto orarin për të gjitha detyrat në listën “Pa planifikuar” para konfirmimit.</p>}

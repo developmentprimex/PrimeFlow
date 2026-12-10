@@ -160,12 +160,16 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
         async with self.sessions() as db:
             user = await db.get(User, self.uid)
             task = Task(title="Work across both weeks", department_id=self.did, assigned_to=self.uid,
-                        start_date=start, due_date=due)
-            db.add(task)
+                        start_date=start, due_date=due, progress_percentage=35)
+            existing = Task(title="Work moved within the week", department_id=self.did, assigned_to=self.uid,
+                            start_date=note_slot_date(Slot(day=week, period="am")), due_date=due,
+                            progress_percentage=50)
+            db.add_all([task, existing])
             await db.commit()
 
             await place_task(week, task.id, PlaceTaskInput(day=thursday, period="pm", user_id=self.uid), db, user)
             await place_task(week, task.id, PlaceTaskInput(day=friday, period="am", user_id=self.uid, append=True), db, user)
+            await place_task(week, existing.id, PlaceTaskInput(day=friday, period="pm", user_id=self.uid), db, user)
             await confirm_week(week, db, user)
             await place_task(next_week, task.id, PlaceTaskInput(day=next_week, period="am", user_id=self.uid), db, user)
             await confirm_week(next_week, db, user)
@@ -173,6 +177,10 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             await db.refresh(task)
             self.assertEqual(task.start_date, start)
             self.assertEqual(task.due_date, due)
+            self.assertEqual(task.progress_percentage, 35)
+            await db.refresh(existing)
+            self.assertEqual(existing.start_date, note_slot_date(Slot(day=week, period="am")))
+            self.assertEqual(existing.progress_percentage, 50)
             self.assertIsNone(pause_until_on_day(task.pause_periods, thursday))
             self.assertIsNone(pause_until_on_day(task.pause_periods, friday))
             self.assertIsNotNone(pause_until_on_day(task.pause_periods, next_week + timedelta(days=1)))

@@ -55,6 +55,7 @@ async def convert_note(db, card, user, slots, ranges, notifications):
     tasks = list((await db.scalars(select(Task).where(origin == note.id, Task.is_active.is_(True))
         .order_by(Task.id).with_for_update())).all())
     by_owner = {task.assigned_to: task for task in tasks}
+    created_ids = set()
     if not tasks:
         text = re.sub(r"<br\s*/?>|</(?:p|div)>", "\n", note.content, flags=re.I)
         text = html.unescape(re.sub(r"<[^>]*>|\[\[/?(?:done|added|bold)\]\]", "", text))
@@ -86,6 +87,7 @@ async def convert_note(db, card, user, slots, ranges, notifications):
         ), db, user, short_notifications=notifications)
         tasks = list((await db.scalars(select(Task).where(origin == note.id, Task.is_active.is_(True)))).all())
         by_owner = {task.assigned_to: task for task in tasks}
+        created_ids = {task.id for task in tasks}
         for task in tasks:
             if task.one_h_marker:
                 task.one_h_marker_by_ga = note.one_h_marker_by_ga
@@ -96,9 +98,10 @@ async def convert_note(db, card, user, slots, ranges, notifications):
             [*(owner for owner in by_owner if owner is not None), *ids],
         )), actor_user_id=user.id)
         by_owner = {task.assigned_to: task for task in result.active_tasks}
+        created_ids = {task.id for task in result.created_tasks}
     if any(owner not in by_owner for owner in ids):
         raise HTTPException(409, "Përgjegjësit e shënimit nuk mund të caktoheshin.")
-    return by_owner
+    return by_owner, created_ids
 
 
 async def save_ranges(db, week_start, kind, reference, ranges, *, restricted=False):
@@ -120,8 +123,8 @@ async def save_ranges(db, week_start, kind, reference, ranges, *, restricted=Fal
 async def apply_confirmed_week(db, week_start, user):
     notifications = []
     week_slots = plan.workweek_slots(week_start)
-    week_begin = plan.note_slot_date(week_slots[0]).replace(hour=0)
     scheduled = defaultdict(set)
+    created_ids = set()
     leave = await plan.leave_slots_for_week(db, week_start)
 
     def interval_for(card, entry):
@@ -135,7 +138,8 @@ async def apply_confirmed_week(db, week_start, user):
             slots = [slot for slot in week_slots if any(interval.includes(slot) for interval in ranges.values())]
             if not ranges or not slots:
                 raise HTTPException(409, "Cakto përgjegjësit dhe intervalin e shënimit para konfirmimit.")
-            owners = await convert_note(db, card, user, slots, ranges, notifications)
+            owners, new_task_ids = await convert_note(db, card, user, slots, ranges, notifications)
+            created_ids.update(new_task_ids)
             converted = defaultdict(dict)
             for owner, interval in ranges.items():
                 task = owners[owner]
@@ -174,8 +178,8 @@ async def apply_confirmed_week(db, week_start, user):
         previous_start = task.start_date
         before = task_semantic_state(task)
         before_pauses = task.pause_periods or []
-        # Confirming a later week must preserve the work scheduled before it.
-        if dates and (previous_start is None or previous_start >= week_begin):
+        # A planning interval is independent of an existing task's recorded start.
+        if dates and (previous_start is None or task.id in created_ids):
             day, period = min(dates)
             task.start_date = plan.note_slot_date(plan.Slot(day=day, period=period))
         task.pause_periods = week_pause_periods(before_pauses, week_start, {day for day, _ in dates})
