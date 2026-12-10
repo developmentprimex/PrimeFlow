@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Requ
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from jose import jwt
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,12 +19,14 @@ from app.config import settings
 from app.db import get_db
 from app.models.enums import UserRole
 from app.models.meeting import Meeting
+from app.models.meeting_note import MeetingNotePage
 from app.models.meeting_recording import MeetingRecording as Recording, MeetingRecordingChunk as Chunk
+from app.models.meeting_session_summary import MeetingSessionSummary
 from app.models.user import User
 from app.models.project import Project
 from app.schemas.meeting_recording import LocalRecordingCreate, RecordingComplete, RecordingCreate, RecordingFailure, RecordingOut, RecordingUpdate
 from app.services.audit import add_audit_log
-from app.services.recording_session import recording_session_date, set_recording_session_page
+from app.services.recording_session import recording_session_date, recording_session_date_sql, set_recording_session_page
 from app.services.meeting_recording_storage import LocalMeetingStorage, StorageBusy, StorageError, durable_replace, recording_extension
 
 router = APIRouter()
@@ -133,34 +135,65 @@ async def create_recording_session(payload: RecordingCreate, db: AsyncSession, u
     return row
 
 
+def recordings_with_links(user):
+    page_id = case((MeetingSessionSummary.meeting_id.is_not(None), MeetingSessionSummary.note_page_id),
+                   else_=Meeting.note_page_id)
+    return (select(Recording, User.full_name, Meeting.title, Project.title, Meeting.client_id,
+                   Meeting.client_name, MeetingNotePage.id, MeetingNotePage.title)
+            .join(User, Recording.created_by == User.id)
+            .outerjoin(Meeting, Recording.meeting_id == Meeting.id)
+            .outerjoin(Project, Recording.project_id == Project.id)
+            .outerjoin(MeetingSessionSummary, and_(
+                MeetingSessionSummary.meeting_id == Recording.meeting_id,
+                MeetingSessionSummary.occurrence_date == recording_session_date_sql(),
+                MeetingSessionSummary.inherits_page.is_(False),
+                Meeting.meeting_type == "external", Meeting.is_training.is_(False),
+            ))
+            .outerjoin(MeetingNotePage, and_(MeetingNotePage.id == page_id,
+                                           MeetingNotePage.client_id.is_not_distinct_from(Meeting.client_id)))
+            .where(read_scope(user), Recording.deleted_at.is_(None)))
+
+
+async def recording_link_output(result):
+    row, author, meeting, project, client_id, client, page_id, page = result
+    return (await recording_output(row)).model_copy(update={
+        "recorded_by_name": author, "meeting_title": meeting, "project_title": project,
+        "meeting_client_id": client_id, "meeting_client_name": client,
+        "meeting_note_page_id": page_id, "meeting_note_page_title": page,
+    })
+
+
 @router.get("", response_model=list[RecordingOut])
 async def list_recordings(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
-                          db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
-    rows = (await db.execute(select(Recording, User.full_name, Meeting.title, Project.title)
-                            .join(User, Recording.created_by == User.id)
-                            .outerjoin(Meeting, Recording.meeting_id == Meeting.id)
-                            .outerjoin(Project, Recording.project_id == Project.id)
-                            .where(read_scope(user), Recording.deleted_at.is_(None)).order_by(Recording.created_at.desc()).offset(offset).limit(limit))).all()
-    return [(await recording_output(row)).model_copy(update={"recorded_by_name": name, "meeting_title": title, "project_title": project_title}) for row, name, title, project_title in rows]
+                          db: AsyncSession = Depends(get_db), user=Depends(get_current_user),
+                          unlinked_only: bool = False):
+    stmt = recordings_with_links(user)
+    if unlinked_only:
+        stmt = stmt.where(Recording.meeting_id.is_(None))
+    rows = (await db.execute(stmt.order_by(Recording.created_at.desc(), Recording.id).offset(offset).limit(limit))).all()
+    return [await recording_link_output(row) for row in rows]
 
 
 @router.get("/{recording_id}", response_model=RecordingOut)
 async def get_recording(recording_id: uuid.UUID, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
-    row = await load_recording(db, recording_id, user)
-    result = await recording_output(row)
-    result.recorded_by_name = await db.scalar(select(User.full_name).where(User.id == row.created_by))
-    result.meeting_title = await db.scalar(select(Meeting.title).where(Meeting.id == row.meeting_id)) if row.meeting_id else None
-    result.project_title = await db.scalar(select(Project.title).where(Project.id == row.project_id)) if row.project_id else None
-    return result
+    result = (await db.execute(recordings_with_links(user).where(Recording.id == recording_id))).one_or_none()
+    if result is None:
+        raise HTTPException(404, "Recording not found")
+    return await recording_link_output(result)
 
 
 @router.patch("/{recording_id}", response_model=RecordingOut)
 async def update_recording(recording_id: uuid.UUID, payload: RecordingUpdate,
-                           db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+                           db: AsyncSession = Depends(get_db), user=Depends(get_current_user),
+                           only_if_unlinked: bool = False):
     row = (await db.execute(select(Recording).where(
         Recording.id == recording_id, Recording.deleted_at.is_(None)).with_for_update())).scalar_one_or_none()
     if row is None:
         raise HTTPException(404, "Recording not found")
+    if only_if_unlinked and row.meeting_id is not None:
+        if row.meeting_id == payload.meeting_id and recording_session_date(row) == payload.occurrence_date:
+            return await get_recording(recording_id, db, user)
+        raise HTTPException(409, "Ky regjistrim është lidhur ndërkohë me një seancë tjetër.")
     # Every authenticated active account may rename shared recordings.
     previous_title = row.title
     if "project_id" in payload.model_fields_set:
@@ -189,8 +222,9 @@ async def update_recording(recording_id: uuid.UUID, payload: RecordingUpdate,
                   meeting_id=str(meeting_id) if meeting_id else None,
                   occurrence_date=day.isoformat() if day else None)
             row.meeting_id, row.occurrence_date = meeting_id, day
-    row.title = payload.title
-    audit(db, user, row, "recording_title_updated", previous_title=previous_title, title=row.title)
+    if payload.title is not None:
+        row.title = payload.title
+        audit(db, user, row, "recording_title_updated", previous_title=previous_title, title=row.title)
     await db.commit()
     await db.refresh(row)
     return await get_recording(recording_id, db, user)

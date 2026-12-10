@@ -55,6 +55,11 @@ export type MeetingOverviewRow = {
   last_session: string | null
   next_session: string | null
   counts: { open_notes: number; TODO: number; IN_PROGRESS: number; WAITING: number; DONE: number }
+  recording_day?: Pick<MeetingSession, "date" | "status">
+  recordings?: {
+    id: string; title: string; mime_type: string; status: string
+    occurrence_date: string; recording_started_at: string
+  }[]
 }
 
 export type MeetingSession = {

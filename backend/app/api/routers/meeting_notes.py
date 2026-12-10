@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
@@ -390,18 +390,22 @@ async def create_client(payload: MeetingClientCreate, db: AsyncSession = Depends
     return client
 
 @router.get("/overview")
-async def meetings_overview(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+async def meetings_overview(db: AsyncSession = Depends(get_db), user=Depends(get_current_user),
+                            include_recordings: bool = False, recording_date: date | None = None):
     """Meetings for the Takimet list with next session and task counts."""
     today = _today()
     recent = datetime.now(timezone.utc) - timedelta(days=45)
     with_notes = select(MeetingNote.meeting_id).distinct()
-    stmt = select(Meeting).where(_visible_meeting_filter()).where(
-        or_(
-            Meeting.recurrence_type.in_(("weekly", "monthly", "yearly")),
-            Meeting.starts_at >= recent,
-            Meeting.id.in_(with_notes),
-        )
-    )
+    criteria = [
+        Meeting.recurrence_type.in_(("weekly", "monthly", "yearly")),
+        Meeting.starts_at >= recent,
+        Meeting.id.in_(with_notes),
+    ]
+    if recording_date:
+        start = datetime.combine(recording_date, datetime.min.time(), tzinfo=_tz())
+        end = start + timedelta(days=1)
+        criteria.append(and_(Meeting.starts_at < end, or_(Meeting.starts_at >= start, Meeting.ends_at > start)))
+    stmt = select(Meeting).where(_visible_meeting_filter(), or_(*criteria))
     meetings = [m for m in (await db.execute(stmt)).scalars().all() if is_common_view_visible_meeting(m)]
     ids = [m.id for m in meetings]
     notes = (await db.execute(
@@ -419,6 +423,33 @@ async def meetings_overview(db: AsyncSession = Depends(get_db), user=Depends(get
         else:
             c[task_status] += 1
     participants = await manual_participant_ids(db, ids)
+    recording_day_meetings = set()
+    recording_day_status = {}
+    if recording_date:
+        recording_day_meetings = {m.id for m in meetings
+                                  if (not _is_recurring(m) or (_local_date(m.starts_at) or date.min) <= recording_date)
+                                  and meeting_occurs_on_date(m, recording_date, local_timezone=_tz())}
+        if recording_day_meetings:
+            recording_day_status = dict((await db.execute(
+                select(MeetingOccurrenceStatus.meeting_id, MeetingOccurrenceStatus.status)
+                .where(MeetingOccurrenceStatus.meeting_id.in_(recording_day_meetings),
+                       MeetingOccurrenceStatus.occurrence_date == recording_date)
+            )).all())
+    recordings_by_meeting = defaultdict(list)
+    if include_recordings and ids:
+        session_date = recording_session_date_sql()
+        recordings = await db.execute(
+            select(MeetingRecording.meeting_id, MeetingRecording.id, MeetingRecording.title,
+                   MeetingRecording.mime_type, MeetingRecording.status, session_date,
+                   MeetingRecording.recording_started_at)
+            .where(MeetingRecording.meeting_id.in_(ids), MeetingRecording.deleted_at.is_(None))
+            .order_by(session_date.desc(), MeetingRecording.recording_started_at.desc(), MeetingRecording.id)
+        )
+        for meeting_id, recording_id, title, mime_type, status, day, started_at in recordings:
+            recordings_by_meeting[meeting_id].append({
+                "id": recording_id, "title": title, "mime_type": mime_type, "status": status,
+                "occurrence_date": day, "recording_started_at": started_at,
+            })
     out = []
     for meeting in meetings:
         if _is_recurring(meeting):
@@ -437,6 +468,11 @@ async def meetings_overview(db: AsyncSession = Depends(get_db), user=Depends(get
             "last_session": last,
             "next_session": nxt,
             "counts": counts[meeting.id],
+            **({"recording_day": {
+                "date": recording_date,
+                "status": recording_day_status.get(meeting.id) or ("planned" if recording_date > today else None),
+            }} if recording_date and meeting.id in recording_day_meetings else {}),
+            **({"recordings": recordings_by_meeting[meeting.id]} if include_recordings else {}),
         })
     out.sort(key=lambda row: (row["next_session"] is None, row["next_session"] or date.max, row["meeting"]["title"].lower()))
     return out

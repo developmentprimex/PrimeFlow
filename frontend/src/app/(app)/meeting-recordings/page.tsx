@@ -2,8 +2,11 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { ArrowUpRight, CircleX, Link2, Pencil, Trash2 } from "lucide-react"
 import type { Department, Project } from "@/lib/types"
 import { RecordingProjectOptions } from "@/components/meeting-recordings/project-options"
+import { HistoryLinkCells } from "@/components/meeting-recordings/history-link-cells"
+import { dmy } from "@/lib/meeting-notes"
 import { RecorderPanel } from "@/components/meeting-recordings/recorder-panel"
 import { RecoverRetainedButton } from "@/components/meeting-recordings/recover-retained-button"
 import { useRecorder } from "@/components/meeting-recordings/recorder-provider"
@@ -23,6 +26,7 @@ export default function MeetingRecordingsPage() {
   const [loading, setLoading] = React.useState(true)
   const [deletingId, setDeletingId] = React.useState<string | null>(null)
   const [editingId, setEditingId] = React.useState<string | null>(null)
+  const [editingLinkId, setEditingLinkId] = React.useState<string | null>(null)
   const [projects, setProjects] = React.useState<Project[]>([])
   const [departments, setDepartments] = React.useState<Department[]>([])
   const [editProjectId, setEditProjectId] = React.useState("")
@@ -83,7 +87,7 @@ export default function MeetingRecordingsPage() {
     <Card><CardHeader className="flex flex-row items-center justify-between"><CardTitle>Historiku i regjistrimeve</CardTitle><Button variant="outline" disabled={loading} onClick={() => void load()}>Rifresko</Button></CardHeader>
       <CardContent className="space-y-4">
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        <div className="overflow-x-auto rounded-md border"><table aria-label="Historiku i regjistrimeve" className="w-full border-collapse text-left text-sm [&_th]:border-r [&_th]:px-3 [&_th]:py-3 [&_th:last-child]:border-r-0 [&_td]:border-r [&_td]:px-3 [&_td]:py-2 [&_td:last-child]:border-r-0"><thead className="bg-muted/70"><tr className="border-b"><th scope="col" className="w-14 text-center">Nr.</th><th scope="col">Titulli / takimi / projekti</th><th scope="col">Data / autori</th><th scope="col">Kohëzgjatja</th><th scope="col">Madhësia</th><th scope="col">Statusi</th><th scope="col">Veprimet</th></tr></thead>
+        <div className="overflow-x-auto rounded-md border"><table aria-label="Historiku i regjistrimeve" className="w-full border-collapse text-left text-sm [&_th]:border-r [&_th]:px-3 [&_th]:py-3 [&_th:last-child]:border-r-0 [&_td]:border-r [&_td]:px-3 [&_td]:py-2 [&_td:last-child]:border-r-0"><thead className="bg-muted/70"><tr className="border-b"><th scope="col" className="w-14 text-center">Nr.</th><th scope="col">Titulli / projekti</th><th scope="col">Takimi / seanca</th><th scope="col">Klienti / faqja e shënimeve</th><th scope="col">Data / autori</th><th scope="col">Kohëzgjatja</th><th scope="col">Madhësia</th><th scope="col">Statusi</th><th scope="col">Veprimet</th></tr></thead>
           <tbody>{rows.map((row, index) => <tr key={row.id} className="border-b align-top last:border-b-0 even:bg-muted/20 hover:bg-muted/40">
             <td className="text-center tabular-nums text-muted-foreground">{offset + index + 1}</td>
             <td className="p-2">{editingId === row.id ? <form className="min-w-56 space-y-2" onSubmit={event => { event.preventDefault(); void saveTitle(row) }}>
@@ -94,19 +98,61 @@ export default function MeetingRecordingsPage() {
               {projectsError && <p role="alert" className="text-sm text-destructive">{projectsError}</p>}
               <div className="flex gap-2"><Button size="sm" type="submit" disabled={savingTitle || !editTitle.trim()}>{savingTitle ? "Duke ruajtur…" : "Ruaj"}</Button><Button size="sm" type="button" variant="outline" disabled={savingTitle} onClick={() => setEditingId(null)}>Anulo</Button></div>
               {titleError && <p role="alert" className="text-sm text-destructive">{titleError}</p>}
-            </form> : <Link className="font-medium underline" href={`/meeting-recordings/${row.id}`}>{row.title}</Link>}<p className="text-xs text-muted-foreground">{recordingKindLabel(row.mime_type)}</p>{row.meeting_title && <p className="text-muted-foreground">{row.meeting_title}</p>}{row.project_id && <p className="text-muted-foreground">Projekti: <Link className="underline" href={`/projects/${row.project_id}`}>{row.project_title || row.project_id}</Link></p>}</td>
+            </form> : <Link className="font-medium underline" href={`/meeting-recordings/${row.id}`}>{row.title}</Link>}<p className="text-xs text-muted-foreground">{recordingKindLabel(row.mime_type)}</p>{row.project_id && <p className="text-muted-foreground">Projekti: <Link className="underline" href={`/projects/${row.project_id}`}>{row.project_title || row.project_id}</Link></p>}</td>
+            {editingLinkId === row.id ? <HistoryLinkCells recording={row}
+              onCancel={() => setEditingLinkId(null)} onLinked={updated => {
+                setRows(current => current.map(item => item.id === updated.id ? updated : item))
+                setEditingLinkId(null)
+              }} /> : <>
+              <td>{row.meeting_id ? <>
+                <Link className="font-medium underline underline-offset-2" href={`/meetings/${row.meeting_id}${row.occurrence_date ? `?date=${row.occurrence_date}` : ""}`}>
+                  {row.meeting_title || "Hap takimin"}
+                </Link>
+                {row.occurrence_date && <div className="text-xs tabular-nums text-muted-foreground">{dmy(row.occurrence_date)}</div>}
+              </> : <span className="text-muted-foreground">Pa takim</span>}</td>
+              <td>
+                {row.meeting_client_name && <div>{row.meeting_client_name}</div>}
+                {row.meeting_note_page_id && <Link className="text-xs font-medium underline underline-offset-2" href={`/meetings/pages/${row.meeting_note_page_id}`}>
+                  {row.meeting_note_page_title || "Hap faqen"}
+                </Link>}
+                {!row.meeting_client_name && !row.meeting_note_page_id && <span className="text-muted-foreground">—</span>}
+              </td>
+            </>}
             <td className="p-2">{new Date(row.created_at).toLocaleString("sq-AL")}<p className="text-muted-foreground">{row.recorded_by_name}</p></td>
             <td className="p-2 tabular-nums">{row.duration_seconds == null ? "—" : recordingTime(row.duration_seconds)}</td><td className="p-2">{recordingSize(row.size_bytes)}</td>
             <td className="p-2">{row.media_available === false ? <span className="text-destructive">Skedari nuk është i arritshëm</span> : RECORDING_STATUS[row.status]}{row.is_partial && <p className="text-amber-700">Pjesë e rikuperuar</p>}{row.error_message && <p className="max-w-64 text-destructive">{row.error_message}</p>}</td>
-            <td className="space-y-2 p-2"><Button asChild size="sm" variant="outline"><Link href={`/meeting-recordings/${row.id}`}>Open</Link></Button>
+            <td className="w-px align-middle">
+              <div className="flex items-center gap-0.5 [&_button]:focus-visible:ring-2 [&_a]:focus-visible:ring-2">
+                <Button asChild size="icon-sm" variant="ghost">
+                  <Link href={`/meeting-recordings/${row.id}`} aria-label={`Hap regjistrimin · ${row.title}`} title="Hap regjistrimin">
+                    <ArrowUpRight aria-hidden="true" />
+                  </Link>
+                </Button>
+                <Button type="button" size="icon-sm" variant="ghost"
+                  title={row.meeting_id ? "Ndrysho lidhjen" : "Lidh me takimin"}
+                  aria-label={`${row.meeting_id ? "Ndrysho lidhjen" : "Lidh me takimin"} · ${row.title}`}
+                  aria-pressed={editingLinkId === row.id} className={editingLinkId === row.id ? "bg-muted" : undefined}
+                  disabled={Boolean(editingLinkId) || savingTitle || deletingId !== null} onClick={() => setEditingLinkId(row.id)}>
+                  <Link2 aria-hidden="true" />
+                </Button>
+                <Button type="button" size="icon-sm" variant="ghost" title="Redakto regjistrimin" aria-label={`Redakto regjistrimin · ${row.title}`}
+                  disabled={savingTitle || deletingId !== null}
+                  onClick={() => { setEditingId(row.id); setEditTitle(row.title); setEditProjectId(row.project_id || ""); setTitleError("") }}>
+                  <Pencil aria-hidden="true" />
+                </Button>
+                {canDelete && ["READY", "FAILED"].includes(row.status) && <Button type="button" size="icon-sm" variant="ghost"
+                  className="text-destructive hover:text-destructive" title={deletingId === row.id ? "Duke fshirë…" : "Fshi regjistrimin"}
+                  aria-label={`Fshi regjistrimin · ${row.title}`} disabled={deletingId !== null || row.id === manifest?.id}
+                  onClick={() => void removeRecording(row)}><Trash2 aria-hidden="true" /></Button>}
+                {row.created_by === user?.id && row.id !== manifest?.id && !["READY", "FAILED"].includes(row.status) &&
+                  <Button type="button" size="icon-sm" variant="ghost" title="Braktis sesionin" aria-label={`Braktis sesionin · ${row.title}`}
+                    disabled={saving} onClick={async () => {
+                      if (!window.confirm("Braktis këtë sesion të papërfunduar? Mos e përdorni për një regjistrim aktiv në një pajisje tjetër.")) return
+                      await discard(row.id)
+                      await load()
+                    }}><CircleX aria-hidden="true" /></Button>}
+              </div>
               <RecoverRetainedButton recording={row} />
-              <Button size="sm" variant="outline" className="ml-2" disabled={savingTitle || deletingId !== null} onClick={() => { setEditingId(row.id); setEditTitle(row.title); setEditProjectId(row.project_id || ""); setTitleError("") }}>Edit</Button>
-              {canDelete && ["READY", "FAILED"].includes(row.status) && <Button size="sm" variant="destructive" className="ml-2" disabled={deletingId !== null || row.id === manifest?.id} onClick={() => void removeRecording(row)}>{deletingId === row.id ? "Deleting…" : "Delete"}</Button>}
-              {row.created_by === user?.id && row.id !== manifest?.id && !["READY", "FAILED"].includes(row.status) && <Button size="sm" variant="ghost" disabled={saving} onClick={async () => {
-                if (!window.confirm("Braktis këtë sesion të papërfunduar? Mos e përdorni për një regjistrim aktiv në një pajisje tjetër.")) return
-                await discard(row.id)
-                await load()
-              }}>Braktis</Button>}
             </td>
           </tr>)}</tbody>
         </table></div>

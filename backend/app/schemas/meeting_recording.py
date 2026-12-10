@@ -40,7 +40,7 @@ class LocalRecordingCreate(RecordingCreate):
 
 
 class RecordingUpdate(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
+    title: str | None = Field(default=None, min_length=1, max_length=200)
     project_id: UUID | None = None
     # Takimet: link an existing recording to its meeting (sent only when changed).
     meeting_id: UUID | None = None
@@ -50,7 +50,7 @@ class RecordingUpdate(BaseModel):
     @field_validator("title")
     @classmethod
     def title_not_blank(cls, value):
-        if not value.strip():
+        if value is None or not value.strip():
             raise ValueError("Title is required")
         return value.strip()
 
@@ -93,5 +93,9 @@ class RecordingOut(BaseModel):
     error_message: str | None
     recorded_by_name: str | None = None
     meeting_title: str | None = None
+    meeting_client_id: UUID | None = None
+    meeting_client_name: str | None = None
+    meeting_note_page_id: UUID | None = None
+    meeting_note_page_title: str | None = None
     project_title: str | None = None
     media_available: bool | None = None

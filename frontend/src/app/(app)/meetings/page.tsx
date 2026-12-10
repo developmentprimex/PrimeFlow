@@ -4,14 +4,16 @@ import { meetingTranslator } from "@/lib/meeting-notes-language"
 
 import * as React from "react"
 import Link from "next/link"
-import { Search } from "lucide-react"
+import { ArrowRight, Check, Search } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/lib/auth"
 import { dmy, isoDate, KIND_LABEL, readError, userInitials, userName, type MeetingKind, type MeetingNotePage, type MeetingOverviewRow } from "@/lib/meeting-notes"
 import { isIncludedOverviewMeeting, isOptionalOverviewMeeting } from "@/lib/meeting-notes-overview"
 import { meetingClientLabel } from "@/lib/meeting-client-label"
-import { isRecurringOverviewMeeting, meetingOverviewDateTime } from "@/lib/meeting-overview-columns"
+import { isRecurringOverviewMeeting, meetingOverviewDateTime, sortMeetingOverviewRows } from "@/lib/meeting-overview-columns"
+import { RECORDING_STATUS, recordingKindLabel } from "@/lib/recording-types"
 import { useUsersMap } from "@/components/meeting-notes/use-lookups"
+import { LinkRecordingDialog } from "@/components/meeting-recordings/link-recording-dialog"
 import type { MeetingClientSelection } from "@/components/meeting-notes/client-picker"
 import { StatusLegend } from "@/components/meeting-notes/status-legend"
 import { Button } from "@/components/ui/button"
@@ -35,6 +37,40 @@ function CountChip({ value, color, alwaysColored = false }: { value: number; col
   return <span className={`inline-flex h-[26px] min-w-[34px] items-center justify-center border border-slate-600 text-[13px] font-bold ${value > 0 || alwaysColored ? color : "bg-white text-neutral-400"}`}>{value}</span>
 }
 
+function MeetingRecordings({ recordings, english }: {
+  recordings: MeetingOverviewRow["recordings"]
+  english: boolean
+}) {
+  const t = meetingTranslator(english)
+  if (!recordings) return <span className="text-muted-foreground">—</span>
+  if (!recordings.length) return <span className="text-xs text-muted-foreground">{t("Pa regjistrim")}</span>
+
+  const links = recordings.map(recording => {
+    const time = new Date(recording.recording_started_at).toLocaleTimeString("en-GB", {
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    })
+    return <div key={recording.id}>
+      <Link href={`/meeting-recordings/${recording.id}`} title={recording.title}
+        className="flex items-center gap-1.5 font-semibold text-emerald-800 underline underline-offset-2">
+        <Check aria-hidden="true" className="size-4 shrink-0" />
+        <span className="min-w-0 truncate">{recording.title}</span>
+      </Link>
+      <div className="ml-[22px] text-xs text-muted-foreground">
+        <span className="whitespace-nowrap">
+          {dmy(recording.occurrence_date)} · {recordingKindLabel(recording.mime_type, english)} · <time title={t("Ora e nisjes")} dateTime={recording.recording_started_at}>{time}</time>
+        </span>
+        {recording.status !== "READY" && <div>{t(RECORDING_STATUS[recording.status] ?? recording.status)}</div>}
+      </div>
+    </div>
+  })
+
+  if (links.length === 1) return links[0]
+  return <details>
+    <summary className="cursor-pointer text-xs font-semibold text-emerald-800">{recordings.length} {t("regjistrime")}</summary>
+    <div className="mt-2 space-y-2">{links}</div>
+  </details>
+}
+
 export default function MeetingsPage() {
   const { apiFetch } = useAuth()
   const users = useUsersMap()
@@ -47,6 +83,7 @@ export default function MeetingsPage() {
   const [query, setQuery] = React.useState("")
   const [clientFilter, setClientFilter] = React.useState("")
   const [editor, setEditor] = React.useState<{ kind: "client" | "page"; meetingId: string } | null>(null)
+  const [linkMeeting, setLinkMeeting] = React.useState<MeetingOverviewRow["meeting"] | null>(null)
   const [clientOptions, setClientOptions] = React.useState<{ id: string; name: string }[]>([])
   const [clientOptionsError, setClientOptionsError] = React.useState("")
   const [newClientName, setNewClientName] = React.useState("")
@@ -77,7 +114,7 @@ export default function MeetingsPage() {
 
   React.useEffect(() => {
     let active = true
-    void apiFetch("/meeting-notes/overview", { cache: "no-store" }).then(async (response) => {
+    void apiFetch("/meeting-notes/overview?include_recordings=true", { cache: "no-store" }).then(async (response) => {
       if (!response.ok) throw new Error(await readError(response, "Takimet nuk u ngarkuan."))
       const data = (await response.json()) as MeetingOverviewRow[]
       if (active) { setRows(data); setError("") }
@@ -109,6 +146,7 @@ export default function MeetingsPage() {
     const pageTitle = pagesById.get(row.note_page_id ?? "")?.title ?? ""
     return `${row.meeting.title} ${client} ${meetingClientLabel(client)} ${pageTitle}`.toLocaleLowerCase("sq").includes(search)
   })
+  const ordered = sortMeetingOverviewRows(visible, today)
   const count = (key: Tab) => clientRows.filter((row) => key === "ALL" || row.kind === key).length
   const visiblePages = pages.filter((page) => (!clientFilter || page.client_id === clientFilter)
     && (!search || `${page.title} ${page.client_name ?? ""}`.toLocaleLowerCase("sq").includes(search)))
@@ -239,30 +277,48 @@ export default function MeetingsPage() {
 
     {error && <p role="alert" className="text-sm text-destructive">{t(error)}</p>}
     {loading ? <p role="status" className="text-sm text-muted-foreground">{t("Duke ngarkuar…")}</p> : <div className="overflow-x-auto rounded-md border-2 border-slate-700 bg-white">
-      <table className="w-full min-w-[1320px] border-collapse text-sm">
+      <table className="w-full min-w-[1480px] border-collapse text-sm">
         <thead><tr>
           <th className={`${th} w-10`}>{t("NR")}</th><th className={th}>{t("TAKIMI")}</th>
           <th className={`${th} w-44`}>{t("DATA / ORA")}</th>
+          <th className={`${th} w-60 min-w-56`}>{t("REGJISTRIMI")}</th>
           <th className={`${th} w-40`}>{t("PJESËMARRËSIT")}</th>
           <th className={`${th} w-28`}>{t("SHËNIME TË HAPURA")}</th>
           <th className={`${th} w-20`}>{t("LLOJI")}</th>
           <th className={`${th} w-28`}>{t("KLIENTI")}</th><th className={`${th} w-40`}>{t("FAQJA E SHËNIMEVE")}</th>
           <th className={`${th} w-32`}>{t("E RADHËS")}</th><th className={`${th} w-[210px]`}>{t("DETYRAT")}</th>
         </tr></thead>
-        <tbody>{visible.map((row, index) => {
+        <tbody>{ordered.map(({ row, section }, index) => {
           const client = row.meeting.client_name
           const linkedPage = pagesById.get(row.note_page_id ?? "")
           const clientPages = pages.filter((page) => page.client_id === (row.meeting.client_id ?? null))
           const savingRow = savingRows.has(row.meeting.id)
           const isToday = row.next_session === today
           const participants = [...new Set(row.meeting.participant_ids || [])]
-          return <tr key={row.meeting.id} className={isToday ? "bg-slate-50" : undefined}>
+          const startsSection = section !== "upcoming" && ordered[index - 1]?.section !== section
+          return <React.Fragment key={row.meeting.id}>
+          {startsSection && <tr>
+            <td colSpan={11} className="border border-slate-600 bg-slate-100 px-2 py-2 font-semibold">
+              {t(section === "past" ? "Takimet e kaluara" : "Takimet pa datë")}
+            </td>
+          </tr>}
+          <tr className={isToday ? "bg-slate-50" : undefined}>
             <td className={`${td} font-bold text-muted-foreground`}>{index + 1}</td>
             <td className={td}>
               <Link href={`/meetings/${row.meeting.id}`} className="font-semibold underline underline-offset-[3px]">{row.meeting.title}</Link>
               <div className="mt-0.5 text-xs text-muted-foreground">{frequency(row)}</div>
             </td>
             <td className={`${td} whitespace-nowrap tabular-nums`}>{meetingOverviewDateTime(row)}</td>
+            <td className={td}><div className="grid max-w-[15rem] grid-cols-[minmax(0,1fr)_auto] items-start gap-1.5">
+              <div className="min-w-0 self-center">
+                <MeetingRecordings recordings={row.recordings} english={tab === "EXTERNAL"} />
+              </div>
+              <Button type="button" size="icon-sm" variant="ghost" onClick={() => setLinkMeeting(row.meeting)}
+                aria-label={`${t("Lidh regjistrim")} · ${row.meeting.title} · ${meetingOverviewDateTime(row)}`}
+                title={t("Lidh regjistrim")} className="size-6 text-slate-600 focus-visible:ring-2 focus-visible:ring-slate-500">
+                <ArrowRight aria-hidden="true" className="size-4" />
+              </Button>
+            </div></td>
             <td className={td}>{row.meeting.all_participants || participants.length ? <span title={participants.map((id) => userName(users, id)).join(", ")}>
               {row.meeting.all_participants ? "ALL" : participants.map((id) => userInitials(users, id)).join(", ")}
             </span> : <span className="text-neutral-400">—</span>}</td>
@@ -302,11 +358,25 @@ export default function MeetingsPage() {
               <span title="DONE"><CountChip value={row.counts.DONE} color="bg-green-200" alwaysColored /></span>
             </div></td>
           </tr>
+          </React.Fragment>
         })}</tbody>
       </table>
       {!visible.length && <p className="p-4 text-center text-sm text-muted-foreground">{t("Nuk ka takime për këtë filtër.")}</p>}
     </div>}
     <StatusLegend withNotes={false} english={tab === "EXTERNAL"} />
+    {linkMeeting && <LinkRecordingDialog meetingId={linkMeeting.id} meetingTitle={linkMeeting.title} english={tab === "EXTERNAL"}
+      onClose={() => setLinkMeeting(null)} onLinked={recording => {
+        const occurrenceDate = recording.occurrence_date ?? isoDate(new Date(recording.recording_started_at))
+        setRows(current => current.map(row => row.meeting.id === recording.meeting_id
+          ? { ...row, recordings: [
+            { ...recording, occurrence_date: occurrenceDate },
+            ...(row.recordings ?? []).filter(item => item.id !== recording.id),
+          ].sort((a, b) => b.occurrence_date.localeCompare(a.occurrence_date)
+            || Date.parse(b.recording_started_at) - Date.parse(a.recording_started_at) || a.id.localeCompare(b.id)) }
+          : row))
+        setLinkMeeting(null)
+        toast.success(t("Regjistrimi u lidh me takimin."))
+      }} />}
     <Dialog open={!!editor} onOpenChange={(open) => { if (!open && !savingEdit) setEditor(null) }}>
       <DialogContent onCloseAutoFocus={(event) => {
         event.preventDefault()

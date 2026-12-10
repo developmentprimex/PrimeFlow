@@ -2226,6 +2226,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   shënimet e mbyllura dhe ato me detyra të krijuara (të cilat numërohen te Detyrat).
   Këto kolona nuk shtohen automatikisht te detajet, Historia e klientit,
   Regjistrimet ose raportet; API-ja dhe caktimet e pjesëmarrësve nuk ndryshojnë.
+  Tabela Takimet renditet sipas datës dhe orës që shfaq. Sot dhe takimet e
+  ardhshme dalin në rend rritës, takimet e kaluara në rend zbritës, dhe ato
+  pa datë në fund.
 - Lista Takimet përjashton plotësisht interne PARA/PAS (lidhjet
   `pre_external_meeting_id` / `paired_external_meeting_id`), edhe nga kërkimi,
   numërimet. Eksterne fizike me tonin `outlook-blue` mbeten të fshehura në listë;
@@ -2235,6 +2238,34 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   përdoret edhe për lidhjen e regjistrimit me takim te Regjistrimet: mos e
   filtro globalisht, sepse do të hiqte takime nga ajo përzgjedhje. Detajet,
   seancat dhe historia e klientit mbeten të arritshme për takimet e fshehura.
+- Te Regjistrimet → Ndrysho lidhjen me seancën, lista përdor formatin Data /
+  Ora të Takimeve pranë titullit. Lidhja aktuale paraqitet veçmas dhe
+  `recording_date` identifikon takimet e ditës së regjistrimit me statusin e
+  seancës. Seancat e anuluara të kësaj dite çaktivizohen te sugjerimet.
+  Lidhja aktuale duket edhe me formularin të mbyllur. Takimet e së njëjtës
+  ditë shfaqen drejtpërdrejt, ndërsa datat e tjera hapen sipas kërkesës.
+  Nëse përputhen edhe data dhe ora, lista
+  shton fillimin e ID-së së takimit. Kontrollo zgjedhjen mes titujve identikë,
+  si dhe ruajtjen e ID-së dhe datës së seancës së zgjedhur.
+  Historiku i regjistrimeve lejon zgjedhjen e klientit, takimit, datës dhe
+  faqes së shënimeve direkt në rresht kur hapet veprimi i lidhjes.
+  Në pamjen normale shfaqen vlerat e ruajtura te Takimi / seanca dhe
+  Klienti / faqja e shënimeve. Zgjedhësi i takimit nxjerr në krye datën e
+  regjistrimit dhe kërkon edhe në datat e tjera, brenda filtrit të klientit.
+  Faqja e përbashkët për një seancë eksterne zgjidhet nga faqet e atij
+  klienti. API-ja e regjistrimeve kthen klientin dhe faqen e lidhur.
+- Kolona Regjistrimi te Takimet kërkon `include_recordings=true` nga
+  `/meeting-notes/overview` dhe lidh regjistrimet sipas `meeting_id`.
+  Çdo lidhje tregon datën e seancës dhe orën e nisjes së regjistrimit.
+  Për regjistrimet e vjetra pa datë seance përdoret data lokale e nisjes.
+  Kontrollo zero, një dhe disa regjistrime,
+  rilidhjen, përjashtimin e regjistrimeve të fshira dhe hapjen e lidhjes
+  së saktë kur dy takime kanë të njëjtin titull.
+  Veprimi “Lidh regjistrim” te kjo kolonë ngarkon regjistrimet pa takim
+  dhe përdor të njëjtën API për datën e seancës dhe faqen e shënimeve.
+  Kontrollo përditësimin e Takimeve, Regjistrimeve, detajit të seancës dhe
+  Historisë së klientit, si dhe rastin kur dikush tjetër e lidh regjistrimin
+  ndërsa përzgjedhësi është i hapur.
 - Shtyrja, mbyllja, strike-et dhe ndryshimet e afateve mund të ndikojnë te
   Realization, bazat e planit, numërimet dhe raportet, përveç paraqitjes së taskut.
 - Kopjet historike/snapshot-et nuk krahasohen si të dhëna live. SHTYPI Today

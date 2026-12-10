@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { RecordingSessionFields, useRecordingSession } from "@/components/meeting-recordings/session-fields"
+import { RecordingMeetingLink } from "@/components/meeting-recordings/recording-meeting-link"
 import Link from "next/link"
 import { useParams } from "next/navigation"
 import { ArrowLeft, Eye, EyeOff, ImagePlus, ListTodo, Save } from "lucide-react"
@@ -104,9 +104,7 @@ export default function RecordingDetailPage() {
     {row && <Card><CardHeader><CardTitle>{row.title}</CardTitle></CardHeader><CardContent className="space-y-4">
       <p>{row.description}</p><p className="text-sm text-muted-foreground">{new Date(row.created_at).toLocaleString("sq-AL")} · {row.recorded_by_name} · {RECORDING_STATUS[row.status]}</p>
       {row.project_id && <p className="text-sm">Projekti: <Link className="underline" href={`/projects/${row.project_id}`}>{row.project_title || row.project_id}</Link></p>}
-      <LinkMeeting key={`${row.id}:${row.meeting_id}:${row.occurrence_date}`} recording={row} onLinked={setRow} />
-      {row.meeting_id ? <p className="text-sm">Takimi: <Link className="font-medium underline" href={`/meetings/${row.meeting_id}${row.occurrence_date ? `?date=${row.occurrence_date}` : ""}`}>{row.meeting_title || "Hap takimin"}</Link></p>
-        : row.meeting_title && <p className="text-sm">Takimi: {row.meeting_title}</p>}
+      <RecordingMeetingLink key={`${row.id}:${row.meeting_id}:${row.occurrence_date}`} recording={row} onLinked={setRow} />
       {row.is_partial && <p role="alert" className="text-sm text-amber-700 dark:text-amber-300">Pjesë e rikuperuar nga një regjistrim i ndërprerë. Fundi i takimit mund të mungojë.</p>}
       <div className="flex flex-wrap items-center gap-3">
         <p className="text-sm">{recordingKindLabel(row.mime_type)} · {recordingTime(row.duration_seconds)} · {recordingSize(row.size_bytes)} · {row.mime_type}{!audioOnly && row.video_width && row.video_height ? ` · ${row.video_width} × ${row.video_height}` : ""}</p>
@@ -145,54 +143,4 @@ export default function RecordingDetailPage() {
       void media.play().catch(() => setError("Shtyp luaj për të dëgjuar citimin."))
     } : undefined} />}
   </div>
-}
-
-/** Takimet: link a recording made without a meeting to the right meeting. */
-function LinkMeeting({ recording, onLinked }: { recording: MeetingRecording; onLinked: (row: MeetingRecording) => void }) {
-  const { apiFetch } = useAuth()
-  const [open, setOpen] = React.useState(!recording.meeting_id)
-  const [meetings, setMeetings] = React.useState<{ id: string; title: string }[]>([])
-  const [meetingId, setMeetingId] = React.useState(recording.meeting_id || "")
-  const [day, setDay] = React.useState(recording.occurrence_date || "")
-  const session = useRecordingSession(open ? meetingId : "", day)
-  const [saving, setSaving] = React.useState(false)
-  React.useEffect(() => {
-    if (!open) return
-    let active = true
-    void apiFetch("/meeting-notes/overview").then(async response => {
-      if (!response.ok) return
-      const rows = (await response.json()) as { meeting: { id: string; title: string } }[]
-      if (active) setMeetings(rows.map(r => r.meeting).sort((a, b) => a.title.localeCompare(b.title, "sq")))
-    }).catch(() => {})
-    return () => { active = false }
-  }, [apiFetch, open])
-  const link = async () => {
-    if (!meetingId) return
-    setSaving(true)
-    try {
-      onLinked(await recordingJson(await apiFetch(`/meeting-recordings/${recording.id}`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
-          title: recording.title, meeting_id: meetingId, ...session.registration,
-        }),
-      })))
-      toast.success("Regjistrimi u lidh me takimin.")
-    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)) }
-    finally { setSaving(false) }
-  }
-  return <details className="rounded-md border px-3 py-2 text-sm" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer">{recording.meeting_id ? "Ndrysho lidhjen me seancën" : "Lidh me një takim"}</summary>
-    <div className="mt-3 grid items-end gap-3 md:grid-cols-3">
-    <div className="space-y-2">
-    <label htmlFor="link-meeting">Takimi</label>
-    <select id="link-meeting" className="h-9 w-full rounded-md border bg-background px-3 text-sm" value={meetingId}
-      disabled={saving} onChange={e => { setMeetingId(e.target.value); setDay("") }}>
-      <option value="">Zgjidh takimin…</option>{meetings.map(m => <option key={m.id} value={m.id}>{m.title}</option>)}
-      {recording.meeting_id && !meetings.some(m => m.id === recording.meeting_id) &&
-        <option value={recording.meeting_id}>{recording.meeting_title || "Takimi i lidhur"}</option>}
-    </select>
-    </div>
-    {meetingId && <RecordingSessionFields session={session} idPrefix="link-recording" disabled={saving} setDay={setDay} allowOtherDate />}
-    <Button size="sm" variant="outline" disabled={!meetingId || !session.ready || saving} onClick={() => void link()}>Ruaj lidhjen</Button>
-    </div>
-  </details>
 }
