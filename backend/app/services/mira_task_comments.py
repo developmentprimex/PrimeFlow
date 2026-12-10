@@ -200,6 +200,9 @@ def report_reason_labels():
 async def extract(segments, day, *, one_h=False, slot=None, period=None):
     from app.services import discord_voice_openai as ai
 
+    from app.services import mira_prompts
+
+    base_rules = await mira_prompts.text('task_comments')
     by_sequence = {r.sequence: r for r in segments}
     serialized = [json.dumps({'segment': row.sequence, 'speaker': row.speaker_name,
                             'text': row.transcript}, ensure_ascii=False) for row in segments]
@@ -208,7 +211,7 @@ async def extract(segments, day, *, one_h=False, slot=None, period=None):
     batches = [batch if index == 0 else batches[index - 1][-4:] + batch for index, batch in enumerate(batches)]
 
     async def run(batch):
-        fields, rules = REPORT_FIELDS, RULES
+        fields, rules = REPORT_FIELDS, base_rules
         if one_h:
             reasons = report_reason_labels()
             fields = {**fields,

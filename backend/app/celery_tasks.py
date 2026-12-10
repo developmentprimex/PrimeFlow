@@ -175,6 +175,12 @@ def process_mira_memory():
     return _run_async(process())
 
 
+@celery_app.task(name="app.celery_tasks.process_mira_note_ledger")
+def process_mira_note_ledger():
+    from app.jobs.mira_note_ledger import process_mira_note_ledger as process
+    return _run_async(process())
+
+
 @celery_app.task(name="app.celery_tasks.process_recording_analyses")
 def process_recording_analyses():
     from app.jobs.recording_analysis import process_recording_analyses as process

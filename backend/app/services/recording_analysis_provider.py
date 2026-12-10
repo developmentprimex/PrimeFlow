@@ -17,6 +17,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 from app.config import settings
 from app.api.routers.speech import ALBANIAN_TRANSCRIPTION_PROMPT
+from app.services import mira_prompts
 from app.services.discord_voice_openai import albanian_date, request
 
 SEGMENT_SECONDS = 300
@@ -89,9 +90,9 @@ def clean_transcript(text):
     return ' '.join(s for s in sentences if s and not HALLUCINATIONS.search(s)).strip()
 
 
-def transcription_prompt(language, vocabulary=(), previous=''):
+def transcription_prompt(language, vocabulary=(), previous='', albanian=ALBANIAN_TRANSCRIPTION_PROMPT):
     if language == 'sq':
-        prompt = (ALBANIAN_TRANSCRIPTION_PROMPT + ' Folësit mund të flasin gegërisht ose toskërisht; ruaj fjalët ashtu siç thuhen. '
+        prompt = (albanian + ' Folësit mund të flasin gegërisht ose toskërisht; ruaj fjalët ashtu siç thuhen. '
             'Termat teknikë, emrat e produkteve dhe fjalët në anglisht ose gjermanisht shkruaji siç thuhen.')
     elif language == 'auto':
         prompt = ('Biseda mund të jetë në shqip (gegërisht ose toskërisht), anglisht ose gjermanisht, shpesh e përzier. '
@@ -133,7 +134,8 @@ async def transcribe(wav: bytes, language: str, *, vocabulary=(), previous='', r
     # Near-silence makes transcription models invent text; skip it entirely.
     if speech_seconds(pcm) < MIN_SPEECH_SECONDS:
         return ''
-    data = {'model': settings.RECORDING_TRANSCRIBE_MODEL, 'prompt': transcription_prompt(language, vocabulary, previous)}
+    data = {'model': settings.RECORDING_TRANSCRIBE_MODEL, 'prompt': transcription_prompt(language, vocabulary, previous,
+        albanian=await mira_prompts.text('transcription'))}
     if review:
         data['prompt'] += (' Dëgjo me kujdes gegërishten dhe fjalitë e ndërprera. Transkripto gjithë bisedën. '
                            'Kur fjalët nuk dallohen, shëno [e paqartë] në vend që t’i hamendësosh.')

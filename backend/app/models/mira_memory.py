@@ -39,3 +39,30 @@ class MiraMemoryEvent(Base):
     refs: Mapped[list] = mapped_column(JSONB, default=list)
     details: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MiraNotePlacement(Base):
+    """Where a meeting point ended up: a task, a task comment, a PX Note, or a person's confirmation."""
+    __tablename__ = 'mira_note_placements'
+    item_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('mira_memory_items.id', ondelete='CASCADE'), primary_key=True)
+    kind: Mapped[str | None] = mapped_column(String(20))
+    source: Mapped[str | None] = mapped_column(String(10))
+    task_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('tasks.id', ondelete='SET NULL'))
+    ga_note_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('ga_notes.id', ondelete='SET NULL'))
+    evidence: Mapped[str | None] = mapped_column(Text)
+    placed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('users.id', ondelete='SET NULL'))
+    placed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class MiraPromptVersion(Base):
+    """One saved version of a Mira instruction; the newest row per key is the one Mira uses."""
+    __tablename__ = 'mira_prompt_versions'
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    key: Mapped[str] = mapped_column(String(40))
+    text: Mapped[str | None] = mapped_column(Text)
+    rules: Mapped[list] = mapped_column(JSONB, default=list)
+    note: Mapped[str | None] = mapped_column(String(300))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('users.id', ondelete='SET NULL'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (Index('ix_mira_prompt_versions_key', 'key', 'created_at'),)

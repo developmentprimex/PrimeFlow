@@ -29,7 +29,7 @@ const sections = {
 } as const
 
 export type MeetingSource = "discord" | "host" | "desktop"
-type MeetingGroup = "1H" | "AI_AGENT" | "OTHER"
+export type MeetingGroup = "1H" | "AI_AGENT" | "OTHER"
 type Meeting = {
   id: string; source: MeetingSource; title: string; started_at: string; partial: boolean;
   group: MeetingGroup; status: string; open_count: number
@@ -84,8 +84,8 @@ const base = "/mira?tab=takimet"
 const endpoint = "/mira/notetaker/meetings"
 const catalog = "/mira/meeting-catalog"
 const pageSize = 30
-const groups = { "1H": "1H", AI_AGENT: DEVELOPMENT_MEETING_NAME, OTHER: "Të tjera" } as const
-const groupColors = {
+export const groups = { "1H": "1H", AI_AGENT: DEVELOPMENT_MEETING_NAME, OTHER: "Të tjera" } as const
+export const groupColors = {
   "1H": "bg-blue-100 text-blue-900 dark:bg-blue-950 dark:text-blue-200",
   AI_AGENT: "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200",
   OTHER: "bg-violet-100 text-violet-900 dark:bg-violet-950 dark:text-violet-200",
@@ -135,13 +135,13 @@ const meetingDateTime = new Intl.DateTimeFormat("en-GB", {
   hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 })
 
-function meetingDisplayTitle(meeting: Pick<MeetingDetail, "source" | "title" | "started_at" | "has_custom_title">) {
+export function meetingDisplayTitle(meeting: Pick<MeetingDetail, "source" | "title" | "started_at" | "has_custom_title">) {
   // The recording time already appears separately when the API supplies it.
   if (meeting.has_custom_title || meeting.source !== "discord" || !meeting.started_at) return meeting.title
   return meeting.title.replace(/\s+·\s+\d{2}\.\d{2}\.\d{4}\s+\d{2}:\d{2}$/, "") || meeting.title
 }
 
-function meetingDisplayDate(value: string) {
+export function meetingDisplayDate(value: string) {
   const parts = Object.fromEntries(meetingDateTime.formatToParts(new Date(value)).map(part => [part.type, part.value]))
   return `${parts.day}.${parts.month}.${parts.year} ${parts.hour}:${parts.minute}`
 }

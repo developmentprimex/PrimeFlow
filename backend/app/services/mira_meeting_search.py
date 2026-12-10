@@ -16,7 +16,7 @@ from app.models.discord_assistant import DiscordLink
 from app.models.discord_voice_meeting import DiscordVoiceMeeting as Meeting, DiscordVoiceSegment as Segment
 from app.models.mira_memory import MiraMemoryEvent as Event, MiraMemoryItem as Item
 from app.models.user import User
-from app.services import discord_voice_meetings, discord_voice_openai as provider, mira_memory
+from app.services import discord_voice_meetings, discord_voice_openai as provider, mira_memory, mira_prompts
 from app.services.discord_voice_note_format import meeting_url
 
 NO_EVIDENCE = 'Nuk gjeta informacion të konfirmuar për këtë çështje në takimet ku ke qasje.'
@@ -153,7 +153,7 @@ async def generate_answer(question, sources, memory):
         'properties': {'answer': {'type': 'string'}, 'refs': {'type': 'array', 'items': {'type': 'integer'}}}}
     try:
         response = await provider.request('responses', timeout=25, json={'model': settings.DISCORD_AI_MODEL, 'store': False,
-            'max_output_tokens': 650, 'input': [{'role': 'system', 'content': SYSTEM},
+            'max_output_tokens': 650, 'input': [{'role': 'system', 'content': await mira_prompts.text('ask')},
                 {'role': 'user', 'content': json.dumps({'question': question, 'sources': sources, 'memory': memory}, ensure_ascii=False)}],
             'text': {'format': {'type': 'json_schema', 'name': 'mira_meeting_answer', 'strict': True, 'schema': schema}}})
         return json.loads(provider.output_text(response))

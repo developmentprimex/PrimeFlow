@@ -88,7 +88,8 @@ async def transcribe_audio(
         # Both hosted Whisper and GPT-4o reject language="sq". GPT-4o's
         # response recommends putting the language name in the prompt.
         # Explicitly guide transcription: unguided detection misidentifies it.
-        payload["prompt"] = ALBANIAN_TRANSCRIPTION_PROMPT
+        from app.services import mira_prompts
+        payload["prompt"] = await mira_prompts.text("transcription")
         if prompt:
             payload["prompt"] += "\n" + prompt
     elif language:
