@@ -44,12 +44,16 @@ def _tail(text, limit=1500):
 
 
 def _run(stage, args, *, env, timeout, cwd=None, quiet=False, log=None):
-    """Quiet tools still report why they failed, so a runner problem can be fixed from the job log."""
+    """Quiet tools still report why they failed, so a runner problem can be fixed from the job log.
+
+    Tools that keep a server running (pg_ctl start, with log=) must not get a pipe: the server inherits it
+    and the call would wait for it forever. Their failures are read from the log file instead."""
+    capture = quiet and log is None
     try:
         subprocess.run(
             args, env=env, cwd=cwd, timeout=timeout, check=True,
-            stdout=subprocess.PIPE if quiet else None,
-            stderr=subprocess.STDOUT if quiet else None,
+            stdout=subprocess.PIPE if capture else subprocess.DEVNULL if quiet else None,
+            stderr=subprocess.STDOUT if capture else subprocess.DEVNULL if quiet else None,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
     except (OSError, subprocess.SubprocessError) as error:
@@ -64,6 +68,26 @@ def _run(stage, args, *, env, timeout, cwd=None, quiet=False, log=None):
 
 def _pg_environment():
     return {key: value for key, value in os.environ.items() if not key.upper().startswith("PG")}
+
+
+def _allow_postgres_tools(directory, env):
+    """Let initdb and postgres read the scratch folder when they drop administrator rights on Windows.
+
+    Python creates temporary folders for the owner only; under an elevated runner that owner is the
+    Administrators group, which PostgreSQL's restricted token cannot use. The current user keeps access."""
+    if os.name != "nt":
+        return
+    try:
+        row = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True, check=True,
+                             timeout=30, creationflags=subprocess.CREATE_NO_WINDOW).stdout.strip()
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError(f"Read the runner user failed ({type(error).__name__}).") from None
+    sid = row.rsplit(",", 1)[-1].strip().strip('"')
+    if not sid.startswith("S-1-"):
+        raise RuntimeError("Read the runner user failed (no SID).")
+    _run("Allow PostgreSQL tools to use the scratch folder", [
+        "icacls", str(directory), "/grant", f"*{sid}:(OI)(CI)F",
+    ], env=env, timeout=30, quiet=True)
 
 
 @contextmanager
@@ -113,6 +137,7 @@ def rehearse(connection, source_url, current, head, backend):
 
     with tempfile.TemporaryDirectory(prefix="primeflow-migration-") as scratch:
         directory = Path(scratch).resolve()
+        _allow_postgres_tools(directory, env)
         archive = directory / "schema.dump"
         snapshot = connection.scalar(sa.text("SELECT pg_export_snapshot()"))
         _, parameters = connection.dialect.create_connect_args(source_url)
