@@ -1988,18 +1988,37 @@ async def create_task(
 
 async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
                                  before_commit=None, slot_reminder: str | None = None,
-                                 require_open_ga_note: bool = False) -> TaskOut:
+                                 require_open_ga_note: bool = False,
+                                 short_notifications: list[Notification] | None = None) -> TaskOut:
     """Existing creation flow; an internal hook can attach provenance atomically.
 
     The hook is not an API parameter. It supports an ordinary task or one
     note's per-assignee tasks. For a group, the hook receives its
     representative first task once, after all copies have been constructed.
+    Short confirmation defers the commit and collects notifications for delivery
+    after the entire week has been saved.
     """
     if before_commit is not None and (payload.plan_note_origin_id or payload.dependency_task_id):
         raise ValueError("Provenance hook does not support plan notes or dependencies")
+    async def finish_creation(notifications=()):
+        if short_notifications is not None:
+            short_notifications.extend(notifications)
+            await db.flush()
+            return
+        await db.commit()
+        for notification in notifications:
+            try:
+                await publish_notification(user_id=notification.user_id, notification=notification)
+            except Exception:
+                pass
+
     short_week = payload.weekly_planner_short_week
     if short_week is not None and (payload.plan_note_origin_id is None or short_week.weekday() != 0):
         raise HTTPException(422, "Zgjidh të hënën e javës për një detyrë nga PX JAV.")
+    if short_week is not None:
+        from app.services.weekly_planner_short_plan import require_draft
+
+        await require_draft(db, short_week)
     # ensures_manager_or_admin(user) - Removed to allow all department members to create tasks
     payload.title = _normalize_email_task_title(payload.title)
     _validate_eight_am_one_h_slot(payload.title, payload.one_h_report_slot)
@@ -2066,8 +2085,9 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
         email_title = email_title_from_content(ga_note.content or "") or (email["title"] if email else None)
         if email_title:
             payload.title = email_title_from_content(payload.title) or email_title
-            payload.is_1h_report = True
-            payload.one_h_report_slot = "10:00"
+            if short_notifications is None or not (payload.is_bllok or payload.is_r1 or payload.is_personal):
+                payload.is_1h_report = True
+                payload.one_h_report_slot = "10:00"
         ga_note_department = None
         if ga_note.department_id is not None:
             ga_note_department = (
@@ -2089,7 +2109,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
                 ).scalar_one_or_none()
                 if ga_project_department is not None:
                     code = (ga_project_department.code or "").upper()
-                    if code in ("PCM", "GDS") and not is_dev_ga_note:
+                    if code in ("PCM", "GDS") and not is_dev_ga_note and short_notifications is None:
                         raise HTTPException(
                             status_code=status.HTTP_400_BAD_REQUEST,
                             detail="Tasks for PCM/GDS projects must be created manually",
@@ -2111,7 +2131,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
         if existing_ga_note_task is not None:
             if not ga_note.is_converted_to_task:
                 ga_note.is_converted_to_task = True
-                await db.commit()
+                await finish_creation()
                 await db.refresh(existing_ga_note_task)
 
             assignee_map = await _assignees_for_tasks(db, [existing_ga_note_task.id])
@@ -2160,7 +2180,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
                 ).scalar_one_or_none()
                 if plan_project_department is not None:
                     code = (plan_project_department.code or "").upper()
-                    if code in ("PCM", "GDS") and not is_dev_plan_note:
+                    if code in ("PCM", "GDS") and not is_dev_plan_note and short_notifications is None:
                         raise HTTPException(
                             status_code=status.HTTP_400_BAD_REQUEST,
                             detail="Tasks for PCM/GDS projects must be created manually",
@@ -2183,7 +2203,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
         if existing_plan_note_task is not None:
             if short_week is not None or not plan_note.is_converted_to_task:
                 plan_note.is_converted_to_task = True
-                await db.commit()
+                await finish_creation()
                 await db.refresh(existing_plan_note_task)
 
             assignee_map = await _assignees_for_tasks(db, [existing_plan_note_task.id])
@@ -2470,13 +2490,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
             await record_initial_marker_comments(db, created_tasks, actor_email=user.email)
             if before_commit is not None:
                 before_commit(created_tasks[0])
-            await db.commit()
-
-            for n in created_notifications:
-                try:
-                    await publish_notification(user_id=n.user_id, notification=n)
-                except Exception:
-                    pass
+            await finish_creation(created_notifications)
 
             first = created_tasks[0]
             await db.refresh(first)
@@ -2605,13 +2619,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
                     await record_initial_marker_comments(db, created_tasks, actor_email=user.email)
                     if before_commit is not None:
                         before_commit(created_tasks[0])
-                    await db.commit()
-
-                    for n in created_notifications:
-                        try:
-                            await publish_notification(user_id=n.user_id, notification=n)
-                        except Exception:
-                            pass
+                    await finish_creation(created_notifications)
 
                     first = created_tasks[0]
                     await db.refresh(first)
@@ -2719,13 +2727,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
         await record_initial_marker_comments(db, created_tasks, actor_email=user.email)
         if before_commit is not None:
             before_commit(created_tasks[0])
-        await db.commit()
-
-        for n in created_notifications:
-            try:
-                await publish_notification(user_id=n.user_id, notification=n)
-            except Exception:
-                pass
+        await finish_creation(created_notifications)
 
         first = created_tasks[0]
         await db.refresh(first)
@@ -2829,13 +2831,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
         await record_initial_marker_comments(db, created_tasks, actor_email=user.email)
         if before_commit is not None:
             before_commit(created_tasks[0])
-        await db.commit()
-
-        for n in created_notifications:
-            try:
-                await publish_notification(user_id=n.user_id, notification=n)
-            except Exception:
-                pass
+        await finish_creation(created_notifications)
 
         # Return the first created task; clients typically refetch lists.
         first = created_tasks[0]
@@ -3005,13 +3001,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
     await record_initial_marker_comments(db, [task], actor_email=user.email)
     if before_commit is not None:
         before_commit(task)
-    await db.commit()
-
-    for n in created_notifications:
-        try:
-            await publish_notification(user_id=n.user_id, notification=n)
-        except Exception:
-            pass
+    await finish_creation(created_notifications)
 
     await db.refresh(task)
     assignee_map = await _assignees_for_tasks(db, [task.id])

@@ -98,6 +98,11 @@ AUTH_COOKIE_SECURE=false
 AUTH_COOKIE_SAMESITE=lax
 ```
 
+If the database defaults to read-only and the local API uses an authorized
+writer role, set `DB_TRANSACTION_READ_ONLY=false` in local `backend/.env`
+and restart the API. The setting applies to connections opened by that API
+process. Omit it to inherit the database default.
+
 `REPORT_SCHEDULERS_ENABLED` controls all six API-owned report delivery loops
 and the M3 reporting points capture at 16:15,
 including morning and today/tomorrow print reports. It defaults to `true` on the

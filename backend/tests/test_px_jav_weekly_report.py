@@ -180,7 +180,9 @@ class PxJavWeeklyReportTests(unittest.TestCase):
         self.assertEqual(workbook.sheetnames, ["PËRMBLEDHJE", "KONTROLLI PX JAV"])
         detail = workbook["KONTROLLI PX JAV"]
         self.assertEqual(detail.max_row, 8)
-        self.assertEqual(detail.max_column, 17)
+        self.assertEqual(detail.max_column, 18)
+        self.assertEqual([detail["R1"].value, detail["H1"].value], ["This Week", "Next Week"])
+        self.assertEqual(detail["H4"].value, "YES")
         self.assertEqual(detail["B2"].value, "PA TASK")
         self.assertEqual(detail["B3"].value, "PA TASK")
         self.assertEqual(detail["B4"].value, "TASK PËR J.T")
@@ -212,7 +214,7 @@ class PxJavWeeklyReportTests(unittest.TestCase):
         self.assertIn("Koment: TETOR", document.tables[1].cell(4, 2).text)
         self.assertEqual(document.tables[1].cell(5, 1).text, "TASK I KRIJUAR")
         self.assertEqual(document.tables[1].cell(6, 1).text, "PA TASK")
-        self.assertIn("J.T:YES", document.tables[1].cell(6, 4).text)
+        self.assertIn("Next Week: YES", document.tables[1].cell(6, 4).text)
         self.assertEqual(document.tables[1].cell(7, 1).text, "31.12 / PA TASK")
         self.assertIn("Koment: 31.12.2026", document.tables[1].cell(7, 2).text)
         with zipfile.ZipFile(io.BytesIO(payload)) as archive:

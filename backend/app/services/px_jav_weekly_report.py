@@ -69,6 +69,7 @@ class PxJavNoteRow(BaseModel):
     note_status: str
     priority: str = "-"
     discussed: bool
+    this_week: bool = False
     next_week: bool
     created_at: datetime
     created_by: str
@@ -311,6 +312,8 @@ async def build_px_jav_weekly_report(
             tasks_by_note[task.plan_note_origin_id].append(task)
 
     policy = await load_report_attendance(db, report_date)
+    current_week = report_date - timedelta(days=report_date.weekday())
+    next_week = (current_week + timedelta(days=7)).isoformat()
     rows: list[PxJavNoteRow] = []
     excluded_task_count = 0
     for note in notes:
@@ -318,7 +321,10 @@ async def build_px_jav_weekly_report(
             continue
         linked_tasks = tasks_by_note.get(note.id, [])
         year_end_comment = _is_year_end_comment(note.comment)
-        if linked_tasks and not note.next_week:
+        review_week = (note.planning_brief or {}).get("review_week")
+        is_this_week = review_week == current_week.isoformat()
+        is_next_week = review_week == next_week if review_week else bool(note.next_week)
+        if linked_tasks and not (is_this_week or is_next_week):
             excluded_task_count += 1
             continue
 
@@ -350,7 +356,8 @@ async def build_px_jav_weekly_report(
             note_status=_enum_text(note.status),
             priority=_enum_text(note.priority),
             discussed=bool(note.is_discussed),
-            next_week=bool(note.next_week),
+            this_week=is_this_week,
+            next_week=is_next_week,
             created_at=_in_timezone(note.created_at, timezone),
             created_by=_display_user(users.get(note.created_by)) if note.created_by else "-",
             department=(department.code or department.name) if department else "-",
@@ -405,6 +412,8 @@ def render_plain_text(report: PxJavWeeklyReport) -> str:
         f"- Task i krijuar për J.T (në raport): {summary['next_week_tasks']}\n"
         f"- Task i zakonshëm (përjashtuar): {summary['excluded_with_task']}\n"
         f"- J.T pa task real (në raport): {summary['next_week_without_task']}\n"
+        f"- This Week: {sum(row.this_week for row in report.rows)}\n"
+        f"- Next Week: {sum(row.next_week for row in report.rows)}\n"
         "\n"
         "J.T me task real paraqitet si task i krijuar për javën tjetër. Komentet shfaqen kur ekzistojnë; "
         "shënimet me koment 31.12 shënohen si FUNDVIT dhe dalin në fund.\n\n"
@@ -422,6 +431,8 @@ def render_html(report: PxJavWeeklyReport) -> str:
         ("Task për J.T", summary["next_week_tasks"], "#dcfce7"),
         ("Task normal - jashtë", summary["excluded_with_task"], "#f1f5f9"),
         ("J.T pa task", summary["next_week_without_task"], "#ede9fe"),
+        ("This Week", sum(row.this_week for row in report.rows), "#e2e8f0"),
+        ("Next Week", sum(row.next_week for row in report.rows), "#e2e8f0"),
     ]
     card_html = "".join(
         f'<td style="background:{color};padding:12px;border:1px solid #cbd5e1;text-align:center">'
@@ -472,8 +483,8 @@ def render_xlsx(report: PxJavWeeklyReport) -> bytes:
 
     headers = [
         "NR", "KONTROLLI", "SHËNIMI", "KOMENT", "STATUS SHËNIMI", "PRIORITET",
-        "DISK", "J.T", "31.12", "DATA/ORA", "NGA", "DEPARTAMENTI", "PROJEKTI",
-        "TASK / PËR", "STATUS TASK", "DEADLINE", "NOTE ID",
+        "DISK", "Next Week", "31.12", "DATA/ORA", "NGA", "DEPARTAMENTI", "PROJEKTI",
+        "TASK / PËR", "STATUS TASK", "DEADLINE", "NOTE ID", "This Week",
     ]
     detail_sheet.append(headers)
     for row in report.rows:
@@ -484,6 +495,7 @@ def render_xlsx(report: PxJavWeeklyReport) -> bytes:
             row.created_at.replace(tzinfo=None), row.created_by, row.department, row.project,
             "; ".join(row.assignees) or "-", "; ".join(row.task_statuses) or "-",
             _date_text(row.task_due_dates, mark_year_end=True), row.note_id,
+            "YES" if row.this_week else "NO",
         ])
 
     header_fill = PatternFill("solid", fgColor="1F4E78")
@@ -702,8 +714,8 @@ def render_docx(report: PxJavWeeklyReport) -> bytes:
         color="7A5A00",
     )
 
-    headers = ["NR", "KONTROLLI", "SHËNIMI / KOMENT", "ST / PRIO", "DISK / J.T / 31.12", "DATA / NGA", "DEP / PRJK", "TASK / PËR", "STATUS TASK", "DEADLINE"]
-    widths = [0.28, 0.9, 3.4, 0.55, 0.65, 1.0, 1.0, 0.9, 0.7, 0.92]
+    headers = ["NR", "KONTROLLI", "SHËNIMI / KOMENT", "ST / PRIO", "DISK / JAVA / 31.12", "DATA / NGA", "DEP / PRJK", "TASK / PËR", "STATUS TASK", "DEADLINE"]
+    widths = [0.28, 0.9, 3.1, 0.55, 0.95, 1.0, 1.0, 0.9, 0.7, 0.92]
     detail = document.add_table(rows=1, cols=len(headers))
     detail.style = "Table Grid"
     _set_table_geometry(detail, widths)
@@ -726,7 +738,8 @@ def render_docx(report: PxJavWeeklyReport) -> bytes:
         content = item.content + (f"\n\nKoment: {item.comment}" if item.comment else "")
         values = [
             str(item.number), _review_label(item), content, f"{item.note_status}\n{item.priority}",
-            f"D:{'YES' if item.discussed else 'NO'}\nJ.T:{'YES' if item.next_week else 'NO'}\n"
+            f"D:{'YES' if item.discussed else 'NO'}\n"
+            f"This Week: {'YES' if item.this_week else 'NO'}\nNext Week: {'YES' if item.next_week else 'NO'}\n"
             f"31.12:{'YES' if item.year_end_comment else 'NO'}",
             f"{item.created_at:%d.%m.%Y %H:%M}\n{_initials(item.created_by)}",
             f"{item.department}\n{item.project}",
@@ -835,7 +848,7 @@ def render_pdf(report: PxJavWeeklyReport) -> bytes:
         ),
     ])
 
-    headers = ["NR", "KONTROLLI", "SHËNIMI / KOMENT", "ST / PRIO", "DISK / J.T / 31.12", "DATA / NGA", "DEP / PRJK", "TASK / PËR", "STATUS TASK", "DEADLINE"]
+    headers = ["NR", "KONTROLLI", "SHËNIMI / KOMENT", "ST / PRIO", "DISK / JAVA / 31.12", "DATA / NGA", "DEP / PRJK", "TASK / PËR", "STATUS TASK", "DEADLINE"]
     data: list[list[Any]] = [[Paragraph(html.escape(value), header_style) for value in headers]]
     result_rows: dict[str, list[int]] = defaultdict(list)
     for item in report.rows:
@@ -851,7 +864,7 @@ def render_pdf(report: PxJavWeeklyReport) -> bytes:
             Paragraph(f"{html.escape(item.note_status)}<br/>{html.escape(item.priority)}", cell_style),
             Paragraph(
                 f"D:{'YES' if item.discussed else 'NO'}<br/>"
-                f"J.T:{'YES' if item.next_week else 'NO'}<br/>"
+                f"This Week: {'YES' if item.this_week else 'NO'}<br/>Next Week: {'YES' if item.next_week else 'NO'}<br/>"
                 f"31.12:{'YES' if item.year_end_comment else 'NO'}",
                 cell_style,
             ),
@@ -861,7 +874,7 @@ def render_pdf(report: PxJavWeeklyReport) -> bytes:
             Paragraph(html.escape("; ".join(item.task_statuses) or "-"), cell_style),
             Paragraph(html.escape(_date_text(item.task_due_dates, mark_year_end=True)), cell_style),
         ])
-    widths = [0.28, 0.9, 3.4, 0.55, 0.65, 1.0, 1.0, 0.9, 0.7, 0.92]
+    widths = [0.28, 0.9, 3.1, 0.55, 0.95, 1.0, 1.0, 0.9, 0.7, 0.92]
     detail = LongTable(data, colWidths=[width * inch for width in widths], repeatRows=1, splitByRow=1)
     commands: list[tuple] = [
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1F4E78")),

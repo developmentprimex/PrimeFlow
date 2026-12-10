@@ -146,7 +146,7 @@ export function SourceCell({ note, users, english }: { note: MeetingNote; users:
 }
 
 export function NotesTable({
-  notes, kind, users, selected, onToggleSelect, onChanged, onRemoved, onTasksChanged, showSessionDate = false, renderNoteContext, renderAnswerDetails,
+  notes, kind, users, selected, onToggleSelect, onChanged, onRemoved, onTasksChanged, showSessionDate = false, renderNoteContext, renderAnswerDetails, renderTaskActions,
 }: {
   notes: MeetingNote[]
   kind: MeetingKind
@@ -159,6 +159,7 @@ export function NotesTable({
   showSessionDate?: boolean
   renderNoteContext?: (note: MeetingNote) => React.ReactNode
   renderAnswerDetails?: (note: MeetingNote) => React.ReactNode
+  renderTaskActions?: (note: MeetingNote) => React.ReactNode
 }) {
   const english = kind === "EXTERNAL"
   const t = meetingTranslator(english)
@@ -236,6 +237,7 @@ export function NotesTable({
                 {onChanged ? <NoteTextCell english={english} key={`${note.id}:content:${note.content}`} note={note} field="content" onChanged={onChanged} /> : note.content}
                 <div className="mt-1 text-xs opacity-80">{[note.reference, !renderNoteContext && (showSessionDate || note.occurrence_date) ? dmy(note.occurrence_date) : null].filter(Boolean).join(" · ")}{note.is_closed ? (english ? " · closed" : " · mbyllur") : ""}</div>
                 {renderNoteContext?.(note)}
+                {renderTaskActions && <div className="mt-1 empty:hidden">{renderTaskActions(note)}</div>}
                 {note.attachments.length > 0 && <div className="mt-1.5 flex flex-wrap gap-1.5">{note.attachments.map((attachment) => <AttachmentThumb english={english} key={attachment.id} attachment={attachment} />)}</div>}
               </td>
               <td className={`${td} whitespace-pre-wrap break-words`}>

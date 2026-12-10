@@ -16,6 +16,8 @@ type Finding = {
   evidence: { recording_id: string; seconds: number; quote: string }[]
 }
 
+type SummaryResult = { notes: { id: string; content: string; findings: Finding[] }[]; topics: Finding[] }
+
 type Summary = {
   status: "NONE" | "QUEUED" | "GENERATING" | "READY" | "STALE" | "FAILED"
   configured: boolean
@@ -23,7 +25,9 @@ type Summary = {
   has_transcript: boolean
   partial: boolean
   recordings: { id: string; title: string; media_status: string; analysis_status: string | null }[]
-  result: { notes: { id: string; content: string; findings: Finding[] }[]; topics: Finding[] } | null
+  result: SummaryResult | null
+  result_sq?: SummaryResult | null
+  result_version?: string | null
 }
 
 const statusLabel: Record<Finding["status"], string> = {
@@ -32,6 +36,13 @@ const statusLabel: Record<Finding["status"], string> = {
   PARTIAL: "Partially answered",
   ANSWERED: "Answered",
   DEFERRED: "Deferred",
+}
+const statusSq: Record<Finding["status"], string> = {
+  MENTIONED: "Përmendur",
+  DISCUSSED: "Diskutuar",
+  PARTIAL: "Përgjigje e pjesshme",
+  ANSWERED: "Përgjigjur",
+  DEFERRED: "Shtyrë",
 }
 
 export function useSessionSummary(meetingId: string, day: string | null, revision: string) {
@@ -86,21 +97,22 @@ export function useSessionSummary(meetingId: string, day: string | null, revisio
   return { data, error: state?.path === path ? state.error : undefined, polling, busy: pendingPath === path, generate }
 }
 
-function FindingsList({ findings, compact = false }: { findings: Finding[]; compact?: boolean }) {
+function FindingsList({ findings, compact = false, shqip = false }: { findings: Finding[]; compact?: boolean; shqip?: boolean }) {
+  const labels = shqip ? statusSq : statusLabel
   return <ul className="space-y-2">
     {findings.map((item, index) => {
       const sources = item.evidence.filter((evidence, index, all) => all.findIndex(source =>
         source.recording_id === evidence.recording_id && source.seconds === evidence.seconds) === index)
       return <li key={index} className="space-y-1">
-        <p className="font-medium">{item.topic} <span className="font-normal text-muted-foreground">· {statusLabel[item.status]}</span></p>
+        <p className="font-medium">{item.topic} <span className="font-normal text-muted-foreground">· {labels[item.status]}</span></p>
         {item.discussion && (!compact || (!item.answer && !item.remaining)) && <p>{item.discussion}</p>}
         {item.answer && <p>{item.answer}</p>}
-        {item.remaining && <p><strong>Open</strong> · {item.remaining}</p>}
+        {item.remaining && <p><strong>{shqip ? "Pikë e hapur" : "Open"}</strong> · {item.remaining}</p>}
         <div className="flex flex-wrap gap-3">
           {sources.map((evidence, evidenceIndex) => <Link key={evidenceIndex}
             href={`/meeting-recordings/${evidence.recording_id}?t=${evidence.seconds}`}
             title={evidence.quote} className="text-violet-800 underline dark:text-violet-300">
-            ▶ {clock(evidence.seconds)}{sources.length > 1 ? ` · Source ${evidenceIndex + 1}` : ""}
+            ▶ {clock(evidence.seconds)}{sources.length > 1 ? ` · ${shqip ? "Burimi" : "Source"} ${evidenceIndex + 1}` : ""}
           </Link>)}
         </div>
       </li>
@@ -108,82 +120,159 @@ function FindingsList({ findings, compact = false }: { findings: Finding[]; comp
   </ul>
 }
 
-function SummaryHighlights({ title, items, field }: {
+function SummaryHighlights({ title, items, field, shqip }: {
   title: string
   items: Finding[]
   field: "answer" | "remaining"
+  shqip: boolean
 }) {
   if (!items.length) return null
   return <div className="space-y-1">
     <h3 className="font-semibold">{title}</h3>
     <ul className="list-disc space-y-1 pl-5">{items.slice(0, 3).map((item, index) =>
       <li key={index}>{item[field]}</li>)}</ul>
-    {items.length > 3 && <p className="text-xs text-muted-foreground">+{items.length - 3} in the details below</p>}
+    {items.length > 3 && <p className="text-xs text-muted-foreground">+{items.length - 3} {shqip ? "te detajet më poshtë" : "in the details below"}</p>}
   </div>
 }
 
-export function SessionSummaryPanel({ summary, day, notes, visibleNotes }: {
+export function SessionSummaryPanel({ summary, meetingId, day, notes, visibleNotes, children }: {
   summary: ReturnType<typeof useSessionSummary>
+  meetingId: string
   day: string
   notes: MeetingNote[]
   visibleNotes: MeetingNote[]
+  children?: React.ReactNode
 }) {
   const { data, error, busy, polling, generate } = summary
+  const { apiFetch } = useAuth()
+  const [shqip, setShqip] = React.useState(false)
+  const [attempt, setAttempt] = React.useState(0)
+  const [translation, setTranslation] = React.useState<{ version: string; result?: SummaryResult; error?: string }>()
+  const version = data?.result_version
+  const localized = data?.result_sq || (translation?.version === version ? translation?.result : undefined)
+  const translationError = translation?.version === version ? translation?.error : undefined
+
+  React.useEffect(() => {
+    if (!shqip || !version || localized) return
+    const controller = new AbortController()
+    const translate = async () => {
+      try {
+        const response = await apiFetch(`/meeting-notes/meetings/${meetingId}/session-summary/translate?session=${day}`,
+          { method: "POST", signal: controller.signal })
+        if (!response.ok) throw new Error(await readError(response, "Përmbledhja në shqip nuk u përgatit."))
+        const next = await response.json() as { version: string; result: SummaryResult }
+        if (next.version !== version) throw new Error("Përmbledhja ndryshoi. Rifresko faqen dhe provo përsëri.")
+        if (!controller.signal.aborted) setTranslation(next)
+      } catch (failure) {
+        if (!controller.signal.aborted) setTranslation({
+          version, error: failure instanceof Error ? failure.message : "Përmbledhja në shqip nuk u përgatit.",
+        })
+      }
+    }
+    void translate()
+    return () => controller.abort()
+  }, [apiFetch, attempt, day, localized, meetingId, shqip, version])
+
+  const result = shqip && !translationError ? localized : data?.result
+  const labels = shqip ? statusSq : statusLabel
   const byId = new Map(notes.map(note => [note.id, note]))
   const visible = new Set(visibleNotes.map(note => note.id))
-  const findings = data?.result ? [...data.result.topics, ...data.result.notes.flatMap(note => note.findings)] : []
+  const findings = result ? [...result.topics, ...result.notes.flatMap(note => note.findings)] : []
   const answers = findings.filter(item => item.status === "ANSWERED" && item.answer && !item.remaining)
   const open = findings.filter(item => item.remaining)
-  const questionCount = data?.result?.notes.length ?? 0
-  return <section aria-label="Session Summary" className="space-y-3 rounded-md border p-3 text-sm">
+  const questionCount = result?.notes.length ?? 0
+  const title = shqip ? "Përmbledhja e seancës" : "Session Summary"
+  return <section lang={shqip ? "sq" : "en"} aria-labelledby="meeting-session-summary-heading"
+    className="space-y-3 rounded-md border p-3 text-sm">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="font-semibold">Session Summary <span className="font-normal text-muted-foreground">· {dmy(day)}</span></h2>
-      {data && (data.status !== "READY" || data.can_shorten) && <Button size="sm" variant="outline" disabled={busy || polling || !data.has_transcript || !data.configured}
+      <h2 id="meeting-session-summary-heading" className="font-semibold">
+        {title}{children && " / BZ ME"} <span className="font-normal text-muted-foreground">· {dmy(day)}</span>
+      </h2>
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="group" aria-label={shqip ? "Gjuha e përmbledhjes" : "Summary language"} className="flex gap-1">
+          <Button type="button" size="sm" variant={shqip ? "default" : "outline"} className="h-7 px-2 text-xs"
+            aria-pressed={shqip} onClick={() => setShqip(true)}>Shqip</Button>
+          <Button type="button" size="sm" variant={shqip ? "outline" : "default"} className="h-7 px-2 text-xs"
+            aria-pressed={!shqip} onClick={() => setShqip(false)}>English</Button>
+        </div>
+        {data && (data.status !== "READY" || data.can_shorten) && <Button size="sm" variant="outline" disabled={busy || polling || !data.has_transcript || !data.configured}
         onClick={() => void generate()}>
-        {data.status === "QUEUED" ? "Queued…" : busy || polling ? "Generating…" : data.status === "STALE" ? "Refresh summary" : data.status === "FAILED" ? "Retry summary" : data.status === "READY" ? "Shorten answers" : "Generate Session Summary"}
-      </Button>}
+          {data.status === "QUEUED" ? (shqip ? "Në radhë…" : "Queued…")
+            : busy || polling ? (shqip ? "Duke përgatitur…" : "Generating…")
+            : data.status === "STALE" ? (shqip ? "Rifresko përmbledhjen" : "Refresh summary")
+            : data.status === "FAILED" ? (shqip ? "Riprovo përmbledhjen" : "Retry summary")
+            : data.status === "READY" ? (shqip ? "Shkurto përgjigjet" : "Shorten answers")
+            : (shqip ? "Përgatit përmbledhjen" : "Generate Session Summary")}
+        </Button>}
+      </div>
     </div>
     {error && <p role="alert" className="text-destructive">{error}</p>}
-    {!data && !error && <p role="status">Loading summary…</p>}
-    {data?.status === "QUEUED" && <p role="status" className="text-muted-foreground">Waiting for the background worker.</p>}
-    {data?.status === "FAILED" && <p role="alert">The summary could not be verified. Retry generation.</p>}
-    {data?.status === "STALE" && <p role="status">The meeting notes or recordings changed. Refresh the summary.</p>}
-    {data && !data.configured && <p className="text-muted-foreground">Recording analysis is unavailable.</p>}
-    {data && !data.recordings.length && <p className="text-muted-foreground">Link a recording to this session to generate its summary.</p>}
+    {!data && !error && <p role="status">{shqip ? "Duke ngarkuar përmbledhjen…" : "Loading summary…"}</p>}
+    {data?.status === "QUEUED" && <p role="status" className="text-muted-foreground">
+      {shqip ? "Në pritje të përpunimit." : "Waiting for the background worker."}
+    </p>}
+    {data?.status === "FAILED" && <p role="alert">
+      {shqip ? "Përmbledhja nuk u verifikua. Provo përsëri." : "The summary could not be verified. Retry generation."}
+    </p>}
+    {data?.status === "STALE" && <p role="status">
+      {shqip ? "Shënimet ose regjistrimet ndryshuan. Rifresko përmbledhjen." : "The meeting notes or recordings changed. Refresh the summary."}
+    </p>}
+    {data && !data.configured && <p className="text-muted-foreground">
+      {shqip ? "Analiza e regjistrimit nuk është e disponueshme." : "Recording analysis is unavailable."}
+    </p>}
+    {data && !data.recordings.length && <p className="text-muted-foreground">
+      {shqip ? "Lidh një regjistrim me këtë seancë për të përgatitur përmbledhjen." : "Link a recording to this session to generate its summary."}
+    </p>}
     {data?.recordings.filter(recording => recording.media_status === "READY" && recording.analysis_status !== "READY")
       .map(recording => <p key={recording.id}><Link href={`/meeting-recordings/${recording.id}`} className="underline">
-        {recording.title} · Open recording to transcribe or check progress
+        {recording.title} · {shqip ? "Hap regjistrimin për transkriptimin ose ecurinë" : "Open recording to transcribe or check progress"}
       </Link></p>)}
-    {data?.partial && data.has_transcript && <p role="status" className="text-muted-foreground">The summary uses the available transcript. Some audio may be missing.</p>}
-    {data?.result && <>
+    {data?.partial && data.has_transcript && <p role="status" className="text-muted-foreground">
+      {shqip ? "Përmbledhja përdor transkriptin e disponueshëm. Mund të mungojnë pjesë të audios."
+        : "The summary uses the available transcript. Some audio may be missing."}
+    </p>}
+    {shqip && data?.result && !localized && (translationError ? <p role="alert" className="text-destructive">
+      {translationError} Po shfaqet versioni anglisht. <Button type="button" variant="outline" size="sm" className="h-7 px-2"
+        onClick={() => { setTranslation(undefined); setAttempt((value) => value + 1) }}>Riprovo</Button>
+    </p> : <p role="status">Duke përgatitur përmbledhjen në shqip…</p>)}
+    {result && <>
       {(answers.length > 0 || open.length > 0) && <div className="grid gap-3 md:grid-cols-2">
-        <SummaryHighlights title="Key answers" items={answers} field="answer" />
-        <SummaryHighlights title="Open points" items={open} field="remaining" />
+        <SummaryHighlights title={shqip ? "Përgjigjet kryesore" : "Key answers"} items={answers} field="answer" shqip={shqip} />
+        <SummaryHighlights title={shqip ? "Pikat e hapura" : "Open points"} items={open} field="remaining" shqip={shqip} />
       </div>}
-      {(questionCount > 0 || data.result.topics.length > 0) && <details className="space-y-2">
+      {(questionCount > 0 || result.topics.length > 0) && <details className="space-y-2">
         <summary className="cursor-pointer font-medium underline">
-          {questionCount ? `View all ${questionCount} ${questionCount === 1 ? "question" : "questions"}` : "View discussion details"}
+          {questionCount
+            ? shqip ? (questionCount === 1 ? "Shiko pyetjen" : `Shiko të ${questionCount} pyetjet`)
+              : `View all ${questionCount} ${questionCount === 1 ? "question" : "questions"}`
+            : (shqip ? "Shiko detajet e diskutimit" : "View discussion details")}
         </summary>
-        {data.result.topics.length > 0 && <div className="space-y-2">
-          <h3 className="font-semibold">Other topics and decisions</h3><FindingsList findings={data.result.topics} />
+        {result.topics.length > 0 && <div className="space-y-2">
+          <h3 className="font-semibold">{shqip ? "Temat dhe vendimet e tjera" : "Other topics and decisions"}</h3>
+          <FindingsList findings={result.topics} shqip={shqip} />
         </div>}
-        {data.result.notes.map(note => <details key={note.id} className="rounded border px-3 py-2">
+        {result.notes.map(note => <details key={note.id} className="rounded border px-3 py-2">
           <summary className="cursor-pointer">
             <span className="font-medium">{note.content.trim().split("\n")[0].replace(/^\s*[-*]\s+/, "").replaceAll("**", "").slice(0, 150)}</span>
             <span className="text-muted-foreground"> · {note.findings.length
-              ? [...new Set(note.findings.map(item => statusLabel[item.status]))].join(", ")
-              : "No evidence in the available transcript"}
+              ? [...new Set(note.findings.map(item => labels[item.status]))].join(", ")
+              : (shqip ? "Pa dëshmi në transkriptin e disponueshëm" : "No evidence in the available transcript")}
             </span>
           </summary>
-          {note.findings.length > 0 && <div className="mt-2"><FindingsList findings={note.findings} /></div>}
+          {note.findings.length > 0 && <div className="mt-2"><FindingsList findings={note.findings} shqip={shqip} /></div>}
           {byId.get(note.id)?.answer?.trim() && <p className="mt-2 whitespace-pre-wrap">
-            <strong>Manual answer</strong> · {byId.get(note.id)?.answer}
+            <strong>{shqip ? "Përgjigjja manuale" : "Manual answer"}</strong> · {byId.get(note.id)?.answer}
           </p>}
-          {visible.has(note.id) && <Link href={`#note-${note.id}`} className="mt-2 inline-block underline">Go to note</Link>}
+          {visible.has(note.id) && <Link href={`#note-${note.id}`} className="mt-2 inline-block underline">
+            {shqip ? "Hap shënimin" : "Go to note"}
+          </Link>}
         </details>)}
       </details>}
-      {!data.result.notes.length && !data.result.topics.length && <p>No verifiable findings in the available transcript.</p>}
+      {!result.notes.length && !result.topics.length && <p>
+        {shqip ? "S’ka gjetje të verifikueshme në transkriptin e disponueshëm." : "No verifiable findings in the available transcript."}
+      </p>}
     </>}
+    {children}
   </section>
 }
 

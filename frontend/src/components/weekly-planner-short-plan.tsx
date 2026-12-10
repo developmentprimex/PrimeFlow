@@ -4,6 +4,9 @@ import Link from "next/link"
 import { CalendarDays, GripVertical, Plus, X } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
+import { TaskEditDialog } from "@/components/task-edit-dialog"
+import { TaskOneHMarkerEditor } from "@/components/task-one-h-marker-editor"
+import { PxJavUserPicker } from "@/components/px-jav-user-picker"
 
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -13,7 +16,8 @@ import { Textarea } from "@/components/ui/textarea"
 import { useAuth } from "@/lib/auth"
 import { compareDepartments, formatDepartmentName } from "@/lib/department-name"
 import { getPlainMarkedText } from "@/lib/note-markup"
-import type { Department, MeetingOccurrenceStatus, UserLookup } from "@/lib/types"
+import type { Department, MeetingOccurrenceStatus, PxJavPlanningBrief, Task, UserLookup } from "@/lib/types"
+import { splitTaskMarkers } from "@/lib/task-markers"
 import { fetchUsersLookupCached } from "@/lib/users-cache"
 import { weeklyPlannerStatusClasses } from "@/lib/weekly-planner-card-style"
 import { cn } from "@/lib/utils"
@@ -30,6 +34,7 @@ type ShortTask = {
   assignments: {
     user_id: string | null; name: string | null; task_id: string; due_date: string | null; status: string
     urgent?: boolean; automatic?: boolean; eight_am?: boolean; is_deadline_important?: boolean; deadline_slot?: SlotRange | null
+    one_h_marker?: Task["one_h_marker"]; one_h_marker_by_ga?: boolean; one_h_marker_comment?: string | null
   }[]
   is_bllok: boolean
   is_r1: boolean
@@ -38,6 +43,7 @@ type ShortTask = {
   placement?: { overrides: Record<string, SlotRange> } | null
   is_note?: boolean
   converted_task_id?: string | null
+  note_task_type?: PxJavPlanningBrief["lloji_det"]
 }
 type Assignment = ShortTask["assignments"][number]
 export type ShortExternalMeeting = {
@@ -72,6 +78,19 @@ const slotIsIncluded = (range: SlotRange, slot: Slot) => {
 const hasWeekSlot = (days: string[], range: SlotRange | undefined) =>
   Boolean(range && days.some((day) => periods.some((period) => slotIsIncluded(range, { day, period }))))
 const weekSlots = (days: string[]): Slot[] => days.flatMap((day) => periods.map((period) => ({ day, period })))
+
+function dragDestination(target: DragTarget, slot: Slot, slots: Slot[]): SlotRange | null {
+  if ("taskId" in target || target.append || !target.range) return slot
+  const source = target.range
+  if (target.fill) {
+    const anchor = { day: source.day, period: source.period }
+    return slotKey(slot) < slotKey(anchor) ? { ...slot, through: anchor } : { ...anchor, through: slot }
+  }
+  if (!source.through) return slot
+  const duration = slots.filter((cell) => slotIsIncluded(source, cell)).length
+  const through = slots[slots.findIndex((cell) => slotKey(cell) === slotKey(slot)) + duration - 1]
+  return through ? { ...slot, through } : null
+}
 
 function contiguousRanges(slots: Slot[], range: SlotRange): SlotRange[] {
   const ranges: SlotRange[] = []
@@ -353,18 +372,23 @@ export function AddToWeeklyShortButton({ apiFetch, taskId, week }: {
 }
 
 function ShortCard({ entry: { task, assignments, taskId, status, range }, busy, onRemove, showOwner = false,
-  week, days, moveTarget, onDragStart, onDragEnd, onMove }: {
+  week, days, moveTarget, onDragStart, onDragEnd, onMove, onEditTask, onNoteType, onAddAssignees, onSourceSaved }: {
   entry: PlacedTask; busy: boolean; onRemove?: () => void; showOwner?: boolean
   week: string; days: string[]; moveTarget: MoveTarget | null
   onDragStart: (target: MoveTarget) => void; onDragEnd: () => void
   onMove: (target: MoveTarget, slot: Slot) => void
+  onEditTask: (taskId: string) => void
+  onNoteType: (id: string, type: PxJavPlanningBrief["lloji_det"]) => void
+  onAddAssignees?: () => void
+  onSourceSaved: () => void
 }) {
   const [addMenuOpen, setAddMenuOpen] = useState(false)
+  const markerAssignment = assignments.find((entry) => entry.task_id === taskId)
   const deadlineImportant = assignments.some((entry) => entry.is_deadline_important ?? task.is_deadline_important)
   const flags = [
     [assignments.some((entry) => entry.eight_am), "08:00", "border-red-300 bg-red-50 text-red-800"],
     [deadlineImportant, "DEADLINE", "border-red-200 bg-red-50 text-red-800"],
-    [assignments.some((entry) => entry.urgent), "!!!", "border-red-300 bg-red-50 text-red-800"],
+    [assignments.some((entry) => entry.urgent) && !splitTaskMarkers(markerAssignment?.one_h_marker).includes("CLIENT_URGENT"), "!!!", "border-red-300 bg-red-50 text-red-800"],
     [task.is_bllok, "BLL", "border-red-200 bg-red-50 text-red-800"],
     [task.is_r1, "R1", "border-indigo-200 bg-indigo-50 text-indigo-800"],
     [task.is_1h_report, "1H", "border-amber-200 bg-amber-50 text-amber-800"],
@@ -410,6 +434,34 @@ function ShortCard({ entry: { task, assignments, taskId, status, range }, busy, 
           </Link>}
           {flags.map(([enabled, label, style]) => enabled && <span key={label}
             className={cn("rounded-full border px-1 text-[10px] font-medium", style)}>{label}</span>)}
+          <TaskOneHMarkerEditor taskId={task.is_note ? undefined : taskId}
+            noteId={task.is_note ? task.reference_id : undefined} noteSource={isPxNote ? "ga-notes" : "plan-notes"}
+            marker={markerAssignment?.one_h_marker} markerByGa={markerAssignment?.one_h_marker_by_ga}
+            markerComment={markerAssignment?.one_h_marker_comment ?? null} onSaved={onSourceSaved}
+            className="h-5 min-w-9 px-1 text-[10px]" />
+          {!task.is_note ? (
+            <button type="button" disabled={busy} onClick={() => onEditTask(taskId)}
+              className="rounded px-1 py-0.5 font-medium hover:bg-black/10" aria-label={`Ndrysho llojin e detyrës: ${heading}`}>
+              Lloji
+            </button>
+          ) : onAddAssignees && <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" disabled={busy} className="rounded px-1 py-0.5 font-medium hover:bg-black/10"
+                aria-label={`Ndrysho llojin e detyrës: ${heading}`}>{task.note_task_type || "Lloji"}</button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              {(["1H", "P", "BLLOK", "R1", null] as const).map((value) => (
+                <DropdownMenuItem key={value ?? "none"} onSelect={() => onNoteType(task.reference_id, value)}>
+                  {value ?? "Pa lloj"}{task.note_task_type === value ? " ✓" : ""}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>}
+          {onAddAssignees && <button type="button" disabled={busy} onClick={onAddAssignees}
+            className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-medium hover:bg-black/10"
+            aria-label={`Shto përgjegjës: ${heading}`}>
+            <Plus className="size-3" aria-hidden="true" /> Përgjegjës
+          </button>}
           {moveTarget && !moveTarget.slot && <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button type="button" aria-label={`Planifiko: ${heading}`} disabled={busy}
@@ -565,6 +617,9 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
 }) {
   const { apiFetch, user } = useAuth()
   const [cards, setCards] = useState<ShortTask[]>([])
+  const [editingTask, setEditingTask] = useState<Task | null>(null)
+  const [assigneeCard, setAssigneeCard] = useState<PlacedTask | null>(null)
+  const [newAssignees, setNewAssignees] = useState<string[]>([])
   const [departments, setDepartments] = useState<Department[]>([])
   const [roster, setRoster] = useState<UserLookup[]>([])
   const [tableFailed, setTableFailed] = useState(false)
@@ -576,15 +631,18 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
   const readOnly = !confirmation || Boolean(confirmation.confirmed_at)
   const [pending, setPending] = useState<string | null>(null)
   const [taskOwnerId, setTaskOwnerId] = useState("")
+  const [selectedDepartment, setSelectedDepartment] = useState("")
   const planRef = useRef<HTMLElement>(null)
   const tableAreaRef = useRef<HTMLDivElement>(null)
   const revealPlan = useRef(false)
   const [tableFitsViewport, setTableFitsViewport] = useState(false)
   const [dragged, setDragged] = useState<DragTarget | null>(null)
+  const [dragHover, setDragHover] = useState<{ column: string; slot: Slot } | null>(null)
   const dragTarget = useRef<DragTarget | null>(null)
   function markDrag(target: DragTarget | null) {
     dragTarget.current = target
     setDragged(target)
+    setDragHover(null)
   }
 
   useEffect(() => {
@@ -625,6 +683,48 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
     return () => { controller.abort(); window.removeEventListener("focus", load) }
   }, [apiFetch, week, revision, selectionRevision])
 
+  const sourceSaved = () => setRevision((value) => value + 1)
+
+  async function openTaskEditor(id: string) {
+    if (pending) return
+    setPending(id)
+    try {
+      const response = await apiFetch(`/tasks/${id}`)
+      if (!response.ok) throw new Error()
+      setEditingTask(await response.json() as Task)
+    } catch {
+      toast.error("Detyra nuk u hap. Provo përsëri.")
+    } finally {
+      setPending(null)
+    }
+  }
+
+  async function saveCardOptions(entry: PlacedTask, options: {
+    add_user_ids?: string[]
+    note_task_type?: PxJavPlanningBrief["lloji_det"]
+  }) {
+    if (pending) return
+    setPending(entry.taskId)
+    try {
+      const selected = entry.assignments.find((assignment) => assignment.task_id === entry.taskId)
+      const response = await apiFetch(`${root(week)}/plan/${selectionKey(entry.task)}/card-options`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ task_id: entry.taskId, user_id: selected?.user_id, ...options }),
+      })
+      if (!response.ok) {
+        const error = await response.json().catch(() => null)
+        throw new Error(typeof error?.detail === "string" ? error.detail : "Ndryshimi nuk u ruajt. Provo përsëri.")
+      }
+      if (options.add_user_ids) setAssigneeCard(null)
+      sourceSaved()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Ndryshimi nuk u ruajt. Provo përsëri.")
+    } finally {
+      setPending(null)
+    }
+  }
+
   async function update(task: Pick<ShortTask, "task_id">, removeKey?: string) {
     if (pending || readOnly) return
     setPending(task.task_id)
@@ -649,19 +749,10 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
   async function move(target: MoveTarget, slot: Slot, removeSlot = false) {
     if (pending || readOnly || (!removeSlot && target.slot && slotKey(target.slot) === slotKey(slot))) return
     const source = !removeSlot && !target.append ? target.range : undefined
-    let range: SlotRange = slot
-    if (source && target.fill) {
-      const anchor = { day: source.day, period: source.period }
-      range = slotKey(slot) < slotKey(anchor) ? { ...slot, through: anchor } : { ...anchor, through: slot }
-    } else if (source?.through) {
-      const slots = weekSlots(weekDays(week))
-      const duration = slots.filter((cell) => slotIsIncluded(source, cell)).length
-      const through = slots[slots.findIndex((cell) => slotKey(cell) === slotKey(slot)) + duration - 1]
-      if (!through) {
-        toast.error("Intervali duhet të përfundojë brenda javës.")
-        return
-      }
-      range = { ...slot, through }
+    const range = removeSlot ? slot : dragDestination(target, slot, weekSlots(weekDays(week)))
+    if (!range) {
+      toast.error("Intervali duhet të përfundojë brenda javës.")
+      return
     }
     const key = selectionKey(target.task)
     setPending(key)
@@ -754,6 +845,8 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
   }
 
   const days = weekDays(week)
+  const slots = weekSlots(days)
+  const dragPreview = dragged && dragHover ? dragDestination(dragged, dragHover.slot, slots) : null
   const { sections, unplaced } = useMemo(() => arrangeWeek(week, cards, roster, departments), [week, cards, roster, departments])
   const { meetingsByCell, sharedMeetings, outsideMeetings, meetingDaysByUser } = useMemo(() => {
     const users = new Set(sections.flatMap((section) => section.columns.map(([id]) => id)))
@@ -784,7 +877,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
   const showMeetingSidebar = sharedMeetings.length > 0 || (outsideMeetings.length > 0 && !loading)
   const pickedOwner = roster.find((entry) => entry.id === taskOwnerId && entry.is_active !== false &&
     !entry.weekly_planner_hidden && entry.department_id)
-  const ownerDepartmentId = pickedOwner?.department_id
+  const ownerDepartmentId = selectedDepartment || pickedOwner?.department_id
   const visibleSections = ownerDepartmentId ? sections.filter((department) => department.id === ownerDepartmentId) : sections
 
   function selectTaskOwner(id: string) {
@@ -792,6 +885,12 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
     const nextDepartment = roster.find((entry) => entry.id === id)?.department_id
     revealPlan.current = ownerDepartmentId !== nextDepartment
     setTaskOwnerId(id)
+  }
+
+  function selectDepartment(id: string) {
+    revealPlan.current = id !== ownerDepartmentId
+    setSelectedDepartment(id)
+    if (pickedOwner && id && pickedOwner.department_id !== id) setTaskOwnerId("")
   }
 
   useEffect(() => {
@@ -839,11 +938,32 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
       busy={pending !== null} week={week} days={days} moveTarget={target}
       onDragStart={markDrag} onDragEnd={() => markDrag(null)}
       onMove={(target, slot) => void move(target, slot)}
+      onEditTask={(id) => void openTaskEditor(id)} onNoteType={(_, type) => void saveCardOptions(entry, { note_task_type: type })}
+      onAddAssignees={!readOnly && entry.status !== "DONE" ? () => {
+        setNewAssignees([])
+        setAssigneeCard(entry)
+      } : undefined}
+      onSourceSaved={sourceSaved}
       onRemove={onRemove} />
   }
 
   return (
     <section ref={planRef} id="confirmed-week-plan" className="scroll-mt-5 space-y-3 border-t pt-5" aria-labelledby="confirmed-week-plan-title">
+      <TaskEditDialog task={editingTask} open={Boolean(editingTask)}
+        onOpenChange={(value) => { if (!value) setEditingTask(null) }} onUpdated={sourceSaved} />
+      <Dialog open={Boolean(assigneeCard)} onOpenChange={(value) => { if (!value && !pending) setAssigneeCard(null) }}>
+        {assigneeCard && <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Shto përgjegjës</DialogTitle>
+            <DialogDescription>Personat e shtuar marrin intervalet e kësaj karte.</DialogDescription>
+          </DialogHeader>
+          <PxJavUserPicker users={roster.filter((person) => person.is_active && !person.weekly_planner_hidden
+            && person.department_id && !assigneeCard.task.assignments.some((assignment) => assignment.user_id === person.id))}
+            selected={newAssignees} label="Përgjegjësit e rinj" disabled={pending !== null} onChange={setNewAssignees} />
+          <Button type="button" disabled={pending !== null || !newAssignees.length}
+            onClick={() => void saveCardOptions(assigneeCard, { add_user_ids: newAssignees })}>Shto përgjegjësit</Button>
+        </DialogContent>}
+      </Dialog>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 id="confirmed-week-plan-title" className="text-lg font-semibold">Plani i javës</h2>
@@ -877,7 +997,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
       {confirmation && <p className="text-sm text-muted-foreground">
         {confirmation.confirmed_at
           ? "Intervalet e ruajtura shfaqen në Weekly Planner me etiketën “Nga Short”."
-          : "Pas konfirmimit të javës, intervalet e ruajtura shfaqen në Weekly Planner me etiketën “Nga Short”."}
+          : "Konfirmimi krijon detyrat që mungojnë, cakton nisjen nga intervali i parë dhe vendos pauzë në ditët pas nisjes pa interval. Intervalet shfaqen në Weekly Planner me etiketën “Nga Short”."}
       </p>}
       {confirmation && !confirmation.confirmed_at && !tableFailed && unplaced.length > 0 &&
         <p className="text-sm text-muted-foreground">Cakto orarin për të gjitha detyrat në listën “Pa planifikuar” para konfirmimit.</p>}
@@ -946,13 +1066,19 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
                                   })
                                   const canDrop = !readOnly && isWorkday && dragged?.column === column && !pending &&
                                     ("taskId" in dragged || !dragged.slot || slotKey(dragged.slot) !== slotKey(slot))
+                                  const isHover = dragHover?.column === column && slotKey(dragHover.slot) === slotKey(slot)
+                                  const preview = dragHover?.column === column ? dragPreview : null
+                                  const inPreview = Boolean(preview && slotIsIncluded(preview, slot))
                                   const meetings = meetingsByCell.get(meetingCell(row.day, period, id)) ?? []
                                   const groups = row.periods[period].get(id) ?? []
                                   return <td key={id} className={cn(
-                                    "space-y-1 border-b px-1.5 py-1.5 align-top",
+                                    "relative space-y-1 border-b px-1.5 py-1.5 align-top",
                                     id && "cursor-pointer hover:bg-muted/60",
-                                    canDrop ? "bg-primary/10" : pickedOwner?.id === id && "bg-muted/40",
+                                    inPreview ? "bg-blue-100 ring-2 ring-inset ring-blue-500 dark:bg-blue-950"
+                                      : canDrop ? "bg-primary/10" : pickedOwner?.id === id && "bg-muted/40",
+                                    isHover && (preview ? "ring-4 ring-blue-600" : "bg-red-100 ring-2 ring-inset ring-red-500 dark:bg-red-950"),
                                   )}
+                                    data-short-drag-preview={inPreview ? "range" : undefined}
                                     onClick={id ? (event) => {
                                       if (dragTarget.current || (event.target as Element).closest("a, button, [role='menuitem'], [draggable='true']")) return
                                       if (canCreateNote) openCellNote()
@@ -960,10 +1086,20 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
                                     } : undefined}
                                     onDragOver={(event) => {
                                       const target = dragTarget.current
-                                      if (!readOnly && isWorkday && target?.column === column && !pending) {
+                                      if (!readOnly && isWorkday && target?.column === column && !pending &&
+                                          ("taskId" in target || !target.slot || slotKey(target.slot) !== slotKey(slot))) {
                                         event.preventDefault()
-                                        event.dataTransfer.dropEffect = "taskId" in target || target.fill || target.append ? "copy" : "move"
+                                        setDragHover((current) => current?.column === column && slotKey(current.slot) === slotKey(slot)
+                                          ? current : { column, slot })
+                                        event.dataTransfer.dropEffect = !dragDestination(target, slot, slots) ? "none"
+                                          : "taskId" in target || target.fill || target.append ? "copy" : "move"
+                                      } else {
+                                        setDragHover(null)
                                       }
+                                    }}
+                                    onDragLeave={(event) => {
+                                      if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+                                      setDragHover((current) => current?.column === column && slotKey(current.slot) === slotKey(slot) ? null : current)
                                     }}
                                     onDrop={(event) => {
                                       const target = dragTarget.current
@@ -973,6 +1109,14 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
                                       else void move(target, slot)
                                       markDrag(null)
                                     }}>
+                                    {isHover && <span className={cn(
+                                      "pointer-events-none absolute right-0 top-0 z-20 max-w-full rounded-bl px-1.5 py-0.5 text-[10px] font-semibold text-white",
+                                      preview ? "bg-blue-700" : "bg-red-700",
+                                    )}>
+                                      {preview ? (preview.through && slotKey(preview) !== slotKey(preview.through)
+                                        ? `${slotLabel(preview)} – ${slotLabel(preview.through)}` : slotLabel(preview))
+                                        : "Jashtë javës"}
+                                    </span>}
                                     {meetings.map((meeting) => <ExternalMeetingCard key={meeting.id} meeting={meeting} />)}
                                     {groups.map((group) => group.title ? (
                                       <div key={group.id} className="min-w-0 rounded-md border bg-muted/60 p-1">
@@ -1003,11 +1147,20 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
           <section aria-labelledby="short-current-tasks-title" className="space-y-2 rounded-lg border bg-muted/30 p-3">
             <div className={cn("space-y-2", pickedOwner && "@min-[58rem]:sticky @min-[58rem]:top-0 @min-[58rem]:z-20 @min-[58rem]:bg-background @min-[58rem]:py-2")}>
               <h3 id="short-current-tasks-title" className="text-sm font-semibold">Detyrat aktuale</h3>
+              <select aria-label="Zgjidh departamentin" value={selectedDepartment}
+                className="w-full rounded border bg-background px-2 py-1.5 text-sm"
+                onChange={(event) => selectDepartment(event.target.value)}>
+                <option value="">Të gjitha departamentet</option>
+                {sections.filter((department) => department.columns.some(([id]) => id)).map((department) => (
+                  <option key={department.id} value={department.id}>{department.name}</option>
+                ))}
+              </select>
               <select aria-label="Zgjidh personin për detyrat aktuale" value={pickedOwner?.id ?? ""}
                 className="w-full rounded border bg-background px-2 py-1.5 text-sm"
                 onChange={(event) => selectTaskOwner(event.target.value)}>
                 <option value="">Zgjidh personin</option>
-                {sections.filter((department) => department.columns.some(([id]) => id)).map((department) => (
+                {sections.filter((department) => (!selectedDepartment || department.id === selectedDepartment)
+                  && department.columns.some(([id]) => id)).map((department) => (
                   <optgroup key={department.id} label={department.name}>
                     {department.columns.filter(([id]) => id).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
                   </optgroup>

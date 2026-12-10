@@ -31,6 +31,7 @@ class PlanNoteAttachmentOut(BaseModel):
 
 
 class PxJavPlanningBrief(BaseModel):
+    review_week: date | None = None
     dl: str | None = Field(default=None, max_length=4000)
     lloji_det: Literal["1H", "P", "BLLOK", "R1"] | None = None
     dg: bool | None = None
@@ -115,11 +116,17 @@ class PlanNoteUpdate(BaseModel):
     next_week: bool | None = None
     planned_for_date: date | None = None
     planning_brief: PxJavPlanningBrief | None = None
+    planning_fields: list[Literal["dl", "lloji_det", "dg", "dg_kush", "dg_kush_user_ids", "hapat", "kush", "kush_user_ids", "sq"]] | None = None
+    review_week: date | None = None
 
     @model_validator(mode="after")
     def review_date_requires_comment(self):
         if self.comment_review_date is not None and not (self.comment or "").strip():
             raise ValueError("A review date requires a comment")
+        if self.review_week is not None and self.review_week.weekday() != 0:
+            raise ValueError("A review week must start on Monday")
+        if self.planning_fields is not None and self.planning_brief is None:
+            raise ValueError("Planning fields require a planning brief")
         return self
 
 

@@ -11,6 +11,36 @@ from tests.test_migration_graph import migration_scripts
 
 class RecentPostgresMigrationTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv("MIGRATION_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
+    def test_bz_review_upgrade_keeps_meeting_sessions_separate(self):
+        url = sa.make_url(os.environ["MIGRATION_TEST_DATABASE_URL"])
+        if url.host not in {"127.0.0.1", "localhost"} or url.database != "primeflow_migration_test":
+            self.fail("Use a disposable local primeflow_migration_test database.")
+
+        engine = sa.create_engine(url)
+        self.addCleanup(engine.dispose)
+        with engine.connect() as connection:
+            connection.exec_driver_sql("CREATE TABLE meetings (id uuid PRIMARY KEY)")
+            connection.exec_driver_sql("CREATE TABLE primeflow_report_delivery_runs (id uuid PRIMARY KEY)")
+            meeting_id = "01234567-0000-4000-8000-0123456789ab"
+            connection.execute(sa.text("INSERT INTO meetings VALUES (:meeting)"), {"meeting": meeting_id})
+            scripts = migration_scripts()
+            steps = scripts._upgrade_revs("0242_meeting_bz_review", "0241_meeting_session_summary")
+            self.assertEqual([step.revision.revision for step in steps], ["0242_meeting_bz_review"])
+            migration = steps[0].revision.module
+            with patch.object(migration, "op", Operations(MigrationContext.configure(connection))):
+                migration.upgrade()
+                for day in ("2026-12-08", "2026-12-15"):
+                    connection.execute(sa.text(
+                        "INSERT INTO meeting_bz_reviews (meeting_id, occurrence_date, events) "
+                        "VALUES (:meeting, :day, CAST(:events AS jsonb))"
+                    ), {"meeting": meeting_id, "day": day, "events": "[]"})
+                self.assertEqual(connection.scalar(sa.text("SELECT count(*) FROM meeting_bz_reviews")), 2)
+                connection.execute(sa.text("DELETE FROM meetings WHERE id = :meeting"), {"meeting": meeting_id})
+                self.assertEqual(connection.scalar(sa.text("SELECT count(*) FROM meeting_bz_reviews")), 0)
+                migration.downgrade()
+                self.assertFalse(sa.inspect(connection).has_table("meeting_bz_reviews"))
+
+    @unittest.skipUnless(os.getenv("MIGRATION_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
     def test_short_note_schedule_preserves_editable_text(self):
         url = sa.make_url(os.environ["MIGRATION_TEST_DATABASE_URL"])
         if url.host not in {"127.0.0.1", "localhost"} or url.database != "primeflow_migration_test":

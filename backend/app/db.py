@@ -24,8 +24,13 @@ class Base(DeclarativeBase):
     metadata = metadata
 
 
+server_settings = {}
+if settings.DB_TRANSACTION_READ_ONLY is not None:
+    server_settings["default_transaction_read_only"] = "on" if settings.DB_TRANSACTION_READ_ONLY else "off"
+
 engine = create_async_engine(
     settings.DATABASE_URL,
+    connect_args={"server_settings": server_settings} if server_settings else {},
     pool_pre_ping=True,
     pool_size=settings.DB_POOL_SIZE,
     max_overflow=settings.DB_MAX_OVERFLOW,

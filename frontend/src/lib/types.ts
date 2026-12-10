@@ -302,6 +302,7 @@ export interface TaskStatus {
 }
 
 export interface PxJavPlanningBrief {
+  review_week?: string | null
   dl?: string | null
   lloji_det?: "1H" | "P" | "BLLOK" | "R1" | null
   dg?: boolean | null

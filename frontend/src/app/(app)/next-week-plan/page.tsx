@@ -24,11 +24,14 @@ import { TaskTitleLimitHint } from "@/components/task-title-limit-hint"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { BoldOnlyEditor } from "@/components/bold-only-editor"
+import { PxJavPlanningEditor } from "@/components/px-jav-planning-editor"
+import { PxJavUserPicker } from "@/components/px-jav-user-picker"
+import { PxJavWeekCheckboxes } from "@/components/px-jav-week-checkboxes"
 import { PxJavCommentSelect } from "@/components/px-jav-comment-select"
 import { useConfirm } from "@/components/providers/confirm-dialog-provider"
 import { useAuth } from "@/lib/auth"
 import { formatDepartmentName } from "@/lib/department-name"
-import { formatPxJavDate, parsePxJavDate, pxJavCommentPlan } from "@/lib/px-jav-planning"
+import { parsePxJavDate, pxJavCommentPlan, pxJavWeekChoice } from "@/lib/px-jav-planning"
 import { taskDateKey as primeFlowDateKey } from "@/lib/task-calendar-date"
 import { defaultShortWeek, monday, shiftDate } from "@/lib/weekly-planner-short-date"
 import { fetchUsersLookupCached } from "@/lib/users-cache"
@@ -99,10 +102,9 @@ const NOTE_MARK_TOKEN_RE = /\[\[(done|added)\]\]|\[\[\/(done|added)\]\]/g
 type NormalizedTaskStatus = "TODO" | "IN_PROGRESS" | "PAUSED" | "WAITING_CLIENT" | "WAITING_CONFIRMATION" | "DONE" | "UNKNOWN"
 type TaskStatusFilter = "all" | "notes" | "tasks" | "open" | "closed" | NormalizedTaskStatus
 type ContentFilter = "all" | "emails"
-type NextWeekFilter = "all" | "checked" | "unchecked"
+type NextWeekFilter = "all" | "this" | "next" | "unchecked"
 type TextMarkRange = { start: number; end: number }
 type DoneMarkRange = TextMarkRange
-type PlanningTextField = "dl" | "dg_kush" | "kush" | "sq"
 function planningBriefProgress(brief?: PxJavPlanningBrief | null) {
   if (!brief) return 0
   return [
@@ -115,19 +117,6 @@ function planningBriefProgress(brief?: PxJavPlanningBrief | null) {
   ].filter(Boolean).length
 }
 
-function planningBriefDraft(brief?: PxJavPlanningBrief | null): PxJavPlanningBrief {
-  return {
-    dl: brief?.dl || "",
-    lloji_det: brief?.lloji_det || null,
-    dg: typeof brief?.dg === "boolean" ? brief.dg : null,
-    dg_kush: brief?.dg_kush || "",
-    dg_kush_user_ids: brief?.dg_kush_user_ids || [],
-    hapat: brief?.hapat || "",
-    kush: brief?.kush || "",
-    kush_user_ids: brief?.kush_user_ids || [],
-    sq: brief?.sq || "",
-  }
-}
 type NoteTaskInfo = {
   assignees: TaskAssignee[]
   markerCommentHistory?: string[]
@@ -983,7 +972,7 @@ export default function NextWeekPlanPage() {
   const [taskDialogNoteId, setTaskDialogNoteId] = React.useState<string | null>(null)
   const [shortNoteId, setShortNoteId] = React.useState<string | null>(null)
   const [shortNoteOwners, setShortNoteOwners] = React.useState<string[]>([])
-  const [shortOwnerSearch, setShortOwnerSearch] = React.useState("")
+  const [shortTaskId, setShortTaskId] = React.useState<string | null>(null)
   const [shortNoteWeek, setShortNoteWeek] = React.useState("")
   const shortNoteMonday = shortNoteWeek ? monday(shortNoteWeek) : ""
   const shortNoteWeekLabel = shortNoteMonday
@@ -1023,8 +1012,6 @@ export default function NextWeekPlanPage() {
   const [noteTaskInfo, setNoteTaskInfo] = React.useState<Map<string, NoteTaskInfo>>(new Map())
   const [savingCommentIds, setSavingCommentIds] = React.useState<Record<string, boolean>>({})
   const [savingNextWeekIds, setSavingNextWeekIds] = React.useState<Record<string, boolean>>({})
-  const [savingPlanningIds, setSavingPlanningIds] = React.useState<Record<string, boolean>>({})
-  const planningSaveVersionsRef = React.useRef<Map<string, number>>(new Map())
   const [editNoteId, setEditNoteId] = React.useState<string | null>(null)
   const [editContent, setEditContent] = React.useState("")
   const [editDoneRanges, setEditDoneRanges] = React.useState<DoneMarkRange[]>([])
@@ -1057,29 +1044,30 @@ export default function NextWeekPlanPage() {
     const brief = note.planning_brief
     const previous = brief?.kush_user_ids?.length ? brief.kush_user_ids : planningUsers(brief?.kush, shortEligibleUsers)
     setShortNoteOwners(previous.filter((id) => shortEligibleUsers.some((entry) => entry.id === id)))
-    setShortOwnerSearch("")
-    setShortNoteWeek(defaultShortWeek())
+    setShortTaskId(noteTaskInfo.get(note.id)?.taskId ?? null)
+    setShortNoteWeek(brief?.review_week ?? defaultShortWeek())
     setShortNoteId(note.id)
   }
 
   async function saveShortNote() {
-    if (!shortNoteId || !shortNoteOwners.length || !shortNoteMonday || savingShortNote) return
+    if (!shortNoteId || (!shortTaskId && !shortNoteOwners.length) || !shortNoteMonday || savingShortNote) return
     const targetWeek = shortNoteMonday
     const noteId = shortNoteId
     const ids = shortNoteOwners
     setSavingShortNote(true)
     try {
-      const response = await apiFetch(`/weekly-planner-short/${targetWeek}/plan/px-jav-notes/${noteId}`, {
+      const target = shortTaskId ? `tasks/${shortTaskId}` : `px-jav-notes/${noteId}`
+      const response = await apiFetch(`/weekly-planner-short/${targetWeek}/plan/${target}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ user_ids: ids }),
+        body: shortTaskId ? undefined : JSON.stringify({ user_ids: ids }),
       })
       if (!response.ok) {
         const error = await response.json().catch(() => null)
         throw new Error(typeof error?.detail === "string" ? error.detail : "Shënimi nuk u shtua në Short.")
       }
       const names = new Map(shortEligibleUsers.map((entry) => [entry.id, entry.full_name || entry.username || entry.email]))
-      setNotes((current) => current.map((note) => note.id === noteId ? {
+      if (!shortTaskId) setNotes((current) => current.map((note) => note.id === noteId ? {
         ...note, planning_brief: { ...note.planning_brief, kush: ids.map((id) => names.get(id)).join(", "), kush_user_ids: ids },
       } : note))
       setShortNoteId(null)
@@ -1092,114 +1080,6 @@ export default function NextWeekPlanPage() {
       setSavingShortNote(false)
     }
   }
-
-  const savePlanningBrief = React.useCallback(async (
-    noteId: string,
-    brief: PxJavPlanningBrief,
-    previousBrief: PxJavPlanningBrief | null,
-  ) => {
-    const version = (planningSaveVersionsRef.current.get(noteId) || 0) + 1
-    planningSaveVersionsRef.current.set(noteId, version)
-    setSavingPlanningIds((current) => ({ ...current, [noteId]: true }))
-    try {
-      const hasAnswer = Boolean(
-        brief.dl?.trim() ||
-        brief.lloji_det ||
-        typeof brief.dg === "boolean" ||
-        brief.hapat?.trim() ||
-        brief.kush?.trim() ||
-        brief.sq?.trim()
-      )
-      const res = await apiFetch(`/plan-notes/${noteId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          planning_brief: hasAnswer
-            ? {
-                dl: brief.dl?.trim() || null,
-                lloji_det: brief.lloji_det || null,
-                dg: typeof brief.dg === "boolean" ? brief.dg : null,
-                dg_kush: brief.dg === true ? brief.dg_kush?.trim() || null : null,
-                dg_kush_user_ids: brief.dg === true ? brief.dg_kush_user_ids || [] : [],
-                hapat: brief.hapat?.trim() || null,
-                kush: brief.kush?.trim() || null,
-                kush_user_ids: brief.kush_user_ids || [],
-                sq: brief.sq?.trim() || null,
-              }
-            : null,
-        }),
-      })
-      if (!res?.ok) {
-        let message = "Planifikimi nuk u ruajt"
-        try {
-          const payload = (await res?.json()) as { detail?: string }
-          if (payload?.detail) message = payload.detail
-        } catch {
-          // Keep fallback message.
-        }
-        throw new Error(message)
-      }
-
-      const updated = (await res.json()) as PlanNote
-      if (planningSaveVersionsRef.current.get(noteId) === version) {
-        setNotes((current) => current.map((note) => (note.id === updated.id ? updated : note)))
-      }
-    } catch (error) {
-      if (planningSaveVersionsRef.current.get(noteId) === version) {
-        setNotes((current) => current.map((note) => (
-          note.id === noteId ? { ...note, planning_brief: previousBrief } : note
-        )))
-      }
-      toast.error(error instanceof Error ? error.message : "Planifikimi nuk u ruajt")
-    } finally {
-      if (planningSaveVersionsRef.current.get(noteId) === version) {
-        setSavingPlanningIds((current) => {
-          const next = { ...current }
-          delete next[noteId]
-          return next
-        })
-      }
-    }
-  }, [apiFetch])
-
-  const updatePlanningBriefDraft = React.useCallback((
-    noteId: string,
-    patch: Partial<PxJavPlanningBrief>,
-  ) => {
-    setNotes((current) => current.map((item) => (
-      item.id === noteId
-        ? { ...item, planning_brief: { ...planningBriefDraft(item.planning_brief), ...patch } }
-        : item
-    )))
-  }, [])
-
-  const savePlanningInput = React.useCallback((
-    note: PlanNote,
-    field: PlanningTextField,
-    value: string,
-    previousBriefJson: string,
-  ) => {
-    let previousBrief: PxJavPlanningBrief | null = null
-    try {
-      previousBrief = JSON.parse(previousBriefJson) as PxJavPlanningBrief | null
-    } catch {
-      previousBrief = note.planning_brief ?? null
-    }
-
-    const previousValue = planningBriefDraft(previousBrief)[field] || ""
-    if (value.trim() === previousValue.trim()) return
-
-    const currentDay = primeFlowDateKey(new Date().toISOString())!
-    const deadline = field === "dl" ? parsePxJavDate(value, currentDay) : null
-    const storedValue = deadline ? formatPxJavDate(deadline) : value
-    const nextBrief = {
-      ...planningBriefDraft(note.planning_brief),
-      [field]: storedValue,
-      ...(field === "dg_kush" ? { dg_kush_user_ids: [] } : {}),
-      ...(field === "kush" ? { kush_user_ids: planningUsers(value, users) } : {}),
-    }
-    void savePlanningBrief(note.id, nextBrief, previousBrief)
-  }, [savePlanningBrief, users])
 
   const loadDepartments = React.useCallback(async () => {
     const res = await apiFetch("/departments")
@@ -1456,47 +1336,26 @@ export default function NextWeekPlanPage() {
     [apiFetch, updateNoteCommentDraft]
   )
 
-  const toggleNoteNextWeek = React.useCallback(
-    async (noteId: string, checked: boolean) => {
-      const previousValue = Boolean(notes.find((note) => note.id === noteId)?.next_week)
-      setNotes((prev) => prev.map((note) => (note.id === noteId ? { ...note, next_week: checked } : note)))
-      setSavingNextWeekIds((prev) => ({ ...prev, [noteId]: true }))
-      try {
-        const res = await apiFetch(`/plan-notes/${noteId}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ next_week: checked }),
-        })
-        if (!res?.ok) {
-          let message = "Failed to save next week"
-          try {
-            const payload = (await res.json()) as { detail?: string }
-            if (payload?.detail) message = payload.detail
-          } catch {
-            // Keep fallback message.
-          }
-          throw new Error(message)
-        }
-
-        const updated = (await res.json()) as PlanNote
-        setNotes((prev) => prev.map((note) => (note.id === updated.id ? updated : note)))
-      } catch (error) {
-        setNotes((prev) =>
-          prev.map((note) => (note.id === noteId ? { ...note, next_week: previousValue } : note))
-        )
-        toast.error(error instanceof Error ? error.message : "Failed to save next week")
-      } finally {
-        setSavingNextWeekIds((prev) => {
-          const next = { ...prev }
-          delete next[noteId]
-          return next
-        })
-      }
-    },
-    [apiFetch, notes]
-  )
-
-
+  async function setNoteReviewWeek(noteId: string, reviewWeek: string | null) {
+    if (savingNextWeekIds[noteId]) return
+    setSavingNextWeekIds((previous) => ({ ...previous, [noteId]: true }))
+    try {
+      const response = await apiFetch(`/plan-notes/${noteId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ review_week: reviewWeek }),
+      })
+      if (!response.ok) throw new Error()
+      const saved = await response.json() as PlanNote
+      setNotes((previous) => previous.map((note) => note.id === noteId
+        ? { ...note, next_week: saved.next_week, planning_brief: { ...note.planning_brief, review_week: saved.planning_brief?.review_week } }
+        : note))
+    } catch {
+      toast.error("Java nuk u ruajt. Provo përsëri.")
+    } finally {
+      setSavingNextWeekIds((previous) => ({ ...previous, [noteId]: false }))
+    }
+  }
 
   const validateAttachmentSelection = (existingFiles: File[], incomingFiles: File[]) => {
     if (incomingFiles.length === 0) return existingFiles
@@ -2220,6 +2079,25 @@ export default function NextWeekPlanPage() {
     setTaskProjectId(note.project_id ?? "NONE")
   }
 
+  const openedNoteAction = React.useRef<string | null>(null)
+  React.useEffect(() => {
+    const shortFor = searchParams.get("shortFor")
+    const taskFor = searchParams.get("taskFor")
+    const actionId = shortFor || taskFor
+    if (!actionId || openedNoteAction.current === searchParams.toString() || !users.length) return
+    const note = notes.find((entry) => entry.id === actionId)
+    if (!note || note.status === "CLOSED" || (note.project_id && !projects.length)) return
+    openedNoteAction.current = searchParams.toString()
+    if (shortFor) {
+      openShortNote(note)
+      const selectedWeek = searchParams.get("week")
+      if (selectedWeek && /^\d{4}-\d{2}-\d{2}$/.test(selectedWeek) &&
+          Number.isFinite(Date.parse(selectedWeek))) setShortNoteWeek(selectedWeek)
+    } else if (!note.is_converted_to_task && !noteTaskInfo.has(note.id)) {
+      openTaskDialog(note)
+    }
+  })
+
   // Get available priority/type options based on whether a project is selected
   const availablePriorityOptions = React.useMemo<readonly TaskTypeOption[]>(() => {
     if (taskProjectId !== "NONE") {
@@ -2710,6 +2588,13 @@ export default function NextWeekPlanPage() {
       setTaskPriority("NORMAL")
     }
   }, [availablePriorityOptions, taskDialogNoteId, taskPriority])
+  const [currentWeek, setCurrentWeek] = React.useState(() => monday(primeFlowDateKey(new Date().toISOString())!))
+  React.useEffect(() => {
+    const refresh = () => setCurrentWeek(monday(primeFlowDateKey(new Date().toISOString())!))
+    const interval = window.setInterval(refresh, 60_000)
+    window.addEventListener("focus", refresh)
+    return () => { window.clearInterval(interval); window.removeEventListener("focus", refresh) }
+  }, [])
   const visibleNotes = React.useMemo(() => {
     const now = Date.now()
     const closedCutoff = now - 30 * 24 * 60 * 60 * 1000
@@ -2747,8 +2632,8 @@ export default function NextWeekPlanPage() {
     }
     const matchesNextWeekFilter = (note: PlanNote) => {
       if (nextWeekFilter === "all") return true
-      const checked = Boolean(note.next_week)
-      return nextWeekFilter === "checked" ? checked : !checked
+      const choice = pxJavWeekChoice(note, currentWeek)
+      return nextWeekFilter === "unchecked" ? choice === null : choice === nextWeekFilter
     }
     const matchesSearchQuery = (note: PlanNote) => {
       if (!normalizedSearchQuery) return true
@@ -2819,7 +2704,7 @@ export default function NextWeekPlanPage() {
         return bCreated - aCreated
       })
     return sorted
-  }, [notes, taskStatusFilter, contentFilter, nextWeekFilter, deferredSearchQuery, noteTaskInfo, users, departments, projects])
+  }, [notes, currentWeek, taskStatusFilter, contentFilter, nextWeekFilter, deferredSearchQuery, noteTaskInfo, users, departments, projects])
 
   React.useEffect(() => {
     setNotesRenderLimit(INITIAL_NOTES_RENDER_LIMIT)
@@ -2912,11 +2797,6 @@ export default function NextWeekPlanPage() {
 
   return (
     <div className="space-y-6">
-      <datalist id="px-jav-planning-users">
-        {users.filter((person) => person.is_active !== false).map((person) => (
-          <option key={person.id} value={person.username || person.full_name || person.id}>{person.full_name}</option>
-        ))}
-      </datalist>
       <div className="rounded-2xl border bg-gradient-to-r from-amber-50 via-indigo-50 to-cyan-50 p-6 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -3242,11 +3122,12 @@ export default function NextWeekPlanPage() {
                 onValueChange={(v) => setNextWeekFilter(v as NextWeekFilter)}
               >
                 <SelectTrigger className="h-9 w-[140px]">
-                  <SelectValue placeholder="This Week" />
+                  <SelectValue placeholder="Java" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">This Week</SelectItem>
-                  <SelectItem value="checked">Checked</SelectItem>
+                  <SelectItem value="all">Të gjitha javët</SelectItem>
+                  <SelectItem value="this">This Week</SelectItem>
+                  <SelectItem value="next">Next Week</SelectItem>
                   <SelectItem value="unchecked">Blank</SelectItem>
                 </SelectContent>
               </Select>
@@ -3294,6 +3175,11 @@ export default function NextWeekPlanPage() {
                 // Clone the table and clean up React-specific attributes
                 const clonedTable = table.cloneNode(true) as HTMLElement
                 clonedTable.querySelectorAll('[data-planning-editor="true"]').forEach((row) => row.remove())
+                clonedTable.querySelectorAll('[role="checkbox"]').forEach((el) => {
+                  const span = document.createElement('span')
+                  span.textContent = el.getAttribute('aria-checked') === 'true' ? '✓ ' : '— '
+                  el.replaceWith(span)
+                })
                 const allElements = clonedTable.querySelectorAll('*')
                 allElements.forEach((el) => {
                   // Remove React event handlers and other attributes
@@ -3316,12 +3202,6 @@ export default function NextWeekPlanPage() {
                   field.parentNode?.replaceChild(span, field)
                 })
 
-                clonedTable.querySelectorAll('[role="checkbox"]').forEach((el) => {
-                  const checked = el.getAttribute('aria-checked') === 'true' || el.getAttribute('data-state') === 'checked'
-                  const span = document.createElement('span')
-                  span.textContent = checked ? 'YES' : 'NO'
-                  el.parentNode?.replaceChild(span, el)
-                })
                 
                 // Extract text content from badges and buttons, replace with plain text
                 clonedTable.querySelectorAll('[class*="Badge"], button').forEach((el) => {
@@ -3558,12 +3438,12 @@ export default function NextWeekPlanPage() {
                       <th className="min-w-[220px] w-[220px] max-w-[220px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>PLANIFIKIM</th>
                       <th className="min-w-[180px] w-[180px] max-w-[180px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>KOMENT</th>
                       <th className="min-w-[50px] w-[50px] max-w-[50px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }} title="Diskutuar YES/JO?">DISK</th>
-                      <th className="min-w-[50px] w-[50px] max-w-[50px] border border-slate-600 bg-white text-foreground h-10 px-1 text-center align-middle font-medium whitespace-normal leading-tight text-xs" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>THIS<br />WEEK</th>
+                      <th className="w-[104px] border border-slate-600 bg-white text-foreground h-10 px-1 text-center align-middle font-medium whitespace-normal leading-tight text-xs" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>JAVA</th>
                       <th className="w-[96px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>DATA,ORA</th>
                       <th className="w-[44px] min-w-[44px] max-w-[44px] border border-slate-600 bg-white text-foreground h-10 px-1 text-center align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>NGA</th>
                       <th className="min-w-[70px] w-[70px] max-w-[70px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>PER</th>
                       <th className="min-w-[76px] w-[76px] border border-slate-600 bg-white text-foreground h-10 px-1.5 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }} title="Linked task start date">START</th>
-                      <th className="w-[90px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>KRIJO DET</th>
+                      <th className="w-[132px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>KRIJO DET</th>
                       <th className="w-[60px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>INT</th>
                       <th className="min-w-[80px] w-[80px] max-w-[80px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>MBYLL</th>
                       <th className="min-w-[70px] w-[70px] max-w-[70px] border border-slate-600 border-r-2 border-r-slate-800 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>EDIT</th>
@@ -3645,18 +3525,7 @@ export default function NextWeekPlanPage() {
                     const planningReferenceDay = primeFlowDateKey(note.updated_at) ?? primeFlowDateKey(new Date().toISOString())!
                     const isSavingComment = Boolean(savingCommentIds[note.id])
                     const isSavingNextWeek = Boolean(savingNextWeekIds[note.id])
-                    const isSavingPlanning = Boolean(savingPlanningIds[note.id]) || isSavingComment
-                    const planningNames = (ids?: string[], fallback?: string | null) => {
-                      const names = (ids || []).map((id) => {
-                        const person = users.find((item) => item.id === id)
-                        return person?.full_name || person?.username || id
-                      })
-                      return names.length
-                        ? names.join(", ")
-                        : fallback !== undefined && fallback !== null
-                          ? fallback
-                          : "—"
-                    }
+                    const isSavingPlanning = isSavingComment
 
                     return (
                       <React.Fragment key={note.id}>
@@ -3844,138 +3713,9 @@ export default function NextWeekPlanPage() {
                           </div>
                         </td>
                         <td className="relative min-w-[220px] w-[220px] max-w-[220px] border border-slate-600 p-0.5 align-top">
-                          {savingPlanningIds[note.id] ? (
-                            <span className="absolute right-1 top-0.5 z-10 text-[9px] font-medium text-violet-600">Duke ruajtur...</span>
-                          ) : null}
-                          <div className="divide-y overflow-hidden rounded border border-slate-200 bg-white">
-                            <div className="grid min-h-6 grid-cols-[64px_minmax(0,1fr)]">
-                              <label htmlFor={`planning-dl-${note.id}`} className="bg-slate-50 px-1 py-0.5 text-[10px] font-semibold">DL</label>
-                              <Input
-                                id={`planning-dl-${note.id}`}
-                                value={note.planning_brief?.dl || ""}
-                                onFocus={(event) => { event.currentTarget.dataset.previousBrief = JSON.stringify(note.planning_brief ?? null) }}
-                                onChange={(event) => updatePlanningBriefDraft(note.id, { dl: event.target.value })}
-                                onBlur={(event) => savePlanningInput(note, "dl", event.currentTarget.value, event.currentTarget.dataset.previousBrief ?? "null")}
-                                onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur() }}
-                                disabled={isClosed || isSavingPlanning}
-                                className="h-6 rounded-none border-0 px-1.5 text-[11px] shadow-none focus-visible:ring-1"
-                              />
-                            </div>
-                            <div className="grid min-h-6 grid-cols-[64px_minmax(0,1fr)]">
-                              <label className="bg-slate-50 px-1 py-0.5 text-[10px] font-semibold">DG</label>
-                              <div className="flex min-w-0 items-center gap-1 p-0.5">
-                                <Select
-                                  value={typeof note.planning_brief?.dg !== "boolean" ? "__unset__" : note.planning_brief.dg ? "yes" : "no"}
-                                  onValueChange={(value) => {
-                                    const previousBrief = note.planning_brief ? planningBriefDraft(note.planning_brief) : null
-                                    const nextBrief = {
-                                      ...planningBriefDraft(note.planning_brief),
-                                      dg: value === "__unset__" ? null : value === "yes",
-                                      dg_kush: value === "yes" ? note.planning_brief?.dg_kush || "" : "",
-                                      dg_kush_user_ids: value === "yes" ? note.planning_brief?.dg_kush_user_ids || [] : [],
-                                    }
-                                    updatePlanningBriefDraft(note.id, nextBrief)
-                                    void savePlanningBrief(note.id, nextBrief, previousBrief)
-                                  }}
-                                  disabled={isClosed || isSavingPlanning}
-                                >
-                                  <SelectTrigger className="h-6 w-[82px] shrink-0 px-2 text-[10px]"><SelectValue /></SelectTrigger>
-                                  <SelectContent><SelectItem value="__unset__">—</SelectItem><SelectItem value="no">Jo</SelectItem><SelectItem value="yes">Po</SelectItem></SelectContent>
-                                </Select>
-                                {note.planning_brief?.dg === true ? (
-                                  <div className="flex min-w-0 flex-1 items-center gap-1">
-                                    <span className="shrink-0 text-[10px] font-semibold text-slate-600">KUSH:</span>
-                                    <Input
-                                      value={note.planning_brief.dg_kush || planningNames(note.planning_brief.dg_kush_user_ids, "")}
-                                      onFocus={(event) => { event.currentTarget.dataset.previousBrief = JSON.stringify(note.planning_brief ?? null) }}
-                                      onChange={(event) => updatePlanningBriefDraft(note.id, { dg_kush: event.target.value, dg_kush_user_ids: [] })}
-                                      onBlur={(event) => savePlanningInput(note, "dg_kush", event.currentTarget.value, event.currentTarget.dataset.previousBrief ?? "null")}
-                                      onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur() }}
-                                      placeholder="Shkruaj kush"
-                                      aria-label="DG - Nëse po, kush"
-                                      disabled={isClosed || isSavingPlanning}
-                                      className="h-6 min-w-0 rounded-sm px-2 text-xs"
-                                    />
-                                  </div>
-                                ) : null}
-                              </div>
-                            </div>
-                            <div className="grid min-h-6 grid-cols-[64px_minmax(0,1fr)]">
-                              <label htmlFor={`planning-hapat-${note.id}`} className="bg-slate-50 px-1 py-0.5 text-[10px] font-semibold">HAPAT</label>
-                              <div className="flex items-center p-0.5">
-                                <Select
-                                  value={note.planning_brief?.hapat === "Po" ? "yes" : note.planning_brief?.hapat === "Jo" ? "no" : "__unset__"}
-                                  onValueChange={(value) => {
-                                    const previousBrief = note.planning_brief ? planningBriefDraft(note.planning_brief) : null
-                                    const nextBrief = {
-                                      ...planningBriefDraft(note.planning_brief),
-                                      hapat: value === "yes" ? "Po" : value === "no" ? "Jo" : "",
-                                    }
-                                    updatePlanningBriefDraft(note.id, nextBrief)
-                                    void savePlanningBrief(note.id, nextBrief, previousBrief)
-                                  }}
-                                  disabled={isClosed || isSavingPlanning}
-                                >
-                                  <SelectTrigger id={`planning-hapat-${note.id}`} className="h-6 w-[82px] px-2 text-[10px]"><SelectValue /></SelectTrigger>
-                                  <SelectContent><SelectItem value="__unset__">—</SelectItem><SelectItem value="no">Jo</SelectItem><SelectItem value="yes">Po</SelectItem></SelectContent>
-                                </Select>
-                              </div>
-                            </div>
-                            <div className="grid min-h-6 grid-cols-[64px_minmax(0,1fr)]">
-                              <label htmlFor={`planning-kush-${note.id}`} className="bg-slate-50 px-1 py-0.5 text-[10px] font-semibold">KUSH</label>
-                              <Input
-                                id={`planning-kush-${note.id}`}
-                                list="px-jav-planning-users"
-                                value={note.planning_brief?.kush || planningNames(note.planning_brief?.kush_user_ids, "")}
-                                onFocus={(event) => { event.currentTarget.dataset.previousBrief = JSON.stringify(note.planning_brief ?? null) }}
-                                onChange={(event) => updatePlanningBriefDraft(note.id, { kush: event.target.value, kush_user_ids: [] })}
-                                onBlur={(event) => savePlanningInput(note, "kush", event.currentTarget.value, event.currentTarget.dataset.previousBrief ?? "null")}
-                                onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur() }}
-                                disabled={isClosed || isSavingPlanning}
-                                className="h-6 rounded-none border-0 px-1.5 text-[11px] shadow-none focus-visible:ring-1"
-                              />
-                            </div>
-                            <div className="grid min-h-6 grid-cols-[64px_minmax(0,1fr)]">
-                              <label htmlFor={`planning-sq-${note.id}`} className="bg-slate-50 px-1 py-0.5 text-[10px] font-semibold">SQ</label>
-                              <Input
-                                id={`planning-sq-${note.id}`}
-                                value={note.planning_brief?.sq || ""}
-                                onFocus={(event) => { event.currentTarget.dataset.previousBrief = JSON.stringify(note.planning_brief ?? null) }}
-                                onChange={(event) => updatePlanningBriefDraft(note.id, { sq: event.target.value })}
-                                onBlur={(event) => savePlanningInput(note, "sq", event.currentTarget.value, event.currentTarget.dataset.previousBrief ?? "null")}
-                                onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur() }}
-                                disabled={isClosed || isSavingPlanning}
-                                className="h-6 rounded-none border-0 px-1.5 text-[11px] shadow-none focus-visible:ring-1"
-                              />
-                            </div>
-                            <div className="grid min-h-6 grid-cols-[64px_minmax(0,1fr)]">
-                              <label htmlFor={`planning-lloji-det-${note.id}`} className="bg-slate-50 px-1 py-0.5 text-[10px] font-semibold">LLOJI DET</label>
-                              <div className="flex items-center p-0.5">
-                                <Select
-                                  value={note.planning_brief?.lloji_det || "__unset__"}
-                                  onValueChange={(value) => {
-                                    const previousBrief = note.planning_brief ? planningBriefDraft(note.planning_brief) : null
-                                    const nextBrief = {
-                                      ...planningBriefDraft(note.planning_brief),
-                                      lloji_det: value === "__unset__" ? null : value as "1H" | "P" | "BLLOK" | "R1",
-                                    }
-                                    updatePlanningBriefDraft(note.id, nextBrief)
-                                    void savePlanningBrief(note.id, nextBrief, previousBrief)
-                                  }}
-                                  disabled={isClosed || isSavingPlanning}
-                                >
-                                  <SelectTrigger id={`planning-lloji-det-${note.id}`} className="h-6 w-[96px] px-2 text-[10px]"><SelectValue /></SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="__unset__">—</SelectItem>
-                                    <SelectItem value="1H">1H</SelectItem>
-                                    <SelectItem value="P">P</SelectItem>
-                                    <SelectItem value="BLLOK">BLLOK</SelectItem>
-                                    <SelectItem value="R1">R1</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                            </div>
-                          </div>
+                          <PxJavPlanningEditor note={note} users={users} disabled={isClosed || isSavingPlanning}
+                            onSaved={(saved) => setNotes((current) => current.map((entry) => entry.id === saved.id
+                              ? { ...entry, planning_brief: { ...saved.planning_brief, review_week: entry.planning_brief?.review_week } } : entry))} />
                         </td>
                         <td className="border border-slate-600 p-1 align-top min-w-[180px] w-[180px] max-w-[180px]">
                           {!isClosed && !hasTask && (
@@ -4029,17 +3769,9 @@ export default function NextWeekPlanPage() {
                             </Button>
                           </div>
                         </td>
-                        <td className="border border-slate-600 p-1 align-middle min-w-[50px] w-[50px] max-w-[50px]" style={{ verticalAlign: 'bottom' }}>
-                          <div className="flex justify-center">
-                            <Checkbox
-                              checked={Boolean(note.next_week)}
-                              disabled={isSavingNextWeek}
-                              aria-label="Javen tjeter"
-                              onCheckedChange={(value) => {
-                                void toggleNoteNextWeek(note.id, value === true)
-                              }}
-                            />
-                          </div>
+                        <td className="w-[104px] border border-slate-600 p-1 align-bottom">
+                          <PxJavWeekCheckboxes note={note} week={currentWeek} disabled={isSavingNextWeek || isClosed}
+                            onChange={(week) => void setNoteReviewWeek(note.id, week)} />
                         </td>
                         <td className="border border-slate-600 p-2 align-middle whitespace-nowrap w-[96px]" style={{ verticalAlign: 'bottom' }}>
                           {(() => {
@@ -4104,8 +3836,8 @@ export default function NextWeekPlanPage() {
                             <span className="text-xs text-slate-400">—</span>
                           )}
                         </td>
-                        <td className="border border-slate-600 p-2 align-middle whitespace-nowrap min-w-[70px] w-[70px] max-w-[70px]" style={{ verticalAlign: 'bottom' }}>
-                          <div className="flex flex-col items-center gap-1">
+                        <td className="w-[132px] border border-slate-600 p-1 align-bottom">
+                          <div className="flex flex-col items-stretch gap-1">
                             {hasTask ? (
                               <Badge variant="outline" className="text-xs font-semibold px-2 py-0.5 bg-purple-50 text-purple-800 border-purple-200 h-7 flex items-center text-center">
                                 Task Created
@@ -4129,7 +3861,7 @@ export default function NextWeekPlanPage() {
                               </Badge>
                             )}
                             {!isClosed && (
-                              <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs"
+                              <Button type="button" variant="outline" size="sm" className="h-7 w-full gap-1 px-1.5 text-[11px]"
                                 disabled={isSavingPlanning} onClick={() => openShortNote(note)}>
                                 <CalendarIcon aria-hidden="true" /> Shto në Short
                               </Button>
@@ -4410,7 +4142,7 @@ export default function NextWeekPlanPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Shto në Weekly Planner Short</DialogTitle>
-            <DialogDescription>Zgjidh javën dhe përgjegjësit. Personat e zgjedhur plotësojnë fushën KUSH në PX JAV.</DialogDescription>
+            <DialogDescription>{shortTaskId ? "Zgjidh javën për detyrën ekzistuese dhe përgjegjësit e saj." : "Zgjidh javën dhe përgjegjësit. Zgjedhja ruhet edhe te KUSH në PX JAV."}</DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
             <Label htmlFor="short-note-week">Java në Short</Label>
@@ -4418,22 +4150,10 @@ export default function NextWeekPlanPage() {
               onChange={(event) => setShortNoteWeek(event.target.value)} />
             {shortNoteWeekLabel && <p className="text-xs text-muted-foreground">{shortNoteWeekLabel}</p>}
           </div>
-          <Input value={shortOwnerSearch} onChange={(event) => setShortOwnerSearch(event.target.value)}
-            placeholder="Kërko përgjegjës" aria-label="Kërko përgjegjës" />
-          <div className="max-h-64 space-y-1 overflow-y-auto">
-            {shortEligibleUsers.filter((entry) =>
-              (entry.full_name || entry.username || entry.email).toLowerCase().includes(shortOwnerSearch.trim().toLowerCase()),
-            ).map((entry) => (
-              <label key={entry.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-muted">
-                <Checkbox checked={shortNoteOwners.includes(entry.id)} disabled={savingShortNote}
-                  onCheckedChange={(checked) => setShortNoteOwners((previous) => checked === true
-                    ? [...previous, entry.id] : previous.filter((id) => id !== entry.id))} />
-                {entry.full_name || entry.username || entry.email}
-              </label>
-            ))}
-          </div>
+          {!shortTaskId && <PxJavUserPicker users={shortEligibleUsers} selected={shortNoteOwners} label="Përgjegjësit"
+            disabled={savingShortNote} onChange={setShortNoteOwners} />}
           <div className="flex justify-end">
-            <Button type="button" disabled={!shortNoteOwners.length || !shortNoteMonday || savingShortNote} onClick={() => void saveShortNote()}>
+            <Button type="button" disabled={(!shortTaskId && !shortNoteOwners.length) || !shortNoteMonday || savingShortNote} onClick={() => void saveShortNote()}>
               {savingShortNote ? "Duke ruajtur…" : "Konfirmo dhe shto"}
             </Button>
           </div>

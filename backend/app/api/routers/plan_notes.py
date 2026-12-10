@@ -379,7 +379,7 @@ async def update_plan_note(
     user=Depends(get_current_user),
 ) -> PlanNoteOut:
     query = select(PlanNote).where(PlanNote.id == note_id)
-    if payload.comment_review_date is not None or "planning_brief" in payload.model_fields_set:
+    if payload.comment_review_date is not None or payload.model_fields_set & {"planning_brief", "review_week", "next_week"}:
         query = query.with_for_update()
     note = (await db.execute(query)).scalar_one_or_none()
     if note is None:
@@ -416,7 +416,24 @@ async def update_plan_note(
         note.planned_for_date = update_data["planned_for_date"]
     if "planning_brief" in update_data:
         brief = payload.planning_brief
-        note.planning_brief = brief.model_dump(mode="json") if brief else None
+        if payload.planning_fields is not None and brief is not None:
+            patch = brief.model_dump(mode="json", include=set(payload.planning_fields))
+            note.planning_brief = type(brief).model_validate({**(note.planning_brief or {}), **patch}).model_dump(
+                mode="json", exclude={"review_week"},
+            )
+        else:
+            note.planning_brief = brief.model_dump(mode="json", exclude={"review_week"}) if brief else None
+    if "review_week" in update_data:
+        note.next_week = False
+        review_week = payload.review_week.isoformat() if payload.review_week else None
+        brief_data = dict(note.planning_brief or {})
+        if review_week:
+            brief_data["review_week"] = review_week
+        else:
+            brief_data.pop("review_week", None)
+        note.planning_brief = brief_data or None
+    elif (old_planning_brief or {}).get("review_week") and "planning_brief" in update_data:
+        note.planning_brief = {**(note.planning_brief or {}), "review_week": old_planning_brief["review_week"]}
     review_date = payload.comment_review_date
     if review_date is not None and note.status == GaNoteStatus.OPEN and not note.is_converted_to_task:
         app_timezone = ZoneInfo(settings.APP_TIMEZONE)

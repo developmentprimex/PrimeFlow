@@ -77,6 +77,7 @@ export type MeetingDetail = {
   related_external_meeting: { id: string; title: string } | null
   can_edit_meeting: boolean
   can_control_tak_int: boolean
+  can_review_bz?: boolean
   sessions: MeetingSession[]
   today: string
   note_pages?: MeetingNotePage[]

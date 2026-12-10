@@ -23,6 +23,7 @@ type ReportRow = {
   project: string
   result: "DETYRË" | "VETËM SHËNIM"
   next_week: boolean
+  this_week?: boolean
   task_count: number
   assignees: string[]
   task_statuses: string[]
@@ -130,6 +131,8 @@ export default function PxJavWeeklyReportPage() {
     ["Task për J.T", preview.summary.next_week_tasks],
     ["Task normal – jashtë", preview.summary.excluded_with_task],
     ["J.T pa task", preview.summary.next_week_without_task],
+    ["This Week", preview.rows.filter((row) => row.this_week).length],
+    ["Next Week", preview.rows.filter((row) => row.next_week).length],
   ] : []
 
   return (
@@ -182,7 +185,7 @@ export default function PxJavWeeklyReportPage() {
                   <thead className="bg-slate-100 text-left text-xs uppercase text-slate-600">
                     <tr>
                       <th className="p-3">Nr.</th><th className="p-3">Kontrolli</th><th className="p-3">Shënimi</th>
-                      <th className="p-3">Data / Nga</th><th className="p-3">Dep. / Projekt</th><th className="p-3">Task / Për</th><th className="p-3">Status</th>
+                      <th className="p-3">Java</th><th className="p-3">Data / Nga</th><th className="p-3">Dep. / Projekt</th><th className="p-3">Task / Për</th><th className="p-3">Status</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -205,6 +208,7 @@ export default function PxJavWeeklyReportPage() {
                           <div>{row.content}</div>
                           {row.comment ? <div className="mt-2 text-slate-500">Koment: {row.comment}</div> : null}
                         </td>
+                        <td className="whitespace-nowrap p-3">{row.this_week ? "✓ This Week" : row.next_week ? "✓ Next Week" : "—"}</td>
                         <td className="p-3">{dateTime(row.created_at)}<br />{row.created_by}</td>
                         <td className="p-3">{row.department}<br />{row.project}</td>
                         <td className="p-3">{row.assignees.join(", ") || "-"}<br />{row.task_due_dates.map(dateOnly).join(", ") || "-"}</td>
@@ -212,7 +216,7 @@ export default function PxJavWeeklyReportPage() {
                       </tr>
                     ))}
                     {preview.rows.length === 0 ? (
-                      <tr><td colSpan={7} className="p-8 text-center text-slate-500">Nuk ka shënime për raport në këtë periudhë.</td></tr>
+                      <tr><td colSpan={8} className="p-8 text-center text-slate-500">Nuk ka shënime për raport në këtë periudhë.</td></tr>
                     ) : null}
                   </tbody>
                 </table>

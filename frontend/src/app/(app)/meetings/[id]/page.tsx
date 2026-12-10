@@ -15,6 +15,8 @@ import {
 } from "@/lib/meeting-notes"
 import { MeetingNoteSession, NotesTable } from "@/components/meeting-notes/notes-table"
 import { SessionSummaryPanel, TranscriptAnswer, useSessionSummary } from "@/components/meeting-notes/session-summary"
+import { BzReviewPanel } from "@/components/meeting-notes/bz-review"
+import { NoteTaskActions, useMeetingNoteTasks } from "@/components/meeting-notes/note-task-actions"
 import { noteWasDiscussed, SharedNoteOrigin } from "@/components/meeting-notes/shared-page"
 import { MeetingClientPicker, type MeetingClientSelection } from "@/components/meeting-notes/client-picker"
 import { TakIntRecording } from "@/components/meeting-notes/tak-int-recording"
@@ -35,7 +37,8 @@ export default function MeetingPage() {
 
 function MeetingDetailPage() {
   const { id } = useParams<{ id: string }>()
-  const requestedDate = useSearchParams().get("date")
+  const searchParams = useSearchParams()
+  const requestedDate = searchParams.get("date")
   const { apiFetch } = useAuth()
   const users = useUsersMap()
   const [loadedDetail, setLoadedDetail] = React.useState<MeetingDetail | null>(null)
@@ -77,6 +80,10 @@ function MeetingDetailPage() {
     notes.map(note => [note.id, note.content, note.reference, note.is_closed, note.manual_status]),
   ])}`
   const summary = useSessionSummary(id, english ? session : null, summaryRevision)
+  const [bzRevision, setBzRevision] = React.useState(0)
+  const refreshBz = () => setBzRevision((version) => version + 1)
+  const noteTasks = useMeetingNoteTasks(id, detail?.can_review_bz ? session : null,
+    `${bzRevision}:${summaryRevision}:${notes.map((note) => note.ga_note_id || "").join(",")}`, refreshBz)
   const notesScope = `${id}:${pageId ?? ""}:${session ?? ""}`
   const loadingNotes = loadedNotesScope !== notesScope
   const noteContext = pageId && session ? { page_id: pageId, meeting_id: id, occurrence_date: session } : undefined
@@ -353,7 +360,11 @@ function MeetingDetailPage() {
     {detail.meeting.meeting_type === "internal" && session && (
       <TakIntRecording key={`${id}:${session}`} detail={detail} day={session} onLinkChanged={loadDetail} />
     )}
-    {english && session && <SessionSummaryPanel summary={summary} day={session} notes={notes} visibleNotes={visibleNotes} />}
+    {english && session && <SessionSummaryPanel summary={summary} meetingId={id}
+      day={session} notes={notes} visibleNotes={visibleNotes}>
+      {detail.can_review_bz && <BzReviewPanel key={`${id}:${session}`} meetingId={id}
+        day={session} initiallyOpen={searchParams.get("view") === "bz-me"} revision={bzRevision} onChanged={refreshBz} />}
+    </SessionSummaryPanel>}
 
     <form onSubmit={(e) => void addNote(e)} className="space-y-2">
       {pageTitle && session && <p className="text-xs text-muted-foreground">{pageTitle} · {english ? "New note for" : "Pikë e re për"} {detail.meeting.title} · {dmy(session)}</p>}
@@ -382,6 +393,8 @@ function MeetingDetailPage() {
 
     {loadingNotes ? <p role="status" className="text-sm text-muted-foreground">{t("Duke ngarkuar…")}</p>
       : visibleNotes.length ? <MeetingNoteSession.Provider value={noteContext}><NotesTable notes={visibleNotes} kind={detail.kind} users={users} selected={selected}
+        renderTaskActions={detail.can_review_bz && session ? (note) => <NoteTaskActions key={`${session}:${note.id}`}
+          note={note} users={users} review={noteTasks} /> : undefined}
         onToggleSelect={(noteId) => setSelected((current) => { const next = new Set(current); if (next.has(noteId)) next.delete(noteId); else next.add(noteId); return next })}
         onChanged={(note) => { replaceNote(note); refreshHistory() }} onRemoved={removeNote}
         onTasksChanged={() => { if (!pageId && session) void loadNotes(session, pageId) }}

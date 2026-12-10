@@ -13,7 +13,7 @@ from html import escape
 from textwrap import shorten
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.config import settings
 from app.db import SessionLocal
@@ -25,6 +25,8 @@ from app.models.discord_m3_question import DiscordM3Question
 from app.models.discord_voice_meeting import DiscordVoiceMeeting, DiscordVoiceSegment, MiraMeetingTaskComments
 from app.models.m2_reporting_points import M2ReportingPointsReport
 from app.models.m3_reporting_points import M3ReportingPointsReport
+from app.models.meeting import Meeting
+from app.models.meeting_bz_review import MeetingBzReview
 from app.models.meetings_report_draft import MeetingsReportDraft
 from app.models.morning_report_draft import MorningReportDraft
 from app.models.primeflow_report_delivery_run import GA_MEETING_REPORT_TYPES, PrimeFlowReportDeliveryRun
@@ -32,7 +34,7 @@ from app.models.primeflow_report_snapshot import PrimeFlowReportSnapshot
 from app.models.task import Task
 from app.models.task_strike_event import TaskStrikeEvent
 from app.models.user import User
-from app.services import discord_m2, discord_one_h, discord_voice_openai
+from app.services import discord_m2, discord_one_h, discord_voice_openai, meeting_bz_review
 from app.services.daily_rlz_compliance import REASON_LABELS
 from app.services.mira_meeting_catalog import automatic_slot
 from app.services.mira_task_comments import approved_for_day
@@ -650,6 +652,26 @@ def _delivery_due(run, now):
     return run.started_at is None or now >= run.started_at + timedelta(minutes=delay)
 
 
+async def _bz_report_sections(db, run, day, slot):
+    if not await meeting_bz_review.storage_available(db):
+        return []
+    scheduled = datetime.combine(day, time.fromisoformat(slot), report_timezone())
+    rows = (await db.execute(
+        select(MeetingBzReview, Meeting)
+        .join(Meeting, Meeting.id == MeetingBzReview.meeting_id)
+        .where(MeetingBzReview.report_at == scheduled, MeetingBzReview.confirmed_at.is_not(None),
+               MeetingBzReview.delivery_run_id.is_(None), MeetingBzReview.sent_at.is_(None),
+               meeting_bz_review.not_canceled())
+        .order_by(MeetingBzReview.meeting_id, MeetingBzReview.occurrence_date)
+        .with_for_update(of=MeetingBzReview)
+    )).all()
+    sections = []
+    for review, meeting in rows:
+        sections.append(await meeting_bz_review.email_content(db, meeting, review))
+        review.delivery_run_id = run.id
+    return sections
+
+
 async def _deliver(kind, day, slot, meetings, report_snapshot, now, *, recover=False):
     report_type = GA_MEETING_REPORT_TYPES[kind]
     title = f"{kind} {slot}" if kind == "1H" else kind
@@ -689,14 +711,19 @@ async def _deliver(kind, day, slot, meetings, report_snapshot, now, *, recover=F
                     body, full = await build_summary(
                         db, kind, day, slot, now, meetings, report_snapshot, include_brief=True,
                     )
+                    sections = await _bz_report_sections(db, run, day, slot) if kind == "1H" else []
+                    bz_text = "".join(f"\n\n{plain}" for plain, _ in sections)
+                    bz_html = "".join(html for _, html in sections)
                     filename = f"Asistenti-GA-{kind}-{day}-{slot.replace(':', '')}.html"
-                    attachment = f'<!doctype html><html lang="sq"><meta charset="utf-8">{_email_html(subject, full)}</html>'
+                    attachment = (f'<!doctype html><html lang="sq"><meta charset="utf-8">'
+                                  f'{_email_html(subject, full)}{bz_html}</html>')
                     snapshot = PrimeFlowReportSnapshot(
-                        delivery_run_id=run.id, plain_text_body=body, html_body=_email_html(subject, body),
+                        delivery_run_id=run.id, plain_text_body=body + bz_text, html_body=_email_html(subject, body) + bz_html,
                         normalized_report_json={
-                            "recipient_emails": recipients, "full_text": full,
+                            "recipient_emails": recipients, "full_text": full + bz_text,
                             "attachment_name": filename, "attachment_html": attachment,
                             "meeting_ids": [str(meeting.id) for meeting in meetings],
+                            "includes_bz_reviews": bool(sections),
                         },
                     )
                     db.add(snapshot)
@@ -719,6 +746,9 @@ async def _deliver(kind, day, slot, meetings, report_snapshot, now, *, recover=F
             run.status, run.error_code, run.error_message = "SENT", None, None
             run.gmail_message_id = result.get("id")
             run.gmail_thread_id = result.get("threadId")
+            if content.get("includes_bz_reviews"):
+                await db.execute(update(MeetingBzReview).where(MeetingBzReview.delivery_run_id == run.id)
+                                 .values(sent_at=datetime.now(report_timezone())))
         run.finished_at = datetime.now(report_timezone())
 
 

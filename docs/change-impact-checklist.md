@@ -99,7 +99,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 | Mira Zhvillim / hyrja automatike | Discord Mira Zhvillim (orari, prania, regjistrimi), mira-kontrolli (paneli Mira Zhvillim), Mira / shënimet, PX Notes (shikimi dhe ruajtja). Orari dhe request_id `autoai-` janë të veçantë nga regjistruesi 1H (`auto1h-`) dhe Mira Host. Finalizuesi i përbashkët ruan automatikisht shënimet e `auto1h-` dhe të `autoai-` me recorder `ai_agent`; nisjet manuale mbeten me ruajtje manuale. Kontrollo deduplikimin, lidhjen me transkriptin, statusin Ruajtur dhe kthimin te ruajtja manuale pas dështimit. |
 | Emri i takimeve ZHVILLIM dhe botit Mira Zhvillim | Mira → Takimet (filtri ZHVILLIM, lista, kërkimi, detajet dhe historiku), Discord (emri i botit, paneli, komandat dhe ftesat), PX Notes dhe printimi, Task Details, Common View, My View, Development, Graphic Design, Product Content, Finance dhe eksportet Excel që lexojnë burimin e diktimit. Kontrollo titujt e vjetër dhe shënimet e ruajtura me emrin e mëparshëm. |
 | Takimet (shënimet e takimeve) | Takimet, Takimi (seancat), Historia e klientit, Regjistrimet (Shënim / Injoro / screenshot), PX Notes (Dërgo / Bashko në PX), Meeting Scheduler (Trajnim), Sidebar |
-| Takimet externe → Session Summary | Regjistrimet përdorin datën e seancës së zgjedhur, me datën lokale të nisjes për regjistrimet e vjetra. Kontrollo nisjen nga seanca, rilidhjen nga Regjistrimet, historinë e klientit, shënimet/screenshot-et nga regjistrimi, faqen e zgjedhur të seancës dhe citimet që hapin audion. Përmbledhja lexon transkriptin origjinal. Veprimi në Answer përdor redaktimin ekzistues të shënimeve me kontroll të versionit. Verifiko historikun dhe çfarë dërgohet te PX Notes. |
+| Takimet externe → Session Summary | Regjistrimet përdorin datën e seancës së zgjedhur, me datën lokale të nisjes për regjistrimet e vjetra. Kontrollo nisjen nga seanca, rilidhjen nga Regjistrimet, historinë e klientit, shënimet/screenshot-et nga regjistrimi, faqen e zgjedhur të seancës dhe citimet që hapin audion. Përmbledhja lexon transkriptin origjinal. Në detajin e TAK EXT, përmbledhja dhe BZ ME ndajnë panelin e seancës. Kontrollo ndërrimin Shqip/English, riprovimin e përkthimit, ruajtjen e citimeve dhe përdorimin e të njëjtit version shqip në emailin e Asistentit GA. Veprimi në Answer përdor redaktimin ekzistues të shënimeve me kontroll të versionit. Verifiko historikun dhe çfarë dërgohet te PX Notes. |
+| Takimet externe → Detyrat nga pikat e tabelës | Rreshtat Question / Case përdorin krijimin ekzistues të detyrës dhe ruajnë lidhjen me pikën dhe seancën. BZ ME llogarit shpërndarjen nga pikat e tabelës, shënimet e trajtuara pa detyrë dhe përgjegjësit aktualë, duke përfshirë detyrat ekzistuese nga PX Notes. Kontrollo rihapjen, riprovimin pa kopje dhe shfaqjen në Task Details, My View, Common View, Department Views dhe raportet e lidhura sipas caktimit dhe planifikimit. Përmbledhja e verifikuar përkthehet në shqip për emailin dhe bashkëngjitjen e Asistentit GA për 1H. |
+| Takimet externe → BZ ME (Takim) | Detaji i TAK EXT ruan përgjigjet, komentet dhe historikun sipas datës së seancës. Kontrollo qasjen e pjesëmarrësve dhe të stafit të punës kur lista e pjesëmarrësve në PrimeFlow është bosh, seancat e përsëritura, detyrat nga shënimet e seancës dhe riprovimin pas redaktimit paralel. Orari merr TAK INT PAS kur ka lidhje dhe përdor orarin ekzistues të 1H si alternativë. Asistenti GA për 1H përfshin kontrollin e konfirmuar në email dhe në bashkëngjitje. Kontrollo dërgimin manual pas slotit ose pasi raporti është gjeneruar, ruajtjen e përmbajtjes gjatë riprovimit dhe parandalimin e dërgimit të dyfishtë. Common View, GA Time Table, 1H Reports, SHTYPI dhe M1/M2/M3 përdorin takimet dhe detyrat e tyre ekzistuese. |
 | Mira Host / takimet 1H | Mira (nisje/ndalim/status), Discord 1H (hyrja, prania, radha, audioja), PX Notes, Common View, 1H SHTYPI Today, 1H Reports (Done dhe strike), Task Details |
 | Raporte / email / eksporte | Reports, 1H SHTYPI Today, 1H SHTYPI Tomorrow, 1H Reports, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT, PX JAV Kontrolli, Weekly Planning Check, Kontrolli ditor RLZ, Print Preview, Print, Email, Exports, History |
 | Përdorues dhe përgjegjës | Users, My View, Department Views, Finance View, Projects, PX Notes, PX JAV, Common View, Weekly Planner, Monthly Planner, Meeting Scheduler, Reports |
@@ -1413,10 +1415,30 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   ruajtur, shfaqet të hënën AM dhe mund të konfirmohet aty. Drag-and-drop
   zhvendos kartat në të njëjtën kolonë. Menuja Planifiko cakton ditën dhe
   AM/PM për kartat pa vendosje.
+  Gjatë tërheqjes, tabela Short thekson qelizat e destinacionit dhe tregon
+  ditën ose intervalin me AM/PM. Kontrollo zhvendosjen, zgjatjen, shtimin e
+  intervalit, kalimin jashtë javës dhe anulimin e tërheqjes.
   Vendimi i agjendës mund të lidhet me një detyrë ekzistuese. Ruajtja e
   lidhjes e përfshin detyrën në Short pa ndryshuar afatin ose përgjegjësit
   e saj. Kontrollo detyrat e përzgjedhura më parë dhe shënimin PX JAV që
   bashkëjeton me detyrën e krijuar prej tij.
+  PX JAV dhe gjetjet e pikës 8 në Short kanë të njëjtin redaktues të
+  planifikimit dhe listë me shumë përgjegjës. Lista e mbyllur tregon inicialet.
+  This Week dhe Next Week ruajnë datën e së hënës. Shenja lexohet në raportin
+  PX JAV Kontrolli sipas javës së datës së raportit dhe shfaqet në Excel,
+  Word, PDF dhe në përmbledhjen e emailit. Kontrollo kalimin në javën e re
+  dhe shënimet e vjetra me J.T.
+  Karta Short lejon ndryshimin e simbolit dhe llojit, si dhe shtimin e
+  përgjegjësve në draft. Filtri i departamentit kufizon tabelën Short dhe
+  listën e personave te Detyrat aktuale. Konfirmimi krijon detyrat e
+  munguara nga PX JAV dhe PX Notes në të njëjtin transaksion, ruan intervalet
+  për detyrat reale dhe cakton nisjen nga intervali i parë. Ditët e punës
+  pas nisjes pa interval marrin pauzë. Për një detyrë të përbashkët me një
+  rresht të vetëm, pauza përdor ditët e lira për të gjithë përgjegjësit.
+  Kontrollo rikonfirmimin, pauzat manuale, intervalet AM/PM, Weekly Planner
+  dhe pasqyrimin e nisjes e të pauzës në Common View, My View, Development,
+  Graphic Design, Product Content, Finance, Task Details, Realization,
+  1H SHTYPI Today/Tomorrow dhe raportet 1H e M1/M2/M3.
   Çdo përdorues i autentikuar mund ta konfirmojë javën pasi të jenë vendosur
   detyrat. Menaxheri ose administratori mund ta rihapë për ndryshime.
   Konfirmimi ruan emrin dhe datën.

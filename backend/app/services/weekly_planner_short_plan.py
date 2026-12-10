@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import case, exists, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import JSONB, insert
+from sqlalchemy.exc import DBAPIError
 
 from app.config import settings
 from app.models.enums import GaNoteStatus
@@ -23,6 +24,7 @@ from app.models.weekly_planner_short import WeeklyPlannerShortSelection as Selec
 from app.models.weekly_planner_short import WeeklyPlannerShortWeek
 from app.schemas.planner import WeeklyTableShortAssignment
 from app.services.task_pause import pause_until_on_day
+from app.services.task_marker import active_one_h_marker
 from app.services.task_title_rules import title_has_eight_am_indicator
 
 SelectionKind = Literal["px_jav", "px_note", "task"]
@@ -68,6 +70,9 @@ class Assignment(BaseModel):
     status: str
     title: str | None = None
     urgent: bool = False
+    one_h_marker: str | None = None
+    one_h_marker_by_ga: bool = False
+    one_h_marker_comment: str | None = None
     automatic: bool = False
     eight_am: bool = False
     is_deadline_important: bool = False
@@ -78,9 +83,16 @@ class Placement(BaseModel):
     default_monday: bool = False
     overrides: dict[str, SlotRange] = Field(default_factory=dict)
     note_assignee_ids: list[UUID] | None = None
+    note_task_type: Literal["1H", "P", "BLLOK", "R1"] | None = None
     assignment_keys: list[str] | None = None
     automatic_only: bool = False
     hidden_from_plan: bool = False
+
+
+def entry_range(card, entry, week_start):
+    stored = card.placement.overrides if card.placement else {}
+    return (stored.get(assignment_key(entry.task_id, entry.user_id)) or entry.deadline_slot
+            or SlotRange(day=week_start, period="am"))
 
 
 class MoveAssignment(Slot):
@@ -162,6 +174,7 @@ class ShortTask(BaseModel):
     placement: Placement | None = None
     is_note: bool = False
     converted_task_id: UUID | None = None
+    note_task_type: Literal["1H", "P", "BLLOK", "R1"] | None = None
 
 
 def task_reference(task: Task) -> tuple[SelectionKind, UUID]:
@@ -224,9 +237,14 @@ async def automatic_tasks_for_week(db, week_start):
 
 async def automatic_px_jav_owners(db, week_start: date) -> dict[UUID, list[UUID]]:
     linked_task = exists(select(Task.id).where(Task.plan_note_origin_id == PlanNote.id, Task.is_active.is_(True)))
+    review_week = PlanNote.planning_brief["review_week"].as_string()
     notes = (await db.execute(select(PlanNote.id, PlanNote.planning_brief).where(
         PlanNote.status == GaNoteStatus.OPEN, PlanNote.is_converted_to_task.is_(False), ~linked_task,
-        urgent_in_week(PlanNote, week_start + timedelta(days=5)),
+        or_(
+            review_week == week_start.isoformat(),
+            urgent_in_week(PlanNote, week_start + timedelta(days=5))
+            & or_(review_week.is_(None), review_week <= week_start.isoformat()),
+        ),
     ).order_by(PlanNote.created_at, PlanNote.id))).all()
     if not notes:
         return {}
@@ -256,7 +274,12 @@ async def automatic_px_jav_owners(db, week_start: date) -> dict[UUID, list[UUID]
 
 
 async def lock_week(db, week_start):
-    await db.execute(insert(WeeklyPlannerShortWeek).values(week_start=week_start).on_conflict_do_nothing())
+    try:
+        await db.execute(insert(WeeklyPlannerShortWeek).values(week_start=week_start).on_conflict_do_nothing())
+    except DBAPIError as error:
+        if getattr(error.orig, "sqlstate", None) != "25006":
+            raise
+        raise HTTPException(503, "Lidhja me databazën është vetëm për lexim. Plani Short kërkon lidhje me të drejtë shkrimi.") from error
     return await db.get(WeeklyPlannerShortWeek, week_start, with_for_update=True, populate_existing=True)
 
 
@@ -334,14 +357,30 @@ async def saved_assignments_by_user_day(
 ) -> dict[tuple[UUID, date], list[WeeklyTableShortAssignment]]:
     if not user_ids:
         return {}
+    slots = workweek_slots(week_start)
+    if include_draft:
+        by_user_day = defaultdict(dict)
+        for card in await cards_for_week(db, week_start):
+            if card.is_note:
+                continue
+            for entry in card.assignments:
+                if entry.user_id not in user_ids or entry.status == "DONE":
+                    continue
+                interval = entry_range(card, entry, week_start)
+                for slot in slots:
+                    if interval.includes(slot):
+                        by_user_day[entry.user_id, slot.day][entry.task_id, slot.period] = WeeklyTableShortAssignment(
+                            task_id=entry.task_id, title=entry.title or card.title, period=slot.period,
+                            project_id=card.project_id, due_date=entry.due_date, eight_am=entry.eight_am,
+                        )
+        return {key: list(entries.values()) for key, entries in by_user_day.items()}
     query = select(Selection.kind, Selection.reference_id, Selection.placement).where(
         Selection.week_start == week_start, Selection.kind.in_(("task", "px_jav")),
         Selection.placement["overrides"].is_not(None),
     )
-    if not include_draft:
-        query = query.join(WeeklyPlannerShortWeek, WeeklyPlannerShortWeek.week_start == Selection.week_start).where(
-            WeeklyPlannerShortWeek.confirmed_at.is_not(None),
-        )
+    query = query.join(WeeklyPlannerShortWeek, WeeklyPlannerShortWeek.week_start == Selection.week_start).where(
+        WeeklyPlannerShortWeek.confirmed_at.is_not(None),
+    )
     rows = await db.execute(query)
     placements = {}
     for kind, reference, payload in rows:
@@ -349,7 +388,6 @@ async def saved_assignments_by_user_day(
         if placement.overrides and not placement.hidden_from_plan and placement.note_assignee_ids is None:
             placements[kind, reference] = placement
 
-    slots = workweek_slots(week_start)
     by_user_day = defaultdict(dict)
     for card in await load_cards(db, list(placements)):
         placement = placements[card.kind, card.reference_id]
@@ -451,7 +489,7 @@ async def load_cards(db, references, placements=None, *, week_start=None):
                 ("px_jav", note.id): (note, project_title)
                 for note, project_title in (await db.execute(
                     select(PlanNote, Project.title).outerjoin(Project, Project.id == PlanNote.project_id)
-                    .where(PlanNote.id.in_(ids["px_jav"]))
+                    .where(PlanNote.id.in_(ids["px_jav"]), PlanNote.status == GaNoteStatus.OPEN)
                 )).all()
             })
         if ids["px_note"]:
@@ -482,17 +520,25 @@ async def load_cards(db, references, placements=None, *, week_start=None):
         if not members or ref in planned_owners:
             if ref in planned_owners and ref in notes:
                 note, project_title = notes[ref]
+                marker = active_one_h_marker(note)
+                note_type = ((note.planning_brief or {}).get("lloji_det") if kind == "px_jav"
+                             else placements[ref].note_task_type)
                 assignments = [
                     Assignment(user_id=user_id, name=note_owners[user_id], task_id=note.id,
                                due_date=note.due_date, status="TODO",
-                               urgent=kind == "px_jav" and has_urgent_marker(note.one_h_marker))
+                               urgent=kind == "px_jav" and has_urgent_marker(note.one_h_marker),
+                               one_h_marker=marker, one_h_marker_by_ga=bool(marker and note.one_h_marker_by_ga),
+                               one_h_marker_comment=note.one_h_marker_comment)
                     for user_id in planned_owners[ref] if user_id in note_owners
                 ]
                 cards.append(ShortTask(
                     kind=kind, reference_id=note.id, task_id=note.id, title=note.content,
                     project_id=note.project_id, project_title=project_title, department_id=note.department_id,
-                    assignments=assignments or [Assignment(user_id=None, name=None, task_id=note.id, due_date=note.due_date, status="TODO")],
-                    is_bllok=False, is_r1=False, is_1h_report=False, is_deadline_important=False, is_note=True,
+                    assignments=assignments or [Assignment(user_id=None, name=None, task_id=note.id, due_date=note.due_date,
+                        status="TODO", one_h_marker=marker, one_h_marker_by_ga=bool(marker and note.one_h_marker_by_ga),
+                        one_h_marker_comment=note.one_h_marker_comment)],
+                    is_bllok=note_type == "BLLOK", is_r1=note_type == "R1", is_1h_report=note_type == "1H",
+                    is_deadline_important=False, is_note=True, note_task_type=note_type,
                     converted_task_id=converted.get(note.id) if kind == "px_note" else None,
                 ))
             continue
@@ -501,9 +547,12 @@ async def load_cards(db, references, placements=None, *, week_start=None):
         for task, _ in members:
             status = "PAUSED" if task.status != "DONE" and pause_until_on_day(task.pause_periods, today) else task.status
             due_slot = deadline_slot(task, week_start) if week_start is not None else None
+            marker = active_one_h_marker(task)
             assignments += [Assignment(user_id=user_id, name=name, task_id=task.id, title=task.title,
                                        due_date=task.due_date, status=status,
                                        urgent=has_urgent_marker(task.one_h_marker), eight_am=title_has_eight_am_indicator(task.title),
+                                       one_h_marker=marker, one_h_marker_by_ga=bool(marker and task.one_h_marker_by_ga),
+                                       one_h_marker_comment=task.one_h_marker_comment,
                                        is_deadline_important=task.is_deadline_important, deadline_slot=due_slot)
                             for user_id, name in owners[task.id] or [(None, None)]]
         cards.append(ShortTask(kind=kind, reference_id=reference_id, task_id=first.id, title=first.title,

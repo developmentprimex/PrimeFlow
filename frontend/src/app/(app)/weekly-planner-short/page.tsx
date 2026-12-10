@@ -7,6 +7,11 @@ import { Suspense, useEffect, useId, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { toast } from "sonner"
 import { InternalMeetingCreateDialog } from "@/components/internal-meeting-create-dialog"
+import { PxJavCommentSelect } from "@/components/px-jav-comment-select"
+import { PxJavPlanningEditor } from "@/components/px-jav-planning-editor"
+import { PxJavWeekCheckboxes } from "@/components/px-jav-week-checkboxes"
+import { TaskOneHMarkerEditor } from "@/components/task-one-h-marker-editor"
+import { Textarea } from "@/components/ui/textarea"
 import { useConfirm } from "@/components/providers/confirm-dialog-provider"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -19,7 +24,7 @@ import { personInitials } from "@/lib/person-initials"
 import { isPxJavCommentDeferred } from "@/lib/px-jav-planning"
 import { taskDateKey } from "@/lib/task-calendar-date"
 import { dateObject, defaultShortWeek, monday, shiftDate } from "@/lib/weekly-planner-short-date"
-import type { Meeting, MeetingOccurrenceStatus, PlanNote, Task, User } from "@/lib/types"
+import type { Meeting, MeetingOccurrenceStatus, PlanNote, Task, User, UserLookup } from "@/lib/types"
 import { fetchUsersLookupCached } from "@/lib/users-cache"
 
 type Point = { point: number; decision: "check" | "o" | "x" | null; owner: string | null; due_date: string | null; task_id: string | null; task_title: string | null }
@@ -32,9 +37,16 @@ type RecordedDiscussion = {
   status: "processing" | "available" | "unavailable"
   items: { point: number; summary: string; segment_id: string }[]
 }
-type Finding = { id: string; label: string; href?: string; body?: string; isPxJavNote?: boolean; comment?: string; planning?: string; discussed?: boolean; personalGroup?: "KA" | "GT" }
-type NoteAction = "close" | "discuss" | "undiscuss"
-type NoteActions = { pendingId: string | null; run: (id: string, action: NoteAction) => Promise<void> }
+type Finding = { id: string; label: string; href?: string; body?: string; note?: PlanNote; planning?: string; personalGroup?: "KA" | "GT" }
+type NotePatch = Partial<PlanNote> & { review_week?: string | null; comment_review_date?: string }
+type NoteActions = {
+  pendingId: string | null
+  users: UserLookup[]
+  week: string
+  today: string
+  run: (id: string, patch: NotePatch) => Promise<boolean>
+  saved: (id: string, patch: Partial<PlanNote>) => void
+}
 type MeetingFinding = ShortExternalMeeting & {
   detail: string
   source: Meeting
@@ -178,11 +190,14 @@ function findingText(value: string, fallback: string) {
 async function noteFindings(apiFetch: ApiFetch, week: string, today: string): Promise<Finding[]> {
   const end = shiftDate(week, 20)
   const notes = await request<PlanNote[]>(apiFetch, "/plan-notes?include_attachments=false")
-  const candidates = notes.filter((note) =>
-    note.status === "OPEN" && !note.is_converted_to_task &&
-    (!note.planned_for_date || note.planned_for_date <= end) &&
-    !isPxJavCommentDeferred(note.comment, today, taskDateKey(note.updated_at) ?? today)
-  )
+  const candidates = notes.filter((note) => {
+    if (note.status !== "OPEN" || note.is_converted_to_task) return false
+    const reviewWeek = note.planning_brief?.review_week
+    if (reviewWeek === week || reviewWeek === shiftDate(week, 7)) return true
+    if (reviewWeek && reviewWeek > week) return false
+    return (!note.planned_for_date || note.planned_for_date <= end) &&
+      !isPxJavCommentDeferred(note.comment, today, taskDateKey(note.updated_at) ?? today)
+  })
   if (!candidates.length) return []
 
   const linkedTasks = await request<Pick<Task, "plan_note_origin_id">[]>(apiFetch, "/tasks/by-ga-notes/summary", {
@@ -199,13 +214,10 @@ async function noteFindings(apiFetch: ApiFetch, week: string, today: string): Pr
   return candidates.filter((note) => !linkedNoteIds.has(note.id)).map((note) => ({
     id: note.id,
     ...findingText(note.content, "Shënim PX JAV"),
-    isPxJavNote: true,
+    note,
     href: `/next-week-plan#ga-note-content-${note.id}`,
-    comment: findingPlainText(note.comment),
-    discussed: Boolean(note.is_discussed),
     planning: [
       note.planned_for_date && `Planned for ${dateFormat.format(dateObject(note.planned_for_date))}`,
-      note.planning_brief?.dl && `DL ${findingPlainText(note.planning_brief.dl)}`,
     ].filter(Boolean).join(" · "),
   }))
 }
@@ -304,11 +316,12 @@ async function externalMeetingFindings(apiFetch: ApiFetch, week: string, source:
 function ExpandableFinding({ item, noteActions }: { item: Finding; noteActions?: NoteActions }) {
   const [open, setOpen] = useState(false)
   const detailId = useId()
-  const hasDetails = Boolean(item.isPxJavNote || item.body || item.planning || item.comment)
-  const expandedNote = item.isPxJavNote && open
+  const note = item.note
+  const hasDetails = Boolean(note || item.body || item.planning)
+  const expandedNote = note && open
   const titleClass = "min-w-0 [overflow-wrap:anywhere]"
   return (
-    <li className={item.isPxJavNote
+    <li className={note
       ? `px-2 ${expandedNote ? "rounded-lg bg-primary/5 py-2.5 ring-1 ring-inset ring-primary/25" : "py-1.5"}`
       : "py-1.5"}>
       <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
@@ -328,7 +341,7 @@ function ExpandableFinding({ item, noteActions }: { item: Finding; noteActions?:
           {item.personalGroup && (
             <span className="shrink-0 rounded bg-muted px-1.5 text-xs font-semibold leading-5">{item.personalGroup}</span>
           )}
-          {item.isPxJavNote ? (
+          {note ? (
             <button type="button" aria-expanded={open} aria-controls={detailId}
               onClick={() => setOpen(!open)}
               className={`${titleClass} text-left underline decoration-muted-foreground/50 underline-offset-2 hover:decoration-current ${expandedNote ? "font-semibold" : ""}`}>
@@ -340,43 +353,74 @@ function ExpandableFinding({ item, noteActions }: { item: Finding; noteActions?:
             </Link>
           ) : <span className={titleClass}>{item.label}</span>}
         </div>
-        {noteActions && (
+        {note && noteActions && (
           <div className="ml-auto flex shrink-0 items-center gap-1" aria-busy={noteActions.pendingId === item.id}>
             <Button
               type="button"
               size="sm"
-              variant={item.discussed ? "secondary" : "outline"}
+              variant={note.is_discussed ? "secondary" : "outline"}
               className="h-6 px-2 text-xs"
-              title={item.discussed ? "Hiq shenjën Diskutuar" : "Shëno si diskutuar"}
-              aria-pressed={Boolean(item.discussed)}
+              title={note.is_discussed ? "Hiq shenjën Diskutuar" : "Shëno si diskutuar"}
+              aria-pressed={Boolean(note.is_discussed)}
               disabled={noteActions.pendingId !== null}
-              onClick={() => void noteActions.run(item.id, item.discussed ? "undiscuss" : "discuss")}
+              onClick={() => void noteActions.run(item.id, { is_discussed: !note.is_discussed })}
             >
-              DISK{item.discussed && <span aria-hidden="true">✓</span>}
+              DISK{note.is_discussed && <span aria-hidden="true">✓</span>}
             </Button>
             <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-xs" title="Mbyll shënimin"
-              disabled={noteActions.pendingId !== null} onClick={() => void noteActions.run(item.id, "close")}>
+              disabled={noteActions.pendingId !== null} onClick={() => void noteActions.run(item.id, { status: "CLOSED" })}>
               Close
             </Button>
           </div>
         )}
       </div>
       {hasDetails && (
-        <div id={detailId} hidden={!open} className={item.isPxJavNote
+        <div id={detailId} hidden={!open} className={note
           ? "ml-6.5 mt-1.5 space-y-1.5"
           : "ml-6.5 mt-1.5 space-y-1.5 rounded-md border bg-background px-2.5 py-2"}>
           {open && (
             <>
               {item.body && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{item.body}</p>}
               {item.planning && <p className="text-xs text-muted-foreground">{item.planning}</p>}
-              {item.comment && <p className="whitespace-pre-wrap text-xs text-muted-foreground"><span className="font-semibold">Koment PX JAV</span> · {item.comment}</p>}
-              {item.isPxJavNote && item.href && <Link href={item.href} className="text-xs underline underline-offset-2">Hap në PX JAV</Link>}
+              {note && noteActions && <PxJavFindingEditor note={note} actions={noteActions} />}
+              {note && item.href && <Link href={item.href} className="text-xs underline underline-offset-2">Hap në PX JAV</Link>}
             </>
           )}
         </div>
       )}
     </li>
   )
+}
+
+function PxJavFindingEditor({ note, actions }: { note: PlanNote; actions: NoteActions }) {
+  const busy = actions.pendingId !== null
+  const [commentAttempt, setCommentAttempt] = useState(0)
+  const referenceDay = taskDateKey(note.updated_at) ?? actions.today
+  const comment = note.comment || ""
+  return <div className="space-y-2">
+    <div className="flex flex-wrap items-center gap-3">
+      <TaskOneHMarkerEditor noteId={note.id} noteSource="plan-notes" marker={note.one_h_marker}
+        markerByGa={note.one_h_marker_by_ga} markerComment={note.one_h_marker_comment}
+        onSaved={(fields) => actions.saved(note.id, fields)} />
+      <PxJavWeekCheckboxes note={note} week={actions.week} disabled={busy}
+        onChange={(week) => void actions.run(note.id, { review_week: week })} />
+    </div>
+    <PxJavPlanningEditor note={note} users={actions.users} disabled={busy}
+      onSaved={(saved) => actions.saved(saved.id, { planning_brief: saved.planning_brief })} />
+    <PxJavCommentSelect comment={comment} referenceDay={referenceDay} disabled={busy}
+      onSave={(value, reviewDate) => actions.run(note.id, { comment: value, comment_review_date: reviewDate ?? undefined })} />
+    <Textarea aria-label="Koment PX JAV" placeholder="Koment PX JAV" rows={2} className="min-h-12 text-xs"
+      key={`${commentAttempt}:${comment}`} defaultValue={comment} disabled={busy} onBlur={(event) => {
+        const value = event.currentTarget.value.trim()
+        if (comment !== value) void actions.run(note.id, { comment: value }).finally(() => setCommentAttempt((attempt) => attempt + 1))
+      }} />
+    <div className="flex flex-wrap gap-2">
+      <Link href={`/next-week-plan?shortFor=${note.id}&week=${actions.week}#ga-note-content-${note.id}`}
+        className="text-xs underline underline-offset-2">Shto në Short</Link>
+      <Link href={`/next-week-plan?taskFor=${note.id}#ga-note-content-${note.id}`}
+        className="text-xs underline underline-offset-2">Krijo detyrë</Link>
+    </div>
+  </div>
 }
 
 function FindingList({ items, previewCount }: { items: Finding[]; previewCount: number }) {
@@ -833,6 +877,12 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
   const [shortMeetingBatch, setShortMeetingBatch] = useState<{ revision: number; results: MeetingFindings }>()
   const [pendingMeeting, setPendingMeeting] = useState<MeetingFinding | null>(null)
   const [pendingNoteId, setPendingNoteId] = useState<string | null>(null)
+  const [noteUsers, setNoteUsers] = useState<UserLookup[]>([])
+  useEffect(() => {
+    let active = true
+    void fetchUsersLookupCached(apiFetch).then((users) => { if (active && users) setNoteUsers(users as UserLookup[]) }).catch(() => undefined)
+    return () => { active = false }
+  }, [apiFetch])
   const [createdInternalMeetings, setCreatedInternalMeetings] = useState<Meeting[]>([])
   const path = `/weekly-planner-short/${week}`
   const { role, department_id: departmentId } = user
@@ -848,8 +898,20 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
     setData((current) => current && { ...current, points: [...current.points.filter((entry) => entry.point !== point.point), point] })
   }
 
-  async function updateNote(id: string, action: NoteAction) {
-    if (pendingNoteId) return
+  function applyNoteUpdate(id: string, patch: Partial<PlanNote>) {
+    setFindingBatch((previous) => {
+      const notes = previous.results[8]
+      if (!Array.isArray(notes)) return previous
+      const items = patch.status === "CLOSED"
+        ? notes.filter((item) => item.id !== id)
+        : notes.map((item) => item.id === id && item.note ? { ...item, note: { ...item.note, ...patch } } : item)
+      return { ...previous, results: { ...previous.results, 8: items } }
+    })
+    setSelectionRevision((value) => value + 1)
+  }
+
+  async function updateNote(id: string, patch: NotePatch) {
+    if (pendingNoteId) return false
     const errorToastId = `weekly-planner-note:${id}`
     setPendingNoteId(id)
     try {
@@ -857,18 +919,13 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
       const updated = await request<PlanNote>(apiFetch, `/plan-notes/${encodeURIComponent(id)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(action === "close" ? { status: "CLOSED" } : { is_discussed: action === "discuss" }),
+        body: JSON.stringify(patch),
       })
-      setFindingBatch((previous) => {
-        const notes = previous.results[8]
-        if (!Array.isArray(notes)) return previous
-        const items = updated.status === "CLOSED"
-          ? notes.filter((note) => note.id !== id)
-          : notes.map((note) => note.id === id ? { ...note, discussed: Boolean(updated.is_discussed) } : note)
-        return { ...previous, results: { ...previous.results, 8: items } }
-      })
+      applyNoteUpdate(id, updated)
+      return true
     } catch {
-      toast.error(action === "close" ? "Shënimi nuk u mbyll. Provo përsëri." : "Statusi Diskutuar nuk u ruajt. Provo përsëri.", { id: errorToastId })
+      toast.error("Shënimi nuk u ruajt. Provo përsëri.", { id: errorToastId })
+      return false
     } finally {
       setPendingNoteId(null)
     }
@@ -1051,7 +1108,7 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
                           </ul>}
                         </div>
                       ) : undefined}
-                    noteActions={number === 8 ? { pendingId: pendingNoteId, run: updateNote } : undefined}
+                    noteActions={number === 8 ? { pendingId: pendingNoteId, users: noteUsers, week, today, run: updateNote, saved: applyNoteUpdate } : undefined}
                   />
                 )
               })}

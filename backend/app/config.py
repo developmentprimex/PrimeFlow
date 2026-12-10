@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_ignore_empty=True,  extra="ignore")
 
     DATABASE_URL: str
+    DB_TRANSACTION_READ_ONLY: bool | None = None
     DB_POOL_SIZE: int = 20
     DB_MAX_OVERFLOW: int = 20
     DB_POOL_TIMEOUT: int = 30

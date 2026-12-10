@@ -1,3 +1,6 @@
+import type { PlanNote, UserLookup } from "./types"
+import { shiftDate } from "./weekly-planner-short-date"
+
 export const pxJavCommentOptions = [
   { id: "next-week", label: "J.T — Javën tjetër", text: "J.T" },
   { id: "info", label: "INFO — Vetëm për informim", text: "INFO" },
@@ -101,4 +104,22 @@ export function pxJavCommentWithPlan(
 export function isPxJavCommentDeferred(comment: string | null | undefined, today: string, referenceDay: string): boolean {
   const plan = pxJavCommentPlan(comment, referenceDay)
   return plan?.reviewDate ? today < plan.reviewDate : plan?.waiting === true
+}
+export function pxJavWeekChoice(note: PlanNote, week: string) {
+  const reviewWeek = note.planning_brief?.review_week
+  if (reviewWeek) {
+    if (reviewWeek === week) return "this"
+    if (reviewWeek === shiftDate(week, 7)) return "next"
+    return null
+  }
+  return note.next_week ? "next" : null
+}
+export function pxJavPlanningUsers(value: string | null | undefined, users: UserLookup[]): string[] {
+  return [...new Set((value || "").split(/[,;\n]/).flatMap((text) => {
+    const token = text.trim().replace(/^@/, "").toLowerCase()
+    if (!token) return []
+    const matches = users.filter((user) => [user.full_name, user.username, user.email, user.id]
+      .some((name) => name?.trim().toLowerCase() === token))
+    return matches.length === 1 ? [matches[0].id] : []
+  }))]
 }

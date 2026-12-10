@@ -6,12 +6,13 @@ while meeting-note statuses are maintained manually and independently.
 """
 from __future__ import annotations
 
+import logging
 import shutil
 import uuid
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
@@ -27,27 +28,34 @@ from app.db import get_db
 from app.models.ga_note_attachment import GaNoteAttachment
 from app.models.enums import UserRole
 from app.models.meeting import Meeting, MeetingParticipant
+from app.models.meeting_bz_review import MeetingBzReview
 from app.models.meeting_client import MeetingClient
 from app.models.meeting_note import MeetingNote, MeetingNoteAttachment, MeetingNoteChange, MeetingNotePage
 from app.models.meeting_occurrence_status import MeetingOccurrenceStatus
 from app.models.meeting_recording import MeetingRecording
 from app.models.meeting_session_summary import MeetingSessionSummary
 from app.models.project import Project
+from app.models.primeflow_report_delivery_run import GA_MEETING_REPORT_TYPES, PrimeFlowReportDeliveryRun
+from app.models.primeflow_report_snapshot import PrimeFlowReportSnapshot
 from app.models.recording_analysis import RecordingAction, RecordingAnalysis
 from app.models.task import Task
 from app.schemas.ga_note import GaNoteCreate
+from app.schemas.task import TaskCreate
 from app.schemas.meeting import MeetingClientIdentification, MeetingClientCreate, MeetingClientOut
 from app.services.meeting_clients import resolve_meeting_client
 from app.services.ga_note_creation import build_ga_note
 from app.services.meeting_occurrence import meeting_occurs_on_date
-from app.services.meeting_session_summary import fingerprint, ready_recordings, summary_inputs
+from app.services.meeting_session_summary import (
+    SummaryTranslationUnavailable, fingerprint, localized_summary, ready_recordings, summary_inputs, summary_is_current,
+)
 from app.services.recording_session import recording_session_date, recording_session_date_sql
 from app.services.meeting_participants import manual_participant_ids, meeting_to_out
 from app.services.ga_identity import is_ga_user
-from app.services import tak_int_recordings
+from app.services import meeting_bz_review as bz, tak_int_recordings
 from app.services.microsoft_calendar_sync import is_common_view_visible_meeting
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 NOTE_KINDS = ("NOTE", "QUESTION")
 
@@ -134,6 +142,44 @@ class TrainingIn(BaseModel):
 
 class DismissIn(BaseModel):
     dismissed: bool = True
+
+
+BzQuestion = Literal["distributed", "clarified", "discussed", "problems"]
+
+
+class BzAnswerIn(BaseModel):
+    action: Literal["answer"]
+    question: BzQuestion
+    value: Literal["yes", "no", "partial"]
+    expected_answer_version: int | None
+
+
+class BzCommentIn(BaseModel):
+    action: Literal["comment"]
+    question: BzQuestion
+    value: str = Field(min_length=1, max_length=2000)
+
+
+class BzConfirmIn(BaseModel):
+    action: Literal["confirm", "send"]
+    expected_version: int = Field(ge=0)
+
+
+class BzPointDecisionIn(BaseModel):
+    action: Literal["point_skip", "point_reset"]
+    point_id: uuid.UUID
+
+
+class BzPointTaskIn(BaseModel):
+    action: Literal["point_task"]
+    point_id: uuid.UUID
+    title: Annotated[str, Field(min_length=2, max_length=500)]
+    assigned_to: uuid.UUID | None = None
+    due_date: date | None = None
+
+
+BzAction = Annotated[BzAnswerIn | BzCommentIn | BzConfirmIn | BzPointDecisionIn | BzPointTaskIn,
+                     Field(discriminator="action")]
 
 
 # ---------------------------------------------------------------- helpers
@@ -554,6 +600,10 @@ async def set_note_page(meeting_id: uuid.UUID, payload: NotePageSelection, db: A
 async def meeting_detail(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     """Meeting with its sessions (recent + next), session statuses and recordings."""
     meeting = await _get_meeting(db, meeting_id)
+    participants = await manual_participant_ids(db, [meeting.id])
+    can_review_bz = _meeting_kind(meeting) == "EXTERNAL" and await bz.can_review(
+        db, meeting, user, participants.get(meeting.id, []),
+    )
     today = _today()
     if _is_recurring(meeting):
         window = 400 if str(meeting.recurrence_type).lower() != "weekly" else 120
@@ -567,6 +617,10 @@ async def meeting_detail(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_d
         select(MeetingNote.occurrence_date).where(MeetingNote.meeting_id == meeting.id).distinct()
     )).scalars().all()
     days.update(note_days)
+    if can_review_bz and await bz.storage_available(db):
+        days.update((await db.scalars(select(MeetingBzReview.occurrence_date).where(
+            MeetingBzReview.meeting_id == meeting.id,
+        ))).all())
     if meeting.note_page_id:
         days.update((await db.scalars(select(MeetingNoteChange.occurrence_date).where(
             MeetingNoteChange.page_id == meeting.note_page_id, MeetingNoteChange.meeting_id == meeting.id,
@@ -603,7 +657,6 @@ async def meeting_detail(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_d
          **({"note_page_id": session_pages[day]} if day in session_pages else {})}
         for day in sorted(d for d in days if d)
     ]
-    participants = await manual_participant_ids(db, [meeting.id])
     project = await db.get(Project, meeting.project_id) if meeting.project_id else None
     external = await db.get(Meeting, meeting.external_meeting_id) if meeting.external_meeting_id else None
     can_edit = user.role in (UserRole.ADMIN, UserRole.MANAGER) or meeting.created_by == user.id
@@ -622,6 +675,7 @@ async def meeting_detail(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_d
         "related_external_meeting": ({"id": external.id, "title": external.title} if external else None),
         "can_edit_meeting": can_edit,
         "can_control_tak_int": can_control and tak_int_recordings.configured(),
+        "can_review_bz": can_review_bz,
     }
 
 
@@ -629,10 +683,13 @@ def _summary_output(job, source):
     ready = ready_recordings(source)
     legacy = bool(job and (job.source or {}).get("version") == 1
                   and job.fingerprint == fingerprint({**source, "version": 1}))
-    current = bool(job and (job.fingerprint == fingerprint(source) or legacy))
+    current = summary_is_current(job, source)
+    result = job.result if current and job.status == "READY" else None
     return {
         "status": (job.status if current else "STALE") if job and job.status else "NONE",
-        "result": job.result if current and job.status == "READY" else None,
+        "result": {"notes": result.get("notes", []), "topics": result.get("topics", [])} if result else None,
+        "result_sq": result.get("albanian_result") if result else None,
+        "result_version": job.fingerprint if result else None,
         "can_shorten": legacy and job.status == "READY",
         "note_page_id": source["page_id"],
         "recordings": source["recordings"],
@@ -679,6 +736,230 @@ async def start_session_summary(meeting_id: uuid.UUID, session: date, db: AsyncS
     job.result = job.lease_id = job.lease_until = None
     await db.commit()
     return _summary_output(job, source)
+
+
+@router.post("/meetings/{meeting_id}/session-summary/translate")
+async def translate_session_summary(meeting_id: uuid.UUID, session: date, db: AsyncSession = Depends(get_db),
+                                    user=Depends(get_current_user)):
+    meeting = await _get_meeting(db, meeting_id)
+    if _meeting_kind(meeting) != "EXTERNAL":
+        raise HTTPException(404, "Përmbledhja është e disponueshme për takimet externe.")
+    job = await bz.current_summary(db, meeting, session, lock=True)
+    if job is None:
+        raise HTTPException(409, "Përmbledhja e seancës duhet të jetë gati para përkthimit.")
+    try:
+        result = await localized_summary(job)
+    except SummaryTranslationUnavailable as exc:
+        raise HTTPException(503, str(exc)) from None
+    except Exception:
+        logger.exception("meeting_summary_translation_failed meeting=%s session=%s", meeting_id, session)
+        raise HTTPException(502, "Përmbledhja në shqip nuk u përgatit. Provo përsëri.") from None
+    await db.commit()
+    return {"result": result, "version": job.fingerprint}
+
+
+async def _bz_session(db, meeting_id, day, user, *, lock=False):
+    meeting = await db.get(Meeting, meeting_id, with_for_update=lock)
+    if meeting is None or _meeting_kind(meeting) != "EXTERNAL":
+        raise HTTPException(404, "BZ ME është i disponueshëm për TAK EXT.")
+    participants = await manual_participant_ids(db, [meeting_id])
+    if not await bz.can_review(db, meeting, user, participants.get(meeting_id, [])):
+        raise HTTPException(403, "BZ ME është i brendshëm për pjesëmarrësit e takimit.")
+    if not await bz.storage_available(db):
+        raise HTTPException(503, "BZ ME bëhet i disponueshëm pasi të aplikohet migrimi i databazës.")
+    review = await db.get(MeetingBzReview, (meeting_id, day), with_for_update=lock)
+    if review is None and not meeting_occurs_on_date(meeting, day, local_timezone=_tz()):
+        session_evidence = (
+            select(MeetingNote.id).where(MeetingNote.meeting_id == meeting_id, MeetingNote.occurrence_date == day).exists(),
+            select(MeetingNoteChange.id).where(
+                MeetingNoteChange.meeting_id == meeting_id, MeetingNoteChange.occurrence_date == day,
+            ).exists(),
+            select(MeetingRecording.id).where(
+                MeetingRecording.meeting_id == meeting_id, MeetingRecording.deleted_at.is_(None),
+                recording_session_date_sql() == day,
+            ).exists(),
+        )
+        if not await db.scalar(select(or_(*session_evidence))):
+            raise HTTPException(404, "Seanca nuk u gjet.")
+    return meeting, review
+
+
+async def _bz_manual_delivery_available(db, report_at, now):
+    if report_at is None or now >= report_at + timedelta(minutes=35):
+        return True
+    from app.services.primeflow_report import report_timezone
+
+    report_at = report_at.astimezone(report_timezone())
+    return bool(await db.scalar(
+        select(PrimeFlowReportSnapshot.id)
+        .join(PrimeFlowReportDeliveryRun, PrimeFlowReportDeliveryRun.id == PrimeFlowReportSnapshot.delivery_run_id)
+        .where(PrimeFlowReportDeliveryRun.report_type == GA_MEETING_REPORT_TYPES["1H"],
+               PrimeFlowReportDeliveryRun.report_date == report_at.date(),
+               PrimeFlowReportDeliveryRun.report_slot == report_at.strftime("%H:%M"),
+               PrimeFlowReportDeliveryRun.recipient_group == "ga")
+    ))
+
+
+async def _bz_output(db, meeting, day, review):
+    events = review.events if review else []
+    follow_up, report_at = await bz.schedule(db, meeting, day)
+    if review and review.confirmed_at:
+        report_at = review.report_at
+    canceled = (
+        meeting.calendar_sync_status in ("cancelled", "excluded")
+        or await db.scalar(select(MeetingOccurrenceStatus.id).where(
+            MeetingOccurrenceStatus.meeting_id == meeting.id,
+            MeetingOccurrenceStatus.occurrence_date == day, MeetingOccurrenceStatus.status == "canceled",
+        )) is not None
+    )
+    locked = bool(review and (review.sent_at or review.delivery_run_id))
+    points, tasks, distribution = await bz.review_distribution(db, meeting.id, day, events)
+    return {
+        "questions": bz.QUESTIONS, "events": events,
+        "confirmed_at": review.confirmed_at if review else None,
+        "scheduled_for": follow_up, "report_at": report_at,
+        "sent_at": review.sent_at if review else None,
+        "queued_for_delivery": bool(review and review.delivery_run_id and not review.sent_at),
+        "can_edit": not (locked or canceled),
+        "can_send": bool(review and review.confirmed_at and not locked and not canceled
+                         and await _bz_manual_delivery_available(db, report_at, datetime.now(_tz()))),
+        "canceled": canceled,
+        "tasks": tasks, "points": points, "distribution": distribution,
+    }
+
+
+async def _save_bz_point(db, meeting, day, user, review, points, body, now):
+    point_id = str(body.point_id)
+    point = next((point for point in points if point["id"] == point_id), None)
+    if point is None:
+        raise HTTPException(409, "Kjo pikë nuk është më te shënimet e seancës. Rifresko faqen.")
+    if point["status"] == "task":
+        if body.action == "point_task":
+            return
+        raise HTTPException(409, "Kjo pikë e ka tashmë një detyrë.")
+
+    def save_decision(value, task_id=None):
+        review.events = [*review.events, {
+            "version": len(review.events) + 1,
+            "kind": "point", "point": point_id, "value": value, "task_id": task_id,
+            "author_id": str(user.id), "author": user.full_name, "at": now.isoformat(),
+        }]
+        review.confirmed_at = review.report_at = None
+
+    if body.action != "point_task":
+        value = "skipped" if body.action == "point_skip" else "pending"
+        if value != point["status"]:
+            save_decision(value)
+            await db.commit()
+        return
+
+    from app.api.routers.tasks import create_task_in_session
+
+    title = body.title.strip()
+    if len(title) < 2:
+        raise HTTPException(422, "Shkruaj titullin e detyrës.")
+    if body.assigned_to is not None:
+        from app.models.user import User
+
+        if not await db.scalar(select(User.id).where(User.id == body.assigned_to, User.is_active.is_(True),
+                                                     User.work_staff_filter())):
+            raise HTTPException(422, "Zgjidh një përgjegjës aktiv.")
+
+    def link_task(task):
+        task.meeting_origin_id = meeting.id
+        task.meeting_occurrence_date = day
+        save_decision("task", str(task.id))
+
+    project = await db.get(Project, meeting.project_id) if meeting.project_id else None
+    note = await _get_note(db, body.point_id)
+    await create_task_in_session(TaskCreate(
+        title=title,
+        description="\n\n".join(value for value in (note.content, note.answer) if value),
+        assigned_to=body.assigned_to,
+        project_id=project.id if project else None,
+        department_id=project.department_id if project and project.department_id else meeting.department_id,
+        due_date=datetime.combine(body.due_date, datetime.max.time(), _tz()) if body.due_date else None,
+    ), db, user, before_commit=link_task)
+
+
+@router.get("/meetings/{meeting_id}/bz-review")
+async def get_bz_review(meeting_id: uuid.UUID, session: date, db: AsyncSession = Depends(get_db),
+                        user=Depends(get_current_user)):
+    meeting, review = await _bz_session(db, meeting_id, session, user)
+    return await _bz_output(db, meeting, session, review)
+
+
+@router.post("/meetings/{meeting_id}/bz-review")
+async def update_bz_review(meeting_id: uuid.UUID, session: date, body: BzAction, db: AsyncSession = Depends(get_db),
+                           user=Depends(get_current_user)):
+    meeting, review = await _bz_session(db, meeting_id, session, user, lock=True)
+    output = await _bz_output(db, meeting, session, review)
+    if not output["can_edit"]:
+        raise HTTPException(409, "Kontrolli është mbyllur për redaktim.")
+    if review is None:
+        review = MeetingBzReview(meeting_id=meeting_id, occurrence_date=session, events=[])
+        db.add(review)
+    events = review.events
+    answers = bz.current_answers(events)
+    now = datetime.now(_tz())
+    if isinstance(body, (BzPointDecisionIn, BzPointTaskIn)):
+        await _save_bz_point(db, meeting, session, user, review, output["points"], body, now)
+        return await _bz_output(db, meeting, session, review)
+    if isinstance(body, (BzAnswerIn, BzCommentIn)):
+        value = body.value.strip()
+        if not value or (body.action == "answer" and body.question == "problems" and value == "partial"):
+            raise HTTPException(422, "Shkruaj një koment ose zgjidh një përgjigje të vlefshme.")
+        if body.action == "answer":
+            if body.question == "distributed" and output["distribution"]:
+                raise HTTPException(409, "Përgjigjja për shpërndarjen llogaritet nga pikat dhe detyrat e seancës.")
+            previous = answers.get(body.question, {})
+            if body.expected_answer_version != previous.get("version"):
+                raise HTTPException(409, "Përgjigjja sapo u ndryshua. Kontrollo versionin e fundit.")
+            if value == previous.get("value"):
+                return output
+        review.events = [*events, {
+            "version": len(events) + 1, "kind": body.action, "question": body.question, "value": value,
+            "author_id": str(user.id), "author": user.full_name, "at": now.isoformat(),
+        }]
+        review.confirmed_at = review.report_at = None
+    elif body.expected_version != len(events):
+        raise HTTPException(409, "Kontrolli sapo u ndryshua. Lexo përgjigjet dhe komentet e fundit.")
+    elif body.action == "confirm":
+        answered = set(answers) | ({"distributed"} if output["distribution"] else set())
+        if not bz.QUESTIONS.keys() <= answered:
+            raise HTTPException(422, "Përgjigju të katër pyetjeve para konfirmimit.")
+        if not review.confirmed_at:
+            if summary := await bz.current_summary(db, meeting, session, lock=True):
+                try:
+                    await bz.albanian_summary(summary)
+                except SummaryTranslationUnavailable as exc:
+                    raise HTTPException(503, str(exc)) from None
+                except Exception:
+                    logger.exception("meeting_bz_translation_failed meeting=%s session=%s", meeting_id, session)
+                    raise HTTPException(502, "Përmbledhja në shqip nuk u përgatit. Provo përsëri.") from None
+            review.confirmed_at, review.report_at = now, output["report_at"]
+    else:
+        if not output["can_send"]:
+            raise HTTPException(409, "Konfirmo përgjigjet dhe prit dërgesën e planifikuar të 1H.")
+        from app.services.primeflow_report import GmailService
+        from app.services.primeflow_report_delivery import GA_ATTACHMENT_RECIPIENTS
+
+        try:
+            plain, html = await bz.email_content(db, meeting, review)
+            result = await GmailService().send_verified(
+                f"BZ ME (Takim) · {meeting.title} · {session:%d.%m.%Y}", list(GA_ATTACHMENT_RECIPIENTS), plain, html,
+                message_id=f"bz-me-{meeting.id}-{session.isoformat()}@primexeu.com",
+            )
+            if not result.get("id"):
+                raise RuntimeError("Missing report delivery confirmation")
+        except SummaryTranslationUnavailable as exc:
+            raise HTTPException(503, str(exc)) from None
+        except Exception:
+            logger.exception("meeting_bz_manual_delivery_failed meeting=%s session=%s", meeting.id, session)
+            raise HTTPException(502, "Emaili nuk u dërgua. Provo përsëri.") from None
+        review.sent_at = now
+    await db.commit()
+    return await _bz_output(db, meeting, session, review)
 
 
 @router.get("/meetings/{meeting_id}/tak-int-transcript")

@@ -16,9 +16,11 @@ from app.api.deps import get_current_user, require_manager_or_admin
 from app.config import settings
 from app.db import get_db
 from app.models.discord_voice_meeting import DiscordVoiceMeeting, DiscordVoiceSegment
+from app.models.enums import GaNoteStatus, NotificationType
 from app.models.ga_note import GaNote
 from app.models.plan_note import PlanNote
 from app.models.task import Task
+from app.models.task_assignee import TaskAssignee
 from app.models.user import User
 from app.models.weekly_planner_short import (
     WeeklyPlannerShortComment, WeeklyPlannerShortPoint, WeeklyPlannerShortSelection, WeeklyPlannerShortWeek,
@@ -26,6 +28,9 @@ from app.models.weekly_planner_short import (
 from app.schemas.ga_note import GaNoteCreate
 from app.services.ga_note_creation import build_ga_note
 from app.services import weekly_planner_short_plan as plan
+from app.services.weekly_planner_short_confirmation import apply_confirmed_week, save_ranges
+from app.services.ga_note_task_instances import reconcile_ga_note_task_assignees, reconcile_plan_note_task_assignees
+from app.services.notifications import add_notification, notification_task_preview, publish_notification
 from app.services.weekly_planner_short_agenda import QUESTIONS, RESULT_KEY
 
 router = APIRouter()
@@ -52,6 +57,13 @@ class CommentInput(BaseModel):
 
 class NoteSelectionInput(BaseModel):
     user_ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
+
+
+class CardOptionsInput(BaseModel):
+    task_id: uuid.UUID
+    user_id: uuid.UUID | None = None
+    add_user_ids: list[uuid.UUID] = Field(default_factory=list, max_length=100)
+    note_task_type: Literal["1H", "P", "BLLOK", "R1"] | None = None
 
 
 class PlaceTaskInput(plan.Slot):
@@ -152,7 +164,8 @@ async def include_task(
     task = await db.scalar(select(Task).where(Task.id == task_id, Task.is_active.is_(True), Task.work_staff_filter()))
     if task is None:
         raise HTTPException(404, "Detyra nuk u gjet.")
-    await plan.add_selection(db, week_start, *plan.task_reference(task), default_monday=default_monday)
+    reference = await plan.task_reference_for_week(db, week_start, task)
+    await plan.add_selection(db, week_start, *reference, default_monday=default_monday)
     await db.commit()
     return Response(status_code=204)
 
@@ -251,6 +264,7 @@ async def include_note(
     db: Annotated[AsyncSession, Depends(get_db)],
     user: Annotated[User, Depends(get_current_user)],
 ):
+    await plan.require_draft(db, week_start)
     note = await db.get(PlanNote, note_id, with_for_update=True)
     if note is None:
         raise HTTPException(404, "Shënimi PX JAV nuk u gjet.")
@@ -273,6 +287,140 @@ async def include_note(
     selection.placement = placement.model_dump(mode="json")
     note.planning_brief = {**(note.planning_brief or {}), "kush": selected_names, "kush_user_ids": [str(value) for value in ids]}
     await db.commit()
+    return Response(status_code=204)
+
+
+@router.patch("/{week_start}/plan/{kind}/{reference_id}/card-options", status_code=204)
+async def update_card_options(
+    week_start: Annotated[date, Depends(monday)],
+    kind: plan.SelectionKind,
+    reference_id: uuid.UUID,
+    payload: CardOptionsInput,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+):
+    from app.api.routers.ga_notes import _ensure_note_access as check_ga_note
+    from app.api.routers.plan_notes import _ensure_note_access as check_plan_note
+    from app.api.routers.tasks import ensure_task_editor, update_task_in_session
+    from app.schemas.task import TaskUpdate
+
+    await plan.require_draft(db, week_start)
+    cards = await plan.cards_for_week(db, week_start)
+    card = next((entry for entry in cards if (entry.kind, entry.reference_id) == (kind, reference_id)), None)
+    source = next((entry for entry in card.assignments if entry.task_id == payload.task_id
+                   and entry.user_id == payload.user_id), None) if card else None
+    if card is None or source is None:
+        raise HTTPException(404, "Karta nuk u gjet në plan.")
+    interval = plan.entry_range(card, source, week_start)
+    requested_ids = set(payload.add_user_ids)
+    people = (await db.scalars(select(User).where(
+        User.id.in_(requested_ids), User.work_staff_filter(), User.is_active.is_(True),
+        User.weekly_planner_hidden.is_(False), User.department_id.is_not(None),
+    ))).all() if requested_ids else []
+    if len(people) != len(requested_ids):
+        raise HTTPException(422, "Zgjidh përgjegjës që shfaqen në planin Short.")
+
+    if card.is_note:
+        is_plan_note = kind == "px_jav"
+        note = await db.get(PlanNote if is_plan_note else GaNote, reference_id, with_for_update=True)
+        if note is None or note.status == GaNoteStatus.CLOSED:
+            raise HTTPException(409, "Shënimi nuk është më i hapur.")
+        await (check_plan_note if is_plan_note else check_ga_note)(note, user, db)
+        await plan.add_selection(db, week_start, kind, reference_id)
+        row = await db.get(WeeklyPlannerShortSelection, (week_start, kind, reference_id), with_for_update=True)
+        placement = plan.Placement.model_validate(row.placement or {})
+        current_ids = [entry.user_id for entry in card.assignments if entry.user_id is not None]
+        owners = list(dict.fromkeys([*current_ids, *payload.add_user_ids]))
+        placement.note_assignee_ids = owners
+        placement.assignment_keys = None
+        placement.hidden_from_plan = False
+        for owner in requested_ids - set(current_ids):
+            placement.overrides[plan.assignment_key(note.id, owner)] = interval
+        if "note_task_type" in payload.model_fields_set:
+            placement.note_task_type = payload.note_task_type
+        if is_plan_note:
+            brief = dict(note.planning_brief or {})
+            if requested_ids:
+                directory = (await db.scalars(select(User).where(User.id.in_(owners)))).all()
+                names = {entry.id: entry.full_name or entry.username or entry.email for entry in directory}
+                brief.update(kush=", ".join(names[owner] for owner in owners), kush_user_ids=[str(owner) for owner in owners])
+            if "note_task_type" in payload.model_fields_set:
+                brief["lloji_det"] = payload.note_task_type
+            note.planning_brief = brief
+        row.placement = placement.model_dump(mode="json")
+        await db.commit()
+        return Response(status_code=204)
+
+    task = await db.get(Task, payload.task_id)
+    if task is None or task.status == "DONE":
+        raise HTTPException(409, "Detyra nuk është më aktive.")
+    ensure_task_editor(user, task)
+    source_note_id = task.plan_note_origin_id or task.ga_note_origin_id
+    async def owner_tasks():
+        if task.plan_note_origin_id:
+            group = Task.plan_note_origin_id == source_note_id
+        elif task.ga_note_origin_id:
+            group = Task.ga_note_origin_id == source_note_id
+        elif task.fast_task_group_id:
+            group = Task.fast_task_group_id == task.fast_task_group_id
+        else:
+            group = Task.id == task.id
+        members = list((await db.scalars(select(Task).where(group, Task.is_active.is_(True))
+                       .order_by(Task.id))).all())
+        owners = {entry.assigned_to: entry for entry in members if entry.assigned_to is not None}
+        by_id = {entry.id: entry for entry in members}
+        for task_id, owner in await db.execute(select(TaskAssignee.task_id, TaskAssignee.user_id)
+                .where(TaskAssignee.task_id.in_(by_id))):
+            owners[owner] = by_id[task_id]
+        return owners
+
+    async def place_new_owners(_task):
+        await db.flush()
+        owners = await owner_tasks()
+        ranges = {}
+        for owner in requested_ids:
+            entry = owners.get(owner)
+            if entry is None:
+                raise HTTPException(409, "Përgjegjësi nuk u ruajt te detyra.")
+            if any(assignment.user_id == owner and assignment.task_id == entry.id for assignment in card.assignments):
+                continue
+            ref = await plan.task_reference_for_week(db, week_start, entry)
+            ranges.setdefault(ref, {})[plan.assignment_key(entry.id, owner)] = interval
+        for (entry_kind, entry_ref), overrides in ranges.items():
+            await save_ranges(db, week_start, entry_kind, entry_ref, overrides)
+
+    current = await owner_tasks()
+    desired = list(dict.fromkeys([*current, *payload.add_user_ids]))
+    if source_note_id:
+        is_plan_note = task.plan_note_origin_id is not None
+        note = await db.get(PlanNote if is_plan_note else GaNote, source_note_id, with_for_update=True)
+        if note is None:
+            raise HTTPException(404, "Shënimi burimor nuk u gjet.")
+        await (check_plan_note if is_plan_note else check_ga_note)(note, user, db)
+        current = await owner_tasks()
+        desired = list(dict.fromkeys([*current, *payload.add_user_ids]))
+        notifications = []
+        if requested_ids - set(current):
+            reconcile = reconcile_plan_note_task_assignees if is_plan_note else reconcile_ga_note_task_assignees
+            result = await reconcile(db, note=note, desired_assignee_ids=desired, actor_user_id=user.id)
+            notifications = [
+                add_notification(db=db, user_id=entry.assigned_to, type=NotificationType.assignment,
+                                 title="Task assigned", body=notification_task_preview(entry.title),
+                                 data={"task_id": str(entry.id)})
+                for entry in result.created_tasks
+            ]
+        await place_new_owners(task)
+        await db.commit()
+        for notification in notifications:
+            try:
+                await publish_notification(user_id=notification.user_id, notification=notification)
+            except Exception:
+                pass
+    elif requested_ids - set(current):
+        await update_task_in_session(task.id, TaskUpdate(assignees=desired), db, user, before_commit=place_new_owners)
+    else:
+        await place_new_owners(task)
+        await db.commit()
     return Response(status_code=204)
 
 
@@ -392,14 +540,21 @@ async def confirm_week(
     user: Annotated[User, Depends(get_current_user)],
 ):
     week = await plan.lock_week(db, week_start)
+    notifications = []
     if week.confirmed_at is None:
         if problem := await plan.confirmation_problem(db, week_start):
             raise HTTPException(409, problem)
+        notifications = await apply_confirmed_week(db, week_start, user)
         week.confirmed_at = datetime.now(timezone.utc)
         week.confirmed_by = user.id
         week.confirmed_by_name = user.full_name
     result = WeekConfirmation.model_validate(week)
     await db.commit()
+    for notification in notifications:
+        try:
+            await publish_notification(user_id=notification.user_id, notification=notification)
+        except Exception:
+            pass
     return result
 
 

@@ -54,6 +54,7 @@ from app.models.morning_report_settings import MorningReportSettings
 from app.models.meeting_occurrence_status import MeetingOccurrenceStatus
 from app.models.meeting_note import MeetingNote, MeetingNoteAttachment
 from app.models.meeting_session_summary import MeetingSessionSummary
+from app.models.meeting_bz_review import MeetingBzReview
 from app.models.microsoft_token import MicrosoftToken
 from app.models.microsoft_mail_token import MicrosoftMailToken
 from app.models.mailbox_email_rule import MailboxEmailRule
