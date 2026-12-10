@@ -40,7 +40,7 @@ import { PromptLinkButton, promptHrefFromText } from "@/components/knowledge/pro
 import { useConfirm } from "@/components/providers/confirm-dialog-provider"
 import { useAuth } from "@/lib/auth"
 import { formatDepartmentName } from "@/lib/department-name"
-import { taskDateKey } from "@/lib/task-calendar-date"
+import { taskDateKey, taskDatePeriod, taskPeriodDate, type TaskDatePeriod } from "@/lib/task-calendar-date"
 import { resolveProjectTitle } from "@/lib/project-display-title"
 import { fetchUsersLookupCached } from "@/lib/users-cache"
 import { getConfirmerCandidates, isWaitingConfirmation, validateWaitingConfirmation } from "@/lib/task-confirmation"
@@ -1065,14 +1065,6 @@ function noteToTaskTitle(content: string, fromGmail = false) {
   return title || "GA/KA note task"
 }
 
-const shortNoteClock = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Europe/Budapest", hour: "2-digit", hourCycle: "h23",
-})
-
-function shortNotePeriod(value: string): "AM" | "PM" {
-  return Number(shortNoteClock.format(new Date(value))) < 12 ? "AM" : "PM"
-}
-
 function getDueTone(value?: string | null) {
   if (!value) return "text-slate-500"
   const due = new Date(value)
@@ -1195,6 +1187,9 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   )
   const [taskDueDate, setTaskDueDate] = React.useState("")
   const [taskStartDate, setTaskStartDate] = React.useState("")
+  const [taskStartPeriod, setTaskStartPeriod] = React.useState<TaskDatePeriod>("AM")
+  const [newNoteStart, setNewNoteStart] = React.useState({ day: "", period: "AM" as TaskDatePeriod })
+  const [newNoteDue, setNewNoteDue] = React.useState({ day: "", period: "AM" as TaskDatePeriod })
   const [taskIsRepetitive, setTaskIsRepetitive] = React.useState(false)
   const [taskDeadlineImportant, setTaskDeadlineImportant] = React.useState(false)
   const [taskAssigneeIds, setTaskAssigneeIds] = React.useState<string[]>([])
@@ -2007,6 +2002,12 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
       toast.error("Content is required")
       return
     }
+    const startDate = newNoteStart.day ? taskPeriodDate(newNoteStart.day, newNoteStart.period) : null
+    const dueDate = newNoteDue.day ? taskPeriodDate(newNoteDue.day, newNoteDue.period, true) : null
+    if (startDate && dueDate && startDate > dueDate) {
+      toast.error("Afati duhet të jetë pas nisjes.")
+      return
+    }
     const contentWithProgress = synchronizeNumberedListProgress({
       text: capitalizeNoteFirstLetter(content.trim()),
       doneRanges: [],
@@ -2040,6 +2041,8 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
           priority: priority === "NONE" ? null : priority,
           department_id: finalDepartmentId,
           project_id: finalProjectId,
+          start_date: startDate,
+          due_date: dueDate,
         }),
       })
       if (!res?.ok) {
@@ -2058,6 +2061,8 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
       const created = (await res.json()) as GaNote
       setNotes((prev) => [created, ...prev])
       flushSync(() => resetAfterSave(content))
+      setNewNoteStart({ day: "", period: "AM" })
+      setNewNoteDue({ day: "", period: "AM" })
       if (selectedFiles.length > 0) {
         try {
           const attachments = await uploadNoteAttachments(created.id, selectedFiles)
@@ -2605,10 +2610,12 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     setTaskTitle(defaultTitle)
     setTaskDescription(fromGmail ? noteLines.slice(1).join("\n").trim() : emailHeading || fromShort ? noteLines.join("\n").trim() : "")
     setTaskPriority(emailTitle ? "1H" : note.priority === "HIGH" ? "HIGH" : "NORMAL")
-    setTaskFinishPeriod(fromShort && note.due_date ? shortNotePeriod(note.due_date) : FINISH_PERIOD_NONE_VALUE)
+    const hasNoteStart = fromShort || (note.start_date && note.start_date !== note.created_at)
+    setTaskFinishPeriod(note.due_date ? taskDatePeriod(note.due_date) : FINISH_PERIOD_NONE_VALUE)
     setTaskOneHReportSlot(emailTitle ? "10:00" : ONE_H_REPORT_SLOT_NONE_VALUE)
-    setTaskDueDate(fromShort ? taskDateKey(note.due_date) || "" : "")
-    setTaskStartDate(fromShort ? taskDateKey(note.start_date) || "" : "")
+    setTaskDueDate(taskDateKey(note.due_date) || "")
+    setTaskStartDate(hasNoteStart ? taskDateKey(note.start_date) || "" : "")
+    setTaskStartPeriod(hasNoteStart && note.start_date ? taskDatePeriod(note.start_date) : "AM")
     setTaskIsRepetitive(false)
     setTaskDeadlineImportant(false)
     setTaskAssigneeIds(note.weekly_short_assignee_id ? [note.weekly_short_assignee_id] : [])
@@ -2742,11 +2749,18 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     creatingTaskRef.current = true
     setCreatingTask(true)
     try {
-      const keepShortDueTime = note.weekly_short_assignee_id && note.due_date &&
-        taskDateKey(note.due_date) === taskDueDate && shortNotePeriod(note.due_date) === taskFinishPeriod
-      const keepShortStartTime = note.weekly_short_assignee_id && taskDateKey(note.start_date) === taskStartDate
-      const dueDateValue = keepShortDueTime ? note.due_date : taskDueDate ? new Date(taskDueDate).toISOString() : null
-      const startDateValue = keepShortStartTime ? note.start_date : taskStartDate ? new Date(taskStartDate).toISOString() : null
+      const keepNoteDue = note.due_date && taskDateKey(note.due_date) === taskDueDate &&
+        taskDatePeriod(note.due_date) === taskFinishPeriod
+      const keepNoteStart = note.start_date && taskDateKey(note.start_date) === taskStartDate &&
+        taskDatePeriod(note.start_date) === taskStartPeriod
+      const dueDateValue = keepNoteDue ? note.due_date
+        : taskDueDate ? taskPeriodDate(taskDueDate, taskFinishPeriod === "AM" ? "AM" : "PM", true) : null
+      const startDateValue = keepNoteStart ? note.start_date
+        : taskStartDate ? taskPeriodDate(taskStartDate, taskStartPeriod) : null
+      if (startDateValue && dueDateValue && Date.parse(startDateValue) > Date.parse(dueDateValue)) {
+        toast.error("Afati duhet të jetë pas nisjes.")
+        return
+      }
       
       // Map task type/priority to actual priority and boolean flags
       const isProjectTask = taskProjectId !== "NONE"
@@ -4013,6 +4027,23 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
             ) : null}
           </div>
           <div className="space-y-2">
+            <div className="grid gap-2 sm:grid-cols-2">
+              {[
+                { label: "Nisja", value: newNoteStart, update: setNewNoteStart },
+                { label: "Afati", value: newNoteDue, update: setNewNoteDue },
+              ].map(({ label, value, update }) => (
+                <fieldset key={label} className="grid grid-cols-[1fr_auto] gap-2">
+                  <legend className="mb-1 text-sm font-medium">{label}</legend>
+                  <Input aria-label={`${label} · Data`} type="date" value={value.day} disabled={posting}
+                    onInput={(event) => update({ ...value, day: event.currentTarget.value })} />
+                  <select aria-label={`${label} · AM/PM`} value={value.period} disabled={posting || !value.day}
+                    className="rounded-md border border-input bg-background px-2 text-sm"
+                    onChange={(event) => update({ ...value, period: event.target.value as TaskDatePeriod })}>
+                    <option value="AM">AM</option><option value="PM">PM</option>
+                  </select>
+                </fieldset>
+              ))}
+            </div>
             <Label>Attachments</Label>
             <Input
               ref={fileInputRef}
@@ -5633,7 +5664,14 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
               <div className="grid gap-2 md:grid-cols-2">
                 <div className="space-y-2">
                   <Label>Start date (optional)</Label>
-                  <Input type="date" value={taskStartDate} onChange={(e) => setTaskStartDate(e.target.value)} />
+                  <div className="flex gap-2">
+                    <Input aria-label="Start date" type="date" value={taskStartDate} onChange={(e) => setTaskStartDate(e.target.value)} />
+                    <select aria-label="Start AM/PM" value={taskStartPeriod} disabled={!taskStartDate}
+                      className="rounded-md border border-input bg-background px-2 text-sm"
+                      onChange={(event) => setTaskStartPeriod(event.target.value as TaskDatePeriod)}>
+                      <option value="AM">AM</option><option value="PM">PM</option>
+                    </select>
+                  </div>
                 </div>
                 <div className="space-y-2">
                   <Label>Due date (optional)</Label>

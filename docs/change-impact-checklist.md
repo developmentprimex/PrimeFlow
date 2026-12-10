@@ -1398,6 +1398,8 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   shfaqen te i njëjti plan dhe që lidhja të hapë javën e duhur.
   Faqja hap javën e ardhshme kur adresa nuk përcakton një javë. Lidhjet me
   `?week=` hapin javën e përcaktuar.
+  Filtri paraqet të enjtet e muajit dhe datat e javës pasuese për secilën.
+  Përzgjedhja e së enjtes hap planin që nis të hënën pas saj.
   Kontrollo pikat 6 dhe 7 veçmas në rreshtin e përbashkët, javët e mëparshme,
   transkriptin e pjesshëm dhe lidhjen me segmentin te Mira → Takimet.
   Kolona është vetëm për lexim. Ruajtja e komenteve dhe vendimeve, burimet e
@@ -1421,17 +1423,24 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   AM/PM për kartat pa vendosje.
   Gjatë tërheqjes, tabela Short thekson qelizat e destinacionit dhe tregon
   ditën ose intervalin me AM/PM. Tërheqja nga karta ruan AM ose PM të qelizës
-  burimore. Zgjatja zë të njëjtën periudhë çdo ditë. Kontrollo zhvendosjen,
+  burimore. Kur zgjatet një interval `All day`, parapamja dhe ruajtja
+  përfshijnë AM dhe PM deri në ditën e zgjedhur. Për intervalet vetëm AM
+  ose PM, zgjatja ruan periudhën fillestare. Kontrollo zhvendosjen,
   zgjatjen, shtimin e intervalit, kalimin jashtë javës dhe anulimin.
   Vendimi i agjendës mund të lidhet me një detyrë ekzistuese. Ruajtja e
   lidhjes e përfshin detyrën në Short pa ndryshuar afatin ose përgjegjësit
   e saj. Kontrollo detyrat e përzgjedhura më parë dhe shënimin PX JAV që
   bashkëjeton me detyrën e krijuar prej tij.
   PX JAV dhe gjetjet e pikës 8 në Short kanë të njëjtin redaktues të
-  planifikimit dhe listë me shumë përgjegjës. Lista e mbyllur tregon inicialet.
-  This Week dhe Next Week ruajnë datën e së hënës. Shenja lexohet në raportin
-  PX JAV Kontrolli sipas javës së datës së raportit dhe shfaqet në Excel,
-  Word, PDF dhe në përmbledhjen e emailit. Kontrollo kalimin në javën e re
+  planifikimit dhe listë me shumë përgjegjës. Përzgjedhësi i përbashkët tregon
+  inicialet edhe në listën e hapur. Kontrollo kërkimin me iniciale dhe emër,
+  si dhe përzgjedhjen te “Shto në Short” dhe “Cakto detyrën edhe te persona të tjerë”.
+  This Week dhe Next Week ruajnë datën e së hënës.
+  Shënimet që kanë datën e javës së hapur në Short dalin në krye të listës
+  anësore “Shënime nga PX JAV”, me etiketën This Week. Kontrollo renditjen
+  kur ndërrohet java dhe kur ndryshohet shenja te pika 8.
+  Raporti PX JAV Kontrolli e lexon shenjën sipas datës së raportit dhe e
+  shfaq në Excel, Word, PDF dhe në përmbledhjen e emailit. Kontrollo kalimin në javën e re
   dhe shënimet e vjetra me J.T.
   Karta Short lejon ndryshimin e simbolit dhe llojit, si dhe shtimin e
   përgjegjësve në draft. Filtri i departamentit kufizon tabelën Short dhe
@@ -1444,6 +1453,15 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   dhe pasqyrimin e nisjes e të pauzës në Common View, My View, Development,
   Graphic Design, Product Content, Finance, Task Details, Realization,
   1H SHTYPI Today/Tomorrow dhe raportet 1H e M1/M2/M3.
+  Lista anësore e PX JAV përdor gjetjet e pikës 8. Tërheqja ose zgjedhja e
+  personit dhe ditës ruan intervalin dhe përditëson KUSH. Provo shtimin e një
+  intervali tjetër dhe të një personi tjetër për të njëjtin shënim.
+  Shënimi i ri nga qeliza mund të caktojë nisjen dhe një afat më vete me
+  AM/PM. Te nisja, kutia “All day” zgjedh AM dhe PM. Zgjedhja e të dyja
+  periudhave shënon “All day” dhe rezervon të dyja qelizat e ditës së nisjes.
+  Afati i caktuar ruhet gjatë zhvendosjes dhe kalon te detyra pas
+  konfirmimit. Kontrollo këto data te PX Notes, Create Task, “Ndrysho planin”
+  në Weekly Planner dhe në pamjet që lexojnë detyrat e ruajtura.
   Çdo përdorues i autentikuar mund ta konfirmojë javën pasi të jenë vendosur
   detyrat. Menaxheri ose administratori mund ta rihapë për ndryshime.
   Konfirmimi ruan emrin dhe datën.

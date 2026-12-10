@@ -1041,7 +1041,7 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">{dateFormat.format(dateObject(week))} – {dateFormat.format(dateObject(shiftDate(week, 4)))}</p>
+        <p className="text-sm text-muted-foreground">Plani për javën pas së enjtes · {dateFormat.format(dateObject(week))} – {dateFormat.format(dateObject(shiftDate(week, 4)))}</p>
         {data && (
           <Button size="sm" variant="outline" onClick={() => setFindingsRevision((value) => value + 1)} disabled={preparing || pendingMeeting !== null || pendingNoteId !== null}>
             <RefreshCw aria-hidden="true" className={preparing ? "motion-safe:animate-spin" : undefined} />
@@ -1118,6 +1118,13 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
       )}
       <WeeklyPlannerShortPlan week={week}
         confirmation={data?.confirmation} canManage={canDecide} selectionRevision={selectionRevision}
+        pxJavNotes={findings[8] === "error" ? "error" : Array.isArray(findings[8]) ? findings[8].map(({ id, label, note }) => ({
+          id, label, thisWeek: note?.planning_brief?.review_week === week,
+        })) : undefined}
+        onPxJavPlaced={async (id) => {
+          const saved = await request<PlanNote>(apiFetch, `/plan-notes/${id}`)
+          applyNoteUpdate(id, { planning_brief: saved.planning_brief })
+        }}
         onConfirmation={(confirmation) => setData((current) => current && { ...current, confirmation })}
         externalMeetings={shortMeetingBatch?.revision === findingsRevision ? shortMeetingBatch.results : undefined} />
     </>
@@ -1130,7 +1137,14 @@ function WeeklyPlannerShort() {
   const requestedWeek = value && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(dateObject(value).getTime())
     ? monday(value) : null
   const [selectedWeek, setWeek] = useState<string | null>(null)
+  const [calendarMonth, setCalendarMonth] = useState<string | null>(null)
   const week = selectedWeek ?? requestedWeek ?? defaultShortWeek()
+  const thursday = shiftDate(week, -4)
+  const month = calendarMonth ?? thursday.slice(0, 7)
+  const monthStart = `${month}-01`
+  const firstThursday = shiftDate(monthStart, (4 - dateObject(monthStart).getUTCDay() + 7) % 7)
+  const thursdays = Array.from({ length: 5 }, (_, index) => shiftDate(firstThursday, index * 7))
+    .filter((day) => day.startsWith(month))
 
   if (!user) return null
 
@@ -1141,10 +1155,40 @@ function WeeklyPlannerShort() {
         <div className="flex flex-wrap items-center gap-2">
           <Button asChild variant="outline" size="sm"><a href="#confirmed-week-plan">Plani i javës</a></Button>
           <Button variant="outline" size="sm" onClick={() => setWeek(shiftDate(week, -7))}>Java e kaluar</Button>
-          <input aria-label="Zgjidh javën" type="date" className="rounded-md border border-input bg-background px-2 py-1 text-sm" value={week} onChange={(event) => { if (event.target.value) setWeek(monday(event.target.value)) }} />
+          <Button type="button" variant="outline" size="sm" aria-label="Zgjidh të enjten e planifikimit"
+            aria-haspopup="dialog" onClick={() => setCalendarMonth(thursday.slice(0, 7))}>
+            Enjte, {thursday.split("-").reverse().join(".")}
+          </Button>
           <Button variant="outline" size="sm" onClick={() => setWeek(shiftDate(week, 7))}>Java tjetër</Button>
         </div>
       </header>
+      <Dialog open={calendarMonth !== null} onOpenChange={(open) => { if (!open) setCalendarMonth(null) }}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Zgjidh të enjten e planifikimit</DialogTitle>
+            <DialogDescription>Çdo e enjte hap planin e javës pasuese.</DialogDescription>
+          </DialogHeader>
+          <div className="flex items-center justify-between gap-2">
+            <Button type="button" variant="outline" size="sm" aria-label="Muaji i kaluar"
+              onClick={() => setCalendarMonth(shiftDate(monthStart, -1).slice(0, 7))}>‹</Button>
+            <input aria-label="Muaji i planifikimit" type="month" value={month}
+              className="min-w-0 rounded-md border border-input bg-background px-2 py-1 text-sm"
+              onChange={(event) => { if (/^\d{4}-\d{2}$/.test(event.target.value)) setCalendarMonth(event.target.value) }} />
+            <Button type="button" variant="outline" size="sm" aria-label="Muaji tjetër"
+              onClick={() => setCalendarMonth(shiftDate(monthStart, 32).slice(0, 7))}>›</Button>
+          </div>
+          <div className="space-y-1">
+            {thursdays.map((day) => (
+              <Button key={day} type="button" variant={day === thursday ? "secondary" : "ghost"}
+                className="h-auto w-full justify-between gap-2 px-2 py-2" aria-pressed={day === thursday}
+                onClick={() => { setWeek(shiftDate(day, 4)); setCalendarMonth(null) }}>
+                <span>Enjte, {day.split("-").reverse().join(".")}</span>
+                <span className="text-xs text-muted-foreground">{dateFormat.format(dateObject(shiftDate(day, 4)))} – {dateFormat.format(dateObject(shiftDate(day, 8)))}</span>
+              </Button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
       <WeekContent key={week} week={week} apiFetch={apiFetch} user={user} />
     </section>
   )

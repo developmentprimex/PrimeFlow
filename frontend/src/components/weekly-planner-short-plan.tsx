@@ -9,6 +9,7 @@ import { TaskOneHMarkerEditor } from "@/components/task-one-h-marker-editor"
 import { PxJavUserPicker } from "@/components/px-jav-user-picker"
 
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
@@ -58,10 +59,11 @@ type PlacedTask = { task: ShortTask; assignments: Assignment[]; taskId: string; 
 const periods = ["am", "pm"] as const
 type Period = typeof periods[number]
 type Slot = { day: string; period: Period }
-type CellNote = { id: string; ownerId: string; ownerName: string; slot: Slot; content: string }
+type CellNote = { id: string; ownerId: string; ownerName: string; startDay: string; startPeriods: Period[]; due: Slot; content: string }
 type SlotRange = Slot & { through?: Slot | null; excluded?: Slot[] }
 type MoveTarget = { task: ShortTask; assignment: Assignment; column: string; slot?: Slot; range?: SlotRange; fill?: boolean; append?: boolean }
-type SidebarTask = { taskId: string; ownerId: string; column: string }
+type SidebarTask = { taskId: string; ownerId: string; column: string; kind?: "px_jav" }
+type SidebarNote = { id: string; label: string; thisWeek: boolean }
 type CurrentTask = { id: string; title: string }
 type DragTarget = MoveTarget | SidebarTask
 type CellGroup = { id: string; title: string; entries: PlacedTask[] }
@@ -94,6 +96,11 @@ function dragDestination(target: DragTarget, slot: Slot, slots: Slot[]): SlotRan
   if ("taskId" in target || target.append || !target.range) return slot
   const source = target.range
   if (target.fill) {
+    const fullDays = source.period === "am" && source.through?.period === "pm" && !source.excluded?.length
+    if (fullDays) {
+      const [firstDay, lastDay] = slot.day < source.day ? [slot.day, source.day] : [source.day, slot.day]
+      return rangeBetween({ day: firstDay, period: "am" }, { day: lastDay, period: "pm" }, slots)
+    }
     const anchor = { day: source.day, period: slot.period }
     return slot.day < anchor.day ? rangeBetween(slot, anchor, slots, slot.period)
       : rangeBetween(anchor, slot, slots, slot.period)
@@ -477,8 +484,8 @@ function ShortCard({ entry: { task, assignments, taskId, status, range }, busy, 
           </DropdownMenu>}
           {onAddAssignees && <button type="button" disabled={busy} onClick={onAddAssignees}
             className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-medium hover:bg-black/10"
-            aria-label={`Shto përgjegjës: ${heading}`}>
-            <Plus className="size-3" aria-hidden="true" /> Përgjegjës
+            aria-label={`Cakto edhe te një person tjetër: ${heading}`}>
+            <Plus className="size-3" aria-hidden="true" /> Cakto edhe te…
           </button>}
           {moveTarget && !moveTarget.slot && <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -624,10 +631,12 @@ export function ShortTaskPicker({ week, linking = false, busy = false, revision 
   )
 }
 
-export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, canManage, onConfirmation,
+export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onPxJavPlaced, confirmation, canManage, onConfirmation,
   selectionRevision }: {
   week: string
   externalMeetings?: ShortExternalMeeting[] | "error"
+  pxJavNotes?: SidebarNote[] | "error"
+  onPxJavPlaced: (id: string) => Promise<void>
   confirmation: ShortWeekConfirmation | undefined
   canManage: boolean
   onConfirmation: (confirmation: ShortWeekConfirmation) => void
@@ -646,6 +655,11 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
   const [revision, setRevision] = useState(0)
   const [open, setOpen] = useState(false)
   const [cellNote, setCellNote] = useState<CellNote | null>(null)
+  const cellNoteLastSlot: Slot | null = cellNote?.startPeriods.length ? {
+    day: cellNote.startDay, period: cellNote.startPeriods.includes("pm") ? "pm" : "am",
+  } : null
+  const cellNoteDueTooEarly = Boolean(cellNote?.due.day && cellNoteLastSlot && slotKey(cellNote.due) < slotKey(cellNoteLastSlot))
+  const [notePlacement, setNotePlacement] = useState<{ note: SidebarNote; ownerId: string; slot: Slot } | null>(null)
   const readOnly = !confirmation || Boolean(confirmation.confirmed_at)
   const [pending, setPending] = useState<string | null>(null)
   const [taskOwnerId, setTaskOwnerId] = useState("")
@@ -802,12 +816,15 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
 
   async function saveCellNote(event: React.FormEvent) {
     event.preventDefault()
-    if (!cellNote || !cellNote.content.trim() || pending || readOnly) return
+    if (!cellNote || !cellNote.startPeriods.length || !cellNote.content.trim() || !days.includes(cellNote.startDay) ||
+        cellNoteDueTooEarly || pending || readOnly) return
     setPending(cellNote.id)
     try {
       const response = await apiFetch(`${root(week)}/plan/px-notes`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...cellNote.slot, id: cellNote.id, user_id: cellNote.ownerId, content: cellNote.content.trim() }),
+        body: JSON.stringify({ day: cellNote.startDay, period: cellNote.startPeriods.includes("am") ? "am" : "pm",
+          all_day: cellNote.startPeriods.length === periods.length, due: cellNote.due.day ? cellNote.due : undefined, id: cellNote.id,
+          user_id: cellNote.ownerId, content: cellNote.content.trim() }),
       })
       if (!response.ok) {
         const error = await response.json().catch(() => null)
@@ -837,6 +854,28 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
       setRevision((value) => value + 1)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Detyra nuk u vendos në plan.")
+    } finally {
+      setPending(null)
+    }
+  }
+
+  async function placePxJavNote(noteId: string, ownerId: string, slot: Slot) {
+    if (pending || readOnly || !ownerId) return
+    setPending(noteId)
+    try {
+      const response = await apiFetch(`${root(week)}/plan/px-jav-notes/${noteId}`, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user_ids: [ownerId], slot }),
+      })
+      if (!response.ok) {
+        const error = await response.json().catch(() => null)
+        throw new Error(typeof error?.detail === "string" ? error.detail : "Shënimi nuk u vendos në plan.")
+      }
+      setNotePlacement(null)
+      setRevision((value) => value + 1)
+      void onPxJavPlaced(noteId).catch(() => undefined)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Shënimi nuk u vendos në plan.")
     } finally {
       setPending(null)
     }
@@ -972,14 +1011,14 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
       <Dialog open={Boolean(assigneeCard)} onOpenChange={(value) => { if (!value && !pending) setAssigneeCard(null) }}>
         {assigneeCard && <DialogContent>
           <DialogHeader>
-            <DialogTitle>Shto përgjegjës</DialogTitle>
-            <DialogDescription>Personat e shtuar marrin intervalet e kësaj karte.</DialogDescription>
+            <DialogTitle>Cakto detyrën edhe te persona të tjerë</DialogTitle>
+            <DialogDescription>Detyra shtohet te personat e zgjedhur me të njëjtat intervale.</DialogDescription>
           </DialogHeader>
           <PxJavUserPicker users={roster.filter((person) => person.is_active && !person.weekly_planner_hidden
             && person.department_id && !assigneeCard.task.assignments.some((assignment) => assignment.user_id === person.id))}
-            selected={newAssignees} label="Përgjegjësit e rinj" disabled={pending !== null} onChange={setNewAssignees} />
+            selected={newAssignees} label="Persona të tjerë" placeholder="Zgjidh personat" disabled={pending !== null} onChange={setNewAssignees} />
           <Button type="button" disabled={pending !== null || !newAssignees.length}
-            onClick={() => void saveCardOptions(assigneeCard, { add_user_ids: newAssignees })}>Shto përgjegjësit</Button>
+            onClick={() => void saveCardOptions(assigneeCard, { add_user_ids: newAssignees })}>Cakto detyrën</Button>
         </DialogContent>}
       </Dialog>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1080,11 +1119,15 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
                                   const canCreateNote = Boolean(id && isWorkday && !readOnly && !pending &&
                                     (canManage || user?.department_id === department.id))
                                   const openCellNote = () => setCellNote({
-                                    id: crypto.randomUUID(), ownerId: id, ownerName: name, slot, content: "",
+                                    id: crypto.randomUUID(), ownerId: id, ownerName: name, startDay: slot.day, startPeriods: [period],
+                                    due: { day: "", period }, content: "",
                                   })
-                                  const canDrop = !readOnly && isWorkday && dragged?.column === column && !pending &&
-                                    dragSlot(dragged, slot).period === period &&
-                                    ("taskId" in dragged || !dragged.slot || slotKey(dragged.slot) !== slotKey(slot))
+                                  const acceptsDrag = (target: DragTarget | null): target is DragTarget => Boolean(
+                                    target && !readOnly && isWorkday && !pending &&
+                                    ("taskId" in target && target.kind === "px_jav" ? id : target.column === column) &&
+                                    ("taskId" in target || !target.slot || slotKey(target.slot) !== slotKey(dragSlot(target, slot))),
+                                  )
+                                  const canDrop = acceptsDrag(dragged) && dragSlot(dragged, slot).period === period
                                   const visualHover = dragged && dragHover?.column === column && dragSlot(dragged, dragHover.slot)
                                   const isHover = visualHover && slotKey(visualHover) === slotKey(slot)
                                   const preview = dragHover?.column === column ? dragPreview : null
@@ -1106,8 +1149,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
                                     } : undefined}
                                     onDragOver={(event) => {
                                       const target = dragTarget.current
-                                      if (!readOnly && isWorkday && target?.column === column && !pending &&
-                                          ("taskId" in target || !target.slot || slotKey(target.slot) !== slotKey(dragSlot(target, slot)))) {
+                                      if (acceptsDrag(target)) {
                                         event.preventDefault()
                                         setDragHover((current) => current?.column === column && slotKey(current.slot) === slotKey(slot)
                                           ? current : { column, slot })
@@ -1123,9 +1165,10 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
                                     }}
                                     onDrop={(event) => {
                                       const target = dragTarget.current
-                                      if (readOnly || !isWorkday || target?.column !== column || pending) return
+                                      if (!acceptsDrag(target)) return
                                       event.preventDefault()
-                                      if ("taskId" in target) void placeCurrentTask(target, slot)
+                                      if ("taskId" in target && target.kind === "px_jav") void placePxJavNote(target.taskId, id, slot)
+                                      else if ("taskId" in target) void placeCurrentTask(target, slot)
                                       else void move(target, dragSlot(target, slot))
                                       markDrag(null)
                                     }}>
@@ -1164,6 +1207,35 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
           })}
         </div>
         <aside className="min-w-0 space-y-3">
+          <section aria-labelledby="short-px-jav-title" className="space-y-2 rounded-lg border bg-muted/30 p-3">
+            <h3 id="short-px-jav-title" className="text-sm font-semibold">Shënime nga PX JAV</h3>
+            {pxJavNotes === undefined && <p className="text-xs text-muted-foreground">Duke ngarkuar shënimet…</p>}
+            {pxJavNotes === "error" && <p className="text-xs text-destructive">Shënimet nuk u ngarkuan.</p>}
+            {Array.isArray(pxJavNotes) && (pxJavNotes.length ? <ul className="max-h-64 space-y-1 overflow-y-auto">
+              {[...pxJavNotes].sort((a, b) => Number(b.thisWeek) - Number(a.thisWeek)).map((note) => (
+                <li key={note.id} draggable={!readOnly && !pending}
+                  className={cn("flex items-center gap-1 rounded border p-1.5 text-xs", !readOnly && "cursor-grab",
+                    note.thisWeek ? "border-amber-400 bg-amber-50 dark:border-amber-600 dark:bg-amber-950" : "bg-background")}
+                  onDragStart={(event) => {
+                    event.dataTransfer.effectAllowed = "copy"
+                    event.dataTransfer.setData("text/plain", note.id)
+                    markDrag({ taskId: note.id, ownerId: "", column: "", kind: "px_jav" })
+                  }} onDragEnd={() => markDrag(null)}>
+                  {!readOnly && <GripVertical className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+                  <div className="min-w-0 flex-1">
+                    {note.thisWeek && <span className="block text-[10px] font-semibold text-amber-900 dark:text-amber-200">This Week</span>}
+                    <Link href={`/next-week-plan#ga-note-content-${note.id}`} draggable={false}
+                      className="font-medium [overflow-wrap:anywhere] hover:underline">{note.label}</Link>
+                  </div>
+                  {!readOnly && <button type="button" disabled={pending !== null} className="rounded p-1 hover:bg-muted"
+                    aria-label={`Vendose në plan: ${note.label}`}
+                    onClick={() => setNotePlacement({ note, ownerId: pickedOwner?.id ?? "", slot: { day: week, period: "am" } })}>
+                    <CalendarDays className="size-4" aria-hidden="true" />
+                  </button>}
+                </li>
+              ))}
+            </ul> : <p className="text-xs text-muted-foreground">S’ka shënime për këtë javë.</p>)}
+          </section>
           <section aria-labelledby="short-current-tasks-title" className="space-y-2 rounded-lg border bg-muted/30 p-3">
             <div className={cn("space-y-2", pickedOwner && "@min-[58rem]:sticky @min-[58rem]:top-0 @min-[58rem]:z-20 @min-[58rem]:bg-background @min-[58rem]:py-2")}>
               <h3 id="short-current-tasks-title" className="text-sm font-semibold">Detyrat aktuale</h3>
@@ -1196,11 +1268,37 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
       </div>
       {open && !readOnly && <ShortTaskPicker week={week} revision={revision} busy={pending !== null}
         onChoose={(task) => void update(task)} onClose={() => setOpen(false)} />}
+      {notePlacement && !readOnly && <Dialog open onOpenChange={(open) => { if (!open && !pending) setNotePlacement(null) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Vendos shënimin në plan</DialogTitle>
+            <DialogDescription>{notePlacement.note.label}</DialogDescription>
+          </DialogHeader>
+          <select aria-label="Personi" value={notePlacement.ownerId} disabled={pending !== null}
+            className="rounded-md border border-input bg-background p-2 text-sm"
+            onChange={(event) => setNotePlacement({ ...notePlacement, ownerId: event.target.value })}>
+            <option value="">Zgjidh personin</option>
+            {sections.map((department) => <optgroup key={department.id} label={department.name}>
+              {department.columns.filter(([id]) => id).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </optgroup>)}
+          </select>
+          <select aria-label="Dita dhe periudha" value={slotKey(notePlacement.slot)} disabled={pending !== null}
+            className="rounded-md border border-input bg-background p-2 text-sm"
+            onChange={(event) => {
+              const slot = slots.find((item) => slotKey(item) === event.target.value)
+              if (slot) setNotePlacement({ ...notePlacement, slot })
+            }}>
+            {slots.map((slot) => <option key={slotKey(slot)} value={slotKey(slot)}>{slotLabel(slot)}</option>)}
+          </select>
+          <Button type="button" disabled={!notePlacement.ownerId || pending !== null}
+            onClick={() => void placePxJavNote(notePlacement.note.id, notePlacement.ownerId, notePlacement.slot)}>Vendose në plan</Button>
+        </DialogContent>
+      </Dialog>}
       {cellNote && !readOnly && <Dialog open onOpenChange={(open) => { if (!open && !pending) setCellNote(null) }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Shënim i ri</DialogTitle>
-            <DialogDescription>{cellNote.ownerName} · {slotLabel(cellNote.slot)}</DialogDescription>
+            <DialogDescription>{cellNote.ownerName}</DialogDescription>
           </DialogHeader>
           <form className="space-y-3" onSubmit={saveCellNote}>
             <label className="block space-y-1 text-sm font-medium">
@@ -1208,7 +1306,46 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
               <Textarea required maxLength={4000} rows={4} value={cellNote.content} disabled={pending !== null}
                 onChange={(event) => setCellNote({ ...cellNote, content: event.target.value })} />
             </label>
-            <Button type="submit" disabled={pending !== null || !cellNote.content.trim()}>Ruaj në PX Notes</Button>
+            <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-2" disabled={pending !== null}>
+              <legend className="mb-1 text-sm font-medium">Nisja</legend>
+              <select aria-label="Nisja · Data" value={cellNote.startDay}
+                className="h-9 min-w-24 flex-1 rounded-md border border-input bg-background px-2 text-sm"
+                onChange={(event) => setCellNote({ ...cellNote, startDay: event.target.value })}>
+                {days.map((day) => <option key={day} value={day}>{dateFormat.format(new Date(`${day}T12:00:00Z`))}</option>)}
+              </select>
+              <div className="flex flex-wrap items-center gap-3 text-sm">
+                {periods.map((period) => (
+                  <label key={period} className="flex items-center gap-1.5">
+                    <Checkbox checked={cellNote.startPeriods.includes(period)} onCheckedChange={(checked) => setCellNote({
+                      ...cellNote, startPeriods: checked === true ? [...cellNote.startPeriods, period]
+                        : cellNote.startPeriods.filter((value) => value !== period),
+                    })} />
+                    {period.toUpperCase()}
+                  </label>
+                ))}
+                <label className="flex items-center gap-1.5">
+                  <Checkbox checked={cellNote.startPeriods.length === periods.length}
+                    onCheckedChange={(checked) => setCellNote({ ...cellNote, startPeriods: checked === true ? [...periods] : [] })} />
+                  All day
+                </label>
+              </div>
+            </fieldset>
+            <fieldset className="grid grid-cols-[1fr_auto] gap-2" disabled={pending !== null}>
+              <legend className="mb-1 text-sm font-medium">Afati (opsional)</legend>
+              <Input aria-label="Afati · Data" type="date" value={cellNote.due.day} min={cellNote.startDay}
+                onInput={(event) => setCellNote({ ...cellNote, due: { ...cellNote.due, day: event.currentTarget.value } })} />
+              <select aria-label="Afati · AM/PM" value={cellNote.due.period}
+                className="rounded-md border border-input bg-background px-2 text-sm"
+                onChange={(event) => setCellNote({ ...cellNote, due: { ...cellNote.due, period: event.target.value === "pm" ? "pm" : "am" } })}>
+                <option value="am">AM</option>
+                <option value="pm">PM</option>
+              </select>
+            </fieldset>
+            {cellNoteDueTooEarly && (
+              <p role="alert" className="text-sm text-destructive">Afati duhet të jetë pas intervalit të zgjedhur.</p>
+            )}
+            <Button type="submit" disabled={pending !== null || !cellNote.content.trim() || !cellNote.startPeriods.length ||
+              cellNoteDueTooEarly}>Ruaj në PX Notes</Button>
           </form>
         </DialogContent>
       </Dialog>}

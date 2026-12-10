@@ -118,8 +118,14 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
                 day=friday, period="am", task_id=note.id, user_id=owner.id, append=True,
             ), db, owner)
             ga_note_id = uuid.uuid4()
+            ga_due = Slot(day=friday, period="pm")
             await create_cell_note(week, CreateCellNoteInput(id=ga_note_id, day=wednesday,
-                period="am", user_id=owner.id, content="PX Notes row"), db, owner)
+                period="am", due=ga_due, user_id=owner.id, content="PX Notes row"), db, owner)
+            await move_assignment(week, "px_note", ga_note_id, MoveAssignment(
+                day=wednesday, period="pm", task_id=ga_note_id, user_id=owner.id,
+                source=SlotRange(day=wednesday, period="am"),
+            ), db, owner)
+            self.assertEqual((await get_ga_note(ga_note_id, db, owner)).due_date, note_slot_date(ga_due, end=True))
             await update_card_options(week, "px_note", ga_note_id, CardOptionsInput(
                 task_id=ga_note_id, user_id=owner.id, note_task_type="BLLOK",
             ), db, owner)
@@ -137,7 +143,9 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(pause_until_on_day(copies[other.id].pause_periods, wednesday), friday)
             ga_task = await db.scalar(select(Task).where(Task.ga_note_origin_id == ga_note_id))
             self.assertTrue(ga_task.is_bllok)
-            self.assertEqual(ga_task.start_date, note_slot_date(Slot(day=wednesday, period="am")))
+            self.assertEqual(ga_task.start_date, note_slot_date(Slot(day=wednesday, period="pm")))
+            self.assertEqual(ga_task.due_date, note_slot_date(ga_due, end=True))
+            self.assertEqual(ga_task.finish_period, "PM")
             placements = await get_plan(week, db, owner)
             self.assertEqual(len(placements), 2)
             self.assertTrue(all(not card.is_note and card.placement.overrides for card in placements))
@@ -560,6 +568,41 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             updated_range = updated.placement.overrides[f"{note_id}:{self.uid}"]
             self.assertEqual((updated_range.day, updated_range.period, updated_range.through), (week, "pm", through))
             self.assertEqual(updated_range.excluded, [Slot(day=date(2026, 12, 1), period="am")])
+
+    async def test_px_jav_sidebar_placement_keeps_intervals_for_other_people(self):
+        week = date(2026, 12, 14)
+        async with self.sessions() as db:
+            owner = await db.get(User, self.uid)
+            other = User(username="px_jav_sidebar", full_name="Other Owner", email="px-sidebar@test.example",
+                         password_hash="test", department_id=self.did)
+            note = PlanNote(content="PX JAV sidebar", department_id=self.did, created_by=owner.id)
+            db.add_all([other, note])
+            await db.commit()
+            first = Slot(day=week + timedelta(days=1), period="pm")
+            second = Slot(day=week + timedelta(days=2), period="am")
+            await include_note(week, note.id, NoteSelectionInput(user_ids=[owner.id], slot=first), db, owner)
+            await include_note(week, note.id, NoteSelectionInput(user_ids=[other.id], slot=second), db, owner)
+            card, = await get_plan(week, db, owner)
+            self.assertEqual(card.placement.overrides[f"{note.id}:{owner.id}"], SlotRange(**first.model_dump()))
+            self.assertEqual(card.placement.overrides[f"{note.id}:{other.id}"], SlotRange(**second.model_dump()))
+            self.assertEqual(note.planning_brief["kush_user_ids"], [str(owner.id), str(other.id)])
+
+    async def test_all_day_px_note_occupies_am_and_pm_and_defaults_due_to_pm(self):
+        week = date(2026, 12, 14)
+        async with self.sessions() as db:
+            owner = await db.get(User, self.uid)
+            note_id = uuid.uuid4()
+            await create_cell_note(week, CreateCellNoteInput(
+                id=note_id, user_id=owner.id, day=week, period="pm", all_day=True, content="All day note",
+            ), db, owner)
+            card, = await get_plan(week, db, owner)
+            interval = card.placement.overrides[f"{note_id}:{owner.id}"]
+            morning = Slot(day=week, period="am")
+            afternoon = Slot(day=week, period="pm")
+            self.assertTrue(interval.includes(morning) and interval.includes(afternoon))
+            note = await get_ga_note(note_id, db, owner)
+            self.assertEqual(note.start_date, note_slot_date(morning))
+            self.assertEqual(note.due_date, note_slot_date(afternoon, end=True))
 
     async def test_create_px_jav_selection_groups_live_assignments_and_can_remove_only_the_link(self):
         first_week = date(2026, 11, 30)

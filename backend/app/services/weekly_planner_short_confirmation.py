@@ -67,13 +67,18 @@ async def convert_note(db, card, user, slots, ranges, notifications):
             deadline = plan.note_slot_date(plan.Slot(day=dl, period="pm"), end=True)
         if deadline is None or deadline < start:
             deadline = plan.note_slot_date(last, end=True)
+        finish_period = last.period.upper()
+        if not is_px_jav and card.placement and card.placement.note_has_explicit_due:
+            if note.due_date is None or note.due_date < plan.note_slot_date(last):
+                raise HTTPException(422, "Intervalet e shënimit duhet të përfundojnë brenda afatit.")
+            finish_period = "AM" if deadline.astimezone(start.tzinfo).hour < 12 else "PM"
         owner = await db.get(User, ids[0])
         await create_task_in_session(TaskCreate(
             title=title, description=note.content, department_id=note.department_id or owner.department_id,
             project_id=note.project_id, assignees=ids, assigned_to=ids[0],
             plan_note_origin_id=note.id if is_px_jav else None,
             ga_note_origin_id=None if is_px_jav else note.id,
-            start_date=start, due_date=deadline, finish_period=last.period.upper(),
+            start_date=start, due_date=deadline, finish_period=finish_period,
             is_1h_report=card.note_task_type == "1H", is_r1=card.note_task_type == "R1",
             is_bllok=card.note_task_type == "BLLOK", is_personal=card.note_task_type == "P",
             priority=note.priority if note.priority in ("NORMAL", "HIGH") else None,

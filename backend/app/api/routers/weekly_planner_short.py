@@ -56,6 +56,7 @@ class CommentInput(BaseModel):
 
 class NoteSelectionInput(BaseModel):
     user_ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
+    slot: plan.Slot | None = None
 
 
 class CardOptionsInput(BaseModel):
@@ -74,6 +75,8 @@ class CreateCellNoteInput(plan.Slot):
     id: uuid.UUID
     user_id: uuid.UUID
     content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+    due: plan.Slot | None = None
+    all_day: bool = False
 
 
 class CommentOut(BaseModel):
@@ -224,6 +227,12 @@ async def create_cell_note(
 ):
     if not 0 <= (payload.day - week_start).days <= 4:
         raise HTTPException(422, "Zgjidh një ditë pune brenda javës.")
+    first = plan.Slot(day=payload.day, period="am" if payload.all_day else payload.period)
+    last = plan.Slot(day=payload.day, period="pm") if payload.all_day else first
+    start = plan.note_slot_date(first)
+    due = plan.note_slot_date(payload.due or last, end=True)
+    if due < plan.note_slot_date(last):
+        raise HTTPException(422, "Afati duhet të jetë pas intervalit të zgjedhur.")
     await plan.require_draft(db, week_start)
     selection_id = (week_start, "px_note", payload.id)
     existing = await db.get(GaNote, payload.id)
@@ -238,15 +247,14 @@ async def create_cell_note(
     ))
     if assignee is None:
         raise HTTPException(422, "Zgjidh një përgjegjës që shfaqet në Short.")
-    start, due = plan.note_slot_date(payload), plan.note_slot_date(payload, end=True)
     note = await build_ga_note(db, user, GaNoteCreate(
         content=plan.append_note_schedule(payload.content, start, due),
         department_id=assignee.department_id, start_date=start, due_date=due,
     ))
     note.id = payload.id
     key = plan.assignment_key(note.id, assignee.id)
-    placement = plan.Placement(note_assignee_ids=[assignee.id], overrides={
-        key: plan.SlotRange(day=payload.day, period=payload.period),
+    placement = plan.Placement(note_assignee_ids=[assignee.id], note_has_explicit_due=payload.due is not None, overrides={
+        key: plan.SlotRange(day=first.day, period=first.period, through=last if payload.all_day else None),
     })
     db.add(WeeklyPlannerShortSelection(
         week_start=week_start, kind="px_note", reference_id=note.id, placement=placement.model_dump(mode="json"),
@@ -268,6 +276,16 @@ async def include_note(
     if note is None:
         raise HTTPException(404, "Shënimi PX JAV nuk u gjet.")
     ids = list(dict.fromkeys(payload.user_ids))
+    if payload.slot:
+        from app.api.routers.plan_notes import _ensure_note_access
+
+        await _ensure_note_access(note, user, db)
+        if not 0 <= (payload.slot.day - week_start).days <= 4 or len(ids) != 1:
+            raise HTTPException(422, "Zgjidh një person dhe një ditë pune brenda javës.")
+        if note.status != GaNoteStatus.OPEN or note.is_converted_to_task or await db.scalar(
+            select(Task.id).where(Task.plan_note_origin_id == note.id, Task.is_active.is_(True)).limit(1)
+        ):
+            raise HTTPException(409, "Shënimi është mbyllur ose ka tashmë një detyrë.")
     users = (await db.scalars(select(User).where(
         User.id.in_(ids), User.work_staff_filter(), User.is_active.is_(True),
         User.weekly_planner_hidden.is_(False), User.department_id.is_not(None),
@@ -275,12 +293,26 @@ async def include_note(
     names = {entry.id: entry.full_name or entry.username or entry.email for entry in users}
     if len(names) != len(ids):
         raise HTTPException(422, "Zgjidh përgjegjës që shfaqen në planin Short.")
-    selected_names = ", ".join(names[user_id] for user_id in ids)
-    if len(selected_names) > 4000:
-        raise HTTPException(422, "Lista e përgjegjësve është shumë e gjatë.")
     await plan.add_selection(db, week_start, "px_jav", note_id)
     selection = await db.get(WeeklyPlannerShortSelection, (week_start, "px_jav", note_id), with_for_update=True)
     placement = plan.Placement.model_validate(selection.placement or {})
+    if payload.slot:
+        owner = ids[0]
+        previous_ids = placement.note_assignee_ids
+        if previous_ids is None:
+            previous_ids = (await plan.automatic_px_jav_owners(db, week_start)).get(note_id, [])
+        existing_users = (await db.scalars(select(User).where(User.id.in_(previous_ids)))).all()
+        existing_names = {entry.id: entry.full_name or entry.username or entry.email for entry in existing_users}
+        names = {**existing_names, **names}
+        ids = list(dict.fromkeys([*(entry for entry in previous_ids if entry in names), owner]))
+        key = plan.assignment_key(note.id, owner)
+        target = plan.SlotRange(**payload.slot.model_dump())
+        current = placement.overrides.get(key)
+        placement.overrides[key] = plan.update_slot_range(week_start, current, target) if current else target
+        placement.hidden_from_plan = False
+    selected_names = ", ".join(names[user_id] for user_id in ids)
+    if len(selected_names) > 4000:
+        raise HTTPException(422, "Lista e përgjegjësve është shumë e gjatë.")
     placement.note_assignee_ids = ids
     placement.assignment_keys = None
     selection.placement = placement.model_dump(mode="json")
@@ -479,7 +511,10 @@ async def move_assignment(
             if payload.append or payload.source else target
         )
     if kind == "px_note" and key in placement.overrides:
-        await plan.sync_px_note_dates(db, week_start, reference_id, placement.overrides[key])
+        ranges = ([interval for owner in placement.note_assignee_ids or []
+                   if (interval := placement.overrides.get(plan.assignment_key(reference_id, owner))) is not None]
+                  if placement.note_has_explicit_due else [placement.overrides[key]])
+        await plan.sync_px_note_dates(db, week_start, reference_id, ranges, preserve_due=placement.note_has_explicit_due)
     row.placement = placement.model_dump(mode="json")
     await db.commit()
     return placement

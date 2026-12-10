@@ -65,6 +65,18 @@ Për ndryshime funksionale ose vizuale në aplikacion, lexo pjesën përkatëse 
 Këto udhëzime ruajnë marrëveshjen me përdoruesin për kontrollin e ndryshimeve
 ndërmjet faqeve. Kërkesa konkrete e përdoruesit përcakton shtrirjen e punës.
 
+## Përputhja e kontrolleve dhe etiketave
+
+- Para se të shtosh një fushë, filtër, buton ose zgjedhje, gjej ku përdoret
+  tashmë i njëjti funksion. Ripërdor komponentin kur është i përbashkët dhe
+  ndiq të njëjtën etiketë, renditje dhe sjellje.
+- Nëse ka disa variante ose kërkohet një model i ri, pyet përdoruesin se
+  cilin variant do të përdorë dhe në cilat faqe duhet zbatuar. Kur ekziston
+  një standard i miratuar, zbatoje drejtpërdrejt dhe pyet vetëm për shtrirjen
+  në faqe të tjera sipas rregullit të mësipërm.
+- Për zgjedhjen që mbulon AM dhe PM, formulari i Short përdor `All day`,
+  si Task Details dhe redaktuesi i PX Notes.
+
 ## PX Notes nga email-et
 
 Kur përdoruesi kërkon të krijosh një PX Note nga një email, zgjidh prefiksin

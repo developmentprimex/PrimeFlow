@@ -84,6 +84,7 @@ class Placement(BaseModel):
     overrides: dict[str, SlotRange] = Field(default_factory=dict)
     note_assignee_ids: list[UUID] | None = None
     note_task_type: Literal["1H", "P", "BLLOK", "R1"] | None = None
+    note_has_explicit_due: bool = False
     assignment_keys: list[str] | None = None
     automatic_only: bool = False
     hidden_from_plan: bool = False
@@ -128,12 +129,16 @@ def append_note_schedule(content: str, start: datetime, due: datetime) -> str:
     return content + "\n\n" + "\n".join(lines) if lines else content
 
 
-async def sync_px_note_dates(db, week_start: date, note_id: UUID, slot_range: SlotRange):
-    slots = [slot for slot in workweek_slots(week_start) if slot_range.includes(slot)]
+async def sync_px_note_dates(db, week_start: date, note_id: UUID, ranges: list[SlotRange], *, preserve_due: bool = False):
+    slots = [slot for slot in workweek_slots(week_start) if any(interval.includes(slot) for interval in ranges)]
     if slots:
         note = await db.get(GaNote, note_id, with_for_update=True)
         if note and not note.is_converted_to_task:
             start, due = note_slot_date(slots[0]), note_slot_date(slots[-1], end=True)
+            if preserve_due and note.due_date is not None:
+                due = note.due_date
+                if note_slot_date(slots[-1]) > due:
+                    raise HTTPException(422, "Intervalet e shënimit duhet të përfundojnë brenda afatit.")
             for label, previous, current in (("Start", note.start_date, start), ("Due", note.due_date, due)):
                 if previous and previous != current:
                     old_line = re.escape(_note_schedule_line(label, previous))
