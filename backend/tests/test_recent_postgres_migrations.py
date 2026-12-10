@@ -11,6 +11,46 @@ from tests.test_migration_graph import migration_scripts
 
 class RecentPostgresMigrationTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv("MIGRATION_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
+    def test_short_recovery_restores_only_untouched_starts_from_the_confirmation(self):
+        url = sa.make_url(os.environ["MIGRATION_TEST_DATABASE_URL"])
+        if url.host not in {"127.0.0.1", "localhost"} or url.database != "primeflow_migration_test":
+            self.fail("Use a disposable local primeflow_migration_test database.")
+        engine = sa.create_engine(url)
+        self.addCleanup(engine.dispose)
+        with engine.connect() as connection:
+            connection.exec_driver_sql("CREATE TABLE users (id integer PRIMARY KEY, full_name text)")
+            connection.exec_driver_sql("""CREATE TABLE tasks (
+                id integer PRIMARY KEY, start_date timestamptz, updated_at timestamptz, is_active boolean)""")
+            connection.exec_driver_sql("""CREATE TABLE audit_logs (
+                id uuid PRIMARY KEY, actor_user_id integer, entity_type text, entity_id integer,
+                action text, before jsonb, after jsonb, created_at timestamptz)""")
+            connection.exec_driver_sql("INSERT INTO users VALUES (1, 'Laurent Hoxha')")
+            connection.exec_driver_sql("""INSERT INTO tasks
+                SELECT task_id, '2026-12-14 07:00+00', now(), true FROM generate_series(1, 6) AS task_id""")
+            connection.exec_driver_sql("""INSERT INTO audit_logs
+                SELECT gen_random_uuid(), 1, 'task', id, 'task.start_date_changed',
+                       jsonb_build_object('value', CASE id
+                           WHEN 5 THEN '2026-12-15T07:00:00+00:00'
+                           WHEN 6 THEN 'invalid' ELSE '2026-12-10T12:00:00+00:00' END),
+                       jsonb_build_object('value', '2026-12-14T07:00:00+00:00',
+                           'reason_code', CASE id WHEN 3 THEN 'OTHER' ELSE 'WEEKLY_PLANNING' END),
+                       CASE id WHEN 4 THEN TIMESTAMPTZ '2026-12-10 15:40+00'
+                               ELSE TIMESTAMPTZ '2026-12-10 15:08+00' END
+                FROM tasks""")
+            connection.exec_driver_sql("""INSERT INTO audit_logs VALUES (
+                gen_random_uuid(), 1, 'task', 2, 'task.start_date_changed', '{}', '{}', '2026-12-10 15:15+00')""")
+
+            migration = migration_scripts().get_revision("0246_restore_short_start_dates").module
+            with patch.object(migration, "op", Operations(MigrationContext.configure(connection))):
+                migration.upgrade()
+                migration.upgrade()
+
+            self.assertEqual(connection.exec_driver_sql("""SELECT id FROM tasks
+                WHERE start_date = TIMESTAMPTZ '2026-12-10 12:00+00'""").scalars().all(), [1])
+            self.assertEqual(connection.exec_driver_sql("""SELECT entity_id FROM audit_logs
+                WHERE after ->> 'reason' = 'Rikthimi i nisjes para konfirmimit të Short'""").scalars().all(), [1])
+
+    @unittest.skipUnless(os.getenv("MIGRATION_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
     def test_bz_review_upgrade_keeps_meeting_sessions_separate(self):
         url = sa.make_url(os.environ["MIGRATION_TEST_DATABASE_URL"])
         if url.host not in {"127.0.0.1", "localhost"} or url.database != "primeflow_migration_test":

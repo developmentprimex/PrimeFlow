@@ -120,6 +120,7 @@ async def save_ranges(db, week_start, kind, reference, ranges, *, restricted=Fal
 async def apply_confirmed_week(db, week_start, user):
     notifications = []
     week_slots = plan.workweek_slots(week_start)
+    week_begin = plan.note_slot_date(week_slots[0]).replace(hour=0)
     scheduled = defaultdict(set)
     leave = await plan.leave_slots_for_week(db, week_start)
 
@@ -165,7 +166,7 @@ async def apply_confirmed_week(db, week_start, user):
 
     task_rows = (await db.scalars(select(Task).where(or_(
         Task.id.in_(scheduled), Task.pause_periods.contains([{"short_week": week_start.isoformat()}]),
-    )).order_by(Task.id).with_for_update())).all()
+    )).order_by(Task.id).with_for_update().execution_options(populate_existing=True))).all()
     for task in task_rows:
         if task.status == "DONE":
             continue
@@ -173,7 +174,8 @@ async def apply_confirmed_week(db, week_start, user):
         previous_start = task.start_date
         before = task_semantic_state(task)
         before_pauses = task.pause_periods or []
-        if dates:
+        # Confirming a later week must preserve the work scheduled before it.
+        if dates and (previous_start is None or previous_start >= week_begin):
             day, period = min(dates)
             task.start_date = plan.note_slot_date(plan.Slot(day=day, period=period))
         task.pause_periods = week_pause_periods(before_pauses, week_start, {day for day, _ in dates})

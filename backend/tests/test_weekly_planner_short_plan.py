@@ -150,6 +150,41 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(placements), 2)
             self.assertTrue(all(not card.is_note and card.placement.overrides for card in placements))
 
+    async def test_confirming_next_week_keeps_current_week_work_and_start_date(self):
+        week = date(2026, 12, 14)
+        thursday = week + timedelta(days=3)
+        friday = week + timedelta(days=4)
+        next_week = week + timedelta(days=7)
+        start = note_slot_date(Slot(day=thursday, period="pm"))
+        due = note_slot_date(Slot(day=next_week + timedelta(days=4), period="pm"), end=True)
+        async with self.sessions() as db:
+            user = await db.get(User, self.uid)
+            task = Task(title="Work across both weeks", department_id=self.did, assigned_to=self.uid,
+                        start_date=start, due_date=due)
+            db.add(task)
+            await db.commit()
+
+            await place_task(week, task.id, PlaceTaskInput(day=thursday, period="pm", user_id=self.uid), db, user)
+            await place_task(week, task.id, PlaceTaskInput(day=friday, period="am", user_id=self.uid, append=True), db, user)
+            await confirm_week(week, db, user)
+            await place_task(next_week, task.id, PlaceTaskInput(day=next_week, period="am", user_id=self.uid), db, user)
+            await confirm_week(next_week, db, user)
+
+            await db.refresh(task)
+            self.assertEqual(task.start_date, start)
+            self.assertEqual(task.due_date, due)
+            self.assertIsNone(pause_until_on_day(task.pause_periods, thursday))
+            self.assertIsNone(pause_until_on_day(task.pause_periods, friday))
+            self.assertIsNotNone(pause_until_on_day(task.pause_periods, next_week + timedelta(days=1)))
+
+            for selected_week, expected_slots in ((week, {(thursday, "pm"), (friday, "am")}),
+                                                  (next_week, {(next_week, "am")})):
+                table = await weekly_table_planner(week_start=selected_week, department_id=self.did, db=db,
+                                                   user=user, include_short=True)
+                slots = {(day.date, entry.period) for dept in table.departments for day in dept.days
+                         for person in day.users for entry in person.short_assignments if entry.task_id == task.id}
+                self.assertEqual(slots, expected_slots)
+
     async def test_add_assignee_to_existing_task_copies_card_interval(self):
         week = date(2026, 12, 14)
         tuesday = week + timedelta(days=1)
