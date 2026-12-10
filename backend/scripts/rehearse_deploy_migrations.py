@@ -36,15 +36,29 @@ def postgres_tools(major: int) -> dict[str, str]:
     raise RuntimeError(f"PostgreSQL {major} tools are missing. Set MIGRATION_POSTGRES_BIN on the runner.")
 
 
-def _run(stage, args, *, env, timeout, cwd=None, quiet=False):
+def _tail(text, limit=1500):
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", "replace")
+    text = (text or "").strip()
+    return text[-limit:]
+
+
+def _run(stage, args, *, env, timeout, cwd=None, quiet=False, log=None):
+    """Quiet tools still report why they failed, so a runner problem can be fixed from the job log."""
     try:
         subprocess.run(
             args, env=env, cwd=cwd, timeout=timeout, check=True,
-            stdout=subprocess.DEVNULL if quiet else None,
-            stderr=subprocess.DEVNULL if quiet else None,
+            stdout=subprocess.PIPE if quiet else None,
+            stderr=subprocess.STDOUT if quiet else None,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
     except (OSError, subprocess.SubprocessError) as error:
+        output = getattr(error, "output", None)
+        details = _tail(output) if output else _tail(str(error)) if isinstance(error, OSError) else ""
+        if log is not None and Path(log).is_file():
+            details = (details + "\n" + _tail(Path(log).read_text(encoding="utf-8", errors="replace"))).strip()
+        if details:
+            print(f"{stage} output:\n{details}", file=sys.stderr, flush=True)
         raise RuntimeError(f"{stage} failed ({type(error).__name__}).") from None
 
 
@@ -74,7 +88,7 @@ def _scratch_database(tools, directory, env):
         _run("Start scratch PostgreSQL", [
             tools["pg_ctl"], "-D", str(cluster), "-l", str(log), "-w", "-t", "25", "-o",
             f"-h 127.0.0.1 -p {port} -c unix_socket_directories= -c shared_buffers=32MB -c max_connections=10", "start",
-        ], env=env, timeout=35, quiet=True)
+        ], env=env, timeout=35, quiet=True, log=log)
         yield sa.URL.create(
             "postgresql+psycopg2", username="postgres", password=password,
             host="127.0.0.1", port=port, database="postgres",
