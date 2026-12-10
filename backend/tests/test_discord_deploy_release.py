@@ -78,7 +78,9 @@ class MiraReleaseTests(unittest.TestCase):
     def test_readiness_retries_when_windows_temporarily_locks_worker_status(self):
         role = releases.PLANNER_ROLE
         self.new["roles"] = [role]
-        backend = Path(self.new["path"]) / "backend"
+        # The release verifier reads canonical paths. Windows TEMP may use the
+        # equivalent 8.3 spelling (ADMINI~1) in a scheduled runner session.
+        backend = (Path(self.new["path"]) / "backend").resolve()
         current = {role: {"pid": 7, "pm2_env": {"status": "online", "pm_cwd": str(backend)}}}
         status = {"pid": 7, "ready": True, "panel_ready": True, "voice_ready": True}
 
