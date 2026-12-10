@@ -59,7 +59,7 @@ type PlacedTask = { task: ShortTask; assignments: Assignment[]; taskId: string; 
 const periods = ["am", "pm"] as const
 type Period = typeof periods[number]
 type Slot = { day: string; period: Period }
-type LeaveBlock = { user_id: string; start_date: string; end_date: string; full_day: boolean; start_time?: string | null; end_time?: string | null }
+type LeaveBlock = { user_id: string; start_date: string; end_date: string; full_day: boolean; start_time?: string | null; end_time?: string | null; note?: string | null }
 type CellNote = { id: string; ownerId: string; ownerName: string; startDay: string; startPeriods: Period[]; due: Slot; content: string }
 type SlotRange = Slot & { through?: Slot | null; excluded?: Slot[] }
 type MoveTarget = { task: ShortTask; assignment: Assignment; column: string; slot?: Slot; range?: SlotRange; fill?: boolean; append?: boolean }
@@ -934,13 +934,16 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
   const days = weekDays(week)
   const slots = weekSlots(days)
   const leaveCells = useMemo(() => {
-    const cells = new Set<string>()
+    const cells = new Map<string, LeaveBlock>()
     const workdays = weekDays(week)
     for (const block of leaveBlocks) {
       const coveredDays = workdays.filter((day) => day >= block.start_date && day <= block.end_date)
       const coveredPeriods = leavePeriods(block)
       for (const day of coveredDays) {
-        for (const period of coveredPeriods) cells.add(meetingCell(day, period, block.user_id))
+        for (const period of coveredPeriods) {
+          const key = meetingCell(day, period, block.user_id)
+          if (!cells.has(key)) cells.set(key, block)
+        }
       }
     }
     return cells
@@ -1185,13 +1188,15 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
                                   const inPreview = Boolean(preview && slotIsIncluded(preview, slot))
                                   const cellKey = meetingCell(row.day, period, id)
                                   const meetings = meetingsByCell.get(cellKey) ?? []
-                                  const onLeave = leaveCells.has(cellKey)
+                                  const leave = leaveCells.get(cellKey)
+                                  const onLeave = Boolean(leave)
                                   const groups = row.periods[period].get(id) ?? []
                                   return <td key={id} className={cn(
                                     "relative space-y-1 border-b px-1.5 py-1.5 align-top",
                                     id && "cursor-pointer hover:bg-muted/60",
                                     inPreview ? "bg-blue-100 ring-2 ring-inset ring-blue-500 dark:bg-blue-950"
-                                      : canDrop ? "bg-primary/10" : pickedOwner?.id === id && "bg-muted/40",
+                                      : canDrop ? "bg-primary/10" : onLeave ? "bg-slate-100/70 text-slate-600 dark:bg-slate-800/60 dark:text-slate-300"
+                                        : pickedOwner?.id === id && "bg-muted/40",
                                     isHover && (preview ? "ring-4 ring-blue-600" : "bg-red-100 ring-2 ring-inset ring-red-500 dark:bg-red-950"),
                                   )}
                                     data-short-drag-preview={inPreview ? "range" : undefined}
@@ -1233,7 +1238,11 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
                                         ? `${slotLabel(preview)} – ${slotLabel(preview.through)}` : slotLabel(preview))
                                         : "Jashtë javës"}
                                     </span>}
-                                    {onLeave && <span className="inline-flex rounded border border-violet-300 bg-violet-100 px-2 py-0.5 text-xs font-semibold text-violet-900 dark:border-violet-700 dark:bg-violet-950 dark:text-violet-200">PV</span>}
+                                    {leave && <div className="flex items-start justify-between gap-2 rounded-md border border-slate-300 bg-slate-200/50 px-2 py-1 dark:border-slate-600 dark:bg-slate-700/50"
+                                      title={`PV/FEST${leave.note ? `: ${leave.note}` : ""}`}>
+                                      <span className="min-w-0 text-xs font-semibold text-slate-600 [overflow-wrap:anywhere] dark:text-slate-300">{leave.note ?? null}</span>
+                                      <span className="shrink-0 rounded bg-slate-200/90 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600 dark:bg-slate-600 dark:text-slate-100">PV/FEST</span>
+                                    </div>}
                                     {meetings.map((meeting) => <ExternalMeetingCard key={meeting.id} meeting={meeting} />)}
                                     {groups.map((group) => group.title ? (
                                       <div key={group.id} className="min-w-0 rounded-md border bg-muted/60 p-1">

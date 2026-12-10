@@ -1447,6 +1447,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Tabela e Short lexon pushimet nga `/common-entries/blocks`, si Weekly
   Planner. Kontrollo që shenja PV të dalë te personi dhe datat përkatëse,
   në të dyja qelizat për pushimin gjithëditor dhe sipas orarit për AM ose PM.
+  Qeliza me pushim te Short ndjek pamjen e Weekly Planner: sfond gri,
+  etiketa “PV/FEST” dhe shënimi i pushimit. Kur ndryshon pamja te njëra,
+  kontrollo edhe tjetrën, printimin e Weekly Planner dhe Snapshots.
   Shënimet që kanë datën e javës së hapur në Short dalin në krye të listës
   anësore “Shënime nga PX JAV”, me etiketën This Week. Ato pa interval të
   ruajtur theksohen me të kuqe dhe numërohen në krye. Pas vendosjes te një
