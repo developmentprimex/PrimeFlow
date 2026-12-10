@@ -1391,7 +1391,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 - **Planning → Weekly Planner Short** përdor tekstin dhe rendin e 18 pikave të
   checklistës “PLNF JAV SHORT- E ENJTE”. Ruajtja e vendimeve dhe komenteve
   bazohet te numri i pikës dhe e hëna e javës. Boti i veçantë PX JAV SHORT në Discord
-  përdor të njëjtën agjendë dhe e lidh diskutimin me javën lokale të regjistrimit.
+  përdor të njëjtën agjendë dhe e lidh diskutimin me planin e javës pas javës
+  lokale të regjistrimit. API-ja e transkriptit dhe lidhja e Discord-it përdorin
+  të njëjtin rregull, edhe për regjistrimet ekzistuese. Data e takimit mbetet
+  data reale në Mira. Kontrollo që takimi i së enjtes dhe komentet manuale të
+  shfaqen te i njëjti plan dhe që lidhja të hapë javën e duhur.
   Faqja hap javën e ardhshme kur adresa nuk përcakton një javë. Lidhjet me
   `?week=` hapin javën e përcaktuar.
   Kontrollo pikat 6 dhe 7 veçmas në rreshtin e përbashkët, javët e mëparshme,
@@ -1416,8 +1420,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   zhvendos kartat në të njëjtën kolonë. Menuja Planifiko cakton ditën dhe
   AM/PM për kartat pa vendosje.
   Gjatë tërheqjes, tabela Short thekson qelizat e destinacionit dhe tregon
-  ditën ose intervalin me AM/PM. Kontrollo zhvendosjen, zgjatjen, shtimin e
-  intervalit, kalimin jashtë javës dhe anulimin e tërheqjes.
+  ditën ose intervalin me AM/PM. Tërheqja nga karta ruan AM ose PM të qelizës
+  burimore. Zgjatja zë të njëjtën periudhë çdo ditë. Kontrollo zhvendosjen,
+  zgjatjen, shtimin e intervalit, kalimin jashtë javës dhe anulimin.
   Vendimi i agjendës mund të lidhet me një detyrë ekzistuese. Ruajtja e
   lidhjes e përfshin detyrën në Short pa ndryshuar afatin ose përgjegjësit
   e saj. Kontrollo detyrat e përzgjedhura më parë dhe shënimin PX JAV që

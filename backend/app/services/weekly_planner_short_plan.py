@@ -95,8 +95,7 @@ def entry_range(card, entry, week_start):
             or SlotRange(day=week_start, period="am"))
 
 
-class MoveAssignment(Slot):
-    through: Slot | None = None
+class MoveAssignment(SlotRange):
     remove_slot: bool = False
     append: bool = False
     source: SlotRange | None = None

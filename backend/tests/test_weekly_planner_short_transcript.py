@@ -11,7 +11,7 @@ os.environ.setdefault('JWT_SECRET', 'weekly-planner-short-tests')
 
 from app.api.routers.weekly_planner_short import get_discussions
 from app.services import weekly_planner_short_transcript as transcript
-from app.services.weekly_planner_short_agenda import planner_url
+from app.services.weekly_planner_short_agenda import planner_url, recording_window_for_plan_week
 
 
 def response(items):
@@ -51,7 +51,21 @@ class PlannerShortTranscriptTests(IsolatedAsyncioTestCase):
             Mock(**{'all.return_value': [(meeting_id, 3, segment_id)]}),
         ]))
         with patch.object(transcript.settings, 'APP_TIMEZONE', 'Europe/Budapest'):
-            results = await get_discussions(date(2026, 11, 30), db, object())
-            self.assertTrue(planner_url(started_at).endswith('?week=2026-11-30'))
+            results = await get_discussions(date(2026, 12, 7), db, object())
+            self.assertTrue(planner_url(started_at).endswith('?week=2026-12-07'))
+            bounds = [value.astimezone(timezone.utc) for value in db.execute.await_args_list[0].args[0].compile().params.values()
+                      if isinstance(value, datetime)]
+            self.assertEqual(bounds, [
+                datetime(2026, 11, 29, 23, tzinfo=timezone.utc),
+                datetime(2026, 12, 6, 23, tzinfo=timezone.utc),
+            ])
         self.assertEqual(results[0].items[0].segment_id, segment_id)
         self.assertTrue(results[0].partial)
+
+    def test_thursday_meeting_opens_following_monday(self):
+        meeting = datetime(2026, 12, 10, 10, 30, tzinfo=timezone.utc)
+        self.assertTrue(planner_url(meeting).endswith('?week=2026-12-14'))
+        start, end = recording_window_for_plan_week(date(2026, 12, 14))
+        self.assertTrue(start <= meeting < end)
+        _, previous_end = recording_window_for_plan_week(date(2026, 12, 7))
+        self.assertGreater(meeting, previous_end)

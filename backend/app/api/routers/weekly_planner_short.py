@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timezone
 from typing import Annotated, Literal
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -31,7 +30,7 @@ from app.services import weekly_planner_short_plan as plan
 from app.services.weekly_planner_short_confirmation import apply_confirmed_week, save_ranges
 from app.services.ga_note_task_instances import reconcile_ga_note_task_assignees, reconcile_plan_note_task_assignees
 from app.services.notifications import add_notification, notification_task_preview, publish_notification
-from app.services.weekly_planner_short_agenda import QUESTIONS, RESULT_KEY
+from app.services.weekly_planner_short_agenda import QUESTIONS, RESULT_KEY, recording_window_for_plan_week
 
 router = APIRouter()
 PointNumber = Annotated[int, Path(ge=1, le=len(QUESTIONS))]
@@ -438,6 +437,9 @@ async def move_assignment(
         raise HTTPException(422, "Zgjidh një ditë pune brenda javës.")
     if (end.day, end.period) < (payload.day, payload.period):
         raise HTTPException(422, "Fundi duhet të jetë pas fillimit.")
+    if any(not (payload.day, payload.period) < (slot.day, slot.period) < (end.day, end.period)
+           for slot in payload.excluded):
+        raise HTTPException(422, "Qelizat e përjashtuara duhet të jenë brenda intervalit.")
     await plan.require_draft(db, week_start)
     try:
         row = await db.get(WeeklyPlannerShortSelection, (week_start, kind, reference_id), with_for_update=True)
@@ -471,7 +473,7 @@ async def move_assignment(
             current.excluded.append(slot)
             placement.overrides[key] = current
     else:
-        target = plan.SlotRange(day=payload.day, period=payload.period, through=payload.through)
+        target = plan.SlotRange(day=payload.day, period=payload.period, through=payload.through, excluded=payload.excluded)
         placement.overrides[key] = (
             plan.update_slot_range(week_start, current, target, payload.source)
             if payload.append or payload.source else target
@@ -580,9 +582,7 @@ async def get_discussions(
 ) -> list[RecordedDiscussion]:
     meeting = DiscordVoiceMeeting
     recorded_at = func.coalesce(meeting.started_at, meeting.created_at)
-    tz = ZoneInfo(settings.APP_TIMEZONE)
-    start = datetime.combine(week_start, time.min, tz)
-    end = datetime.combine(week_start + timedelta(days=7), time.min, tz)
+    start, end = recording_window_for_plan_week(week_start)
     rows = (await db.execute(select(meeting.id, recorded_at, meeting.status, meeting.partial,
         meeting.summary_progress[RESULT_KEY]).where(meeting.recorder == 'px_jav_short',
         meeting.guild_id == settings.DISCORD_GUILD_ID, recorded_at >= start, recorded_at < end)

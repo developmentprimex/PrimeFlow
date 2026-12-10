@@ -1,16 +1,25 @@
 """The numbered agenda shared by Weekly Planner Short and its recorder."""
 
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from app.config import settings
 
 RESULT_KEY = 'weekly_planner_short'
+PLANNING_LEAD = timedelta(weeks=1)
 
 
-def planner_url(moment):
+def recording_window_for_plan_week(week_start: date) -> tuple[datetime, datetime]:
+    tz = ZoneInfo(settings.APP_TIMEZONE)
+    return (
+        datetime.combine(week_start - PLANNING_LEAD, time.min, tz),
+        datetime.combine(week_start, time.min, tz),
+    )
+
+
+def planner_url(moment: datetime) -> str:
     day = moment.astimezone(ZoneInfo(settings.APP_TIMEZONE)).date()
-    monday = day - timedelta(days=day.weekday())
+    monday = day - timedelta(days=day.weekday()) + PLANNING_LEAD
     return f'{settings.FRONTEND_URL.rstrip("/")}/weekly-planner-short?week={monday.isoformat()}'
 
 QUESTIONS = (

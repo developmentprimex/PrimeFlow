@@ -79,32 +79,50 @@ const hasWeekSlot = (days: string[], range: SlotRange | undefined) =>
   Boolean(range && days.some((day) => periods.some((period) => slotIsIncluded(range, { day, period }))))
 const weekSlots = (days: string[]): Slot[] => days.flatMap((day) => periods.map((period) => ({ day, period })))
 
+function dragSlot(target: DragTarget, slot: Slot): Slot {
+  return "taskId" in target || !target.slot ? slot : { ...slot, period: target.slot.period }
+}
+
+function rangeBetween(start: Slot, end: Slot, slots: Slot[], period?: Period): SlotRange {
+  if (slotKey(start) === slotKey(end)) return start
+  const excluded = period ? slots.filter((slot) => slot.period !== period &&
+    slotKey(start) < slotKey(slot) && slotKey(slot) < slotKey(end)) : []
+  return { ...start, through: end, excluded }
+}
+
 function dragDestination(target: DragTarget, slot: Slot, slots: Slot[]): SlotRange | null {
   if ("taskId" in target || target.append || !target.range) return slot
   const source = target.range
   if (target.fill) {
-    const anchor = { day: source.day, period: source.period }
-    return slotKey(slot) < slotKey(anchor) ? { ...slot, through: anchor } : { ...anchor, through: slot }
+    const anchor = { day: source.day, period: slot.period }
+    return slot.day < anchor.day ? rangeBetween(slot, anchor, slots, slot.period)
+      : rangeBetween(anchor, slot, slots, slot.period)
   }
   if (!source.through) return slot
-  const duration = slots.filter((cell) => slotIsIncluded(source, cell)).length
-  const through = slots[slots.findIndex((cell) => slotKey(cell) === slotKey(slot)) + duration - 1]
-  return through ? { ...slot, through } : null
+  const occupied = slots.filter((cell) => slotIsIncluded(source, cell))
+  const period = occupied.every((cell) => cell.period === source.period) ? slot.period : undefined
+  const available = period ? slots.filter((cell) => cell.period === period) : slots
+  const through = available[available.findIndex((cell) => slotKey(cell) === slotKey(slot)) + occupied.length - 1]
+  return through ? rangeBetween(slot, through, slots, period) : null
 }
 
 function contiguousRanges(slots: Slot[], range: SlotRange): SlotRange[] {
+  const occupied = slots.filter((slot) => slotIsIncluded(range, slot))
+  const firstPeriod = occupied[0]?.period
+  const period = occupied.every((slot) => slot.period === firstPeriod) ? firstPeriod : undefined
   const ranges: SlotRange[] = []
-  let current: SlotRange | undefined
-  for (const slot of slots) {
+  let start: Slot | undefined
+  let last: Slot | undefined
+  for (const slot of period ? slots.filter((cell) => cell.period === period) : slots) {
     if (!slotIsIncluded(range, slot)) {
-      current = undefined
-    } else if (current) {
-      current.through = slot
+      if (start && last) ranges.push(rangeBetween(start, last, slots, period))
+      start = last = undefined
     } else {
-      current = { ...slot }
-      ranges.push(current)
+      start ??= slot
+      last = slot
     }
   }
+  if (start && last) ranges.push(rangeBetween(start, last, slots, period))
   return ranges
 }
 const noteSection = "px-jav-notes"
@@ -846,7 +864,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
 
   const days = weekDays(week)
   const slots = weekSlots(days)
-  const dragPreview = dragged && dragHover ? dragDestination(dragged, dragHover.slot, slots) : null
+  const dragPreview = dragged && dragHover ? dragDestination(dragged, dragSlot(dragged, dragHover.slot), slots) : null
   const { sections, unplaced } = useMemo(() => arrangeWeek(week, cards, roster, departments), [week, cards, roster, departments])
   const { meetingsByCell, sharedMeetings, outsideMeetings, meetingDaysByUser } = useMemo(() => {
     const users = new Set(sections.flatMap((section) => section.columns.map(([id]) => id)))
@@ -1065,8 +1083,10 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
                                     id: crypto.randomUUID(), ownerId: id, ownerName: name, slot, content: "",
                                   })
                                   const canDrop = !readOnly && isWorkday && dragged?.column === column && !pending &&
+                                    dragSlot(dragged, slot).period === period &&
                                     ("taskId" in dragged || !dragged.slot || slotKey(dragged.slot) !== slotKey(slot))
-                                  const isHover = dragHover?.column === column && slotKey(dragHover.slot) === slotKey(slot)
+                                  const visualHover = dragged && dragHover?.column === column && dragSlot(dragged, dragHover.slot)
+                                  const isHover = visualHover && slotKey(visualHover) === slotKey(slot)
                                   const preview = dragHover?.column === column ? dragPreview : null
                                   const inPreview = Boolean(preview && slotIsIncluded(preview, slot))
                                   const meetings = meetingsByCell.get(meetingCell(row.day, period, id)) ?? []
@@ -1087,11 +1107,11 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
                                     onDragOver={(event) => {
                                       const target = dragTarget.current
                                       if (!readOnly && isWorkday && target?.column === column && !pending &&
-                                          ("taskId" in target || !target.slot || slotKey(target.slot) !== slotKey(slot))) {
+                                          ("taskId" in target || !target.slot || slotKey(target.slot) !== slotKey(dragSlot(target, slot)))) {
                                         event.preventDefault()
                                         setDragHover((current) => current?.column === column && slotKey(current.slot) === slotKey(slot)
                                           ? current : { column, slot })
-                                        event.dataTransfer.dropEffect = !dragDestination(target, slot, slots) ? "none"
+                                        event.dataTransfer.dropEffect = !dragDestination(target, dragSlot(target, slot), slots) ? "none"
                                           : "taskId" in target || target.fill || target.append ? "copy" : "move"
                                       } else {
                                         setDragHover(null)
@@ -1106,7 +1126,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, confirmation, c
                                       if (readOnly || !isWorkday || target?.column !== column || pending) return
                                       event.preventDefault()
                                       if ("taskId" in target) void placeCurrentTask(target, slot)
-                                      else void move(target, slot)
+                                      else void move(target, dragSlot(target, slot))
                                       markDrag(null)
                                     }}>
                                     {isHover && <span className={cn(
