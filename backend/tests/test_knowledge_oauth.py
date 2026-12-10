@@ -307,3 +307,73 @@ class KnowledgeOAuthTests(unittest.IsolatedAsyncioTestCase):
                 "redirect_uris": [callback], "scope": KNOWLEDGE_SCOPE,
             })
             self.assertEqual(rejected.json()["error"], "invalid_client_metadata")
+
+
+GEMINI_HOSTS = ("oauth-redirect", "oauth-redirect-sandbox", "oauth-redirect-test")
+GEMINI_PATTERNS = ",".join(
+    f"https://{host}.googleusercontent.com/{kind}/*" for host in GEMINI_HOSTS for kind in ("r", "a")
+)
+GEMINI_CALLBACK = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-1234"
+
+
+class GeminiKnowledgeOAuthTests(KnowledgeOAuthTests):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.patches.enter_context(
+            patch.object(settings, "MCP_KNOWLEDGE_ALLOWED_REDIRECT_URIS", f"{CALLBACK},{GEMINI_PATTERNS}")
+        )
+        self.gemini = SimpleNamespace(
+            client_id="gemini", client_name="Gemini", redirect_uris=[GEMINI_CALLBACK],
+            scope=KNOWLEDGE_SCOPE, grant_types=["authorization_code", "refresh_token"],
+        )
+
+    async def test_gemini_registers_its_six_callbacks_for_knowledge_only(self):
+        callbacks = [
+            f"https://{host}.googleusercontent.com/{kind}/user_bound_custom-mcp-1234"
+            for host in GEMINI_HOSTS for kind in ("r", "a")
+        ]
+        response = await self.http.post("/oauth/register", json={
+            "redirect_uris": callbacks, "client_name": "Gemini",
+            "token_endpoint_auth_method": "client_secret_post",
+        })
+        self.assertEqual(response.status_code, 201, response.text)
+        body = response.json()
+        self.assertEqual((body["scope"], body["token_endpoint_auth_method"]), (KNOWLEDGE_SCOPE, "none"))
+        self.assertEqual(body["redirect_uris"], callbacks)
+
+    async def test_google_pattern_admits_one_plain_segment_only(self):
+        for uri in (
+            "https://oauth-redirect.googleusercontent.com/r/a/b",
+            "https://oauth-redirect.googleusercontent.com/r/",
+            "https://oauth-redirect.googleusercontent.com/r/x?next=https://evil.test",
+            "https://oauth-redirect.googleusercontent.com.evil.test/r/x",
+            "https://evil.test/r/user_bound_custom-mcp-1",
+            "http://oauth-redirect.googleusercontent.com/r/x",
+        ):
+            response = await self.http.post("/oauth/register", json={"redirect_uris": [uri]})
+            self.assertEqual(response.status_code, 400, uri)
+
+    async def test_gemini_without_resource_gets_knowledge(self):
+        self.returns(self.gemini)
+        response = await self.http.get("/oauth/authorize", params={
+            "client_id": self.gemini.client_id, "redirect_uri": GEMINI_CALLBACK,
+            "response_type": "code", "code_challenge": pkce_s256("x" * 43),
+            "code_challenge_method": "S256", "state": "s", "scope": KNOWLEDGE_SCOPE,
+        })
+        self.assertEqual(response.status_code, 302, response.text)
+        pending = self.db.add.call_args.args[0]
+        self.assertEqual((pending.scope, pending.resource), (KNOWLEDGE_SCOPE, KNOWLEDGE))
+
+    async def test_gemini_refresh_keeps_the_same_refresh_token(self):
+        row = self.oauth_grant(client_id=self.gemini.client_id,
+                               expires_at=datetime.now(timezone.utc) + timedelta(days=1))
+        self.returns(self.gemini, row, self.user)
+        response = await self.http.post("/oauth/token", data={
+            "grant_type": "refresh_token", "client_id": self.gemini.client_id, "refresh_token": "pfm_rt_gemini",
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["refresh_token"], "pfm_rt_gemini")
+        self.assertIsNone(row.revoked_at)
+        self.assertGreater(row.expires_at, datetime.now(timezone.utc) + timedelta(days=20))
+        issued = [call.args[0] for call in self.db.add.call_args_list if isinstance(call.args[0], OAuthToken)]
+        self.assertEqual([token.token_type for token in issued], ["access"])
