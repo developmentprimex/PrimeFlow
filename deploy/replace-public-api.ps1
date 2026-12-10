@@ -4,7 +4,7 @@ Set-PrimeFlowRoute api 8000
 Wait-PrimeFlowDrain 8080
 Set-Location backend
 
-$python = "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe"
+$python = "B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe"
 $port = 8080
 $processName = "backend-api-flow"
 

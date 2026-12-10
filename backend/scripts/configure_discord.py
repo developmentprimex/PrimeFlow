@@ -122,6 +122,12 @@ def main() -> int:
         return 0
     try:
         source = dict(os.environ)
+        if os.environ.get("PRIMEFLOW_ROOT") and args.env_file.is_file():
+            from dotenv import dotenv_values
+            existing = dotenv_values(args.env_file, interpolate=False)
+            for key in (*KEYS, "OPENAI_API_KEY"):
+                if not source.get(key) and existing.get(key):
+                    source[key] = existing[key]
         # Public routing IDs survive runner checkouts alongside the independent
         # bot's private settings; its token is never copied into this config.
         private_path = Path(source.get('DISCORD_AI_AGENT_ENV_FILE', r'C:\PrimeFlowOps\MiraAIAgent\.env'))

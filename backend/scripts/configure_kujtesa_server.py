@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 
 
-DEFAULT_STATE_DIR = Path("C:/PrimeFlowData/Kujtesa")
+DEFAULT_STATE_DIR = Path(os.environ.get("KUJTESA_STATE_DIR", "C:/PrimeFlowData/Kujtesa"))
 
 
 def boolean(value, name, default=False):
@@ -60,7 +60,20 @@ def main():
         print(json.dumps({"enabled": values.get("KUJTESA_ENABLED") == "true", "reminders_enabled": values.get("REMINDERS_ENABLED") == "1"}))
         return 0
     try:
-        values = build_config(os.environ)
+        source = dict(os.environ)
+        if os.environ.get("PRIMEFLOW_ROOT") and path.is_file():
+            from dotenv import dotenv_values
+            existing = dotenv_values(path, interpolate=False)
+            previous = {
+                "KUJTESA_DISCORD_TOKEN": existing.get("DISCORD_TOKEN"),
+                "GA_PERSONAL_DISCORD_BRIDGE_SECRET": existing.get("PRIMEFLOW_GA_BRIDGE_KEY"),
+                "KUJTESA_ENABLED": existing.get("KUJTESA_ENABLED"),
+                "KUJTESA_REMINDERS_ENABLED": "true" if existing.get("REMINDERS_ENABLED") == "1" else "false",
+            }
+            for key, value in previous.items():
+                if not source.get(key) and value:
+                    source[key] = value
+        values = build_config(source)
         write_config(path, values)
     except ValueError as error:
         print("Kujtesa configuration error: " + str(error))

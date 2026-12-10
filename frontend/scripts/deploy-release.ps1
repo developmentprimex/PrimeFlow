@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'wait-for-readiness.ps1')
 . (Join-Path $env:GITHUB_WORKSPACE 'deploy\origins.ps1')
 $root = Join-Path $env:PM2_HOME 'primeflow-deploy\frontend-releases'
-$legacy = Join-Path $env:GITHUB_WORKSPACE 'frontend'
+$legacy = Join-Path $env:PRIMEFLOW_ROOT 'web'
 $slots = @((Join-Path $root 'blue'), (Join-Path $root 'green'))
 $sha = $env:GITHUB_SHA
 if ($sha -notmatch '^[a-f0-9]{40}$') { throw 'Missing release SHA.' }

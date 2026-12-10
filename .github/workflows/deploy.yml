@@ -13,6 +13,19 @@ concurrency:
   group: primeflow-production-deploy
   cancel-in-progress: false
 
+env:
+  PRIMEFLOW_ROOT: 'B:\02_PRIMEFLOW\.PRIMEXEU.COM'
+  PM2_PYTHON_PATH: 'B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe'
+  PRIMEFLOW_GATEWAY_STATE: 'B:\02_PRIMEFLOW\.PRIMEXEU.COM\ops\gateway-state'
+  PRIMEFLOW_WEB_GATEWAY_PORT: '13001'
+  PRIMEFLOW_API_GATEWAY_PORT: '18081'
+  PRIMEFLOW_MCP_GATEWAY_PORT: '18012'
+  DISCORD_AI_AGENT_ENV_FILE: 'B:\02_PRIMEFLOW\.PRIMEXEU.COM\ops\mira-config\MiraAIAgent\.env'
+  DISCORD_PX_JAV_SHORT_ENV_FILE: 'B:\02_PRIMEFLOW\.PRIMEXEU.COM\ops\mira-config\MiraPxJavShort\.env'
+  DISCORD_TAK_INT_ENV_FILE: 'B:\02_PRIMEFLOW\.PRIMEXEU.COM\ops\mira-config\MiraTakimeInterne\.env'
+  KUJTESA_STATE_DIR: 'B:\02_PRIMEFLOW\.PRIMEXEU.COM\data\Kujtesa'
+  KUJTESA_ENV_FILE: 'B:\02_PRIMEFLOW\.PRIMEXEU.COM\data\Kujtesa\.env'
+
 jobs:
   check_migrations:
     uses: ./.github/workflows/check-migrations.yml
@@ -26,9 +39,9 @@ jobs:
       frontend: ${{ steps.changes.outputs.frontend_changed }}
       runner: ${{ steps.changes.outputs.runner }}
       migration_base: ${{ steps.migration_rehearsal.outputs.migration_base }}
-    runs-on: self-hosted
+    runs-on: [self-hosted, Windows, X64]
     env:
-      PM2_HOME: C:\pm2-system
+      PM2_HOME: B:\02_PRIMEFLOW\.PRIMEXEU.COM\ops\pm2
       # PM2 services must outlive this self-hosted Actions job. Without clearing
       # the runner marker, GitHub kills them as orphan processes during cleanup.
       RUNNER_TRACKING_ID: ""
@@ -39,6 +52,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = "Stop"
+          $workspace = Get-Item -LiteralPath $env:GITHUB_WORKSPACE
+          $workspacePath = if ($workspace.LinkType -eq 'Junction') { @($workspace.Target)[0] } else { $workspace.FullName }
+          if ($env:RUNNER_NAME -ne 'primex-server' -or $workspacePath.TrimEnd('\') -ine "$env:PRIMEFLOW_ROOT\app" -or
+              -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq '192.168.10.20') -or
+              -not (Test-Path -LiteralPath "$env:PRIMEFLOW_GATEWAY_STATE\deployment-ready")) {
+            throw 'The 10.20 production runner and live gateway must be installed before checkout.'
+          }
           Set-Location -LiteralPath $env:GITHUB_WORKSPACE
           $repositoryUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
           if (-not $env:GH_TOKEN -or $env:GITHUB_SHA -notmatch '^[0-9a-f]{40}$') {
@@ -86,11 +106,10 @@ jobs:
             Remove-Item Env:GH_TOKEN, Env:GIT_TERMINAL_PROMPT, Env:GIT_CONFIG_COUNT, Env:GIT_CONFIG_KEY_0, Env:GIT_CONFIG_VALUE_0, Env:GIT_AUTH_HEADER -ErrorAction SilentlyContinue
           }
  
-      - name: Configure Server Tooling
+      - name: Verify production server and tooling
         shell: powershell
-        run: |
-          "C:\npm-global" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
- 
+        run: ./deploy/server-preflight.ps1
+
       - name: Force Sync with GitHub
         shell: cmd
         run: |
@@ -163,18 +182,18 @@ jobs:
                   $agent = $processes | Where-Object { $_.name -eq 'primeflow-discord-ai-agent' }
                   $planner = $processes | Where-Object { $_.name -eq 'primeflow-discord-px-jav-short' }
                   $takInt = $processes | Where-Object { $_.name -eq 'primeflow-discord-tak-int' }
-                  $gateway = 'http://127.0.0.1:18080'
+                  $gateway = 'http://127.0.0.1:18081'
                   $primaryStatus = Get-Content -LiteralPath (Join-Path $primary.pm2_env.pm_cwd '.discord-worker-status.json') -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
                   $workerPid = [int]$primaryStatus.pid
                   $primaryPid = [int]$primary.pid
                   $primaryOwnsWorker = $workerPid -gt 0 -and $primaryPid -gt 0 -and ($workerPid -eq $primaryPid -or
                     (Get-CimInstance Win32_Process -Filter "ProcessId = $workerPid" -ErrorAction Stop).ParentProcessId -eq $primaryPid)
-                  $agentReady = -not (Test-Path -LiteralPath 'C:\PrimeFlowOps\MiraAIAgent\.env') -or
+                  $agentReady = -not (Test-Path -LiteralPath 'B:\02_PRIMEFLOW\.PRIMEXEU.COM\ops\mira-config\MiraAIAgent\.env') -or
                     ($agent.pm2_env.status -eq 'online' -and $agent.pm2_env.PRIMEFLOW_API_BASE_URL -eq $gateway)
-                  $plannerConfig = if ($env:DISCORD_PX_JAV_SHORT_ENV_FILE) { $env:DISCORD_PX_JAV_SHORT_ENV_FILE } else { 'C:\PrimeFlowOps\MiraPxJavShort\.env' }
+                  $plannerConfig = if ($env:DISCORD_PX_JAV_SHORT_ENV_FILE) { $env:DISCORD_PX_JAV_SHORT_ENV_FILE } else { 'B:\02_PRIMEFLOW\.PRIMEXEU.COM\ops\mira-config\MiraPxJavShort\.env' }
                   $plannerReady = -not (Test-Path -LiteralPath $plannerConfig) -or
                     ($planner.pm2_env.status -eq 'online' -and $planner.pm2_env.PRIMEFLOW_API_BASE_URL -eq $gateway)
-                  $takIntConfig = if ($env:DISCORD_TAK_INT_ENV_FILE) { $env:DISCORD_TAK_INT_ENV_FILE } else { 'C:\PrimeFlowOps\MiraTakimeInterne\.env' }
+                  $takIntConfig = if ($env:DISCORD_TAK_INT_ENV_FILE) { $env:DISCORD_TAK_INT_ENV_FILE } else { 'B:\02_PRIMEFLOW\.PRIMEXEU.COM\ops\mira-config\MiraTakimeInterne\.env' }
                   $takIntEnabled = (Test-Path -LiteralPath $takIntConfig) -and
                     (Select-String -LiteralPath $takIntConfig -Pattern '^\s*DISCORD_TAK_INT_ENABLED\s*=\s*["'']?true["'']?\s*$' -Quiet)
                   $takIntReady = -not $takIntEnabled -or
@@ -221,7 +240,7 @@ jobs:
         working-directory: backend
         timeout-minutes: 10
         run: |
-          & 'C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe' -m scripts.check_deploy_migrations --rehearse
+          & 'B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe' -m scripts.check_deploy_migrations --rehearse
           if ($LASTEXITCODE -ne 0) { throw 'Migration rehearsal failed before build.' }
  
   build_frontend:
@@ -234,9 +253,9 @@ jobs:
   deploy:
     needs: [plan, build_frontend]
     if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.tests_only != 'true' || needs.plan.outputs.frontend == 'true') && (needs.build_frontend.result == 'success' || needs.build_frontend.result == 'skipped') }}
-    runs-on: self-hosted
+    runs-on: [self-hosted, Windows, X64]
     env:
-      PM2_HOME: C:\pm2-system
+      PM2_HOME: B:\02_PRIMEFLOW\.PRIMEXEU.COM\ops\pm2
       RUNNER_TRACKING_ID: ""
     steps:
       - name: Verify planned checkout
@@ -246,7 +265,7 @@ jobs:
           if ($env:RUNNER_NAME -ne '${{ needs.plan.outputs.runner }}' -or (git rev-parse HEAD) -ne $env:GITHUB_SHA) {
             throw 'Production checkout differs from the release plan.'
           }
-          "C:\npm-global" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          ./deploy/server-preflight.ps1
           "backend_changed=${{ needs.plan.outputs.backend }}" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "mira_restart=${{ needs.plan.outputs.mira_restart }}" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "frontend_changed=${{ needs.plan.outputs.frontend }}" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
@@ -278,7 +297,7 @@ jobs:
           DISCORD_GUILD_ID: ${{ secrets.DISCORD_GUILD_ID }}
         run: |
           $state = Join-Path $env:RUNNER_TEMP "primeflow-discord-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.json"
-          & "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" backend/scripts/notify_discord_deploy.py --phase start --state-file $state
+          & "B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe" backend/scripts/notify_discord_deploy.py --phase start --state-file $state
           if ($LASTEXITCODE -ne 0) { throw "Some Discord deployment notices could not be delivered; see warnings." }
 
       - name: Preserve legacy Mira configuration
@@ -286,7 +305,7 @@ jobs:
         shell: powershell
         working-directory: backend
         run: |
-          & 'C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe' -m scripts.deploy_mira_release snapshot
+          & 'B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe' -m scripts.deploy_mira_release snapshot
           if ($LASTEXITCODE -ne 0) { throw 'Could not preserve the previous Mira configuration.' }
 
       - name: Create Env Files
@@ -320,96 +339,9 @@ jobs:
           MS_TODO_ENABLED: ${{ vars.MS_TODO_ENABLED || 'false' }}
           GA_DISCORD_MENTIONS_BOT_TOKEN: ${{ secrets.GA_DISCORD_MENTIONS_BOT_TOKEN }}
         run: |
-          if not defined MS_CLIENT_ID (echo ::error::MS_CLIENT_ID is missing from GitHub Actions Variables or Secrets & exit /b 1)
-          if not defined MS_TENANT_ID (echo ::error::MS_TENANT_ID is missing from GitHub Actions Variables or Secrets & exit /b 1)
-          if not defined MS_CLIENT_SECRET (echo ::error::MS_CLIENT_SECRET is missing from GitHub Actions Secrets & exit /b 1)
-          if not defined EMAIL_USER (echo ::error::EMAIL_USER is missing from GitHub Actions Secrets & exit /b 1)
-          if not defined EMAIL_PASSWORD (echo ::error::EMAIL_PASSWORD is missing from GitHub Actions Secrets & exit /b 1)
-          echo NEXT_PUBLIC_API_BASE_URL=https://api-flow.primexeu.com > frontend\.env.local
-          echo DATABASE_URL=postgresql+asyncpg://postgres:12345678@localhost:5433/primex_nexus > backend\.env
-          echo DB_POOL_SIZE=20 >> backend\.env
-          echo DB_MAX_OVERFLOW=20 >> backend\.env
-          echo DB_POOL_TIMEOUT=30 >> backend\.env
-          echo DB_POOL_RECYCLE=1800 >> backend\.env
-          echo MEETING_RECORDINGS_ROOT=C:/PrimeFlowData/MeetingRecordings >> backend\.env
-          echo RECORDING_TIMING_ENABLED=true >> backend\.env
-          echo RECORDING_TIMING_PYTHON=D:/PrimeFlow-alignment-pilot/venv/Scripts/python.exe >> backend\.env
-          echo RECORDING_TIMING_MODEL_CACHE=D:/PrimeFlow-alignment-pilot/model-cache >> backend\.env
-          echo MEETING_RECORDINGS_FFMPEG=D:/PrimeFlow-alignment-pilot/bin/ffmpeg.exe >> backend\.env
-          echo MEETING_RECORDINGS_FFPROBE=D:/PrimeFlow-alignment-pilot/bin/ffprobe.exe >> backend\.env
-          echo JWT_SECRET=primex_nexus_secret_key_2026 >> backend\.env
-          echo REDIS_ENABLED=true >> backend\.env
-          echo REDIS_URL=redis://127.0.0.1:6379/0 >> backend\.env
-          echo APP_TIMEZONE=Europe/Budapest >> backend\.env
-          REM Read the optional family bridge key from the environment, never
-          REM interpolate its value into a shell command or print it in logs.
-          "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" -c "import os,re; from pathlib import Path; key=os.environ.get('GA_PERSONAL_DISCORD_BRIDGE_SECRET','').strip(); assert not key or re.fullmatch(r'[A-Za-z0-9_-]{32,128}',key), 'Invalid GA PERSONAL bridge key; use the generated URL-safe key'; Path('backend/.env').open('a',encoding='utf-8').write('GA_PERSONAL_ENABLED=true\n'+('GA_PERSONAL_DISCORD_BRIDGE_SECRET='+key+'\n' if key else ''))"
+          "B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe" deploy/write-production-env.py
           if errorlevel 1 exit /b 1
-          echo CORS_ORIGINS=https://primeflow.primexeu.com,https://api-flow.primexeu.com >> backend\.env
-          echo FRONTEND_URL=https://primeflow.primexeu.com >> backend\.env
-          echo MS_CLIENT_ID=%MS_CLIENT_ID% >> backend\.env
-          echo MS_TENANT_ID=%MS_TENANT_ID% >> backend\.env
-          echo MS_CLIENT_SECRET=%MS_CLIENT_SECRET% >> backend\.env
-          echo MS_REDIRECT_URI=https://api-flow.primexeu.com/api/microsoft/callback >> backend\.env
-          echo MS_ORGANIZER_EMAIL=info@primexeu.com >> backend\.env
-          REM Pass optional mail settings by environment so secrets are not interpolated into cmd.
-          "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" -c "import json,os; from pathlib import Path; names=('MS_MAIL_CLIENT_ID','MS_MAIL_TENANT_ID','MS_MAIL_CLIENT_SECRET','MS_MAIL_SIGNING_KEY','MS_MAIL_IT_CLIENT_ID','MS_MAIL_IT_TENANT_ID','MS_MAIL_IT_CLIENT_SECRET','GMAIL_PX_EU_CLIENT_ID','GMAIL_PX_EU_CLIENT_SECRET','HOMEFACE_MAIL_APP_PASSWORD'); settings={name:os.environ.get(name,'') for name in names}; settings['MS_MAIL_REDIRECT_URI']='https://api-flow.primexeu.com/api/microsoft-mail/callback'; settings['GMAIL_PX_EU_REDIRECT_URI']='https://api-flow.primexeu.com/api/gmail-mail/callback'; Path('backend/.env').open('a',encoding='utf-8').writelines(f'{name}={json.dumps(value)}\n' for name,value in settings.items() if value)"
-          if errorlevel 1 exit /b 1
-          echo MS_CALENDAR_SYNC_PAST_DAYS=0 >> backend\.env
-          echo MS_CALENDAR_SYNC_FUTURE_DAYS=14 >> backend\.env
-          echo DEVELOPMENT_CLIENTS_PATH=\\192.168.10.8\Files\10_ZHVILLIM\05_CLIENTS >> backend\.env
-          echo PRODUCT_CLIENTS_PATH=\\192.168.10.8\Klientat\05_CLIENTS >> backend\.env
-          echo PRIMEFLOW_API_BASE_URL=https://api-flow.primexeu.com >> backend\.env
-          echo PRIMEFLOW_WEB_BASE_URL=https://primeflow.primexeu.com >> backend\.env
-          echo PRIMEFLOW_MCP_TRANSPORT=sse >> backend\.env
-          echo PRIMEFLOW_MCP_HOST=127.0.0.1 >> backend\.env
-          echo PRIMEFLOW_MCP_PORT=8010 >> backend\.env
-          echo PRIMEFLOW_EMAIL=%PRIMEFLOW_MCP_EMAIL% >> backend\.env
-          echo PRIMEFLOW_PASSWORD=%PRIMEFLOW_MCP_PASSWORD% >> backend\.env
-          echo PRIMEFLOW_READONLY_DATABASE_URL=%PRIMEFLOW_READONLY_DATABASE_URL% >> backend\.env
-          echo PRIMEFLOW_REPORT_TIMEZONE=Europe/Tirane >> backend\.env
-          echo PRIMEFLOW_REPORT_RECIPIENTS=ga@primexeu.com >> backend\.env
-          echo EMAIL_HOST=smtp.gmail.com >> backend\.env
-          echo EMAIL_PORT=587 >> backend\.env
-          echo EMAIL_USER=%EMAIL_USER% >> backend\.env
-          echo EMAIL_PASSWORD=%EMAIL_PASSWORD% >> backend\.env
-          echo WEEKLY_PLANNING_AUDIT_ENABLED=true >> backend\.env
-          echo WEEKLY_PLANNING_AUDIT_TIMEZONE=Europe/Tirane >> backend\.env
-          echo WEEKLY_PLANNING_AUDIT_RECIPIENTS=info@primexeu.com,ga@primexeu.com >> backend\.env
-          echo REPORT_STORAGE_DIR=%REPORT_STORAGE_DIR% >> backend\.env
-          echo REPORT_RETENTION_DAYS=90 >> backend\.env
-          echo OPENAI_API_KEY=%OPENAI_API_KEY% >> backend\.env
-          echo SKILLS_AI_MODEL=gpt-5.4-nano >> backend\.env
-          echo SKILLS_AI_TIMEOUT_SECONDS=20 >> backend\.env
-          echo REALIZATION_AI_ENABLED=true >> backend\.env
-          echo REALIZATION_AI_MODEL=gpt-5.2 >> backend\.env
-          echo REALIZATION_AI_TIMEOUT_SECONDS=45 >> backend\.env
-          echo WEEKLY_PLANNING_AUDIT_AI_ENABLED=true >> backend\.env
-          echo WEEKLY_PLANNING_AUDIT_AI_MODEL=gpt-5.2 >> backend\.env
-          echo WEEKLY_PLANNING_AUDIT_AI_TIMEOUT_SECONDS=90 >> backend\.env
-          REM GA assistant MCP connector (OAuth server + primeflow-mcp-assistant on 8011).
-          echo MCP_ASSISTANT_ENABLED=%MCP_ASSISTANT_ENABLED% >> backend\.env
-          echo MCP_ASSISTANT_ALLOWED_EMAILS=%MCP_ASSISTANT_ALLOWED_EMAILS% >> backend\.env
-          echo MCP_ASSISTANT_INTERNAL_SECRET=%MCP_ASSISTANT_INTERNAL_SECRET% >> backend\.env
-          echo MCP_ASSISTANT_RESOURCE_URL=https://mcp-flow.primexeu.com/mcp >> backend\.env
-          if exist "D:\PrimeFlowKnowledge\secrets\review-secret.txt" (
-            echo KNOWLEDGE_PROPOSALS_INTERNAL_URL=http://127.0.0.1:8772/internal/knowledge-proposals>>backend\.env
-            echo KNOWLEDGE_PROPOSALS_INTERNAL_SECRET_FILE=D:/PrimeFlowKnowledge/secrets/review-secret.txt>>backend\.env
-            echo KNOWLEDGE_STRUCTURE_ROOT=F:/FILES/80_PX AI KNOWLEDGE>>backend\.env
-          )
-          echo OAUTH_ISSUER_URL=https://api-flow.primexeu.com >> backend\.env
-          if exist "D:\PrimeFlowKnowledge\secrets\introspection-secret.txt" if defined MCP_KNOWLEDGE_ALLOWED_EMAILS (
-            echo MCP_KNOWLEDGE_ENABLED=true>>backend\.env
-            echo MCP_KNOWLEDGE_RESOURCE_URL=https://primeflow.primexeu.com/mcp>>backend\.env
-            echo MCP_KNOWLEDGE_ALLOWED_EMAILS=%MCP_KNOWLEDGE_ALLOWED_EMAILS%>>backend\.env
-            echo MCP_KNOWLEDGE_ALLOWED_REDIRECT_URIS=https://chatgpt.com/connector_platform_oauth_redirect,https://claude.ai/api/mcp/auth_callback,https://claude.com/api/mcp/auth_callback,https://oauth-redirect.googleusercontent.com/r/*,https://oauth-redirect.googleusercontent.com/a/*,https://oauth-redirect-sandbox.googleusercontent.com/r/*,https://oauth-redirect-sandbox.googleusercontent.com/a/*,https://oauth-redirect-test.googleusercontent.com/r/*,https://oauth-redirect-test.googleusercontent.com/a/*>>backend\.env
-            echo MCP_KNOWLEDGE_INTROSPECTION_SECRET_FILE=D:/PrimeFlowKnowledge/secrets/introspection-secret.txt>>backend\.env
-          )
-          echo GA_TIMEZONE=Europe/Belgrade >> backend\.env
-          echo MS_TODO_ENABLED=%MS_TODO_ENABLED% >> backend\.env
-          REM Read-only GA Discord mentions bot. backend\.env is rebuilt on every deploy, so the token comes from Actions.
-          if defined GA_DISCORD_MENTIONS_BOT_TOKEN echo GA_DISCORD_MENTIONS_BOT_TOKEN=%GA_DISCORD_MENTIONS_BOT_TOKEN%>> backend\.env
- 
+
       - name: Configure Discord Assistant
         shell: powershell
         env:
@@ -438,7 +370,7 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           $ErrorActionPreference = "Stop"
-          & "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" backend/scripts/configure_discord.py
+          & "B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe" backend/scripts/configure_discord.py
           if ($LASTEXITCODE -ne 0) { throw "Discord configuration failed. Check the required Actions secrets." }
 
       - name: Configure Kujtesa Server
@@ -451,7 +383,7 @@ jobs:
           KUJTESA_REMINDERS_ENABLED: ${{ vars.KUJTESA_REMINDERS_ENABLED }}
         run: |
           $ErrorActionPreference = "Stop"
-          & "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" backend/scripts/configure_kujtesa_server.py
+          & "B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe" backend/scripts/configure_kujtesa_server.py
           if ($LASTEXITCODE -ne 0) { throw "Kujtesa configuration failed; check its dedicated Actions secrets." }
 
       - name: Prepare and verify isolated frontend
@@ -475,7 +407,7 @@ jobs:
         shell: powershell
         working-directory: backend
         run: |
-          & 'C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe' -m scripts.deploy_mira_release prepare
+          & 'B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe' -m scripts.deploy_mira_release prepare
           if ($LASTEXITCODE -ne 0) { throw 'Mira preparation failed. The running bot was not stopped.' }
 
       - name: Plan GA assistant release
@@ -498,13 +430,13 @@ jobs:
           REM The API's own pinned dependencies were never installed by this workflow.
           REM Off by default; set the Actions variable INSTALL_BACKEND_REQUIREMENTS=true to enable it.
           if /I "%INSTALL_BACKEND_REQUIREMENTS%"=="true" (
-            "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" -m pip install -r requirements.txt
+            "B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe" -m pip install -r requirements.txt
             if errorlevel 1 exit /b 1
           )
           REM The GA assistant MCP needs a newer MCP SDK; it lives in its own virtualenv
           REM so primeflow-mcp (8010) keeps the mcp version from requirements.txt.
           if /I "%PREPARE_GA_ASSISTANT%"=="true" (
-            if not exist .venv-mcp-assistant\Scripts\python.exe "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" -m venv .venv-mcp-assistant
+            if not exist .venv-mcp-assistant\Scripts\python.exe "B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe" -m venv .venv-mcp-assistant
             if errorlevel 1 exit /b 1
             .venv-mcp-assistant\Scripts\python.exe -m pip install -r requirements-mcp-assistant.txt
             if errorlevel 1 exit /b 1
@@ -512,16 +444,16 @@ jobs:
             if errorlevel 1 exit /b 1
           )
           if /I "%MIRA_RESTART%"=="true" (
-            "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" -m pip install -r requirements-discord.txt
+            "B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe" -m pip install -r requirements-discord.txt
             if errorlevel 1 exit /b 1
-            "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" -m pip install -r integrations/kujtesa/requirements-primeflow.txt
+            "B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe" -m pip install -r integrations/kujtesa/requirements-primeflow.txt
             if errorlevel 1 exit /b 1
           )
-          "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" -m py_compile mcp_server.py app\api\routers\search.py app\schemas\search.py
+          "B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe" -m py_compile mcp_server.py app\api\routers\search.py app\schemas\search.py
           if errorlevel 1 exit /b 1
           REM Import the complete ASGI application before deleting any live PM2
           REM process. This catches missing modules and startup-time config errors.
-          "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" -c "from app.main import app; print('Backend application import: OK')"
+          "B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe" -c "from app.main import app; print('Backend application import: OK')"
           if errorlevel 1 exit /b 1
           call ..\deploy\test-backend.cmd
           if errorlevel 1 exit /b 1
@@ -535,7 +467,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           Set-Location backend
-          $python = "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe"
+          $python = "B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe"
 
           $headOutput = @(& $python -m alembic heads)
           if ($LASTEXITCODE -ne 0) {
@@ -602,10 +534,10 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = "Stop"
-          $service = Get-Service -Name Memurai -ErrorAction Stop
+          $service = Get-Service -Name PrimeFlowCache -ErrorAction Stop
           if ($service.Status -ne "Running") {
             Write-Host "Starting Memurai for realtime browser notifications..."
-            Start-Service -Name Memurai
+            Start-Service -Name PrimeFlowCache
           }
 
           $ready = $false
@@ -647,7 +579,7 @@ jobs:
           EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
         run: |
           cd backend
-          "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" -m scripts.wait_for_shtypi_deploy --lead-minutes 15
+          "B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe" -m scripts.wait_for_shtypi_deploy --lead-minutes 15
           if errorlevel 1 exit /b 1
  
           REM Celery worker and Beat own weekly audit generation and delivery.
@@ -684,7 +616,7 @@ jobs:
           set WEEKLY_PLANNING_AUDIT_RECIPIENTS=info@primexeu.com,ga@primexeu.com
           set REPORT_RETENTION_DAYS=90
           set RUNNER_TRACKING_ID=
-          "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" -m scripts.wait_for_shtypi_deploy
+          "B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe" -m scripts.wait_for_shtypi_deploy
           if errorlevel 1 exit /b 1
           call pm2 delete backend-api || ver > NUL
           call pm2 delete backend || ver > NUL
@@ -760,7 +692,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           Set-Location backend
-          $python = "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe"
+          $python = "B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe"
           $config = (& $python scripts/configure_kujtesa_server.py --status) | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) { throw "Unable to inspect Kujtesa configuration." }
           # Replace only the dedicated process; work Mira stays untouched.
@@ -769,12 +701,12 @@ jobs:
             Write-Host "Kujtesa is disabled; no dedicated bot process started."
             exit 0
           }
-          $env:KUJTESA_ENV_FILE = "C:/PrimeFlowData/Kujtesa/.env"
-          $env:KUJTESA_STATE_DIR = "C:/PrimeFlowData/Kujtesa"
+          $env:KUJTESA_ENV_FILE = "B:/02_PRIMEFLOW/.PRIMEXEU.COM/data/Kujtesa/.env"
+          $env:KUJTESA_STATE_DIR = "B:/02_PRIMEFLOW/.PRIMEXEU.COM/data/Kujtesa"
           # This validates only the bridge; it cannot claim/send reminders.
           & $python integrations/kujtesa/primeflow_bot.py --check
           if ($LASTEXITCODE -ne 0) { throw "Kujtesa cannot authenticate with the private PrimeFlow API." }
-          Remove-Item -LiteralPath "C:/PrimeFlowData/Kujtesa/.kujtesa-worker-status.json" -Force -ErrorAction SilentlyContinue
+          Remove-Item -LiteralPath "B:/02_PRIMEFLOW/.PRIMEXEU.COM/data/Kujtesa/.kujtesa-worker-status.json" -Force -ErrorAction SilentlyContinue
           cmd /c "pm2 start ecosystem.config.cjs --only primeflow-kujtesa --update-env" | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "Unable to start the dedicated Kujtesa worker." }
           $ready = $false
@@ -823,7 +755,7 @@ jobs:
         shell: powershell
         run: |
           Set-Location backend
-          $python = "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe"
+          $python = "B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe"
           & $python scripts\check_mcp.py --url http://127.0.0.1:8010/sse --call-common-view
           if ($LASTEXITCODE -ne 0) {
             cmd /c "pm2 logs primeflow-mcp --lines 100 --nostream || ver > NUL"
@@ -880,7 +812,7 @@ jobs:
         working-directory: backend
         run: |
           $ErrorActionPreference = 'Stop'
-          $python = 'C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe'
+          $python = 'B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe'
           $guard = Join-Path $env:RUNNER_TEMP "mira-deploy-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.json"
           if (-not (Test-Path -LiteralPath $guard)) {
             & $python scripts/wait_for_mira_deploy.py
@@ -897,7 +829,7 @@ jobs:
           . ./deploy/origins.ps1
           Test-PrimeFlowOrigin api 8080 -Public
           # The scheduled Discord reminders load an installed copy outside the checkout.
-          $reminderService = 'C:\PrimeFlowOps\AIAgentReminders\service.py'
+          $reminderService = 'B:\02_PRIMEFLOW\.PRIMEXEU.COM\ops\AIAgentReminders\service.py'
           if (Test-Path -LiteralPath $reminderService -PathType Leaf) {
             $source = (Resolve-Path -LiteralPath 'backend/app/services/discord_ai_agent_reminders.py').Path
             $pending = "$reminderService.$env:GITHUB_RUN_ID.$env:GITHUB_RUN_ATTEMPT.tmp"
@@ -937,46 +869,26 @@ jobs:
         run: |
           pm2 save
 
-      - name: Register PM2 Boot Recovery
+      - name: Preserve production boot recovery
         shell: powershell
         run: |
-          # PM2 does not come back by itself after a Windows restart. This task
-          # restores the saved process list at boot so the site returns without
-          # waiting for the next deploy. It must never fail a deploy.
-          try {
-            $pm2Dir = Split-Path (Get-Command pm2 -ErrorAction Stop).Source
-            $nodeDir = Split-Path (Get-Command node -ErrorAction Stop).Source
-            $script = Join-Path $env:PM2_HOME "primeflow-resurrect.cmd"
-            $log = Join-Path $env:PM2_HOME "primeflow-resurrect.log"
-            $lines = @(
-              "@echo off",
-              "set PM2_HOME=$($env:PM2_HOME)",
-              "set RUNNER_TRACKING_ID=",
-              "set PATH=$pm2Dir;$nodeDir;%PATH%",
-              "echo %DATE% %TIME% boot resurrect >> ""$log""",
-              "call pm2 resurrect >> ""$log"" 2>&1"
-            )
-            Set-Content -Path $script -Value $lines -Encoding ascii
-
-            $action = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c ""$script"""
-            $trigger = New-ScheduledTaskTrigger -AtStartup
-            # Give PostgreSQL and Redis a moment to start first.
-            $trigger.Delay = "PT45S"
-            $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
-            $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero)
-            Register-ScheduledTask -TaskName "PrimeFlow PM2 Resurrect" -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
-            Write-Host "Boot recovery task registered: $script"
-          } catch {
-            Write-Host "::warning::Could not register the PM2 boot recovery task: $_"
-          }
-          exit 0
+          $ErrorActionPreference = 'Stop'
+          $task = Get-ScheduledTask -TaskName 'PrimeFlow Production' -ErrorAction Stop
+          if ($task.Principal.UserId -match 'SYSTEM$') { throw 'Production must retain its document-share logon context.' }
+          $target = Join-Path $env:PRIMEFLOW_ROOT 'ops\Start-PrimeFlow.ps1'
+          $pending = "$target.new"
+          Copy-Item -LiteralPath './deploy/Start-PrimeFlow.ps1' -Destination $pending -Force
+          [IO.File]::Replace($pending, $target, "$target.previous")
+          # The running supervisor stays active; the new launcher is used at boot.
+          pm2.cmd save
+          if ($LASTEXITCODE -ne 0) { throw 'Could not save the verified production processes.' }
 
       - name: Roll back an unsuccessful Mira switch
         if: ${{ always() && (failure() || cancelled()) && steps.changes.outputs.mira_restart == 'true' }}
         shell: powershell
         working-directory: backend
         run: |
-          & 'C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe' -m scripts.deploy_mira_release recover
+          & 'B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe' -m scripts.deploy_mira_release recover
           if ($LASTEXITCODE -ne 0) { throw 'Mira rollback failed.' }
 
       - name: Deploy Observability
@@ -1000,5 +912,5 @@ jobs:
         run: |
           $state = Join-Path $env:RUNNER_TEMP "primeflow-discord-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.json"
           $phase = if ($env:DEPLOYMENT_STATUS -eq "success") { "success" } else { "failure" }
-          & "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe" backend/scripts/notify_discord_deploy.py --phase $phase --state-file $state
+          & "B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe" backend/scripts/notify_discord_deploy.py --phase $phase --state-file $state
           if ($LASTEXITCODE -ne 0) { throw "Some Discord deployment result notices could not be delivered; see warnings." }

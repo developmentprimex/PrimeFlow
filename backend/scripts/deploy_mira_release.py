@@ -23,7 +23,7 @@ PROCESSES = {
     "primeflow-discord-px-jav-short": ".discord-px-jav-short-status.json",
     "primeflow-discord-tak-int": ".discord-tak-int-status.json",
 }
-AGENT_CONFIG = Path(r"C:\PrimeFlowOps\MiraAIAgent\.env")
+AGENT_CONFIG = Path(os.environ.get("DISCORD_AI_AGENT_ENV_FILE", r"C:\PrimeFlowOps\MiraAIAgent\.env"))
 PLANNER_ROLE = "primeflow-discord-px-jav-short"
 TAK_INT_ROLE = "primeflow-discord-tak-int"
 PLANNER_CONFIG = Path(r"C:\PrimeFlowOps\MiraPxJavShort\.env")
@@ -104,7 +104,7 @@ class Deployment:
             if TAK_INT_ROLE in roles:
                 imports += ", discord_tak_int_bot"
             subprocess.run([str(python), "-c", imports], cwd=backend, check=True)
-            deployment_env = json.dumps({"APP_BUILD_SHA": build, "PRIMEFLOW_API_BASE_URL": "http://127.0.0.1:18080",
+            deployment_env = json.dumps({"APP_BUILD_SHA": build, "PRIMEFLOW_API_BASE_URL": "http://127.0.0.1:" + os.environ.get("PRIMEFLOW_API_GATEWAY_PORT", "18080"),
                                          "PRIMEFLOW_MIRA_RELEASE_PROBE": "1" if probe else "",
                                          "PRIMEFLOW_MIRA_TRAFFIC_FILE": str(runtime / "traffic.ready") if probe else "",
                                          "PRIMEFLOW_MIRA_HOST_RECOVERY_DIR": str(BACKEND / ".mira-host-recovery")})

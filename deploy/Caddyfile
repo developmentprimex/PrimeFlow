@@ -24,8 +24,10 @@ http://:19019 {
 
 # Match one operator-owned marker per incoming request. A cutover never
 # reloads the listener, including for existing WebSockets and slow POSTs.
-http://:13000 {
+http://:{$PRIMEFLOW_WEB_GATEWAY_PORT:13000} {
 	bind 127.0.0.1
+	header X-PrimeFlow-Server {$PRIMEFLOW_SERVER_ID:192.168.10.20}
+	header X-PrimeFlow-Deployment-Gateway v2
 	route {
 		@knowledge_px {
 			host primeflow.primexeu.com
@@ -49,8 +51,10 @@ http://:13000 {
 	}
 }
 
-http://:18080 {
+http://:{$PRIMEFLOW_API_GATEWAY_PORT:18080} {
 	bind 127.0.0.1
+	header X-PrimeFlow-Server {$PRIMEFLOW_SERVER_ID:192.168.10.20}
+	header X-PrimeFlow-Deployment-Gateway v2
 	route {
 		@standby file {
 			root "{$PRIMEFLOW_GATEWAY_STATE}"
@@ -69,7 +73,7 @@ http://:18080 {
 # Cloudflare Tunnel public hostname mcp-flow.primexeu.com -> http://127.0.0.1:18011.
 # Only the MCP endpoint and its protected-resource metadata are forwarded; the
 # primeflow-mcp SSE server on 8010 is intentionally not reachable through Caddy.
-http://:18011 {
+http://:{$PRIMEFLOW_MCP_GATEWAY_PORT:18011} {
 	bind 127.0.0.1
 	@assistant path /mcp /mcp/* /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/*
 	handle @assistant {

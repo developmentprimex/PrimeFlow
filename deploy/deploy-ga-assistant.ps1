@@ -95,7 +95,7 @@ if ($Phase -eq 'Plan') {
     return
 }
 
-$python = 'C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe'
+$python = 'B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe'
 Push-Location backend
 try {
     $gateway = & $python -m scripts.check_ga_assistant_gateway

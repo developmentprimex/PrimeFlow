@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 
 
@@ -21,7 +22,7 @@ def status(path, expected_build, now=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expected-build", required=True)
-    parser.add_argument("--state-dir", type=Path, default=Path("C:/PrimeFlowData/Kujtesa"))
+    parser.add_argument("--state-dir", type=Path, default=Path(os.environ.get("KUJTESA_STATE_DIR", "C:/PrimeFlowData/Kujtesa")))
     args = parser.parse_args()
     print(json.dumps(status(args.state_dir / ".kujtesa-worker-status.json", args.expected_build)))
     return 0

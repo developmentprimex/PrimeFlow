@@ -64,7 +64,8 @@ function Wait-PrimeFlowDrain([int]$Port) {
     # established until their clients leave. HTTP requests always finish here.
     $deadline = [datetime]::UtcNow.AddMinutes(20)
     do {
-        $gatewayPids = @(Get-NetTCPConnection -State Listen -LocalPort 13000,18080 -ErrorAction Stop |
+        $gatewayPorts = @([int]$(if ($env:PRIMEFLOW_WEB_GATEWAY_PORT) { $env:PRIMEFLOW_WEB_GATEWAY_PORT } else { 13000 }), [int]$(if ($env:PRIMEFLOW_API_GATEWAY_PORT) { $env:PRIMEFLOW_API_GATEWAY_PORT } else { 18080 }))
+        $gatewayPids = @(Get-NetTCPConnection -State Listen -LocalPort $gatewayPorts -ErrorAction Stop |
             Select-Object -ExpandProperty OwningProcess -Unique)
         if ($gatewayPids.Count -ne 1) { throw 'Cannot identify the public gateway for connection draining.' }
         $busy = @(Get-NetTCPConnection -OwningProcess $gatewayPids[0] -ErrorAction Stop |

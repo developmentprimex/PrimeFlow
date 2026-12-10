@@ -140,12 +140,12 @@ module.exports = {
       // The OAuth/secret settings come from backend\.env (MCP_ASSISTANT_*).
       ...apiProcess,
       name: "primeflow-mcp-assistant",
-      script: path.join(cwd, ".venv-mcp-assistant", "Scripts", "python.exe"),
+      script: process.env.PRIMEFLOW_MCP_ASSISTANT_PYTHON ?? path.join(cwd, ".venv-mcp-assistant", "Scripts", "python.exe"),
       args: "mcp_server.py",
       env: {
         ...sharedEnv,
         PRIMEFLOW_MCP_PROFILE: "assistant",
-        PRIMEFLOW_API_BASE_URL: "http://127.0.0.1:18080",
+        PRIMEFLOW_API_BASE_URL: `http://127.0.0.1:${process.env.PRIMEFLOW_API_GATEWAY_PORT ?? "18080"}`,
         PRIMEFLOW_WEB_BASE_URL: process.env.PRIMEFLOW_WEB_BASE_URL ?? "https://primeflow.primexeu.com",
         PRIMEFLOW_MCP_HOST: process.env.PRIMEFLOW_MCP_ASSISTANT_HOST ?? "127.0.0.1",
         PRIMEFLOW_MCP_PORT: process.env.PRIMEFLOW_MCP_ASSISTANT_PORT ?? "8011",
@@ -164,7 +164,7 @@ module.exports = {
       // those secrets in command-line arguments or the ecosystem source.
       env: {
         ...sharedEnv,
-        PRIMEFLOW_API_BASE_URL: "http://127.0.0.1:18080",
+        PRIMEFLOW_API_BASE_URL: `http://127.0.0.1:${process.env.PRIMEFLOW_API_GATEWAY_PORT ?? "18080"}`,
         PRIMEFLOW_BACKEND_RELEASE_FILE: path.join(process.env.PM2_HOME ?? "C:/pm2-system", "primeflow-deploy", "backend.sha"),
       },
     },
@@ -176,7 +176,7 @@ module.exports = {
       // from backend/.env (GA_DISCORD_MENTIONS_BOT_TOKEN), never from this file.
       env: {
         ...sharedEnv,
-        PRIMEFLOW_API_BASE_URL: "http://127.0.0.1:18080",
+        PRIMEFLOW_API_BASE_URL: `http://127.0.0.1:${process.env.PRIMEFLOW_API_GATEWAY_PORT ?? "18080"}`,
       },
     },
     {
@@ -185,7 +185,7 @@ module.exports = {
       args: "discord_ai_agent_bot.py",
       env: {
         ...sharedEnv,
-        PRIMEFLOW_API_BASE_URL: "http://127.0.0.1:18080",
+        PRIMEFLOW_API_BASE_URL: `http://127.0.0.1:${process.env.PRIMEFLOW_API_GATEWAY_PORT ?? "18080"}`,
         DISCORD_AI_AGENT_ENV_FILE: process.env.DISCORD_AI_AGENT_ENV_FILE ?? "C:\\PrimeFlowOps\\MiraAIAgent\\.env",
       },
     },
@@ -195,7 +195,7 @@ module.exports = {
       args: "discord_px_jav_short_bot.py",
       env: {
         ...sharedEnv,
-        PRIMEFLOW_API_BASE_URL: "http://127.0.0.1:18080",
+        PRIMEFLOW_API_BASE_URL: `http://127.0.0.1:${process.env.PRIMEFLOW_API_GATEWAY_PORT ?? "18080"}`,
         DISCORD_PX_JAV_SHORT_ENV_FILE: process.env.DISCORD_PX_JAV_SHORT_ENV_FILE ?? "C:\\PrimeFlowOps\\MiraPxJavShort\\.env",
       },
     },
@@ -205,7 +205,7 @@ module.exports = {
       args: "discord_tak_int_bot.py",
       env: {
         ...sharedEnv,
-        PRIMEFLOW_API_BASE_URL: "http://127.0.0.1:18080",
+        PRIMEFLOW_API_BASE_URL: `http://127.0.0.1:${process.env.PRIMEFLOW_API_GATEWAY_PORT ?? "18080"}`,
         DISCORD_TAK_INT_ENV_FILE: process.env.DISCORD_TAK_INT_ENV_FILE ?? "C:\\PrimeFlowOps\\MiraTakimeInterne\\.env",
       },
     },
@@ -218,8 +218,8 @@ module.exports = {
       // No work Mira credentials are inherited through sharedEnv.
       env: {
         APP_BUILD_SHA: process.env.APP_BUILD_SHA ?? "unknown",
-        KUJTESA_ENV_FILE: "C:/PrimeFlowData/Kujtesa/.env",
-        KUJTESA_STATE_DIR: "C:/PrimeFlowData/Kujtesa",
+        KUJTESA_ENV_FILE: process.env.KUJTESA_ENV_FILE ?? "C:/PrimeFlowData/Kujtesa/.env",
+        KUJTESA_STATE_DIR: process.env.KUJTESA_STATE_DIR ?? "C:/PrimeFlowData/Kujtesa",
         PYTHONUNBUFFERED: "1",
       },
     },
