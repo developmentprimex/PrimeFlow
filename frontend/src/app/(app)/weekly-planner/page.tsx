@@ -130,6 +130,12 @@ type WeeklyTableShortAssignment = {
   project_id: string | null
   due_date: string | null
   eight_am: boolean
+  status?: string | null
+  daily_status?: string | null
+  created_at?: string | null
+  completed_at?: string | null
+  is_deadline_important?: boolean
+  is_paused?: boolean
 }
 
 type WeeklyTableUserDay = {
@@ -166,22 +172,24 @@ const shortDueDateFormat = new Intl.DateTimeFormat("sq-AL", {
   day: "numeric", month: "short", timeZone: "Europe/Budapest",
 })
 
-function ShortAssignmentDetails({ assignment, week, onEdit }: {
-  assignment: WeeklyTableShortAssignment
+function PlannerTaskPlanDetails({ assignment, week, title, onEdit }: {
+  assignment?: WeeklyTableShortAssignment
   week: string
+  title: string
   onEdit?: () => void
 }) {
+  if (!assignment && !onEdit) return null
   return (
     <span className="flex flex-wrap items-center gap-x-1 text-[10px]">
-      <Link href={`/weekly-planner-short?week=${week}#confirmed-week-plan`}
+      {assignment && <Link href={`/weekly-planner-short?week=${week}#confirmed-week-plan`}
         className="rounded border border-sky-300 bg-sky-50 px-1 font-semibold text-sky-900 hover:underline dark:border-sky-700 dark:bg-sky-950 dark:text-sky-100">
         Nga Short
-      </Link>
-      {assignment.due_date && (
+      </Link>}
+      {assignment?.due_date && (
         <span>Afati {shortDueDateFormat.format(new Date(assignment.due_date))}{assignment.eight_am && " · 08:00"}</span>
       )}
-      {onEdit && <button type="button" className="font-medium text-primary hover:underline"
-        aria-label={`Ndrysho nisjen dhe afatin për ${assignment.title}`}
+      {onEdit && <button type="button" className="font-medium hover:underline"
+        aria-label={`Ndrysho nisjen dhe afatin për ${title}`}
         onClick={(event) => { event.stopPropagation(); onEdit() }}>Ndrysho planin</button>}
     </span>
   )
@@ -461,6 +469,16 @@ export default function WeeklyPlannerPage() {
   const [manualTaskProjectId, setManualTaskProjectId] = React.useState("")
   const [isCreatingManualTask, setIsCreatingManualTask] = React.useState(false)
   const [planningTasks, setPlanningTasks] = React.useState<Task[]>([])
+  const singleDayTasksById = React.useMemo(() => {
+    const days = new Map<string, string>()
+    for (const task of planningTasks) {
+      const startDay = budapestTaskDateKey(task.start_date)
+      if (startDay && startDay === budapestTaskDateKey(task.due_date)) {
+        days.set(task.id, startDay)
+      }
+    }
+    return days
+  }, [planningTasks])
   useTaskMarkerUpdates(update => setPlanningTasks(current => updateTaskMarkersInTree(current, update)))
   const [planningNotes, setPlanningNotes] = React.useState<GaNote[]>([])
   const [planningInboxLoading, setPlanningInboxLoading] = React.useState(false)
@@ -1269,21 +1287,21 @@ export default function WeeklyPlannerPage() {
 
   const openPlannerTaskDialog = React.useCallback(
     (task: Task, mode: PlannerTaskDialogMode) => {
-      const defaultDay = nextWeekDefaultDay(data?.week_start)
+      const defaultDay = mode === "plan" ? nextWeekDefaultDay(data?.week_start) : ""
       setPlannerTask(task)
       setPlannerTaskPauseRange(undefined)
       setPlannerTaskDialogMode(mode)
       setPlannerTaskStartDate(budapestTaskDateKey(task.start_date) || defaultDay)
       setPlannerTaskStartPeriod(task.start_date ? taskDatePeriod(task.start_date) : "AM")
       setPlannerTaskDueDate(budapestTaskDateKey(task.due_date) || defaultDay)
-      setPlannerTaskFinishPeriod((task.finish_period as "AM" | "PM" | null) || "AM")
+      setPlannerTaskFinishPeriod(task.finish_period ?? (mode === "plan" ? "AM" : "__none__"))
       setPlannerTaskAssigneeIds(taskAssigneeIds(task))
       setPlannerTaskDialogOpen(true)
     },
     [data?.week_start, taskAssigneeIds]
   )
 
-  async function editShortAssignment(taskId: string) {
+  async function editPlannerTask(taskId: string) {
     try {
       const response = await apiFetch(`/tasks/${taskId}`)
       if (!response.ok) throw new Error()
@@ -1295,38 +1313,45 @@ export default function WeeklyPlannerPage() {
 
   const savePlannerTask = React.useCallback(async () => {
     if (!plannerTask) return
-    if (!plannerTaskDueDate) {
+    if (!plannerTaskDueDate && (plannerTaskDialogMode === "plan" || plannerTask.due_date)) {
       toast.error("Due date is required to place a task in the weekly planner.")
       return
     }
     const start = plannerTaskStartDate ? taskPeriodDate(plannerTaskStartDate, plannerTaskStartPeriod) : null
-    const due = taskPeriodDate(plannerTaskDueDate, plannerTaskFinishPeriod === "AM" ? "AM" : "PM", true)
+    const due = plannerTaskDueDate ? taskPeriodDate(plannerTaskDueDate, plannerTaskFinishPeriod === "AM" ? "AM" : "PM", true) : null
     const startDate = plannerTask.start_date && budapestTaskDateKey(plannerTask.start_date) === plannerTaskStartDate &&
       taskDatePeriod(plannerTask.start_date) === plannerTaskStartPeriod ? plannerTask.start_date : start
     const dueDate = plannerTask.due_date && budapestTaskDateKey(plannerTask.due_date) === plannerTaskDueDate &&
       (plannerTask.finish_period ?? "__none__") === plannerTaskFinishPeriod ? plannerTask.due_date : due
-    if (startDate && Date.parse(startDate) > Date.parse(dueDate)) {
+    if (startDate && dueDate && Date.parse(startDate) > Date.parse(dueDate)) {
       toast.error("Start date cannot be after due date.")
       return
     }
 
+    const finishPeriod = plannerTaskFinishPeriod === "__none__" ? null : plannerTaskFinishPeriod
+    const previousAssignees = taskAssigneeIds(plannerTask)
+    const assigneesChanged = previousAssignees.length !== plannerTaskAssigneeIds.length ||
+      plannerTaskAssigneeIds.some((id, index) => id !== previousAssignees[index])
+    const planningChanges = {
+      ...taskPausePayload(plannerTaskPauseRange),
+      ...(startDate !== (plannerTask.start_date ?? null) ? { start_date: startDate } : {}),
+      ...(dueDate !== (plannerTask.due_date ?? null) ? { due_date: dueDate } : {}),
+      ...(finishPeriod !== (plannerTask.finish_period ?? null) ? { finish_period: finishPeriod } : {}),
+      ...(assigneesChanged && !plannerTask.ga_note_origin_id && !plannerTask.plan_note_origin_id
+        ? { assigned_to: plannerTaskAssigneeIds[0] ?? null, assignees: plannerTaskAssigneeIds }
+        : {}),
+    }
+    if (Object.keys(planningChanges).length === 0) {
+      setPlannerTaskDialogOpen(false)
+      setPlannerTask(null)
+      return
+    }
     setPlannerTaskSaving(true)
     try {
       const res = await apiFetch(`/tasks/${plannerTask.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...taskPausePayload(plannerTaskPauseRange),
-          start_date: startDate,
-          due_date: dueDate,
-          finish_period: plannerTaskFinishPeriod === "__none__" ? null : plannerTaskFinishPeriod,
-          ...(plannerTask.ga_note_origin_id || plannerTask.plan_note_origin_id
-            ? {}
-            : {
-                assigned_to: plannerTaskAssigneeIds[0] ?? null,
-                assignees: plannerTaskAssigneeIds,
-              }),
-        }),
+        body: JSON.stringify(planningChanges),
       })
 
       if (!res.ok) {
@@ -1365,6 +1390,7 @@ export default function WeeklyPlannerPage() {
     plannerTaskPauseRange,
     plannerTaskStartDate,
     plannerTaskStartPeriod,
+    taskAssigneeIds,
   ])
 
   const clearTaskFromNextWeek = React.useCallback(
@@ -4833,28 +4859,37 @@ export default function WeeklyPlannerPage() {
                             const block = getBlockForSlot(userId, dayDate, timeSlot)
                             const isBlocked = Boolean(block)
                             const userDay = day.users.find((entry) => entry.user_id === userId)
-                            const confirmed = (userDay?.short_assignments ?? []).filter((entry) => entry.period === timeSlot)
-                            const confirmedByTask = new Map(confirmed.map((entry) => [entry.task_id, entry]))
-                            const nativeTaskIds = new Set(userDay && confirmed.length > 0 && !isBlocked ? [
+                            const confirmedByTask = new Map((userDay?.short_assignments ?? [])
+                              .filter((entry) => {
+                                if (entry.period !== timeSlot) return false
+                                // Older APIs can return Short placements outside a task's single scheduled day.
+                                const singleDay = singleDayTasksById.get(entry.task_id)
+                                return !singleDay || singleDay === dayDate
+                              })
+                              .map((entry) => [entry.task_id, entry]))
+                            const nativeTaskIds = new Set(userDay && confirmedByTask.size > 0 && !isBlocked ? [
                               ...userDay[`${timeSlot}_projects`].flatMap((project) => project.tasks.map((task) => task.task_id)),
                               ...userDay[`${timeSlot}_fast_tasks`].map((task) => task.task_id),
                               ...userDay[`${timeSlot}_system_tasks`].map((task) => task.task_id),
                             ] : [])
-                            const shortCards = confirmed.filter((entry) => !nativeTaskIds.has(entry.task_id) &&
+                            const shortCards = Array.from(confirmedByTask.values()).filter((entry) => !nativeTaskIds.has(entry.task_id) &&
                               row === (entry.project_id ? "projects" : "fast")).map((entry) => (
-                              <div key={entry.task_id} className="space-y-0.5 rounded border border-sky-300 bg-sky-50 p-1.5 text-xs text-sky-950 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-100">
+                              <div key={entry.task_id} className={[
+                                "space-y-0.5 rounded border p-1.5 text-xs",
+                                getTaskCardClassesForDay(entry.status, entry.completed_at, dayDate, entry.daily_status,
+                                  entry.created_at, entry.is_deadline_important, entry.is_paused),
+                              ].join(" ")}>
                                 <Link href={`/tasks/${entry.task_id}`} className="block break-words font-semibold hover:underline">
                                   {getPlannerTaskDisplayTitle(entry)}
                                 </Link>
-                                <ShortAssignmentDetails assignment={entry} week={data.week_start}
-                                  onEdit={previewWeek ? undefined : () => void editShortAssignment(entry.task_id)} />
+                                <PlannerTaskPlanDetails assignment={entry} week={data.week_start} title={getPlannerTaskDisplayTitle(entry)}
+                                  onEdit={previewWeek ? undefined : () => void editPlannerTask(entry.task_id)} />
                               </div>
                             ))
-                            const shortDetails = (taskId: string | null) => {
-                              const assignment = taskId ? confirmedByTask.get(taskId) : undefined
-                              return assignment && <ShortAssignmentDetails assignment={assignment} week={data.week_start}
-                                onEdit={previewWeek ? undefined : () => void editShortAssignment(assignment.task_id)} />
-                            }
+                            const taskPlanDetails = (taskId: string | null, title: string) => taskId && (
+                              <PlannerTaskPlanDetails assignment={confirmedByTask.get(taskId)} week={data.week_start} title={title}
+                                onEdit={previewWeek ? undefined : () => void editPlannerTask(taskId)} />
+                            )
                             const hasContent = projectsList.length > 0 || systemTasksList.length > 0 || fastTasksList.length > 0 || shortCards.length > 0
                             const blockTitle = isBlocked
                               ? `PV/FEST${block?.note ? `: ${block.note}` : ""}`
@@ -4962,7 +4997,7 @@ export default function WeeklyPlannerPage() {
                                                   >
                                                     {taskNumber}. {displayTitle}
                                                     </button>
-                                                    {shortDetails(task.task_id)}
+                                                    {taskPlanDetails(task.task_id, displayTitle)}
                                                   </span>
                                                 <div className="flex shrink-0 items-center gap-1">
                                                   {task.is_paused && <WeeklyPlannerPauseBadge reportLabel={task.pause_label} />}
@@ -5055,7 +5090,7 @@ export default function WeeklyPlannerPage() {
                                             >
                                               {idx + 1}. {displayTitle}
                                               </button>
-                                              {shortDetails(task.task_id)}
+                                              {taskPlanDetails(task.task_id, displayTitle)}
                                             </span>
                                           <div className="flex shrink-0 items-center gap-1">
                                             {task.is_paused && <WeeklyPlannerPauseBadge reportLabel={task.pause_label} />}
@@ -5130,7 +5165,7 @@ export default function WeeklyPlannerPage() {
                                         >
                                           {idx + 1}. {displayTitle}
                                           </button>
-                                          {shortDetails(task.task_id)}
+                                          {taskPlanDetails(task.task_id, displayTitle)}
                                         </span>
                                           <div className="flex shrink-0 items-center gap-1">
                                             {task.is_paused && <WeeklyPlannerPauseBadge reportLabel={task.pause_label} />}

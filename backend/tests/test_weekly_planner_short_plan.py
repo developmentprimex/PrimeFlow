@@ -34,6 +34,7 @@ from app.models.ga_note import GaNote
 from app.models.plan_note import PlanNote
 from app.models.system_task_template import SystemTaskTemplate
 from app.models.task import Task
+from app.models.task_daily_progress import TaskDailyProgress
 from app.models.user import User
 from app.models.weekly_planner_short import WeeklyPlannerShortSelection, WeeklyPlannerShortWeek
 from app.schemas.task import TaskCreate
@@ -286,6 +287,11 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             automatic_only = Task(title="Afat automatik", due_date=friday_due, is_deadline_important=True,
                                   assigned_to=self.uid, department_id=self.did)
             db.add_all([planned, automatic_only])
+            await db.flush()
+            db.add_all([
+                TaskDailyProgress(task_id=planned.id, day_date=week - timedelta(days=3), daily_status="IN_PROGRESS"),
+                TaskDailyProgress(task_id=planned.id, day_date=wednesday, daily_status="WAITING_CLIENT"),
+            ])
             await db.commit()
             await place_task(week, planned.id, PlaceTaskInput(day=tuesday, period="pm", user_id=self.uid), db, user)
             await move_assignment(week, "task", planned.id, MoveAssignment(
@@ -311,6 +317,10 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             slots = await weekly_slots()
             self.assertEqual(slots, preview)
             self.assertEqual(slots[friday_due.date(), "am"].task_id, automatic_only.id)
+            self.assertTrue(slots[friday_due.date(), "am"].is_deadline_important)
+            self.assertEqual(slots[tuesday, "pm"].daily_status, "IN_PROGRESS")
+            self.assertEqual(slots[wednesday, "pm"].daily_status, "WAITING_CLIENT")
+            self.assertEqual(slots[thursday, "am"].daily_status, "WAITING_CLIENT")
             for entry in (value for value in slots.values() if value.task_id != automatic_only.id):
                 self.assertEqual((entry.task_id, entry.title, entry.due_date, entry.eight_am),
                                  (planned.id, planned.title, friday_due, True))
@@ -319,6 +329,35 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             await reopen_week(week, db, user)
             self.assertEqual(await weekly_slots(), {})
             self.assertEqual(await weekly_slots(preview_short=True), preview)
+
+    async def test_weekly_planner_limits_single_day_task_to_its_local_date(self):
+        week = date(2026, 12, 14)
+        wednesday = week + timedelta(days=2)
+        friday = week + timedelta(days=4)
+        zone = ZoneInfo(settings.APP_TIMEZONE)
+        async with self.sessions() as db:
+            user = await db.get(User, self.uid)
+            task = Task(title="One planned day", assigned_to=self.uid, department_id=self.did,
+                        start_date=datetime(2026, 12, 16, 0, 30, tzinfo=zone),
+                        due_date=datetime(2026, 12, 16, 17, tzinfo=zone))
+            db.add(task)
+            await db.commit()
+            await place_task(week, task.id, PlaceTaskInput(day=week, period="am", user_id=self.uid), db, user)
+            await move_assignment(week, "task", task.id, MoveAssignment(
+                task_id=task.id, user_id=self.uid, day=week, period="am",
+                through=Slot(day=friday, period="pm"),
+            ), db, user)
+
+            async def short_slots(*, preview):
+                table = await weekly_table_planner(week_start=week, department_id=self.did, db=db, user=user,
+                                                   include_short=not preview, preview_short=preview)
+                return {(day.date, entry.period) for dept in table.departments for day in dept.days
+                        for person in day.users for entry in person.short_assignments if entry.task_id == task.id}
+
+            expected = {(wednesday, "am"), (wednesday, "pm")}
+            self.assertEqual(await short_slots(preview=True), expected)
+            await confirm_week(week, db, user)
+            self.assertEqual(await short_slots(preview=False), expected)
 
     async def test_cell_note_is_visible_in_px_notes_and_convertible_after_rescheduling(self):
         week = date(2026, 12, 14)

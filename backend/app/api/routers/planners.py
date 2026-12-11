@@ -2205,14 +2205,22 @@ async def weekly_table_planner(
         week_end=week_start_date + timedelta(days=6),
     )
 
-    # Prefetch per-day status history for all tasks so we can paint each day cell independently.
+    short_assignments = {}
+    if include_short or preview_short:
+        department_ids = {dept.id for dept in departments}
+        short_assignments = await saved_assignments_by_user_day(db, week_start_date, {
+            u.id for u in all_users if u.department_id in department_ids and not u.weekly_planner_hidden
+        }, include_draft=preview_short)
+
+    # Include tasks shown only through Short when loading per-day status history.
+    status_task_ids = set(week_task_ids)
+    status_task_ids.update(entry.task_id for entries in short_assignments.values() for entry in entries)
     daily_status_by_task_day: dict[tuple[uuid.UUID, date], TaskStatus] = {}
     daily_finish_period_by_task_day: dict[tuple[uuid.UUID, date], str | None] = {}
     prior_status_by_task: dict[uuid.UUID, TaskStatus] = {}
-    if week_task_ids:
-        week_task_id_set = set(week_task_ids)
+    if status_task_ids:
         for task_id_row, day_date_row, daily_status_row, finish_period_row, _, _ in progress_rows:
-            if task_id_row not in week_task_id_set:
+            if task_id_row not in status_task_ids:
                 continue
             try:
                 daily_status_by_task_day[(task_id_row, day_date_row)] = TaskStatus(daily_status_row)
@@ -2225,7 +2233,7 @@ async def weekly_table_planner(
                 TaskDailyProgress.task_id,
                 func.max(TaskDailyProgress.day_date).label("day_date"),
             )
-            .where(TaskDailyProgress.task_id.in_(week_task_ids))
+            .where(TaskDailyProgress.task_id.in_(status_task_ids))
             .where(TaskDailyProgress.day_date < working_days[0])
             .where(TaskDailyProgress.daily_status != TaskStatus.DONE.value)
             .group_by(TaskDailyProgress.task_id)
@@ -2579,12 +2587,15 @@ async def weekly_table_planner(
             return "P:"
         return None
 
-    short_assignments = {}
-    if include_short or preview_short:
-        department_ids = {dept.id for dept in departments}
-        short_assignments = await saved_assignments_by_user_day(db, week_start_date, {
-            u.id for u in all_users if u.department_id in department_ids and not u.weekly_planner_hidden
-        }, include_draft=preview_short)
+    for (_, day_date), entries in short_assignments.items():
+        for entry in entries:
+            if task := all_tasks_by_id.get(entry.task_id):
+                entry.status = TaskStatus(task.status) if task.status else TaskStatus.TODO
+                entry.daily_status = _daily_status_for_task_day(task, day_date)
+                entry.created_at = task.created_at
+                entry.completed_at = task.completed_at
+                entry.is_deadline_important = task.is_deadline_important
+                entry.is_paused = bool(pause_label_on_day(task.pause_periods, day_date))
 
     departments_data: list[WeeklyTableDepartment] = []
     

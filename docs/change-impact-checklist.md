@@ -1540,8 +1540,15 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   veçmas, lëshimin e përsëritur në të njëjtën qelizë dhe rifreskimin.
   Pas konfirmimit, Weekly Planner merr intervalet e ruajtura në `placement`
   përmes `include_short=true`. Detyrat reale shfaqen te përgjegjësi, data dhe
-  AM/PM i ruajtur. Nëse karta është tashmë në të njëjtën qelizë, merr etiketën
-  “Nga Short”. Kontrollo një qelizë bosh, disa intervale, qelizat e hequra,
+  AM/PM i ruajtur. Kur një kartë në të njëjtën qelizë ka të njëjtën ID detyre,
+  merr etiketën “Nga Short”. Kur nisja dhe afati bien në të njëjtën datë lokale,
+  Weekly Planner shfaq intervalet nga Short vetëm në atë datë, edhe në parapamje.
+  Me versionet më të vjetra të API-së, pamja e zakonshme kontrollon edhe datat
+  e detyrave që merr te lista e planifikimit, sipas ID-së së detyrës.
+  Kartat nga Short përdorin ngjyrat e statusit të Weekly Planner. “Ndrysho planin”
+  hap të njëjtin redaktues edhe për detyrat e projektit, të shpejta dhe sistemore.
+  Në parapamjen nga Short, redaktimi i planit nuk shfaqet.
+  Kontrollo një qelizë bosh, disa intervale, qelizat e hequra,
   një interval që përkon me kartën ekzistuese, PV/FEST, rihapjen e javës dhe
   konfirmimin pas ndryshimit. Vendosjet automatike të paruajtura dhe kartat
   e shënimeve në Short nuk hyjnë në Weekly Planner. Printimi, Excel-i, PX JAV

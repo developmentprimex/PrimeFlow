@@ -106,6 +106,12 @@ class WeeklyTableShortAssignment(BaseModel):
     project_id: uuid.UUID | None
     due_date: datetime | None
     eight_am: bool
+    status: TaskStatus = TaskStatus.TODO
+    daily_status: TaskStatus | None = None
+    created_at: datetime | None = None
+    completed_at: datetime | None = None
+    is_deadline_important: bool = False
+    is_paused: bool = False
 
 
 class WeeklyTableUserDay(BaseModel):

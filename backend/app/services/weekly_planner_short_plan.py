@@ -77,6 +77,7 @@ class Assignment(BaseModel):
     eight_am: bool = False
     is_deadline_important: bool = False
     deadline_slot: SlotRange | None = None
+    single_day: date | None = Field(default=None, exclude=True)
 
 
 class Placement(BaseModel):
@@ -421,21 +422,26 @@ async def saved_assignments_by_user_day(
     if not user_ids:
         return {}
     slots = workweek_slots(week_start)
+    by_user_day = defaultdict(dict)
+
+    def add_assignment(card: ShortTask, entry: Assignment, interval: SlotRange) -> None:
+        for slot in slots:
+            if entry.single_day is not None and slot.day != entry.single_day:
+                continue
+            if interval.includes(slot):
+                by_user_day[entry.user_id, slot.day][entry.task_id, slot.period] = WeeklyTableShortAssignment(
+                    task_id=entry.task_id, title=entry.title or card.title, period=slot.period,
+                    project_id=card.project_id, due_date=entry.due_date, eight_am=entry.eight_am,
+                )
+
     if include_draft:
-        by_user_day = defaultdict(dict)
         for card in await cards_for_week(db, week_start):
             if card.is_note:
                 continue
             for entry in card.assignments:
                 if entry.user_id not in user_ids or entry.status == "DONE":
                     continue
-                interval = entry_range(card, entry, week_start)
-                for slot in slots:
-                    if interval.includes(slot):
-                        by_user_day[entry.user_id, slot.day][entry.task_id, slot.period] = WeeklyTableShortAssignment(
-                            task_id=entry.task_id, title=entry.title or card.title, period=slot.period,
-                            project_id=card.project_id, due_date=entry.due_date, eight_am=entry.eight_am,
-                        )
+                add_assignment(card, entry, entry_range(card, entry, week_start))
         return {key: list(entries.values()) for key, entries in by_user_day.items()}
     query = select(Selection.kind, Selection.reference_id, Selection.placement).where(
         Selection.week_start == week_start, Selection.kind.in_(("task", "px_jav")),
@@ -451,7 +457,6 @@ async def saved_assignments_by_user_day(
         if placement.overrides and not placement.hidden_from_plan and placement.note_assignee_ids is None:
             placements[kind, reference] = placement
 
-    by_user_day = defaultdict(dict)
     for card in await load_cards(db, list(placements)):
         placement = placements[card.kind, card.reference_id]
         for entry in card.assignments:
@@ -460,12 +465,7 @@ async def saved_assignments_by_user_day(
             key = assignment_key(entry.task_id, entry.user_id)
             if not (interval := placement.overrides.get(key)):
                 continue
-            for slot in slots:
-                if interval.includes(slot):
-                    by_user_day[entry.user_id, slot.day][entry.task_id, slot.period] = WeeklyTableShortAssignment(
-                        task_id=entry.task_id, title=entry.title or card.title, period=slot.period,
-                        project_id=card.project_id, due_date=entry.due_date, eight_am=entry.eight_am,
-                    )
+            add_assignment(card, entry, interval)
     return {key: list(entries.values()) for key, entries in by_user_day.items()}
 
 
@@ -523,7 +523,8 @@ async def load_cards(db, references, placements=None, *, week_start=None):
                or_(Task.plan_note_origin_id.in_(ids["px_jav"]),
                    Task.fast_task_group_id.in_(ids["task"]), Task.id.in_(ids["task"])))
         .order_by(Task.created_at, Task.id))).all()
-    today = datetime.now(ZoneInfo(settings.APP_TIMEZONE)).date()
+    zone = ZoneInfo(settings.APP_TIMEZONE)
+    today = datetime.now(zone).date()
     owners = defaultdict(list)
     task_ids = [task.id for task, _ in task_rows]
     if task_ids:
@@ -610,13 +611,19 @@ async def load_cards(db, references, placements=None, *, week_start=None):
         for task, _ in members:
             status = "PAUSED" if task.status != "DONE" and pause_until_on_day(task.pause_periods, today) else task.status
             due_slot = deadline_slot(task, week_start) if week_start is not None else None
+            single_day = None
+            if task.start_date is not None and task.due_date is not None:
+                start_day = task.start_date.astimezone(zone).date()
+                if start_day == task.due_date.astimezone(zone).date():
+                    single_day = start_day
             marker = active_one_h_marker(task)
             assignments += [Assignment(user_id=user_id, name=name, task_id=task.id, title=task.title,
                                        due_date=task.due_date, status=status,
                                        urgent=has_urgent_marker(task.one_h_marker), eight_am=title_has_eight_am_indicator(task.title),
                                        one_h_marker=marker, one_h_marker_by_ga=bool(marker and task.one_h_marker_by_ga),
                                        one_h_marker_comment=task.one_h_marker_comment,
-                                       is_deadline_important=task.is_deadline_important, deadline_slot=due_slot)
+                                       is_deadline_important=task.is_deadline_important, deadline_slot=due_slot,
+                                       single_day=single_day)
                             for user_id, name in owners[task.id] or [(None, None)]]
         cards.append(ShortTask(kind=kind, reference_id=reference_id, task_id=first.id, title=first.title,
             project_id=first.project_id, project_title=project_title, department_id=first.department_id, assignments=assignments,
