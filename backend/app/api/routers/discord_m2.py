@@ -26,7 +26,7 @@ from app.services import discord_m2 as service, m2_reporting_points as reports
 from app.services import daily_m2_continuation as pm
 from app.services.audit import add_audit_log
 from app.services.daily_rlz_compliance import REASON_DEFINITIONS, REASON_LABELS
-from app.services.discord_task_status import PAUSED_TASK_MESSAGE, is_wfe, question_is_paused
+from app.services.discord_task_status import PAUSED_TASK_MESSAGE, is_wfe, question_is_paused, settled_for_questions
 from app.services.primeflow_report import report_timezone
 from app.services.morning_task_follow_up import task_model_groups
 from app.services.report_reorganization_reasons import (
@@ -447,6 +447,55 @@ async def update_report_answers(db, report, question):
     report.manual_answers = answers
 
 
+@router.post('/{question_id}/continue-all')
+async def continue_all(question_id: uuid.UUID, actor: Actor, db: AsyncSession = Depends(get_db)):
+    source, link, user = await own_question(db, question_id, actor)
+    if source.kind != 'continuation':
+        raise HTTPException(422, 'Ky veprim vlen vetëm për pyetjet M2 për vazhdimin në PM.')
+    report = await reports.locked_report(db, source.day)
+    questions = (await db.scalars(select(Question).where(
+        Question.link_id == link.id, Question.day == source.day, Question.kind == 'continuation',
+        Question.answered_at.is_(None), Question.choice.is_(None),
+    ).order_by(Question.task_id, Question.id).execution_options(populate_existing=True))).all()
+    daily = await pm.daily_answers(db, source.day, [question.task_id for question in questions], user.id)
+    requests = dict((await db.execute(select(DiscordM2Postponement.question_id, DiscordM2Postponement.status)
+        .where(DiscordM2Postponement.question_id.in_([question.id for question in questions]))
+        .distinct(DiscordM2Postponement.question_id)
+        .order_by(DiscordM2Postponement.question_id, DiscordM2Postponement.created_at.desc(),
+                  DiscordM2Postponement.id.desc()))).all())
+    updates = []
+    for question in questions:
+        if (user.id in daily.get(question.task_id, {}) or question_payload(question, link)['answered']
+                or requests.get(question.id) in {'PENDING', 'APPROVED'}):
+            continue
+        try:
+            task = await task_owned(db, user.id, question.task_id)
+        except HTTPException as exc:
+            if exc.status_code != 403:
+                raise
+            continue
+        if (settled_for_questions(task.status) or question_is_paused(task.status, task.pause_periods, question.day)
+                or not await current_choice_task(db, question, task)):
+            continue
+        await record_answer(db, report, question, user, None, (question.comment or '').strip(), 'PO')
+        updates.append(question_payload(question, link))
+    await db.commit()
+    return {'day': source.day.isoformat(), 'updates': updates}
+
+
+async def current_choice_task(db, question, task):
+    section = 'delivery' if question.kind == 'delivery' else 'pm_continuation'
+    current = next(iter(reports.select_task_sections([task], [], question.day)[section]), None)
+    if current is None and question.kind == 'continuation' and question.snapshot.get('continued_from_am'):
+        source = (await db.execute(select(Question.id).where(Question.link_id == question.link_id,
+            Question.day == question.day, Question.task_id == question.task_id, Question.kind == 'unfinished'))).first()
+        if source:
+            data = await data_with_moves(db, question.day)
+            current = next((row for row in data.get('unfinished_priority', [])
+                            if row['task_id'] == str(question.task_id)), None)
+    return current
+
+
 @router.post('/{question_id}/answer')
 async def answer(question_id: uuid.UUID, payload: Answer, db: AsyncSession = Depends(get_db)):
     question, link, user = await own_question(db, question_id, payload)
@@ -486,23 +535,19 @@ async def answer(question_id: uuid.UUID, payload: Answer, db: AsyncSession = Dep
         # These choices change only the person's answer, not the task's dates or
         # progress. Validate the actual task with the report's selector without
         # rebuilding every section for the entire company twice per click.
-        section = 'delivery' if question.kind == 'delivery' else 'pm_continuation'
-        current = next(iter(reports.select_task_sections([task], [], question.day)[section]), None)
-        data = dict(report.data or {})
-        if current is None and question.kind == 'continuation' and question.snapshot.get('continued_from_am'):
-            data = await data_with_moves(db, question.day)
-            source = (await db.execute(select(Question.id).where(Question.link_id == link.id,
-                Question.day == question.day, Question.task_id == question.task_id,
-                Question.kind == 'unfinished'))).first()
-            if source:
-                current = next((row for row in data.get('unfinished_priority', [])
-                                if row['task_id'] == str(question.task_id)), None)
+        current = await current_choice_task(db, question, task)
     else:
         data = await data_with_moves(db, question.day)
         current = next((row for kind, row in service.question_rows(data)
                         if kind == question.kind and service.context_key(kind, row) == question.context_key), None)
     if current is None:
         raise HTTPException(409, 'Detyra ka ndryshuar ose është përfunduar. Rifresko raportin M2.')
+    await record_answer(db, report, question, user, reason, comment, choice)
+    await db.commit()
+    return {'ok': True, 'message': 'U ruajt te detyra dhe raporti M2 në PrimeFlow.'}
+
+
+async def record_answer(db, report, question, user, reason, comment, choice):
     previous = {'reason_code': question.reason_code, 'comment': question.comment, 'choice': question.choice,
                 'answered_at': question.answered_at.isoformat() if question.answered_at else None}
     question.reason_code, question.comment, question.choice = reason, comment, choice
@@ -536,5 +581,3 @@ async def answer(question_id: uuid.UUID, payload: Answer, db: AsyncSession = Dep
         action='task.discord_m2_answer', before=previous, after={'question_id': str(question.id), 'kind': question.kind,
         'day': question.day.isoformat(), 'reason_code': reason, 'comment': comment, 'choice': choice,
         'context': question.snapshot})
-    await db.commit()
-    return {'ok': True, 'message': 'U ruajt te detyra dhe raporti M2 në PrimeFlow.'}

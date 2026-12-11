@@ -3,12 +3,16 @@ from __future__ import annotations
 
 import hashlib
 import asyncio
+import logging
+from datetime import date, datetime, time
+
 import discord
 import discord_ui as task_ui
 from discord_interactions import prepare_modal, open_modal
 from app.services.discord_m2 import DUE_DATE_ONLY_MESSAGE, KINDS, MOVEMENTS
 from app.services.daily_realization_explanation import reason_requires_comment
 from app.services.discord_task_status import PAUSED_TASK_MESSAGE
+from app.services.primeflow_report import report_timezone
 
 
 def actor(interaction):
@@ -137,6 +141,9 @@ def controls(job):
             pending = job.get('postponement', {}).get('status') == 'PENDING'
             view.add_item(discord.ui.Button(label='Në pritje të konfirmimit' if pending else 'Kërko shtyrje',
                 style=discord.ButtonStyle.secondary, custom_id=f"pf:m2a:request:{job['id']}", disabled=pending))
+            if not (pending or job.get('answered') or job.get('my_view_pm_choice')):
+                view.add_item(discord.ui.Button(label='Po për të gjitha', style=discord.ButtonStyle.success,
+                    custom_id=f"pf:m2:continueall:{job['id']}", row=1))
     else:
         view.add_item(reason_select(job))
     view.add_item(open_task)
@@ -177,6 +184,49 @@ async def save_reply(bot, interaction, job, *, reason=None, comment='', choice=N
         logging.getLogger(__name__).warning('M2 answer saved, message refresh failed: %s', job['id'])
         await interaction.followup.send('U ruajt në PrimeFlow, por pyetja nuk u rifreskua. Provo përsëri.', ephemeral=True)
     return latest
+
+
+async def save_all_pm(bot, interaction, question_id):
+    await interaction.response.defer()
+    channel = await bot.private_channel(interaction.guild_id, interaction.channel_id, interaction.user.id)
+    result = await bot.bridge(f'/bot/m2/{question_id}/continue-all', actor(interaction))
+    updates = {job['id']: job for job in result['updates']}
+    if not updates:
+        await interaction.followup.send('Nuk ka pyetje PM në pritje për t’u konfirmuar.', ephemeral=True)
+        return
+
+    async def refresh(message, job):
+        try:
+            await message.edit(content=report_content(job, message), embeds=[], view=controls(job),
+                suppress=True, allowed_mentions=discord.AllowedMentions.none())
+        except discord.NotFound:
+            return True
+        except discord.HTTPException:
+            logging.getLogger(__name__).warning('M2 confirmation refresh failed: %s', message.id)
+            return False
+        return True
+
+    current = interaction.message
+    refreshed = await refresh(current, updates[question_id]) if question_id in updates else True
+    buttons = {f'pf:m2:reply:{qid}:PO': job for qid, job in updates.items()}
+    # Personal /m2 reports can show additional copies without a stored message ID.
+    day_start = datetime.combine(date.fromisoformat(result['day']), time.min, report_timezone())
+    try:
+        async for message in channel.history(after=day_start, limit=None):
+            if message.id == current.id or message.author.id != bot.user.id:
+                continue
+            job = next((buttons[button.custom_id] for row in message.components for button in row.children
+                        if getattr(button, 'custom_id', None) in buttons), None)
+            if job:
+                refreshed = await refresh(message, job) and refreshed
+    except discord.HTTPException:
+        logging.getLogger(__name__).warning('M2 confirmation could not read the personal channel')
+        refreshed = False
+    count = len(updates)
+    notice = f'U shënua **Po** për vazhdimin në PM te **{count}** {"detyrë" if count == 1 else "detyra"}.'
+    if not refreshed:
+        notice += ' Disa karta mund të shfaqin ende gjendjen e mëparshme.'
+    await interaction.followup.send(notice, ephemeral=True)
 
 
 def add_am_reason_field(modal, job):
@@ -290,6 +340,9 @@ async def save_am_pm_choice(bot, interaction, job, message, choice, **explanatio
 
 async def handle(bot, interaction):
     parts = interaction.data['custom_id'].split(':')
+    if parts[2] == 'continueall':
+        await save_all_pm(bot, interaction, parts[3])
+        return
     direct_yes = parts[2] == 'reply' and parts[4] == 'PO'
     async def load():
         await bot.private_channel(interaction.guild_id, interaction.channel_id, interaction.user.id)

@@ -420,6 +420,49 @@ class M2DiscordTests(unittest.TestCase):
                 interaction.followup.send.assert_not_awaited()
         asyncio.run(check())
 
+    def test_continue_all_refreshes_the_personal_pm_cards_and_confirms_the_count(self):
+        import discord_m2_client as client
+
+        async def check():
+            def message(message_id, question_id, author=4):
+                button = SimpleNamespace(custom_id=f'pf:m2:reply:{question_id}:PO')
+                return SimpleNamespace(id=message_id, author=SimpleNamespace(id=author), content='M2',
+                    components=[SimpleNamespace(children=[button])], edit=AsyncMock())
+
+            clicked, copy, second, foreign, delivery = (
+                message(1, 'first'), message(2, 'first'), message(3, 'second'),
+                message(4, 'second', author=6), message(5, 'delivery'),
+            )
+
+            async def history(**kwargs):
+                for card in (clicked, copy, second, foreign, delivery):
+                    yield card
+
+            jobs = [{'id': qid, 'kind': 'continuation', 'discord_user_id': '3',
+                     'snapshot': {'title': qid}, 'answered': True, 'choice': 'PO'} for qid in ('first', 'second')]
+            bot = SimpleNamespace(user=SimpleNamespace(id=4),
+                private_channel=AsyncMock(return_value=SimpleNamespace(history=history)),
+                bridge=AsyncMock(return_value={'day': '2026-12-11', 'updates': jobs}))
+            interaction = SimpleNamespace(guild_id=1, channel_id=2, user=SimpleNamespace(id=3), message=clicked,
+                data={'custom_id': 'pf:m2:continueall:first'}, response=SimpleNamespace(defer=AsyncMock()),
+                followup=SimpleNamespace(send=AsyncMock()))
+            await client.handle(bot, interaction)
+
+            interaction.response.defer.assert_awaited_once()
+            bot.private_channel.assert_awaited_once_with(1, 2, 3)
+            bot.bridge.assert_awaited_once_with('/bot/m2/first/continue-all', client.actor(interaction))
+            for card in (clicked, copy, second):
+                card.edit.assert_awaited_once()
+                content = card.edit.call_args.kwargs
+                self.assertIn('✅ **Vazhdon në PM**', content['content'])
+                self.assertNotIn('Po për të gjitha', [button.label for button in content['view'].children])
+            foreign.edit.assert_not_awaited()
+            delivery.edit.assert_not_awaited()
+            interaction.followup.send.assert_awaited_once_with(
+                'U shënua **Po** për vazhdimin në PM te **2** detyra.', ephemeral=True)
+
+        asyncio.run(check())
+
     def test_yes_comment_is_optional_and_separate_from_the_yes_button(self):
         import discord_m2_client as client
         async def check():
@@ -484,7 +527,11 @@ class M2DiscordTests(unittest.TestCase):
                 self.assertNotIn('pf:reports:m2:0', [item.custom_id for item in view.children])
                 self.assertTrue(view.is_persistent())
                 if kind in {'delivery', 'continuation'}:
-                    self.assertEqual(len(view.children), 5 if kind == 'continuation' else 4)
+                    self.assertEqual(len(view.children), 6 if kind == 'continuation' else 4)
+                    if kind == 'continuation':
+                        bulk = next(item for item in view.children if item.label == 'Po për të gjitha')
+                        self.assertEqual(bulk.custom_id, f"pf:m2:continueall:{job['id']}")
+                        self.assertEqual(bulk.row, 1)
                 elif kind == 'unfinished':
                     self.assertEqual([item.label for item in view.children],
                         ['Hape', 'Mbylle', 'Shtyje', 'Vazhdon në PM', 'Nuk vazhdon në PM', 'Koment'])

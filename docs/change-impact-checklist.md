@@ -2033,6 +2033,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   detyrë/person/ditë. Vazhdimi AM→PM nuk ndryshon periudhën apo datat e taskut;
   ruhet në pyetjen PM dhe shfaqet edhe në M2 PIKAT/email/eksport. Mbyllja kalon
   përmes komandës normale të taskut; shtyrja përmes konfirmimit të Diellzës.
+  `Po për të gjitha` në kartën M2 · PM ruan PO për pyetjet PM të hapura të
+  të njëjtit person dhe të së njëjtës ditë. Kontrollo që zgjedhjet, komentet dhe
+  shtyrjet ekzistuese të ruhen, kartat e Discord të rifreskohen dhe zgjedhjet
+  të pasqyrohen te Daily Report në My View dhe te M2 PIKAT e daljet e tij.
   Butoni AM `Vazhdon në PM` ruan PO direkt. `Nuk vazhdon në PM` kërkon
   arsyen nga lista dhe komentin, që ruhen te përgjigjja PM dhe shfaqen në
   M2 PIKAT, preview, email dhe eksporte. Kontrollo kartat e vjetra,
