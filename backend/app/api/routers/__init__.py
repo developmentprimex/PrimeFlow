@@ -192,3 +192,7 @@ api_router.include_router(ga_1h_comments_router, prefix="/ga-assistant", tags=["
 # Read-only GA Discord mentions bot bridge (discord_ga_mentions.py).
 from app.api.routers.ga_discord_bot import router as ga_discord_bot_router
 api_router.include_router(ga_discord_bot_router, prefix="/ga-discord-bot", tags=["ga-discord-bot"])
+
+# M3 Control: read-only data for the M3 Control MCP tools (GA + authorized M3 controllers).
+from app.api.routers.m3_control import router as m3_control_router
+api_router.include_router(m3_control_router, prefix="/m3-control", tags=["m3-control"])
