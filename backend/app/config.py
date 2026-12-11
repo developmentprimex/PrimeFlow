@@ -65,6 +65,16 @@ class Settings(BaseSettings):
     MCP_ASSISTANT_ALLOWED_EMAILS: str = ""
     MCP_ASSISTANT_RESOURCE_URL: str = "https://mcp-flow.primexeu.com/mcp"
     MCP_ASSISTANT_INTERNAL_SECRET: str | None = None
+    # M3 Control (read-only MCP tools). Access is limited to the GA account and the
+    # explicitly authorized M3 controllers listed here (comma-separated emails).
+    # Roles alone (ADMIN/MANAGER) never grant access.
+    M3_CONTROL_ALLOWED_EMAILS: str = ""
+    # Optional German federal state (ISO 3166-2 suffix, e.g. "BW", "BY") whose
+    # holidays apply. Holidays are read from holidays.country_code "DE" (national)
+    # and "DE-<state>" (state). Kosovo uses "XK".
+    M3_CONTROL_GERMANY_STATE: str = ""
+    # Stored report data older than this (minutes) is flagged as stale for today.
+    M3_CONTROL_STALE_MINUTES: int = 30
     MCP_KNOWLEDGE_ENABLED: bool = False
     MCP_KNOWLEDGE_RESOURCE_URL: str = ""
     MCP_KNOWLEDGE_ALLOWED_REDIRECT_URIS: str = "https://claude.ai/api/mcp/auth_callback"
