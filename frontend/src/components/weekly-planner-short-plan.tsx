@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { CalendarDays, GripVertical, Plus, X } from "lucide-react"
+import { CalendarDays, Download, GripVertical, Plus, Printer, X } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import { TaskEditDialog } from "@/components/task-edit-dialog"
@@ -18,9 +18,10 @@ import { useAuth } from "@/lib/auth"
 import { compareDepartments, formatDepartmentName } from "@/lib/department-name"
 import { getPlainMarkedText } from "@/lib/note-markup"
 import type { Department, MeetingOccurrenceStatus, PxJavPlanningBrief, Task, UserLookup } from "@/lib/types"
-import { splitTaskMarkers } from "@/lib/task-markers"
+import { splitTaskMarkers, taskMarkerLabel } from "@/lib/task-markers"
 import { fetchUsersLookupCached } from "@/lib/users-cache"
 import { weeklyPlannerStatusClasses } from "@/lib/weekly-planner-card-style"
+import { printShortPlan, type ShortPlanOutput, type ShortPlanOutputItem } from "@/lib/weekly-planner-short-output"
 import { cn } from "@/lib/utils"
 
 type ApiFetch = ReturnType<typeof useAuth>["apiFetch"]
@@ -262,6 +263,15 @@ const selectionKey = (task: ShortTask) => `${task.kind}/${task.reference_id}`
 const meetingPeriod = (meeting: ShortExternalMeeting) => meeting.startTime && meeting.startTime >= "12:00" ? "pm" : "am"
 const meetingCell = (day: string, period: Period, userId: string) => `${day}:${period}:${userId}`
 
+function externalMeetingLabel(meeting: ShortExternalMeeting) {
+  return `${meeting.startTime ?? "Pa orë"} · TAK EXT${meeting.occurrence?.status === "held" ? " · Mbajtur" : ""}`
+}
+
+const externalMeetingGroups = (shared: ShortExternalMeeting[], outside: ShortExternalMeeting[]) => [
+  { title: "Takime externe për të gjithë", meetings: shared },
+  { title: "Takime me përgjegjës jashtë tabelës", meetings: outside },
+]
+
 function ExternalMeetingCard({ meeting }: { meeting: ShortExternalMeeting }) {
   return (
     <Link href={`/meetings/${meeting.id}`} title={meeting.title}
@@ -269,7 +279,7 @@ function ExternalMeetingCard({ meeting }: { meeting: ShortExternalMeeting }) {
       <CalendarDays className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
       <span className="min-w-0">
         <span className="block font-medium tabular-nums">
-          {meeting.startTime ?? "Pa orë"} · TAK EXT{meeting.occurrence?.status === "held" ? " · Mbajtur" : ""}
+          {externalMeetingLabel(meeting)}
         </span>
         <span className="block whitespace-normal [overflow-wrap:anywhere]">{meeting.title}</span>
       </span>
@@ -281,13 +291,9 @@ function ExternalMeetingSidebar({ shared, outside }: {
   shared: ShortExternalMeeting[]
   outside: ShortExternalMeeting[]
 }) {
-  const groups = [
-    { title: "Takime externe për të gjithë", meetings: shared },
-    { title: "Takime me përgjegjës jashtë tabelës", meetings: outside },
-  ]
   return (
     <section aria-label="Takimet externe" className="space-y-3">
-      {groups.filter((group) => group.meetings.length).map((group) => {
+      {externalMeetingGroups(shared, outside).filter((group) => group.meetings.length).map((group) => {
         const days = new Map<string, ShortExternalMeeting[]>()
         for (const meeting of group.meetings) {
           const entries = days.get(meeting.date) ?? []
@@ -431,7 +437,55 @@ export function AddToWeeklyShortButton({ apiFetch, taskId, week }: {
   )
 }
 
-function ShortCard({ entry: { task, assignments, taskId, status, range }, busy, onRemove, showOwner = false,
+function shortTaskHeading(task: ShortTask) {
+  const title = getPlainMarkedText(task.title.replace(/<br\s*\/?>|<\/(?:p|div)>/gi, "\n"))
+  return title.split(/\r?\n/).find((line) => line.trim())?.trim() || "Detyrë pa titull"
+}
+
+function shortTaskFlags({ task, assignments, taskId }: PlacedTask) {
+  const markerAssignment = assignments.find((entry) => entry.task_id === taskId)
+  const deadlineImportant = assignments.some((entry) => entry.is_deadline_important ?? task.is_deadline_important)
+  const flags = [
+    [assignments.some((entry) => entry.eight_am), "08:00", "border-red-300 bg-red-50 text-red-800"],
+    [deadlineImportant, "DEADLINE", "border-red-200 bg-red-50 text-red-800"],
+    [assignments.some((entry) => entry.urgent) && !splitTaskMarkers(markerAssignment?.one_h_marker).includes("CLIENT_URGENT"), "!!!", "border-red-300 bg-red-50 text-red-800"],
+    [task.is_bllok, "BLL", "border-red-200 bg-red-50 text-red-800"],
+    [task.is_r1, "R1", "border-indigo-200 bg-indigo-50 text-indigo-800"],
+    [task.is_1h_report, "1H", "border-amber-200 bg-amber-50 text-amber-800"],
+  ] as const
+  return { markerAssignment, deadlineImportant, flags }
+}
+
+const outputStatusFills: Record<string, string> = {
+  TODO: "FFC4ED", IN_PROGRESS: "FFFF00", DONE: "C4FDC4",
+  WAITING_CLIENT: "E2C15B", WAITING_CONFIRMATION: "CCFBF1", PAUSED: "CBD5E1",
+}
+
+function shortTaskOutput(entry: PlacedTask): ShortPlanOutputItem {
+  const { task, status } = entry
+  const { markerAssignment, deadlineImportant, flags } = shortTaskFlags(entry)
+  const details = [
+    ...flags.filter(([enabled]) => enabled).map(([, label]) => label),
+    taskMarkerLabel(markerAssignment?.one_h_marker, markerAssignment?.one_h_marker_by_ga),
+    task.note_task_type,
+    markerAssignment?.due_date && `Afati ${dateFormat.format(new Date(markerAssignment.due_date))}`,
+  ].filter(Boolean)
+  return {
+    text: [shortTaskHeading(task), details.join(" · ")].filter(Boolean).join("\n"),
+    fill: task.is_note ? "E0F2FE" : deadlineImportant && status !== "DONE" ? "FECACA" : outputStatusFills[status],
+  }
+}
+
+function shortMeetingOutput(meeting: ShortExternalMeeting): ShortPlanOutputItem {
+  return { text: `${externalMeetingLabel(meeting)}\n${meeting.title}`, fill: "DBEAFE" }
+}
+
+function shortOutputDay(day: string) {
+  const date = new Date(`${day}T12:00:00Z`)
+  return `${weekdayFormat.format(date)} · ${dateFormat.format(date)}`
+}
+
+function ShortCard({ entry, busy, onRemove, showOwner = false,
   week, days, moveTarget, onDragStart, onDragEnd, onMove, onEditTask, onNoteType, onAddAssignees, onSourceSaved }: {
   entry: PlacedTask; busy: boolean; onRemove?: () => void; showOwner?: boolean
   week: string; days: string[]; moveTarget: MoveTarget | null
@@ -443,18 +497,9 @@ function ShortCard({ entry: { task, assignments, taskId, status, range }, busy, 
   onSourceSaved: () => void
 }) {
   const [addMenuOpen, setAddMenuOpen] = useState(false)
-  const markerAssignment = assignments.find((entry) => entry.task_id === taskId)
-  const deadlineImportant = assignments.some((entry) => entry.is_deadline_important ?? task.is_deadline_important)
-  const flags = [
-    [assignments.some((entry) => entry.eight_am), "08:00", "border-red-300 bg-red-50 text-red-800"],
-    [deadlineImportant, "DEADLINE", "border-red-200 bg-red-50 text-red-800"],
-    [assignments.some((entry) => entry.urgent) && !splitTaskMarkers(markerAssignment?.one_h_marker).includes("CLIENT_URGENT"), "!!!", "border-red-300 bg-red-50 text-red-800"],
-    [task.is_bllok, "BLL", "border-red-200 bg-red-50 text-red-800"],
-    [task.is_r1, "R1", "border-indigo-200 bg-indigo-50 text-indigo-800"],
-    [task.is_1h_report, "1H", "border-amber-200 bg-amber-50 text-amber-800"],
-  ] as const
-  const title = getPlainMarkedText(task.title.replace(/<br\s*\/?>|<\/(?:p|div)>/gi, "\n"))
-  const heading = title.split(/\r?\n/).find((line) => line.trim())?.trim() || "Detyrë pa titull"
+  const { task, assignments, taskId, status, range } = entry
+  const { markerAssignment, deadlineImportant, flags } = shortTaskFlags(entry)
+  const heading = shortTaskHeading(task)
   const isPxNote = task.kind === "px_note"
   const noteHref = `/ga-ka-notes#ga-note-content-${task.reference_id}`
   const createTaskHref = `/ga-ka-notes?${new URLSearchParams({
@@ -687,7 +732,8 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
   const [tableFailed, setTableFailed] = useState(false)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
-  const [leaveBlocks, setLeaveBlocks] = useState<LeaveBlock[]>([])
+  const [leaveBlocks, setLeaveBlocks] = useState<LeaveBlock[] | null>(null)
+  const [exporting, setExporting] = useState(false)
   const [revision, setRevision] = useState(0)
   const [open, setOpen] = useState(false)
   const [cellNote, setCellNote] = useState<CellNote | null>(null)
@@ -959,7 +1005,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
   const leaveCells = useMemo(() => {
     const cells = new Map<string, LeaveBlock>()
     const workdays = weekDays(week)
-    for (const block of leaveBlocks) {
+    for (const block of leaveBlocks ?? []) {
       const coveredDays = workdays.filter((day) => day >= block.start_date && day <= block.end_date)
       const coveredPeriods = leavePeriods(block)
       for (const day of coveredDays) {
@@ -1004,7 +1050,81 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
   const pickedOwner = roster.find((entry) => entry.id === taskOwnerId && entry.is_active !== false &&
     !entry.weekly_planner_hidden && entry.department_id)
   const ownerDepartmentId = selectedDepartment || pickedOwner?.department_id
-  const visibleSections = ownerDepartmentId ? sections.filter((department) => department.id === ownerDepartmentId) : sections
+  const visibleSections = (ownerDepartmentId ? sections.filter((department) => department.id === ownerDepartmentId) : sections)
+    .map((department) => {
+      const representedDays = new Set(department.rows.map((row) => row.day))
+      const extraDays = [...new Set(department.columns.flatMap(([id]) => [...(meetingDaysByUser.get(id) ?? [])]))]
+        .filter((day) => !representedDays.has(day)).sort()
+      const rows = [...department.rows, ...extraDays.map((day): DayRow => ({ day, periods: { am: new Map(), pm: new Map() } }))]
+      return { ...department, rows }
+    })
+  const canOutput = Boolean(confirmation && !loading && !failed && !tableFailed && leaveBlocks !== null
+    && externalMeetings !== undefined && pending === null && (visibleSections.length || showMeetingSidebar))
+  const confirmationLabel = confirmation?.confirmed_at
+    ? ["Konfirmuar", confirmation.confirmed_by_name, confirmationFormat.format(new Date(confirmation.confirmed_at))].filter(Boolean).join(" · ")
+    : "Draft"
+
+  function buildOutput(): ShortPlanOutput {
+    const calendar = visibleSections.map((department) => ({
+      name: department.name,
+      columns: department.columns.map(([, name]) => name),
+      rows: department.rows.flatMap((row) => periods.map((period) => ({
+        day: shortOutputDay(row.day),
+        period: period.toUpperCase(),
+        cells: department.columns.map(([id]) => {
+          const key = meetingCell(row.day, period, id)
+          const leave = leaveCells.get(key)
+          const items: ShortPlanOutputItem[] = leave
+            ? [{ text: ["PV/FEST", leave.note].filter(Boolean).join(" · "), fill: "E2E8F0" }]
+            : []
+          items.push(...(meetingsByCell.get(key) ?? []).map(shortMeetingOutput))
+          for (const group of row.periods[period].get(id) ?? []) {
+            if (group.title) items.push({ text: group.title, fill: "F1F5F9" })
+            items.push(...group.entries.map(shortTaskOutput))
+          }
+          return items
+        }),
+      }))),
+    }))
+    const extraMeetings = externalMeetingGroups(sharedMeetings, outsideMeetings)
+      .filter(({ meetings }) => meetings.length > 0)
+      .map(({ title, meetings }) => {
+        const bySlot = new Map<string, { day: string; period: string; cells: ShortPlanOutputItem[][] }>()
+        for (const meeting of meetings) {
+          const period = meetingPeriod(meeting)
+          const key = slotKey({ day: meeting.date, period })
+          const row = bySlot.get(key) ?? { day: shortOutputDay(meeting.date), period: period.toUpperCase(), cells: [[]] }
+          row.cells[0].push(shortMeetingOutput(meeting))
+          bySlot.set(key, row)
+        }
+        return { name: title, columns: ["Takimi"], rows: [...bySlot.values()] }
+      })
+    return { week, status: confirmationLabel, sections: [...calendar, ...extraMeetings] }
+  }
+
+  async function exportExcel() {
+    if (!canOutput || exporting) return
+    setExporting(true)
+    try {
+      const { status, sections } = buildOutput()
+      const response = await apiFetch(`${root(week)}/plan.xlsx`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status, sections }),
+      })
+      if (!response.ok) throw new Error()
+      const url = URL.createObjectURL(await response.blob())
+      const link = document.createElement("a")
+      link.href = url
+      link.download = `weekly-planner-short-${week}.xlsx`
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch {
+      toast.error("Eksporti Excel i planit nuk u krijua. Provo përsëri.")
+    } finally {
+      setExporting(false)
+    }
+  }
 
   function selectTaskOwner(id: string) {
     if (id === taskOwnerId) return
@@ -1083,7 +1203,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
   }
 
   return (
-    <section ref={planRef} id="confirmed-week-plan" className="scroll-mt-5 space-y-3 border-t pt-5" aria-labelledby="confirmed-week-plan-title">
+    <section ref={planRef} id="confirmed-week-plan" className="scroll-mt-5 space-y-3" aria-labelledby="confirmed-week-plan-title">
       <TaskEditDialog task={editingTask} open={Boolean(editingTask)}
         onOpenChange={(value) => { if (!value) setEditingTask(null) }} onUpdated={sourceSaved} />
       <Dialog open={Boolean(assigneeCard)} onOpenChange={(value) => { if (!value && !pending) setAssigneeCard(null) }}>
@@ -1103,12 +1223,18 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
         <div>
           <h2 id="confirmed-week-plan-title" className="text-lg font-semibold">Plani i javës</h2>
           {confirmation && <p role="status" className="text-sm text-muted-foreground">
-            {confirmation.confirmed_at
-              ? ["Konfirmuar", confirmation.confirmed_by_name, confirmationFormat.format(new Date(confirmation.confirmed_at))].filter(Boolean).join(" · ")
-              : "Draft"}
+            {confirmationLabel}
           </p>}
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="outline" disabled={!canOutput} onClick={() => {
+            if (!printShortPlan(buildOutput())) toast.error("Lejo dritaret e reja për të printuar planin.")
+          }}>
+            <Printer aria-hidden="true" /> Print
+          </Button>
+          <Button type="button" size="sm" variant="outline" disabled={!canOutput || exporting} onClick={() => void exportExcel()}>
+            <Download aria-hidden="true" /> {exporting ? "Exporting..." : "Export Excel"}
+          </Button>
           {pickedOwner && <Button type="button" size="sm" variant="outline" onClick={() => selectTaskOwner("")}>
             Të gjitha departamentet
           </Button>}
@@ -1158,10 +1284,6 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
             </ul>
           </section>}
           {visibleSections.map((department) => {
-            const representedDays = new Set(department.rows.map((row) => row.day))
-            const extraDays = [...new Set(department.columns.flatMap(([id]) => [...(meetingDaysByUser.get(id) ?? [])]))]
-              .filter((day) => !representedDays.has(day)).sort()
-            const rows = [...department.rows, ...extraDays.map((day): DayRow => ({ day, periods: { am: new Map(), pm: new Map() } }))]
             return (
                 <div key={department.id} className="min-w-0 space-y-2">
                   <h3 className="font-semibold">{department.name}</h3>
@@ -1179,7 +1301,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
                           </th>)}
                         </tr>
                       </thead>
-                      {rows.map((row) => {
+                      {department.rows.map((row) => {
                         const day = new Date(`${row.day}T12:00:00Z`)
                         return (
                           <tbody key={row.day} className="border-b last:border-b-0">

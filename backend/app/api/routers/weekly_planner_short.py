@@ -31,6 +31,7 @@ from app.services.weekly_planner_short_confirmation import apply_confirmed_week,
 from app.services.ga_note_task_instances import reconcile_ga_note_task_assignees, reconcile_plan_note_task_assignees
 from app.services.notifications import add_notification, notification_task_preview, publish_notification
 from app.services.weekly_planner_short_agenda import QUESTIONS, RESULT_KEY, recording_window_for_plan_week
+from app.services.weekly_planner_short_xlsx import ShortPlanWorkbook, build_short_plan_xlsx
 
 router = APIRouter()
 PointNumber = Annotated[int, Path(ge=1, le=len(QUESTIONS))]
@@ -128,6 +129,20 @@ async def get_plan(
     user: Annotated[User, Depends(get_current_user)],
 ):
     return await plan.cards_for_week(db, week_start)
+
+
+@router.post("/{week_start}/plan.xlsx")
+def export_plan(
+    week_start: Annotated[date, Depends(monday)],
+    payload: ShortPlanWorkbook,
+    user: Annotated[User, Depends(get_current_user)],
+):
+    filename = f"weekly-planner-short-{week_start.isoformat()}.xlsx"
+    return Response(
+        content=build_short_plan_xlsx(week_start, payload),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/{week_start}/task-candidates", response_model=list[plan.ShortTask])

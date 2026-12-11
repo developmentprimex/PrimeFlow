@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { ChevronRight, RefreshCw } from "lucide-react"
-import { Suspense, useEffect, useId, useRef, useState } from "react"
+import { Suspense, useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
 import type { ReactNode } from "react"
 import { toast } from "sonner"
 import { InternalMeetingCreateDialog } from "@/components/internal-meeting-create-dialog"
@@ -11,6 +11,7 @@ import { PxJavCommentSelect } from "@/components/px-jav-comment-select"
 import { PxJavPlanningEditor } from "@/components/px-jav-planning-editor"
 import { PxJavWeekCheckboxes } from "@/components/px-jav-week-checkboxes"
 import { TaskOneHMarkerEditor } from "@/components/task-one-h-marker-editor"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { useConfirm } from "@/components/providers/confirm-dialog-provider"
 import { Button } from "@/components/ui/button"
@@ -99,6 +100,19 @@ const fieldClass = "w-full min-w-0 rounded-md border border-input bg-background 
 const cellClass = "min-w-0 [overflow-wrap:anywhere] @min-[60rem]:table-cell @min-[60rem]:px-4 @min-[60rem]:py-3"
 const mobileLabelClass = "mb-1.5 block text-xs font-semibold text-muted-foreground @min-[60rem]:hidden"
 const automaticPoints = [1, 2, 8, 12, 18]
+
+function subscribeToHashChange(onChange: () => void) {
+  window.addEventListener("hashchange", onChange)
+  return () => window.removeEventListener("hashchange", onChange)
+}
+
+function hasPlanHash() {
+  return window.location.hash === "#confirmed-week-plan"
+}
+
+function noPlanHash() {
+  return false
+}
 const calendarTopic = /(?:^|[^\p{L}\p{N}])(?:pv|fest(?:ë|a|at)?|pushim(?:e|et)?|(?:public )?holidays?|annual leave)(?=$|[^\p{L}\p{N}])/iu
 
 async function request<T>(apiFetch: ApiFetch, path: string, init?: RequestInit): Promise<T> {
@@ -1043,111 +1057,130 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">Plani për javën pas së enjtes · {dateFormat.format(dateObject(week))} – {dateFormat.format(dateObject(shiftDate(week, 4)))}</p>
-        {data && (
-          <Button size="sm" variant="outline" onClick={() => setFindingsRevision((value) => value + 1)} disabled={preparing || pendingMeeting !== null || pendingNoteId !== null}>
-            <RefreshCw aria-hidden="true" className={preparing ? "motion-safe:animate-spin" : undefined} />
-            {preparing ? "Duke kontrolluar…" : "Rifresko gjetjet"}
-          </Button>
-        )}
-      </div>
       {!data && (error ? (
         <div role="alert" className="flex items-center gap-3"><p>Java nuk u ngarkua.</p><Button variant="outline" onClick={() => { setError(false); setRevision((value) => value + 1) }}>Provo përsëri</Button></div>
       ) : <p role="status" className="text-muted-foreground">Duke ngarkuar javën…</p>)}
-      {discussionsError && <p role="status" className="text-sm text-destructive">Shënimet nga transkripti nuk u ngarkuan.</p>}
-      {discussions.some((meeting) => meeting.status === "processing") && (
-        <p role="status" className="text-sm text-muted-foreground">Mira po regjistron ose po përpunon transkriptin.</p>
-      )}
-      {discussions.filter((meeting) => meeting.status === "unavailable").map((meeting) => (
-        <p key={meeting.meeting_id} className="text-sm text-muted-foreground">
-          Nuk u krijuan shënime nga takimi i {timestampFormat.format(new Date(meeting.started_at))}.
-        </p>
-      ))}
-      {data && (
-        <div className="@min-[60rem]:rounded-lg @min-[60rem]:border">
-          <table role="table" aria-label="Pikat e Weekly Planner Short" className="block w-full text-sm @min-[60rem]:table @min-[60rem]:table-fixed">
-            <thead role="rowgroup" className="sr-only bg-muted text-left @min-[60rem]:not-sr-only @min-[60rem]:sticky @min-[60rem]:top-0 @min-[60rem]:z-20">
-              <tr role="row">
-                <th role="columnheader" scope="col" className="w-[21%] rounded-tl-lg border-b px-4 py-2.5">Pyetja</th>
-                <th role="columnheader" scope="col" className="w-[29%] px-4 py-2.5">Gjetjet</th>
-                <th role="columnheader" scope="col" className={`px-4 py-2.5 ${discussions.some((meeting) => meeting.items.length > 0) ? "w-[18%]" : "w-[13%]"}`}>Nga transkripti</th>
-                <th role="columnheader" scope="col" className="w-[19%] px-4 py-2.5">Komenti</th>
-                <th role="columnheader" scope="col" className="rounded-tr-lg border-b px-4 py-2.5">Vendimi · WHO · WHEN</th>
-              </tr>
-            </thead>
-            <tbody role="rowgroup" className="grid gap-3 @min-[60rem]:table-row-group">
-              {data.questions.map((_, index) => {
-                const number = index + 1
-                if (number === 7) return null
-                const entries = (number === 6 ? [6, 7] : [number]).map((point) => ({
-                  point: data.points.find((item) => item.point === point) ??
-                    { point, decision: null, owner: null, due_date: null, task_id: null, task_title: null },
-                  question: data.questions[point - 1],
-                  comments: data.comments.filter((item) => item.point === point),
-                }))
-                return (
-                  <PointRow
-                    key={number}
-                    entries={entries}
-                    result={findings[number]}
-                    canDecide={canDecide && Boolean(data.confirmation) && !data.confirmation?.confirmed_at}
-                    path={path}
-                    week={week}
-                    apiFetch={apiFetch}
-                    onPointSaved={pointSaved}
-                    discussions={discussions}
-                    meetingList={number === 6 ? <MeetingList items={meetings} pending={pendingMeeting} onCancel={cancelMeeting} apiFetch={apiFetch} /> :
-                      number === 16 ? (
-                        <div className="space-y-2">
-                          <InternalMeetingCreateDialog onCreated={(meeting) => {
-                            setCreatedInternalMeetings((current) => [...current, meeting])
-                            toast.success("Takimi intern u krijua.")
-                          }} />
-                          {createdInternalMeetings.length > 0 && <ul className="space-y-1">
-                            {createdInternalMeetings.map((meeting) => <li key={meeting.id}>
-                              <Link className="underline underline-offset-2" href={`/meetings/${meeting.id}`}>{meeting.title}</Link>
-                            </li>)}
-                          </ul>}
-                        </div>
-                      ) : undefined}
-                    noteActions={number === 8 ? { pendingId: pendingNoteId, users: noteUsers, week, planningWeek, today, run: updateNote, saved: applyNoteUpdate } : undefined}
-                  />
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <WeeklyPlannerShortPlan week={week}
-        confirmation={data?.confirmation} canManage={canDecide} selectionRevision={selectionRevision}
-        pxJavNotes={findings[8] === "error" ? "error" : Array.isArray(findings[8]) ? findings[8].map(({ id, label, note }) => ({
-          id, label, thisWeek: Boolean(note && pxJavReviewWeek(note, planningWeek) === week),
-        })) : undefined}
-        onPxJavPlaced={async (id) => {
-          const saved = await request<PlanNote>(apiFetch, `/plan-notes/${id}`)
-          applyNoteUpdate(id, { planning_brief: saved.planning_brief })
-        }}
-        onConfirmation={(confirmation) => setData((current) => current && { ...current, confirmation })}
-        externalMeetings={shortMeetingBatch?.revision === findingsRevision ? shortMeetingBatch.results : undefined} />
+      <TabsContent value="agenda" forceMount className="min-w-0 space-y-3 data-[state=inactive]:hidden">
+        {data && (
+          <div className="flex justify-end">
+            <Button size="sm" variant="outline" onClick={() => setFindingsRevision((value) => value + 1)} disabled={preparing || pendingMeeting !== null || pendingNoteId !== null}>
+              <RefreshCw aria-hidden="true" className={preparing ? "motion-safe:animate-spin" : undefined} />
+              {preparing ? "Duke kontrolluar…" : "Rifresko gjetjet"}
+            </Button>
+          </div>
+        )}
+        {discussionsError && <p role="status" className="text-sm text-destructive">Shënimet nga transkripti nuk u ngarkuan.</p>}
+        {discussions.some((meeting) => meeting.status === "processing") && (
+          <p role="status" className="text-sm text-muted-foreground">Mira po regjistron ose po përpunon transkriptin.</p>
+        )}
+        {discussions.filter((meeting) => meeting.status === "unavailable").map((meeting) => (
+          <p key={meeting.meeting_id} className="text-sm text-muted-foreground">
+            Nuk u krijuan shënime nga takimi i {timestampFormat.format(new Date(meeting.started_at))}.
+          </p>
+        ))}
+        {data && (
+          <div className="@min-[60rem]:rounded-lg @min-[60rem]:border">
+            <table role="table" aria-label="Pikat e Weekly Planner Short" className="block w-full text-sm @min-[60rem]:table @min-[60rem]:table-fixed">
+              <thead role="rowgroup" className="sr-only bg-muted text-left @min-[60rem]:not-sr-only @min-[60rem]:sticky @min-[60rem]:top-0 @min-[60rem]:z-20">
+                <tr role="row">
+                  <th role="columnheader" scope="col" className="w-[21%] rounded-tl-lg border-b px-4 py-2.5">Pyetja</th>
+                  <th role="columnheader" scope="col" className="w-[29%] px-4 py-2.5">Gjetjet</th>
+                  <th role="columnheader" scope="col" className={`px-4 py-2.5 ${discussions.some((meeting) => meeting.items.length > 0) ? "w-[18%]" : "w-[13%]"}`}>Nga transkripti</th>
+                  <th role="columnheader" scope="col" className="w-[19%] px-4 py-2.5">Komenti</th>
+                  <th role="columnheader" scope="col" className="rounded-tr-lg border-b px-4 py-2.5">Vendimi · WHO · WHEN</th>
+                </tr>
+              </thead>
+              <tbody role="rowgroup" className="grid gap-3 @min-[60rem]:table-row-group">
+                {data.questions.map((_, index) => {
+                  const number = index + 1
+                  if (number === 7) return null
+                  const entries = (number === 6 ? [6, 7] : [number]).map((point) => ({
+                    point: data.points.find((item) => item.point === point) ??
+                      { point, decision: null, owner: null, due_date: null, task_id: null, task_title: null },
+                    question: data.questions[point - 1],
+                    comments: data.comments.filter((item) => item.point === point),
+                  }))
+                  return (
+                    <PointRow
+                      key={number}
+                      entries={entries}
+                      result={findings[number]}
+                      canDecide={canDecide && Boolean(data.confirmation) && !data.confirmation?.confirmed_at}
+                      path={path}
+                      week={week}
+                      apiFetch={apiFetch}
+                      onPointSaved={pointSaved}
+                      discussions={discussions}
+                      meetingList={number === 6 ? <MeetingList items={meetings} pending={pendingMeeting} onCancel={cancelMeeting} apiFetch={apiFetch} /> :
+                        number === 16 ? (
+                          <div className="space-y-2">
+                            <InternalMeetingCreateDialog onCreated={(meeting) => {
+                              setCreatedInternalMeetings((current) => [...current, meeting])
+                              toast.success("Takimi intern u krijua.")
+                            }} />
+                            {createdInternalMeetings.length > 0 && <ul className="space-y-1">
+                              {createdInternalMeetings.map((meeting) => <li key={meeting.id}>
+                                <Link className="underline underline-offset-2" href={`/meetings/${meeting.id}`}>{meeting.title}</Link>
+                              </li>)}
+                            </ul>}
+                          </div>
+                        ) : undefined}
+                      noteActions={number === 8 ? { pendingId: pendingNoteId, users: noteUsers, week, planningWeek, today, run: updateNote, saved: applyNoteUpdate } : undefined}
+                    />
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </TabsContent>
+      <TabsContent value="plan" forceMount className="min-w-0 data-[state=inactive]:hidden">
+        <WeeklyPlannerShortPlan week={week}
+          confirmation={data?.confirmation} canManage={canDecide} selectionRevision={selectionRevision}
+          pxJavNotes={findings[8] === "error" ? "error" : Array.isArray(findings[8]) ? findings[8].map(({ id, label, note }) => ({
+            id, label, thisWeek: Boolean(note && pxJavReviewWeek(note, planningWeek) === week),
+          })) : undefined}
+          onPxJavPlaced={async (id) => {
+            const saved = await request<PlanNote>(apiFetch, `/plan-notes/${id}`)
+            applyNoteUpdate(id, { planning_brief: saved.planning_brief })
+          }}
+          onConfirmation={(confirmation) => setData((current) => current && { ...current, confirmation })}
+          externalMeetings={shortMeetingBatch?.revision === findingsRevision ? shortMeetingBatch.results : undefined} />
+      </TabsContent>
     </>
   )
 }
 
 function WeeklyPlannerShort() {
   const { apiFetch, user } = useAuth()
-  const value = useSearchParams().get("week")
+  const searchParams = useSearchParams()
+  const value = searchParams.get("week")
   const requestedWeek = value && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(dateObject(value).getTime())
     ? monday(value) : null
-  const [selectedWeek, setWeek] = useState<string | null>(null)
   const [calendarMonth, setCalendarMonth] = useState<string | null>(null)
-  const week = selectedWeek ?? requestedWeek ?? defaultShortWeek()
+  const legacyPlanLink = useSyncExternalStore(subscribeToHashChange, hasPlanHash, noPlanHash)
+  const requestedTab = searchParams.get("tab")
+  const tab = requestedTab ?? (legacyPlanLink ? "plan" : "agenda")
+  const week = requestedWeek ?? defaultShortWeek()
   const thursday = shiftDate(week, -4)
   const month = calendarMonth ?? thursday.slice(0, 7)
   const monthStart = `${month}-01`
   const firstThursday = shiftDate(monthStart, (4 - dateObject(monthStart).getUTCDay() + 7) % 7)
   const thursdays = Array.from({ length: 5 }, (_, index) => shiftDate(firstThursday, index * 7))
     .filter((day) => day.startsWith(month))
+
+  function setWeek(nextWeek: string) {
+    const url = new URL(window.location.href)
+    url.searchParams.set("week", nextWeek)
+    window.history.replaceState(null, "", url)
+  }
+
+  function setTab(nextTab: string) {
+    const url = new URL(window.location.href)
+    url.searchParams.set("tab", nextTab)
+    if (url.hash === "#confirmed-week-plan") url.hash = ""
+    window.history.replaceState(null, "", url)
+  }
 
   if (!user) return null
 
@@ -1156,7 +1189,6 @@ function WeeklyPlannerShort() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-semibold">Weekly Planner Short</h1>
         <div className="flex flex-wrap items-center gap-2">
-          <Button asChild variant="outline" size="sm"><a href="#confirmed-week-plan">Plani i javës</a></Button>
           <Button variant="outline" size="sm" onClick={() => setWeek(shiftDate(week, -7))}>Java e kaluar</Button>
           <Button type="button" variant="outline" size="sm" aria-label="Zgjidh të enjten e planifikimit"
             aria-haspopup="dialog" onClick={() => setCalendarMonth(thursday.slice(0, 7))}>
@@ -1192,7 +1224,16 @@ function WeeklyPlannerShort() {
           </div>
         </DialogContent>
       </Dialog>
-      <WeekContent key={week} week={week} apiFetch={apiFetch} user={user} />
+      <Tabs value={tab === "plan" ? "plan" : "agenda"} onValueChange={setTab} className="min-w-0 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <TabsList aria-label="Pamjet e Weekly Planner Short">
+            <TabsTrigger value="agenda">Pyetjet dhe vendimet</TabsTrigger>
+            <TabsTrigger value="plan">Plani i javës</TabsTrigger>
+          </TabsList>
+          <p className="text-sm text-muted-foreground">Java pas së enjtes · {dateFormat.format(dateObject(week))} – {dateFormat.format(dateObject(shiftDate(week, 4)))}</p>
+        </div>
+        <WeekContent key={week} week={week} apiFetch={apiFetch} user={user} />
+      </Tabs>
     </section>
   )
 }

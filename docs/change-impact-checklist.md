@@ -1427,7 +1427,14 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Kolona është vetëm për lexim. Ruajtja e komenteve dhe vendimeve, burimet e
   gjetjeve, PX Notes, diktimi i detyrave dhe raportet kanë rrjedhat e tyre.
   Çdo përdorues i autentikuar mund ta lexojë kolonën dhe të komentojë.
-  Poshtë agjendës, Plani i javës ruan lidhjet me detyrat
+  Skedat “Pyetjet dhe vendimet” dhe “Plani i javës” përdorin të njëjtën javë.
+  Lidhjet nga Mira dhe Discord hapin pyetjet. “Hap planin” nga PX JAV, lidhjet
+  nga Weekly Planner dhe kthimi nga PX Notes hapin skedën e planit.
+  “Print” dhe “Export Excel” te Short marrin tabelat e departamenteve të
+  shfaqura, qelizat AM/PM, PV/FEST, detyrat, shënimet e vendosura dhe
+  takimet externe. Kontrollo javën Draft dhe të konfirmuar, filtrin e
+  departamentit, takimet në fundjavë dhe kolonat në print me shumë persona.
+  Skeda Plani i javës ruan lidhjet me detyrat
   ekzistuese sipas javës së zgjedhur. Kontrollo shtimin nga dritarja që
   hapet kur klikon titullin e detyrës në Weekly Planner,
   kërkimin në Short dhe zgjedhjen në Create Task nga PX JAV. Butoni
@@ -1558,8 +1565,8 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Kontrollo një qelizë bosh, disa intervale, qelizat e hequra,
   një interval që përkon me kartën ekzistuese, PV/FEST, rihapjen e javës dhe
   konfirmimin pas ndryshimit. Vendosjet automatike të paruajtura dhe kartat
-  e shënimeve në Short nuk hyjnë në Weekly Planner. Printimi, Excel-i, PX JAV
-  dhe raportet përdorin planifikimin burimor të detyrës.
+  e shënimeve në Short nuk hyjnë në Weekly Planner. Printimi dhe Excel-i i
+  Weekly Planner, PX JAV dhe raportet përdorin planifikimin burimor të detyrës.
   “Parapamje në Weekly Planner” hap javën e zgjedhur të Short vetëm për lexim.
   `preview_short=true` shfaq të njëjtat intervale të ruajtura ndërsa java është
   Draft. Kontrollo kthimin te e njëjta javë dhe që parapamja nuk konfirmon javën

@@ -1,0 +1,38 @@
+from datetime import date
+from io import BytesIO
+
+from openpyxl import load_workbook
+
+from app.services.weekly_planner_short_xlsx import ShortPlanWorkbook, build_short_plan_xlsx
+
+
+def test_short_workbook_keeps_slots_departments_and_plain_text():
+    plan = ShortPlanWorkbook.model_validate({
+        "status": "Draft",
+        "sections": [
+            {
+                "name": "Development",
+                "columns": ["Elsa", "Rinesa"],
+                "rows": [
+                    {"day": "E hënë", "period": "AM", "cells": [
+                        [{"text": "Projekt"}, {"text": "=Detyrë\n1H", "fill": "FFFF00"}],
+                        [{"text": "PV/FEST", "fill": "E2E8F0"}],
+                    ]},
+                    {"day": "E hënë", "period": "PM", "cells": [[], [{"text": "Shënim PX JAV"}]]},
+                ],
+            },
+            {"name": "Finance", "columns": ["Sara"], "rows": []},
+        ],
+    })
+    workbook = load_workbook(BytesIO(build_short_plan_xlsx(date(2026, 12, 14), plan)))
+    assert workbook.sheetnames == ["Development", "Finance"]
+    ws = workbook["Development"]
+    assert ws["A2"].value == "Development · Draft"
+    assert [ws["B4"].value, ws["B6"].value] == ["AM", "PM"]
+    assert ws["C5"].value == "=Detyrë\n1H"
+    assert ws["C5"].data_type == "s"
+    assert ws["C5"].fill.fgColor.rgb == "FFFFFF00"
+    assert ws["D4"].value == "PV/FEST"
+    assert ws["D6"].value == "Shënim PX JAV"
+    assert ws.print_title_rows == "$1:$3"
+    assert ws.page_setup.orientation == "landscape"
