@@ -91,6 +91,9 @@ async def health() -> dict:
 
 @app.on_event("startup")
 async def _startup() -> None:
+    if not settings.API_BACKGROUND_JOBS_ENABLED:
+        return
+
     global mailbox_sync_task
     global ga_meeting_control_task
     if settings.MAILBOX_AUTO_SYNC_ENABLED:
