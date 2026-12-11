@@ -39,7 +39,8 @@ from app.models.user import User
 from app.models.weekly_planner_short import WeeklyPlannerShortSelection, WeeklyPlannerShortWeek
 from app.schemas.task import TaskCreate, TaskRemoveFromDayRequest
 from app.services.m1_reporting_points import select_sections
-from app.services.weekly_planner_short_plan import MoveAssignment, Slot, SlotRange, note_slot_date
+from app.services.weekly_planner_short_confirmation import week_pause_periods
+from app.services.weekly_planner_short_plan import MoveAssignment, Slot, SlotRange, note_slot_date, saved_assignments_by_user_day
 from app.services.task_pause import pause_until_on_day
 
 
@@ -50,23 +51,45 @@ class ShortConfirmationAccessTests(unittest.TestCase):
         db = AsyncMock()
         app.dependency_overrides[get_db] = lambda: db
         week = WeeklyPlannerShortWeek(week_start=date(2026, 12, 14))
-        staff = User(id=uuid.uuid4(), full_name="Staff test", role=UserRole.STAFF)
+        staff = User(id=uuid.uuid4(), full_name="Staff test", role=UserRole.STAFF, department_id=uuid.uuid4())
         path = "/2026-12-14/confirmation"
         with TestClient(app) as client:
             self.assertEqual(client.put(path).status_code, 401)
             app.dependency_overrides[get_current_user] = lambda: staff
             with (
                 patch("app.services.weekly_planner_short_plan.lock_week", new=AsyncMock(return_value=week)),
+                patch("app.services.weekly_planner_short_plan.cards_for_week", new=AsyncMock(return_value=[])),
                 patch("app.services.weekly_planner_short_plan.confirmation_problem", new=AsyncMock(return_value=None)),
                 patch("app.api.routers.weekly_planner_short.apply_confirmed_week", new=AsyncMock(return_value=[])),
             ):
                 response = client.put(path)
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.json()["confirmed_by_name"], staff.full_name)
-                self.assertEqual(week.confirmed_by, staff.id)
+                self.assertEqual(week.department_confirmations[str(staff.department_id)]["confirmed_by"], str(staff.id))
+                self.assertEqual(client.put(path, params={"department_id": str(uuid.uuid4())}).status_code, 403)
                 self.assertEqual(client.delete(path).status_code, 403)
                 staff.role = UserRole.MANAGER
                 self.assertIsNone(client.delete(path).json()["confirmed_at"])
+
+
+class ShortPauseTests(unittest.TestCase):
+    def test_unplanned_friday_is_paused_and_manual_pauses_are_preserved(self):
+        week = date(2026, 12, 14)
+        tuesday = week + timedelta(days=1)
+        wednesday = week + timedelta(days=2)
+        thursday = week + timedelta(days=3)
+        friday = week + timedelta(days=4)
+        manual = {"from": thursday.isoformat(), "until": thursday.isoformat(), "comment": "Manual"}
+        old_short = {"from": tuesday.isoformat(), "until": thursday.isoformat(),
+                     "short_week": week.isoformat()}
+
+        periods = week_pause_periods([old_short, manual], week, {week, wednesday})
+
+        self.assertEqual(pause_until_on_day(periods, tuesday), tuesday)
+        self.assertIsNone(pause_until_on_day(periods, wednesday))
+        self.assertEqual(pause_until_on_day(periods, thursday), thursday)
+        self.assertEqual(pause_until_on_day(periods, friday), friday)
+        self.assertIn(manual, periods)
 
 
 @unittest.skipUnless(os.environ.get("VOICE_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
@@ -93,6 +116,69 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
         async with self.engine.begin() as conn:
             await conn.execute(text(f'DROP SCHEMA IF EXISTS {self.schema} CASCADE'))
         await self.engine.dispose()
+
+    async def test_confirmations_publish_and_lock_only_the_selected_department(self):
+        week = date(2026, 12, 14)
+        tuesday = week + timedelta(days=1)
+        async with self.sessions() as db:
+            manager = await db.get(User, self.uid)
+            manager.role = UserRole.MANAGER
+            other_dept = Department(name="Second department", code="SECOND")
+            db.add(other_dept)
+            await db.flush()
+            other = User(username="second_department", full_name="Second owner", email="second@example.com",
+                         password_hash="test", department_id=other_dept.id)
+            db.add(other)
+            await db.flush()
+            first = Task(title="First team", department_id=self.did, assigned_to=self.uid)
+            second = Task(title="Second team", department_id=other_dept.id, assigned_to=other.id)
+            db.add_all([first, second])
+            await db.commit()
+            await include_task(week, first.id, db, manager)
+            await include_task(week, second.id, db, manager)
+            await confirm_week(week, db, manager, self.did)
+            self.assertTrue(first.pause_periods)
+            self.assertFalse(second.pause_periods)
+            saved = await saved_assignments_by_user_day(db, week, {manager.id, other.id})
+            self.assertEqual(set(saved), {(manager.id, week)})
+            await place_task(week, second.id, PlaceTaskInput(day=tuesday, period="pm", user_id=other.id), db, manager)
+            await confirm_week(week, db, manager, other_dept.id)
+            saved = await saved_assignments_by_user_day(db, week, {manager.id, other.id})
+            self.assertEqual(set(saved), {(manager.id, week), (other.id, tuesday)})
+            await reopen_week(week, db, manager, self.did)
+            saved = await saved_assignments_by_user_day(db, week, {manager.id, other.id})
+            self.assertEqual(set(saved), {(other.id, tuesday)})
+
+    async def test_shared_px_jav_note_is_converted_one_department_at_a_time(self):
+        week = date(2026, 12, 14)
+        async with self.sessions() as db:
+            manager = await db.get(User, self.uid)
+            manager.role = UserRole.MANAGER
+            other_dept = Department(name="Notes department", code="NOTES")
+            db.add(other_dept)
+            await db.flush()
+            other = User(username="other_notes_owner", full_name="Other notes owner", email="notes@example.com",
+                         password_hash="test", department_id=other_dept.id)
+            db.add(other)
+            await db.flush()
+            note = PlanNote(content="PX JAV shared", created_by=manager.id, department_id=self.did,
+                planning_brief={"review_week": week.isoformat(), "kush_user_ids": [str(manager.id), str(other.id)]})
+            db.add(note)
+            await db.commit()
+
+            async def owners():
+                return set(await db.scalars(select(Task.assigned_to).where(Task.plan_note_origin_id == note.id,
+                                                                           Task.is_active.is_(True))))
+
+            await confirm_week(week, db, manager, self.did)
+            self.assertEqual(await owners(), {manager.id})
+            draft, = [card for card in await get_plan(week, db, manager) if card.is_note]
+            self.assertEqual([entry.user_id for entry in draft.assignments], [other.id])
+            await confirm_week(week, db, manager, other_dept.id)
+            self.assertEqual(await owners(), {manager.id, other.id})
+            saved = await saved_assignments_by_user_day(db, week, {manager.id, other.id})
+            self.assertEqual(set(saved), {(manager.id, week), (other.id, week)})
+            self.assertTrue(all(len(entries) == 1 for entries in saved.values()))
 
     async def test_confirmation_creates_per_owner_tasks_and_applies_ranges_once(self):
         week = date(2026, 12, 14)
@@ -257,7 +343,7 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             confirmation = await confirm_week(week, db, manager)
             self.assertEqual(confirmation.confirmed_by_name, manager.full_name)
             stored = await get_week(week, db, manager)
-            self.assertEqual(stored.confirmation.confirmed_at, confirmation.confirmed_at)
+            self.assertEqual(stored.department_confirmations[self.did].confirmed_at, confirmation.confirmed_at)
             self.assertEqual(stored.points[0].task_id, task_id)
             self.assertEqual((await confirm_week(week, db, manager)).confirmed_at, confirmation.confirmed_at)
             with self.assertRaises(HTTPException) as locked:

@@ -3,6 +3,7 @@ import { formatDateDMY, formatDateTimeDMY } from "@/lib/dates"
 export type ShortPlanOutputItem = { text: string; fill?: string }
 export type ShortPlanOutputSection = {
   name: string
+  status?: string
   columns: string[]
   rows: { day: string; period: string; kind: "SYS" | "FT" | "PRJK" | "TAK EXT"; cells: ShortPlanOutputItem[][] }[]
 }
@@ -67,7 +68,7 @@ export function printShortPlan({ week, weekEnd, author, status, sections }: Shor
     for (let offset = 0; offset < section.columns.length; offset += columnsPerPage) {
       const block = doc.createElement("section")
       const heading = doc.createElement("h2")
-      heading.textContent = section.name
+      heading.textContent = [section.name, section.status].filter(Boolean).join(" · ")
       const table = doc.createElement("table")
       const headers = table.createTHead().insertRow()
       const names = section.columns.slice(offset, offset + columnsPerPage)
@@ -179,7 +180,7 @@ export function createShortPlanPng({ week, weekEnd, status, sections }: ShortPla
         const height = Math.max(32, ...entries.map((items) => items.reduce((sum, item) => sum + item.lines.length * lineHeight + 6, 8)))
         return { entries, height }
       })
-      chunks.push({ name: section.name, widths, rows: measuredRows })
+      chunks.push({ name: [section.name, section.status].filter(Boolean).join(" · "), widths, rows: measuredRows })
     }
     return chunks
   })

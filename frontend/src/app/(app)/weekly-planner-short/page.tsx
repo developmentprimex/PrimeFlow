@@ -30,7 +30,7 @@ import { fetchUsersLookupCached } from "@/lib/users-cache"
 
 type Point = { point: number; decision: "check" | "o" | "x" | null; owner: string | null; due_date: string | null; task_id: string | null; task_title: string | null }
 type Comment = { id: string; point: number; author_name: string; body: string; created_at: string }
-type Week = { questions: string[]; points: Point[]; comments: Comment[]; confirmation: ShortWeekConfirmation }
+type Week = { questions: string[]; points: Point[]; comments: Comment[]; department_confirmations: Record<string, ShortWeekConfirmation> }
 type RecordedDiscussion = {
   meeting_id: string
   started_at: string
@@ -1125,7 +1125,7 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
                       key={number}
                       entries={entries}
                       result={findings[number]}
-                      canDecide={canDecide && Boolean(data.confirmation) && !data.confirmation?.confirmed_at}
+                      canDecide={canDecide}
                       path={path}
                       week={week}
                       apiFetch={apiFetch}
@@ -1156,7 +1156,7 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
       </TabsContent>
       <TabsContent value="plan" forceMount className="min-w-0 data-[state=inactive]:hidden">
         <WeeklyPlannerShortPlan week={week}
-          confirmation={data?.confirmation} canManage={canDecide} selectionRevision={selectionRevision}
+          confirmations={data?.department_confirmations} canManage={canDecide} selectionRevision={selectionRevision}
           pxJavNotes={findings[8] === "error" ? "error" : Array.isArray(findings[8]) ? findings[8].map(({ id, label, note }) => ({
             id, label, thisWeek: Boolean(note && pxJavReviewWeek(note, planningWeek) === week),
           })) : undefined}
@@ -1164,7 +1164,9 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
             const saved = await request<PlanNote>(apiFetch, `/plan-notes/${id}`)
             applyNoteUpdate(id, { planning_brief: saved.planning_brief })
           }}
-          onConfirmation={(confirmation) => setData((current) => current && { ...current, confirmation })}
+          onConfirmation={(id, confirmation) => setData((current) => current && {
+            ...current, department_confirmations: { ...current.department_confirmations, [id]: confirmation },
+          })}
           externalMeetings={shortMeetingBatch?.revision === findingsRevision ? shortMeetingBatch.results : undefined} />
       </TabsContent>
     </>

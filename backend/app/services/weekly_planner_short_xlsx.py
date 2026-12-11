@@ -28,6 +28,7 @@ class PlanRow(BaseModel):
 
 class PlanSection(BaseModel):
     name: Label
+    status: Label | None = None
     columns: list[Label] = Field(min_length=1, max_length=200)
     rows: list[PlanRow] = Field(max_length=14)
 
@@ -72,7 +73,7 @@ def build_short_plan_xlsx(week: date, plan: ShortPlanWorkbook) -> bytes:
         write_text(ws["A1"], f"Weekly Planner Short · {week:%d.%m.%Y}")
         ws["A1"].font = Font(bold=True, size=16)
         ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=width)
-        write_text(ws["A2"], " · ".join(filter(None, (section.name, plan.status))))
+        write_text(ws["A2"], " · ".join(filter(None, (section.name, section.status or plan.status))))
 
         for column, label in enumerate(["Dita", "Koha", *section.columns], start=1):
             cell = ws.cell(3, column)

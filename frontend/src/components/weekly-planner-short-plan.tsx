@@ -724,15 +724,15 @@ export function ShortTaskPicker({ week, linking = false, busy = false, revision 
   )
 }
 
-export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onPxJavPlaced, confirmation, canManage, onConfirmation,
+export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onPxJavPlaced, confirmations, canManage, onConfirmation,
   selectionRevision }: {
   week: string
   externalMeetings?: ShortExternalMeeting[] | "error"
   pxJavNotes?: SidebarNote[] | "error"
   onPxJavPlaced: (id: string) => Promise<void>
-  confirmation: ShortWeekConfirmation | undefined
+  confirmations: Record<string, ShortWeekConfirmation> | undefined
   canManage: boolean
-  onConfirmation: (confirmation: ShortWeekConfirmation) => void
+  onConfirmation: (departmentId: string, confirmation: ShortWeekConfirmation) => void
   selectionRevision: number
 }) {
   const { apiFetch, user } = useAuth()
@@ -763,10 +763,11 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
   } : null
   const cellNoteDueTooEarly = Boolean(cellNote?.due.day && cellNoteLastSlot && slotKey(cellNote.due) < slotKey(cellNoteLastSlot))
   const [notePlacement, setNotePlacement] = useState<{ note: SidebarNote; ownerId: string; slot: Slot } | null>(null)
-  const readOnly = !confirmation || Boolean(confirmation.confirmed_at)
   const [pending, setPending] = useState<string | null>(null)
   const [taskOwnerId, setTaskOwnerId] = useState("")
   const [selectedDepartment, setSelectedDepartment] = useState("")
+  const departmentReadOnly = (id: string | null | undefined) => !confirmations || Boolean(id && confirmations[id]?.confirmed_at)
+  const readOnly = departmentReadOnly(selectedDepartment)
   const [departmentPickerOpen, setDepartmentPickerOpen] = useState(false)
   const planRef = useRef<HTMLElement>(null)
   const tableAreaRef = useRef<HTMLDivElement>(null)
@@ -900,7 +901,8 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
   }
 
   async function move(target: MoveTarget, slot: Slot, removeSlot = false) {
-    if (pending || readOnly || (!removeSlot && target.slot && slotKey(target.slot) === slotKey(slot))) return
+    if (pending || departmentReadOnly(target.column.split(":")[0])
+        || (!removeSlot && target.slot && slotKey(target.slot) === slotKey(slot))) return
     const source = !removeSlot && !target.append ? target.range : undefined
     const range = removeSlot ? slot : dragDestination(target, slot, weekSlots(weekDays(week)))
     if (!range) {
@@ -938,7 +940,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
   async function saveCellNote(event: React.FormEvent) {
     event.preventDefault()
     if (!cellNote || !cellNote.startPeriods.length || !cellNote.content.trim() || !days.includes(cellNote.startDay) ||
-        cellNoteDueTooEarly || pending || readOnly) return
+        cellNoteDueTooEarly || pending || departmentReadOnly(roster.find(({ id }) => id === cellNote.ownerId)?.department_id)) return
     setPending(cellNote.id)
     try {
       const response = await apiFetch(`${root(week)}/plan/px-notes`, {
@@ -961,7 +963,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
   }
 
   async function placeCurrentTask(target: SidebarTask, slot: Slot) {
-    if (pending || readOnly) return
+    if (pending || departmentReadOnly(target.column.split(":")[0])) return
     setPending(target.taskId)
     try {
       const response = await apiFetch(`${root(week)}/plan/tasks/${target.taskId}/slot`, {
@@ -981,7 +983,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
   }
 
   async function placePxJavNote(noteId: string, ownerId: string, slot: Slot) {
-    if (pending || readOnly || !ownerId) return
+    if (pending || !ownerId || departmentReadOnly(roster.find(({ id }) => id === ownerId)?.department_id)) return
     setPending(noteId)
     try {
       const response = await apiFetch(`${root(week)}/plan/px-jav-notes/${noteId}`, {
@@ -1002,18 +1004,20 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
     }
   }
 
-  async function changeConfirmation() {
-    if (!confirmation || pending || (confirmation.confirmed_at && !canManage)) return
-    setPending("confirmation")
+  async function changeConfirmation(departmentId: string) {
+    if (!confirmations || pending || (!canManage && user?.department_id !== departmentId)) return
+    const confirmed = Boolean(confirmations[departmentId]?.confirmed_at)
+    if (confirmed && !canManage) return
+    setPending(departmentId)
     try {
-      const response = await apiFetch(`${root(week)}/confirmation`, {
-        method: confirmation.confirmed_at ? "DELETE" : "PUT",
+      const response = await apiFetch(`${root(week)}/confirmation?department_id=${encodeURIComponent(departmentId)}`, {
+        method: confirmed ? "DELETE" : "PUT",
       })
       if (!response.ok) {
         const error = await response.json().catch(() => null)
         throw new Error(typeof error?.detail === "string" ? error.detail : "Statusi i javës nuk u ruajt.")
       }
-      onConfirmation(await response.json() as ShortWeekConfirmation)
+      onConfirmation(departmentId, await response.json() as ShortWeekConfirmation)
       setRevision((value) => value + 1)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Statusi i javës nuk u ruajt.")
@@ -1081,18 +1085,22 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
       const rows = [...department.rows, ...extraDays.map((day): DayRow => ({ day, periods: { am: new Map(), pm: new Map() } }))]
       return { ...department, rows }
     })
-  const outputReady = Boolean(confirmation && !loading && !failed && !tableFailed && leaveBlocks !== null && pending === null)
+  const outputReady = Boolean(confirmations && !loading && !failed && !tableFailed && leaveBlocks !== null && pending === null)
   const canPrint = outputReady && visibleSections.length > 0
   const canOutput = outputReady && externalMeetings !== undefined && Boolean(visibleSections.length || showMeetingSidebar)
-  const confirmationLabel = confirmation?.confirmed_at
-    ? ["Konfirmuar", confirmation.confirmed_by_name, confirmationFormat.format(new Date(confirmation.confirmed_at))].filter(Boolean).join(" · ")
-    : "Draft"
+  function confirmationLabel(departmentId: string) {
+    const confirmation = confirmations?.[departmentId]
+    return confirmation?.confirmed_at
+      ? ["Konfirmuar", confirmation.confirmed_by_name, confirmationFormat.format(new Date(confirmation.confirmed_at))].filter(Boolean).join(" · ")
+      : "Draft"
+  }
 
   function buildOutput(format: "print" | "excel" | "png"): ShortPlanOutput {
     const usePrintLayout = format !== "excel"
     const kinds = ["SYS", "FT", "PRJK"] as const
     const calendar = visibleSections.map((department) => ({
       name: department.name,
+      status: confirmationLabel(department.id),
       columns: department.columns.map(([, name]) => name),
       rows: department.rows.filter((row) => format !== "print" || days.includes(row.day)).flatMap((row) => periods.flatMap((period) => {
         const cells = department.columns.map(([id]) => {
@@ -1148,7 +1156,8 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
         return { name: title, columns: ["Takimi"], rows: [...bySlot.values()] }
       })
     return { week, weekEnd: days[4], author: user?.full_name || user?.username || "",
-      status: confirmationLabel, sections: [...calendar, ...extraMeetings] }
+      status: ownerDepartmentId ? confirmationLabel(ownerDepartmentId) : "Konfirmim sipas departamentit",
+      sections: [...calendar, ...extraMeetings] }
   }
 
   async function exportExcel() {
@@ -1253,9 +1262,10 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
       ? section.columns.some(([id]) => id === assignment.user_id)
       : section.id === (entry.task.department_id || (entry.task.is_note ? noteSection : null)))
     const column = cell?.column ?? (section ? `${section.id}:${assignment.user_id ?? ""}` : null)
-    const target = !readOnly && column !== null
+    const locked = departmentReadOnly(column?.split(":")[0])
+    const target = !locked && column !== null
       ? { task: entry.task, assignment, column, slot: cell?.slot, range: entry.range } : null
-    const onRemove = readOnly || (!cell && assignment.automatic) ? undefined : () => {
+    const onRemove = locked || (!cell && assignment.automatic) ? undefined : () => {
       if (target && cell) void move(target, cell.slot, true)
       else void update(entry.task, selectionKey(entry.task))
     }
@@ -1264,7 +1274,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
       onDragStart={markDrag} onDragEnd={() => markDrag(null)}
       onMove={(target, slot) => void move(target, slot)}
       onEditTask={(id) => void openTaskEditor(id)} onNoteType={(_, type) => void saveCardOptions(entry, { note_task_type: type })}
-      onAddAssignees={!readOnly && entry.status !== "DONE" ? () => {
+      onAddAssignees={!locked && entry.status !== "DONE" ? () => {
         setNewAssignees([])
         setAssigneeCard(entry)
       } : undefined}
@@ -1283,7 +1293,8 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
             <DialogDescription>Detyra shtohet te personat e zgjedhur me të njëjtat intervale.</DialogDescription>
           </DialogHeader>
           <PxJavUserPicker users={roster.filter((person) => person.is_active && !person.weekly_planner_hidden
-            && person.department_id && !assigneeCard.task.assignments.some((assignment) => assignment.user_id === person.id))}
+            && person.department_id && !departmentReadOnly(person.department_id)
+            && !assigneeCard.task.assignments.some((assignment) => assignment.user_id === person.id))}
             selected={newAssignees} label="Persona të tjerë" placeholder="Zgjidh personat" disabled={pending !== null} onChange={setNewAssignees} />
           <Button type="button" disabled={pending !== null || !newAssignees.length}
             onClick={() => void saveCardOptions(assigneeCard, { add_user_ids: newAssignees })}>Cakto detyrën</Button>
@@ -1292,9 +1303,6 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 id="confirmed-week-plan-title" className="text-lg font-semibold">Plani i javës</h2>
-          {confirmation && <p role="status" className="text-sm text-muted-foreground">
-            {confirmationLabel}
-          </p>}
         </div>
         <div className="flex flex-wrap items-end gap-2">
           <div className="space-y-1.5">
@@ -1329,12 +1337,8 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
           {!readOnly && <Button type="button" size="sm" variant="outline" disabled={pending !== null} onClick={() => setOpen(true)}>
             <Plus aria-hidden="true" /> Shto detyrë ekzistuese
           </Button>}
-          {confirmation && !confirmation.confirmed_at && <Button asChild size="sm" variant="outline">
+          {confirmations && <Button asChild size="sm" variant="outline">
             <Link href={`/weekly-planner?short_preview=${week}`}>Parapamje në Weekly Planner</Link>
-          </Button>}
-          {confirmation && (!confirmation.confirmed_at || canManage) && <Button type="button" size="sm" onClick={() => void changeConfirmation()}
-            disabled={pending !== null || (!confirmation.confirmed_at && (loading || failed || tableFailed || !cards.length || unplaced.length > 0))}>
-            {confirmation.confirmed_at ? "Rihap javën" : "Konfirmo javën"}
           </Button>}
         </div>
       </div>
@@ -1343,15 +1347,9 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
         Detyrat e tjera pa orar shfaqen të hënën AM.
         Tërhiq “Shto interval” për një vendosje tjetër dhe zgjate nga këndi blu.
       </p>}
-      {confirmation && <p className="text-sm text-muted-foreground">
-        {confirmation.confirmed_at
-          ? "Intervalet e ruajtura shfaqen në Weekly Planner me etiketën “Nga Short”."
-          : "Konfirmimi ruan Start Date dhe progresin e detyrave ekzistuese. Detyrat e reja ose pa Start Date marrin nisjen nga intervali i parë. Ditët pa interval pas nisjes marrin pauzë brenda kësaj jave. Intervalet shfaqen në Weekly Planner me etiketën “Nga Short”."}
+      {confirmations && <p className="text-sm text-muted-foreground">
+        Konfirmo secilin departament veçmas. Intervalet e departamenteve të konfirmuara shfaqen në Weekly Planner me etiketën “Nga Short”.
       </p>}
-      {confirmation && !confirmation.confirmed_at && !tableFailed && unplaced.length > 0 &&
-        <p className="text-sm text-muted-foreground">Cakto orarin për të gjitha detyrat në listën “Pa planifikuar” para konfirmimit.</p>}
-      {confirmation?.confirmed_at && !tableFailed && unplaced.length > 0 &&
-        <p className="text-sm text-muted-foreground">Ka detyra pa orar. Java duhet të rihapet për t’i planifikuar.</p>}
       {loading && <p role="status" className="text-sm text-muted-foreground">Duke ngarkuar planin…</p>}
       {failed && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
         Plani nuk u ngarkua.<Button type="button" size="sm" variant="outline" onClick={() => setRevision((value) => value + 1)}>Provo përsëri</Button>
@@ -1372,9 +1370,22 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
             </ul>
           </section>}
           {visibleSections.map((department) => {
+            const locked = departmentReadOnly(department.id)
+            const isDepartment = departmentOptions.some(({ id }) => id === department.id)
+            const canConfirm = isDepartment && confirmations && (canManage || user?.department_id === department.id)
             return (
                 <div key={department.id} className="min-w-0 space-y-2">
-                  <h3 className="font-semibold">{department.name}</h3>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-semibold">{department.name}</h3>
+                      {isDepartment && confirmations && <p role="status" className="text-sm text-muted-foreground">{confirmationLabel(department.id)}</p>}
+                    </div>
+                    {canConfirm && (!locked || canManage) && <Button type="button" size="sm"
+                      disabled={pending !== null || loading || failed || tableFailed}
+                      onClick={() => void changeConfirmation(department.id)}>
+                      {locked ? "Rihap departamentin" : "Konfirmo departamentin"}
+                    </Button>}
+                  </div>
                   <div className="max-w-full overflow-x-auto rounded-lg border">
                     <table className="w-full table-fixed border-collapse text-sm" style={{ minWidth: 116 + department.columns.length * 128 }}
                       aria-label={`Plani Short · ${department.name}`}>
@@ -1407,14 +1418,14 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
                                   const cellKey = meetingCell(row.day, period, id)
                                   const leave = leaveCells.get(cellKey)
                                   const onLeave = Boolean(leave)
-                                  const canCreateNote = Boolean(id && isWorkday && !readOnly && !pending && !onLeave &&
+                                  const canCreateNote = Boolean(id && isWorkday && !locked && !pending && !onLeave &&
                                     (canManage || user?.department_id === department.id))
                                   const openCellNote = () => setCellNote({
                                     id: crypto.randomUUID(), ownerId: id, ownerName: name, startDay: slot.day, startPeriods: [period],
                                     due: { day: "", period }, content: "",
                                   })
                                   const acceptsDrag = (target: DragTarget | null): target is DragTarget => Boolean(
-                                    target && !readOnly && isWorkday && !pending &&
+                                    target && !locked && isWorkday && !pending &&
                                     ("taskId" in target && target.kind === "px_jav" ? id : target.column === column) &&
                                     ("taskId" in target || !target.slot || slotKey(target.slot) !== slotKey(dragSlot(target, slot))) &&
                                     !leaveCells.has(meetingCell(dragSlot(target, slot).day, dragSlot(target, slot).period, id)),
@@ -1559,7 +1570,8 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
               </select>
             </div>
             {pickedOwner && <CurrentTaskList key={pickedOwner.id} apiFetch={apiFetch} owner={pickedOwner} week={week}
-              days={days} planned={plannedTaskIds} busy={pending !== null} readOnly={readOnly} onDrag={markDrag}
+              days={days} planned={plannedTaskIds} busy={pending !== null}
+              readOnly={departmentReadOnly(pickedOwner.department_id)} onDrag={markDrag}
               onPlace={(target, slot) => void placeCurrentTask(target, slot)} />}
           </section>
           {showMeetingSidebar && <ExternalMeetingSidebar shared={sharedMeetings} outside={loading ? [] : outsideMeetings} />}
@@ -1596,7 +1608,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
             className="rounded-md border border-input bg-background p-2 text-sm"
             onChange={(event) => setNotePlacement({ ...notePlacement, ownerId: event.target.value })}>
             <option value="">Zgjidh personin</option>
-            {sections.map((department) => <optgroup key={department.id} label={department.name}>
+            {sections.filter(({ id }) => !departmentReadOnly(id)).map((department) => <optgroup key={department.id} label={department.name}>
               {department.columns.filter(([id]) => id).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
             </optgroup>)}
           </select>

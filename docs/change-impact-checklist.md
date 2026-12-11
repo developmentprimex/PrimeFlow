@@ -796,6 +796,19 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   fundit të përfshirë dhe komentin. Formulari dhe API-ja kërkojnë vetëm
   komentin, edhe për kopjet e PX Notes/PX JAV.
 
+  Weekly Planner Short shton pauzë për një ditë pune pa interval AM ose PM
+  pas ditës së parë të planifikuar, deri të premten përfshirë. Due Date
+  nuk kufizon pauzën automatike. Konfirmimi rillogarit intervalet me `short_week` të
+  javës. Pauzat manuale ruhen. Pamjet dhe raportet që lexojnë
+  `tasks.pause_periods` pasqyrojnë këto intervale për datën e shfaqur.
+  Konfirmimi dhe rihapja bëhen veçmas sipas departamentit të përgjegjësit.
+  Weekly Planner shfaq intervalet «Nga Short» për departamentet e
+  konfirmuara. Parapamja përfshin edhe draftet. Printimi, Excel dhe PNG i
+  Short shfaqin statusin sipas departamentit. Provo të konfirmosh dhe
+  rihapësh dy departamente në të njëjtën javë. Për një detyrë me të njëjtën
+  ID në disa departamente, pauza e përbashkët llogaritet pasi të jenë
+  konfirmuar departamentet e përgjegjësve.
+
   Heqja e pauzës ruan sqarimin e ditëve të mëparshme. Raportet dhe eksportet
   shfaqin komentin e intervalit që mbulon datën e raportit dhe arsyen kur
   ajo është ruajtur.

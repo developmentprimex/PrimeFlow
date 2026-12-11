@@ -21,11 +21,12 @@ def test_short_workbook_keeps_slots_departments_and_plain_text():
                     {"day": "E hënë", "period": "PM", "cells": [[], [{"text": "Shënim PX JAV"}]]},
                 ],
             },
-            {"name": "Finance", "columns": ["Sara"], "rows": []},
+            {"name": "Finance", "status": "Konfirmuar", "columns": ["Sara"], "rows": []},
         ],
     })
     workbook = load_workbook(BytesIO(build_short_plan_xlsx(date(2026, 12, 14), plan)))
     assert workbook.sheetnames == ["Development", "Finance"]
+    assert workbook["Finance"]["A2"].value == "Finance · Konfirmuar"
     ws = workbook["Development"]
     assert ws["A2"].value == "Development · Draft"
     assert [ws["B4"].value, ws["B6"].value] == ["AM", "PM"]

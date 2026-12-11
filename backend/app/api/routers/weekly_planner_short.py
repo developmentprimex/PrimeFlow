@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.access import ensure_department_access
 from app.api.deps import get_current_user, require_manager_or_admin
 from app.config import settings
 from app.db import get_db
@@ -100,6 +101,7 @@ class WeekOut(BaseModel):
     points: list[PointOut]
     comments: list[CommentOut]
     confirmation: WeekConfirmation
+    department_confirmations: dict[uuid.UUID, WeekConfirmation]
 
 
 class TranscriptDiscussion(BaseModel):
@@ -197,7 +199,7 @@ async def place_task(
 ):
     if not 0 <= (payload.day - week_start).days <= 4:
         raise HTTPException(422, "Zgjidh një ditë pune brenda javës.")
-    await plan.require_draft(db, week_start)
+    await plan.require_draft(db, week_start, user_ids=[payload.user_id])
     task = await db.scalar(select(Task).where(
         Task.id.in_(plan.active_tasks_for(payload.user_id).with_only_columns(Task.id).where(Task.id == task_id)),
     ))
@@ -248,7 +250,7 @@ async def create_cell_note(
     due = plan.note_slot_date(payload.due or last, end=True)
     if due < plan.note_slot_date(last):
         raise HTTPException(422, "Afati duhet të jetë pas intervalit të zgjedhur.")
-    await plan.require_draft(db, week_start)
+    await plan.require_draft(db, week_start, user_ids=[payload.user_id])
     selection_id = (week_start, "px_note", payload.id)
     existing = await db.get(GaNote, payload.id)
     if existing:
@@ -291,6 +293,12 @@ async def include_note(
     if note is None:
         raise HTTPException(404, "Shënimi PX JAV nuk u gjet.")
     ids = list(dict.fromkeys(payload.user_ids))
+    existing = await db.get(WeeklyPlannerShortSelection, (week_start, "px_jav", note_id))
+    previous_owners = plan.Placement.model_validate(existing.placement or {}).note_assignee_ids if existing else None
+    if previous_owners is None:
+        previous_owners = (await plan.automatic_px_jav_owners(db, week_start)).get(note_id, [])
+    affected = set(ids) if payload.slot else set(ids).symmetric_difference(previous_owners)
+    await plan.require_draft(db, week_start, user_ids=affected)
     if payload.slot:
         from app.api.routers.plan_notes import _ensure_note_access
 
@@ -308,8 +316,9 @@ async def include_note(
     names = {entry.id: entry.full_name or entry.username or entry.email for entry in users}
     if len(names) != len(ids):
         raise HTTPException(422, "Zgjidh përgjegjës që shfaqen në planin Short.")
-    await plan.add_selection(db, week_start, "px_jav", note_id)
-    selection = await db.get(WeeklyPlannerShortSelection, (week_start, "px_jav", note_id), with_for_update=True)
+    await plan.add_selection(db, week_start, "px_jav", note_id, check_departments=False)
+    selection = await db.get(WeeklyPlannerShortSelection, (week_start, "px_jav", note_id),
+                             with_for_update=True, populate_existing=True)
     placement = plan.Placement.model_validate(selection.placement or {})
     if payload.slot:
         owner = ids[0]
@@ -357,6 +366,10 @@ async def update_card_options(
                    and entry.user_id == payload.user_id), None) if card else None
     if card is None or source is None:
         raise HTTPException(404, "Karta nuk u gjet në plan.")
+    await plan.require_draft(db, week_start,
+        department_ids={entry.department_id for entry in card.assignments}
+        if "note_task_type" in payload.model_fields_set else {source.department_id},
+        user_ids=payload.add_user_ids)
     interval = plan.entry_range(card, source, week_start)
     requested_ids = set(payload.add_user_ids)
     people = (await db.scalars(select(User).where(
@@ -372,7 +385,7 @@ async def update_card_options(
         if note is None or note.status == GaNoteStatus.CLOSED:
             raise HTTPException(409, "Shënimi nuk është më i hapur.")
         await (check_plan_note if is_plan_note else check_ga_note)(note, user, db)
-        await plan.add_selection(db, week_start, kind, reference_id)
+        await plan.add_selection(db, week_start, kind, reference_id, check_departments=False)
         row = await db.get(WeeklyPlannerShortSelection, (week_start, kind, reference_id), with_for_update=True)
         placement = plan.Placement.model_validate(row.placement or {})
         current_ids = [entry.user_id for entry in card.assignments if entry.user_id is not None]
@@ -505,6 +518,7 @@ async def move_assignment(
                        if entry.task_id == payload.task_id and entry.user_id == payload.user_id), None)
     if assignment is None:
         raise HTTPException(404, "Përgjegjësi i detyrës nuk u gjet.")
+    await plan.require_draft(db, week_start, department_ids=[assignment.department_id])
     if row is None:
         await db.execute(insert(WeeklyPlannerShortSelection).values(
             week_start=week_start, kind=kind, reference_id=reference_id, placement=placement.model_dump(mode="json"),
@@ -544,6 +558,11 @@ async def exclude_task(
     user: Annotated[User, Depends(get_current_user)],
 ):
     await plan.require_draft(db, week_start)
+    cards = await plan.cards_for_week(db, week_start)
+    await plan.require_draft(db, week_start, department_ids={
+        entry.department_id for card in cards if (card.kind, card.reference_id) == (kind, reference_id)
+        for entry in card.assignments
+    })
     if kind == "px_note":
         row = await db.get(WeeklyPlannerShortSelection, (week_start, kind, reference_id))
         if row:
@@ -582,6 +601,7 @@ async def get_week(
         points=[PointOut.model_validate(row).model_copy(update={"task_title": titles.get(row.task_id)}) for row in points],
         comments=[CommentOut.model_validate(row) for row in comments],
         confirmation=WeekConfirmation.model_validate(week) if week else WeekConfirmation(),
+        department_confirmations=(week.department_confirmations or {}) if week else {},
     )
 
 
@@ -590,17 +610,27 @@ async def confirm_week(
     week_start: Annotated[date, Depends(monday)],
     db: Annotated[AsyncSession, Depends(get_db)],
     user: Annotated[User, Depends(get_current_user)],
+    department_id: Annotated[uuid.UUID | None, Query()] = None,
 ):
+    department_id = department_id or user.department_id
+    if department_id is None:
+        raise HTTPException(422, "Zgjidh departamentin për konfirmim.")
+    ensure_department_access(user, department_id)
     week = await plan.lock_week(db, week_start)
     notifications = []
-    if week.confirmed_at is None:
-        if problem := await plan.confirmation_problem(db, week_start):
+    confirmations = dict(week.department_confirmations or {})
+    key = str(department_id)
+    if key not in confirmations:
+        cards = await plan.cards_for_week(db, week_start)
+        if problem := await plan.confirmation_problem(db, week_start, department_id, cards):
             raise HTTPException(409, problem)
-        notifications = await apply_confirmed_week(db, week_start, user)
-        week.confirmed_at = datetime.now(timezone.utc)
-        week.confirmed_by = user.id
-        week.confirmed_by_name = user.full_name
-    result = WeekConfirmation.model_validate(week)
+        notifications = await apply_confirmed_week(db, week_start, user, department_id, cards, set(confirmations) | {key})
+        confirmations[key] = {
+            "confirmed_at": datetime.now(timezone.utc).isoformat(), "confirmed_by": str(user.id),
+            "confirmed_by_name": user.full_name,
+        }
+        week.department_confirmations = confirmations
+    result = WeekConfirmation.model_validate(confirmations[key])
     await db.commit()
     for notification in notifications:
         try:
@@ -615,11 +645,15 @@ async def reopen_week(
     week_start: Annotated[date, Depends(monday)],
     db: Annotated[AsyncSession, Depends(get_db)],
     user: Annotated[User, Depends(require_manager_or_admin)],
+    department_id: Annotated[uuid.UUID | None, Query()] = None,
 ):
+    department_id = department_id or user.department_id
+    if department_id is None:
+        raise HTTPException(422, "Zgjidh departamentin për rihapje.")
+    ensure_department_access(user, department_id)
     week = await plan.lock_week(db, week_start)
-    week.confirmed_at = None
-    week.confirmed_by = None
-    week.confirmed_by_name = None
+    week.department_confirmations = {key: value for key, value in (week.department_confirmations or {}).items()
+                                     if key != str(department_id)}
     await db.commit()
     return WeekConfirmation()
 
