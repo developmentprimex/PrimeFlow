@@ -5,7 +5,7 @@ import { meetingTranslator } from "@/lib/meeting-notes-language"
 import * as React from "react"
 import Link from "next/link"
 import { recordingKindLabel } from "@/lib/recording-types"
-import { useParams, useSearchParams } from "next/navigation"
+import { useParams, useRouter, useSearchParams } from "next/navigation"
 import { ImagePlus, Mic } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/lib/auth"
@@ -37,6 +37,7 @@ export default function MeetingPage() {
 
 function MeetingDetailPage() {
   const { id } = useParams<{ id: string }>()
+  const router = useRouter()
   const searchParams = useSearchParams()
   const requestedDate = searchParams.get("date")
   const { apiFetch } = useAuth()
@@ -54,7 +55,7 @@ function MeetingDetailPage() {
     : dates.filter((day) => day <= detail.today).at(-1) || dates[0] || detail.today) : null
   const [notes, setNotes] = React.useState<MeetingNote[]>([])
   const [sharedPage, setSharedPage] = React.useState<MeetingNotePageDetail | null>(null)
-  const [sessionOnly, setSessionOnly] = React.useState(false)
+  const sessionOnly = searchParams.get("notes") === "session"
   const [newPageTitle, setNewPageTitle] = React.useState<string | null>(null)
   const [savingPage, setSavingPage] = React.useState(false)
   const [error, setError] = React.useState("")
@@ -132,9 +133,17 @@ function MeetingDetailPage() {
   const changeSession = (day: string) => {
     const url = new URL(window.location.href)
     url.searchParams.set("date", day)
+    if (pageId && detail && day < detail.today) url.searchParams.set("notes", "session")
     url.hash = ""
     window.history.replaceState(null, "", url)
     setSelected(new Set())
+  }
+
+  const setSessionOnly = (enabled: boolean) => {
+    const url = new URL(window.location.href)
+    if (enabled) url.searchParams.set("notes", "session")
+    else url.searchParams.delete("notes")
+    window.history.replaceState(null, "", url)
   }
 
   const replaceNote = (note: MeetingNote) => setNotes((current) => current.map((item) => item.id === note.id ? note : item))
@@ -278,6 +287,10 @@ function MeetingDetailPage() {
   const selectableCount = notes.filter((note) => selected.has(note.id)).length
   const mixedSelection = new Set(notes.filter((note) => selected.has(note.id)).map((note) => note.meeting_id)).size > 1
   const pageTitle = detail.note_pages?.find((page) => page.id === pageId)?.title
+  const linkedSessions = loadingNotes ? [] : sharedPage?.linked_sessions ?? []
+  const linkedHref = (item: (typeof linkedSessions)[number]) => `/meetings/${item.meeting_id}?date=${item.date}&notes=session`
+  const previousSession = session ? linkedSessions.filter((item) => item.date < session).at(-1) : undefined
+  const nextSession = session ? linkedSessions.find((item) => item.date > session) : undefined
 
   return <div className="min-w-0 w-full space-y-2">
     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -297,6 +310,21 @@ function MeetingDetailPage() {
               {dmy(s.date)}{s.is_today ? (english ? " · Today" : " · Sot") : ""}
             </button>)}
           </div>
+          {linkedSessions.length > 1 && session && <div className="flex flex-wrap items-center gap-2">
+            {previousSession && <Button asChild size="sm" variant="outline">
+              <Link href={linkedHref(previousSession)}>{english ? "Previous session" : "Seanca e mëparshme"} · {dmy(previousSession.date)}</Link>
+            </Button>}
+            <select aria-label={english ? "Linked sessions" : "Seancat e lidhura"}
+              className="h-8 rounded-md border bg-background px-2 text-xs" value={`/meetings/${id}?date=${session}&notes=session`}
+              onChange={(event) => router.push(event.target.value)}>
+              {linkedSessions.map((item) => <option key={linkedHref(item)} value={linkedHref(item)}>
+                {dmy(item.date)}{item.title !== detail.meeting.title ? ` · ${item.title}` : ""}
+              </option>)}
+            </select>
+            {nextSession && <Button asChild size="sm" variant="outline">
+              <Link href={linkedHref(nextSession)}>{english ? "Next session" : "Seanca e radhës"} · {dmy(nextSession.date)}</Link>
+            </Button>}
+          </div>}
           {canceled.length > 0 && <span className="text-xs text-muted-foreground">{t("Seancat e anuluara: shënimet e hapura kalojnë vetë te seanca e radhës.")}</span>}
         </div>
       </div>
@@ -338,7 +366,7 @@ function MeetingDetailPage() {
           </button>)}
       </div>
       {pageId && <Button type="button" size="sm" variant={sessionOnly ? "default" : "outline"} aria-pressed={sessionOnly}
-        className="h-8 rounded-full px-3 text-[13px]" onClick={() => { setSessionOnly((current) => !current); setSelected(new Set()) }}>
+        className="h-8 rounded-full px-3 text-[13px]" onClick={() => { setSessionOnly(!sessionOnly); setSelected(new Set()) }}>
         {english ? "This session" : "Kjo seancë"}
       </Button>}
       <Button type="button" size="sm" variant={showDone && !sessionOnly ? "default" : "outline"} aria-pressed={showDone && !sessionOnly}
@@ -391,6 +419,10 @@ function MeetingDetailPage() {
       <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setSelected(new Set())}>{t("Anulo")}</Button>
     </div>}
 
+    {pageId && sessionOnly && session && session < detail.today && <p className="text-xs text-muted-foreground">
+      {english ? "Items discussed in this session. Answer and status fields show their current values."
+        : "Pikat e trajtuara në këtë seancë. Përgjigjet dhe statuset shfaqin vlerat aktuale."}
+    </p>}
     {loadingNotes ? <p role="status" className="text-sm text-muted-foreground">{t("Duke ngarkuar…")}</p>
       : visibleNotes.length ? <MeetingNoteSession.Provider value={noteContext}><NotesTable notes={visibleNotes} kind={detail.kind} users={users} selected={selected}
         renderTaskActions={detail.can_review_bz && session ? (note) => <NoteTaskActions key={`${session}:${note.id}`}

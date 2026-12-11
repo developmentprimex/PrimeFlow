@@ -453,9 +453,22 @@ type LeaveItem = {
   to?: string
   note?: string
   isAllUsers?: boolean
+  isPxHoliday?: boolean
   userId?: string
 }
 type ExternalHolidayItem = { entryId?: string; title: string; date: string; note?: string }
+
+function leaveCovers(leave: LeaveItem, date: string) {
+  return date >= leave.startDate && date <= leave.endDate
+}
+
+function isFullTeamLeaveOnDate(leave: LeaveItem[], date: string, activeUserCount: number) {
+  const entries = leave.filter((entry) => leaveCovers(entry, date))
+  const coveredUsers = new Set(entries.map((entry) => entry.userId).filter(Boolean))
+  return entries.some((entry) => entry.isPxHoliday) ||
+    (activeUserCount > 0 && coveredUsers.size >= activeUserCount)
+}
+
 type InternalMeetingParticipantConflict = {
   userId: string
   userName: string
@@ -1867,7 +1880,8 @@ export default function CommonViewPage() {
 
   // Modal state
   const [modalOpen, setModalOpen] = React.useState(false)
-  const [formType, setFormType] = React.useState<"late" | "absent" | "leave" | "externalHoliday" | "problem" | "feedback">("late")
+  const [formType, setFormType] = React.useState<"late" | "absent" | "leave" | "pxHoliday" | "externalHoliday" | "problem" | "feedback">("late")
+  const formIsHoliday = formType === "pxHoliday" || formType === "externalHoliday"
   const [formPerson, setFormPerson] = React.useState("")
   const [formDate, setFormDate] = React.useState(toISODate(new Date()))
   const [formDateDisplay, setFormDateDisplay] = React.useState(toDDMMYYYY(toISODate(new Date())))
@@ -3450,7 +3464,7 @@ export default function CommonViewPage() {
   )
 
   const fetchCommonViewStage = React.useCallback(
-    async (weekStartIso: string, includeList: string[]) => {
+    async (weekStartIso: string, includeList: string[], bypassCache = false) => {
       const includeKey = (includeList.includes("tasks") ? [...includeList, "short_tasks"] : includeList).join(",")
       const freezeParam = freezeOneHSlots ? "&freeze_one_h_slots=true" : ""
       const cacheKey = [
@@ -3461,12 +3475,13 @@ export default function CommonViewPage() {
         commonDepartmentId || "all",
         freezeOneHSlots ? "freeze-1h" : "rollover-1h",
       ].join("|")
-      const cached = COMMON_VIEW_CACHE.get(cacheKey)
+      const cached = bypassCache ? undefined : COMMON_VIEW_CACHE.get(cacheKey)
       if (cached) {
         applyCommonViewPayload(cached.payload)
       }
       const headers: Record<string, string> = {}
       if (cached?.etag) headers["If-None-Match"] = cached.etag
+      if (bypassCache) headers["Cache-Control"] = "no-cache"
       const deptParam = commonDepartmentId
         ? `&department_id=${encodeURIComponent(commonDepartmentId)}`
         : "&include_all_departments=true"
@@ -3671,7 +3686,8 @@ export default function CommonViewPage() {
             if (!user) {
               user = loadedUsers.find((u) => u.id === e.created_by_user_id)
             }
-            if (commonDepartmentId && user?.department_id && user.department_id !== commonDepartmentId) {
+            const isGlobalHoliday = e.category === "PX Holiday" || e.category === "External Holiday"
+            if (!isGlobalHoliday && commonDepartmentId && user?.department_id && user.department_id !== commonDepartmentId) {
               continue
             }
             const personName = user?.full_name || user?.username || e.title || "Unknown"
@@ -3736,6 +3752,17 @@ export default function CommonViewPage() {
                 to,
                 note: note || undefined,
                 userId: e.assigned_to_user_id || e.created_by_user_id || undefined,
+              })
+            } else if (e.category === "PX Holiday") {
+              allData.leave.push({
+                entryId: e.calendar_synced ? undefined : e.id,
+                person: ALL_USERS_INITIALS,
+                startDate: date,
+                endDate: date,
+                fullDay: true,
+                note: [`Festë PX · ${e.title}`, e.description].filter(Boolean).join(" — "),
+                isAllUsers: true,
+                isPxHoliday: true,
               })
             } else if (e.category === "Annual Leave") {
               // Parse leave information from description
@@ -3814,7 +3841,7 @@ export default function CommonViewPage() {
               })
             } else if (e.category === "External Holiday") {
               allData.externalHoliday.push({
-                entryId: e.id,
+                entryId: e.calendar_synced ? undefined : e.id,
                 title: e.title,
                 date,
                 note: e.description || undefined,
@@ -4525,6 +4552,10 @@ export default function CommonViewPage() {
         return
       }
       await reloadMeetingLists()
+      if (!commonViewAggregateEnabled || !(await fetchCommonViewStage(toISODate(weekStart), ["entries"], true))) {
+        window.location.reload()
+        return
+      }
       if (showFeedback) {
         toast.success("Microsoft Calendar synchronized.")
       }
@@ -4534,7 +4565,7 @@ export default function CommonViewPage() {
     } finally {
       setSyncingExternalCalendar(false)
     }
-  }, [apiFetch, reloadMeetingLists])
+  }, [apiFetch, commonViewAggregateEnabled, fetchCommonViewStage, reloadMeetingLists, weekStart])
 
   React.useEffect(() => {
     if (!externalMeetingsOpen) return
@@ -4563,19 +4594,6 @@ export default function CommonViewPage() {
 
   // Filter helpers
   const inSelectedDates = (dateStr: string) => !selectedDates.size || selectedDates.has(dateStr)
-  const leaveCovers = (leave: LeaveItem, dateStr: string) => {
-    return dateStr >= leave.startDate && dateStr <= leave.endDate
-  }
-  const isDateFullyCovered = (dateStr: string) => {
-    const activeUserIds = users.filter((u) => u.is_active).map((u) => u.id)
-    if (!activeUserIds.length) return false
-    const coveredUsers = new Set(
-      commonData.leave
-        .filter((x) => x.userId && leaveCovers(x, dateStr))
-        .map((x) => x.userId as string)
-    )
-    return coveredUsers.size >= activeUserIds.length
-  }
   const canReorderFastTask = React.useCallback(
     (entry: FastTaskEntry | SwimlaneCell) =>
       Boolean(entry.taskId && entry.userId && !entry.isDone && (isAdmin || isManager || entry.userId === userId)),
@@ -4774,20 +4792,10 @@ export default function CommonViewPage() {
   // Filtered data
   const filtered = React.useMemo(() => {
     const datesToUse = selectedDates.size ? Array.from(selectedDates) : weekISOs
-    const activeUserIds = users.filter((u) => u.is_active).map((u) => u.id)
-    const fullyCoveredDates = new Set<string>()
-    if (activeUserIds.length) {
-      for (const dateStr of datesToUse) {
-        const coveredUsers = new Set(
-          commonData.leave
-            .filter((x) => x.userId && leaveCovers(x, dateStr))
-            .map((x) => x.userId as string)
-        )
-        if (coveredUsers.size >= activeUserIds.length) {
-          fullyCoveredDates.add(dateStr)
-        }
-      }
-    }
+    const activeUserCount = users.filter((u) => u.is_active).length
+    const fullyCoveredDates = new Set(datesToUse.filter((date) =>
+      isFullTeamLeaveOnDate(commonData.leave, date, activeUserCount)
+    ))
 
     // Match 1H SHTYPI: explicit full-day leave or a PV/MUNG range covering
     // 08:00-16:00 hides the user's work for that date.
@@ -5086,12 +5094,14 @@ export default function CommonViewPage() {
     const datesToUse = selectedDates.size ? Array.from(selectedDates) : weekISOs
     const byDate = new Map<string, LeaveItem>()
     for (const iso of datesToUse) {
-      const matching = commonData.leave.find((x) => x.isAllUsers && leaveCovers(x, iso))
+      const matching =
+        commonData.leave.find((x) => x.isPxHoliday && leaveCovers(x, iso)) ??
+        commonData.leave.find((x) => x.isAllUsers && leaveCovers(x, iso))
       if (!matching) continue
       byDate.set(iso, {
         ...matching,
         person: ALL_USERS_INITIALS,
-        entryId: undefined,
+        entryId: matching.isPxHoliday ? matching.entryId : undefined,
         startDate: iso,
         endDate: iso,
       })
@@ -6422,7 +6432,24 @@ export default function CommonViewPage() {
 
     try {
       setFormError("")
-      if ((formType === "late" || formType === "absent") && formDate && isDateFullyCovered(formDate)) {
+      if (formType === "pxHoliday") {
+        const start = fromDDMMYYYY(formDateDisplay)
+        const end = fromDDMMYYYY(formEndDateDisplay)
+        if (!start || toISODate(fromISODate(start)) !== start) {
+          setFormError("Enter a valid Date.")
+          return
+        }
+        if (formEndDateDisplay && (!end || toISODate(fromISODate(end)) !== end)) {
+          setFormError("Enter a valid Until date.")
+          return
+        }
+        if (end && end < start) {
+          setFormError("Until must be on or after Date.")
+          return
+        }
+      }
+      if ((formType === "late" || formType === "absent") && formDate &&
+          isFullTeamLeaveOnDate(commonData.leave, formDate, users.filter((u) => u.is_active).length)) {
         setFormError("All users are on leave for this date, so VONS/MUNG entries are hidden.")
         return
       }
@@ -6430,6 +6457,7 @@ export default function CommonViewPage() {
       if (formType === "late") category = "Delays"
       else if (formType === "absent") category = "Absences"
       else if (formType === "leave") category = "Annual Leave"
+      else if (formType === "pxHoliday") category = "PX Holiday"
       else if (formType === "externalHoliday") category = "External Holiday"
       else if (formType === "problem") category = "Problems"
       else category = "Requests"
@@ -6438,7 +6466,7 @@ export default function CommonViewPage() {
 
       // Find the user by name if person is selected
       let assignedUserId: string | null = null
-      if (formPerson && formType !== "feedback" && formType !== "externalHoliday" && !isAllUsersLeave) {
+      if (formPerson && formType !== "feedback" && !formIsHoliday && !isAllUsersLeave) {
         const selectedUser = users.find(
           (u) =>
             u.full_name === formPerson ||
@@ -6477,7 +6505,7 @@ export default function CommonViewPage() {
       }
       
       // Add date information
-      if (formDate && formType !== "leave" && formType !== "feedback" && formType !== "problem" && formType !== "externalHoliday") {
+      if (formDate && formType !== "leave" && formType !== "feedback" && formType !== "problem" && !formIsHoliday) {
         description = description ? `${description}\nDate: ${formDate}` : `Date: ${formDate}`
       }
       if (formType === "feedback" || formType === "problem") {
@@ -6545,13 +6573,19 @@ export default function CommonViewPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             category,
-            title: formType === "feedback" || formType === "problem" || formType === "externalHoliday" ? formTitle : formPerson || "Untitled",
+            title: formType === "feedback" || formType === "problem" || formIsHoliday ? formTitle : formPerson || "Untitled",
             description: description || null,
             entry_date: formType === "feedback" || formType === "problem" ? null : formDate || null,
-            assigned_to_user_id: formType === "externalHoliday" ? null : assignedUserId || null,
+            end_date: formType === "pxHoliday" && formEndDate ? formEndDate : undefined,
+            assigned_to_user_id: assignedUserId || null,
           }),
         })
 
+        if (formIsHoliday && !res.ok) {
+          const body = await res.json().catch(() => null)
+          setFormError(typeof body?.detail === "string" ? body.detail : "Could not save the holiday.")
+          return
+        }
         if (res.ok) {
           if (options.movePvTasks && pendingPvTaskShift) {
             const result = await movePvAffectedTasks(pendingPvTaskShift)
@@ -6568,6 +6602,7 @@ export default function CommonViewPage() {
       closeModal()
     } catch (err) {
       console.error("Failed to submit form", err)
+      if (formIsHoliday) setFormError("Could not save the holiday.")
     } finally {
       setIsSavingEntry(false)
     }
@@ -6634,14 +6669,14 @@ export default function CommonViewPage() {
         const entryIdsMarked = Array.from(
           new Set(
             commonData.leave
-              .filter((x) => x.isAllUsers && x.entryId && leaveCovers(x, dayIso))
+              .filter((x) => !x.isPxHoliday && x.isAllUsers && x.entryId && leaveCovers(x, dayIso))
               .map((x) => x.entryId as string)
           )
         )
         const entryIdsFallback = Array.from(
           new Set(
             commonData.leave
-              .filter((x) => x.entryId && leaveCovers(x, dayIso))
+              .filter((x) => !x.isPxHoliday && x.entryId && leaveCovers(x, dayIso))
               .map((x) => x.entryId as string)
           )
         )
@@ -7521,11 +7556,6 @@ export default function CommonViewPage() {
             addConflict(participant, `Vonesë — deri në ${late.until || "09:00"}`)
           }
         }
-        for (const holiday of commonData.externalHoliday) {
-          if (holiday.date === targetDate) {
-            addConflict(participant, `Festë zyrtare — ${holiday.title}`)
-          }
-        }
       }
 
       const meetingsToCheck = [
@@ -7593,7 +7623,6 @@ export default function CommonViewPage() {
     },
     [
       commonData.absent,
-      commonData.externalHoliday,
       commonData.late,
       commonData.leave,
       externalMeetings,
@@ -8337,7 +8366,7 @@ export default function CommonViewPage() {
       acc.push({
         ...x,
         person: ALL_USERS_INITIALS,
-        entryId: undefined,
+        entryId: x.isPxHoliday ? x.entryId : undefined,
       })
       return acc
     }, [] as LeaveItem[])
@@ -8359,7 +8388,7 @@ export default function CommonViewPage() {
       )
     )
     for (const item of syntheticAllUsers) {
-      const key = [item.startDate, item.endDate, "1", "", "", "", item.person].join("|")
+      const key = [item.startDate, item.endDate, "1", "", "", item.note || "", item.person].join("|")
       if (syntheticKeys.has(key)) continue
       syntheticKeys.add(key)
       leaveSource.push(item)
@@ -8373,8 +8402,8 @@ export default function CommonViewPage() {
         ? "Full day"
         : `${x.from || ""}${x.from && x.to ? "-" : ""}${x.to || ""}`.trim()
       return {
-        title: x.person,
-        subtitle: `${dateLabel} - ${timeLabel}${x.note ? ` - ${x.note}` : ""}`,
+        title: x.isPxHoliday ? x.note || "Festë PX" : x.person,
+        subtitle: `${dateLabel} - ${timeLabel}${!x.isPxHoliday && x.note ? ` - ${x.note}` : ""}`,
         dateLabel,
         accentClass: "swimlane-accent leave",
         entryId: x.entryId,
@@ -16828,7 +16857,7 @@ export default function CommonViewPage() {
                                   ×
                                 </button>
                               ) : null}
-                              {isAdmin && e.isAllUsers ? (
+                              {isAdmin && e.isAllUsers && !e.isPxHoliday ? (
                                 <button
                                   type="button"
                                   className="week-table-delete week-table-delete-red"
@@ -17936,12 +17965,13 @@ export default function CommonViewPage() {
                   <option value="late">Vonese</option>
                   <option value="absent">Mungese</option>
                   <option value="leave">Pushim Vjetor</option>
+                  <option value="pxHoliday">Festë PX</option>
                   <option value="externalHoliday">Feste Externe</option>
                   <option value="problem">Problem</option>
                   <option value="feedback">Ankese/Kerkese/Propozim</option>
             </select>
           </div>
-                  {formType !== "externalHoliday" && (
+                  {!formIsHoliday && (
                   <div className="form-row">
                     <label htmlFor="cv-person">Person</label>
                     <select
@@ -17967,14 +17997,14 @@ export default function CommonViewPage() {
                   </div>
                   )}
 
-                  {(formType === "feedback" || formType === "problem" || formType === "externalHoliday") && (
+                  {(formType === "feedback" || formType === "problem" || formIsHoliday) && (
                     <div className="form-row span-2">
-                      <label htmlFor="cv-title">{formType === "externalHoliday" ? "Holiday name" : "Title"}</label>
+                      <label htmlFor="cv-title">{formIsHoliday ? "Holiday name" : "Title"}</label>
                       <input
                         id="cv-title"
                         className="input"
                         type="text"
-                        placeholder={formType === "externalHoliday" ? "e.g. Christmas, New Year" : "e.g. Issue: server access"}
+                        placeholder={formIsHoliday ? "e.g. Christmas, New Year" : "e.g. Issue: server access"}
                         value={formTitle}
                         onChange={(e) => setFormTitle(e.target.value)}
                         required
@@ -18114,8 +18144,7 @@ export default function CommonViewPage() {
                     </div>
                   )}
 
-                  {formType === "leave" && (
-                    <>
+                  {(formType === "leave" || formType === "pxHoliday") && (
                       <div className="form-row">
                         <label htmlFor="cv-enddate">Until (optional) (DD/MM/YYYY)</label>
                         <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
@@ -18128,6 +18157,7 @@ export default function CommonViewPage() {
                             onChange={(e) => {
                               const value = e.target.value
                               setFormEndDateDisplay(value)
+                              setFormError("")
                               const isoDate = fromDDMMYYYY(value)
                               if (isoDate) {
                                 setFormEndDate(isoDate)
@@ -18141,8 +18171,10 @@ export default function CommonViewPage() {
                           <input
                             type="date"
                             value={formEndDate || ""}
+                            min={formType === "pxHoliday" ? formDate : undefined}
                             onChange={(e) => {
                               const value = e.target.value
+                              setFormError("")
                               if (value) {
                                 setFormEndDate(value)
                                 setFormEndDateDisplay(toDDMMYYYY(value))
@@ -18185,6 +18217,9 @@ export default function CommonViewPage() {
                           </svg>
                         </div>
                       </div>
+                  )}
+
+                  {formType === "leave" && (
                       <div className="form-row span-2 leave-inline attendance-time-fields">
                         <label className="checkbox leave-checkbox">
                           <input
@@ -18221,7 +18256,6 @@ export default function CommonViewPage() {
                           </div>
                         )}
                       </div>
-                    </>
                   )}
 
                   <div className="form-row span-2">

@@ -20,8 +20,8 @@ from app.models.meeting_schedule_request import (
 )
 from app.models.project import Project
 from app.models.user import User
-from app.services.microsoft_calendar_sync import is_annual_leave_title_or_categories
-from app.services.common_leave import parse_common_view_annual_leave
+from app.services.microsoft_calendar_sync import calendar_holiday_category, is_annual_leave_title_or_categories
+from app.services.common_leave import LEAVE_CATEGORIES, parse_common_view_annual_leave
 from app.schemas.meeting_scheduler import (
     MeetingScheduleConflict,
     MeetingScheduleRequestBase,
@@ -45,10 +45,10 @@ def _blocks_meeting_schedule(meeting: Meeting) -> bool:
         "out_of_window",
     }:
         return False
-    return not is_annual_leave_title_or_categories(
-        getattr(meeting, "title", None),
-        getattr(meeting, "calendar_categories", None),
-    )
+    categories = getattr(meeting, "calendar_categories", None)
+    return not (calendar_holiday_category(categories) or is_annual_leave_title_or_categories(
+        getattr(meeting, "title", None), categories,
+    ))
 
 
 def _app_timezone() -> ZoneInfo:
@@ -132,11 +132,10 @@ async def common_availability_blockers(
                 CommonEntry.category.in_([
                     CommonCategory.delays,
                     CommonCategory.absences,
-                    CommonCategory.annual_leave,
-                    CommonCategory.external_holiday,
+                    *LEAVE_CATEGORIES,
                 ]),
                 or_(
-                    CommonEntry.category == CommonCategory.external_holiday,
+                    CommonEntry.category == CommonCategory.px_holiday,
                     CommonEntry.assigned_to_user_id.in_(participant_ids),
                     CommonEntry.created_by_user_id.in_(participant_ids),
                     CommonEntry.description.ilike("%[ALL_USERS]%"),
@@ -155,11 +154,7 @@ async def common_availability_blockers(
 
     result: list[tuple[datetime, datetime]] = []
     for entry in rows:
-        if entry.category == CommonCategory.external_holiday:
-            if (entry.entry_date or entry.created_at.date()) == target_date:
-                result.append(window("00:00", "23:59"))
-            continue
-        if entry.category == CommonCategory.annual_leave:
+        if entry.category in LEAVE_CATEGORIES:
             start_date, end_date, full_day, start_time, end_time, _, _ = parse_common_view_annual_leave(entry)
             if start_date <= target_date <= end_date:
                 result.append(window("00:00", "23:59") if full_day else window(start_time or "00:00", end_time or "23:59"))
@@ -484,7 +479,7 @@ def microsoft_schedule_conflicts(
             status = str(item.get("status") or "").lower()
             if status in {"free", "unknown"}:
                 continue
-            if is_annual_leave_title_or_categories(
+            if calendar_holiday_category(item.get("categories")) or is_annual_leave_title_or_categories(
                 item.get("subject"), item.get("categories")
             ):
                 continue

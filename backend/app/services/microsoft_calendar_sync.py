@@ -4,11 +4,12 @@ import asyncio
 import re
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -21,7 +22,9 @@ from app.integrations.microsoft import (
     microsoft_account_email,
     refresh_access_token,
 )
+from app.models.common_entry import CommonEntry
 from app.models.department import Department
+from app.models.enums import CommonApprovalStatus, CommonCategory
 from app.models.meeting import Meeting, MeetingParticipant
 from app.models.microsoft_token import MicrosoftToken
 from app.models.user import User
@@ -29,6 +32,7 @@ from app.services.meeting_cancellation import external_meeting_is_canceled
 
 
 _sync_lock = asyncio.Lock()
+CALENDAR_SYNC_LOCK = text("SELECT pg_advisory_xact_lock(hashtext('primeflow:microsoft-calendar-sync'))")
 CALENDAR_PREPARATION_DELAY = timedelta(hours=2)
 CALENDAR_PREPARATION_INTERVAL = timedelta(minutes=15)
 SAME_DAY_PREPARATION_FIRST_TIME = time(8, 15)
@@ -174,6 +178,92 @@ def graph_event_categories(event: dict[str, Any]) -> list[str]:
     ]
 
 
+def calendar_holiday_category(categories: list[str] | None) -> CommonCategory | None:
+    normalized = {category.strip().casefold() for category in categories or []}
+    if "px holiday" in normalized:
+        return CommonCategory.px_holiday
+    if "de holiday" in normalized:
+        return CommonCategory.external_holiday
+    return None
+
+
+def calendar_holiday_days(event: dict[str, Any], tz) -> tuple[date, date] | None:
+    starts_at = parse_graph_datetime(event.get("start"))
+    if starts_at is None:
+        return None
+    ends_at = parse_graph_datetime(event.get("end"))
+    first = starts_at.astimezone(tz).date()
+    if ends_at is None or ends_at <= starts_at:
+        return first, first
+    if event.get("isAllDay"):
+        last = max(first, ends_at.astimezone(tz).date() - timedelta(days=1))
+    else:
+        last = (ends_at - timedelta(microseconds=1)).astimezone(tz).date()
+    return first, last
+
+
+async def sync_calendar_holidays(
+    db: AsyncSession,
+    events: list[dict[str, Any]],
+    *,
+    start: datetime,
+    end: datetime,
+    user_id: Any,
+) -> None:
+    tz = ZoneInfo(settings.APP_TIMEZONE)
+    local_start, local_end = start.astimezone(tz), end.astimezone(tz)
+    first = local_start.date()
+    last = (local_end - timedelta(microseconds=1)).date()
+    if last < first:
+        return
+    expected: dict[tuple[str, date], dict] = {}
+    for event in events:
+        event_id = str(event.get("id") or "").strip()
+        category = calendar_holiday_category(graph_event_categories(event))
+        if not event_id or category is None or event.get("isCancelled"):
+            continue
+        days = calendar_holiday_days(event, tz)
+        if days is None:
+            continue
+        day, last_day = max(days[0], first), min(days[1], last)
+        title = str(event.get("subject") or "").strip() or (
+            "PX HOLIDAY" if category == CommonCategory.px_holiday else "DE HOLIDAY"
+        )
+        while day <= last_day:
+            expected[event_id, day] = {
+                "calendar_event_id": event_id,
+                "entry_date": day,
+                "category": category,
+                "title": title[:300],
+                "created_by_user_id": user_id,
+                "approval_status": CommonApprovalStatus.approved,
+            }
+            day += timedelta(days=1)
+
+    if expected:
+        statement = insert(CommonEntry).values(list(expected.values()))
+        await db.execute(statement.on_conflict_do_update(
+            constraint="uq_common_entry_calendar_day",
+            set_={"title": statement.excluded.title, "category": statement.excluded.category,
+                  "updated_at": datetime.now(timezone.utc)},
+            where=(CommonEntry.title != statement.excluded.title)
+            | (CommonEntry.category != statement.excluded.category),
+        ))
+
+    # Reconcile only dates fully covered by the Microsoft query. Historical
+    # holidays beyond the rolling window remain available to reports.
+    first_complete = first + timedelta(days=local_start.time() != time.min)
+    last_complete = local_end.date() - timedelta(days=1)
+    if first_complete <= last_complete:
+        existing = (await db.scalars(select(CommonEntry).where(
+            CommonEntry.calendar_event_id.is_not(None),
+            CommonEntry.entry_date.between(first_complete, last_complete),
+        ))).all()
+        for entry in existing:
+            if (entry.calendar_event_id, entry.entry_date) not in expected:
+                await db.delete(entry)
+
+
 def is_annual_leave_title_or_categories(title: str | None, categories: list[str] | None) -> bool:
     normalized_categories = {
         str(category).strip().casefold()
@@ -197,11 +287,10 @@ def is_common_view_visible_meeting(meeting: Meeting) -> bool:
         getattr(meeting, "calendar_imported", False)
         or getattr(meeting, "microsoft_event_id", None)
     )
-    if is_calendar_meeting and is_annual_leave_title_or_categories(
-        getattr(meeting, "title", None),
-        getattr(meeting, "calendar_categories", None),
-    ):
-        return False
+    if is_calendar_meeting:
+        categories = getattr(meeting, "calendar_categories", None)
+        if calendar_holiday_category(categories) or is_annual_leave_title_or_categories(meeting.title, categories):
+            return False
     return True
 
 
@@ -529,7 +618,11 @@ async def sync_external_calendar_events(
     end: datetime,
 ) -> MicrosoftCalendarSyncResult:
     async with _sync_lock:
+        # The manual sync and scheduler can run in different processes. Lock
+        # before fetching so an older response cannot overwrite a newer one.
+        await db.execute(CALENDAR_SYNC_LOCK)
         events = await fetch_calendar_events(access_token, start, end)
+        await sync_calendar_holidays(db, events, start=start, end=end, user_id=connected_by_user_id)
         events.sort(
             key=lambda event: parse_graph_datetime(event.get("start"))
             or datetime.max.replace(tzinfo=timezone.utc)
@@ -611,7 +704,7 @@ async def sync_external_calendar_events(
             seen_event_ids.add(event_id)
             row = existing_by_event_id.get(event_id)
             categories = graph_event_categories(event)
-            if is_annual_leave_event(event):
+            if calendar_holiday_category(categories) or is_annual_leave_event(event):
                 if row is not None:
                     row.calendar_imported = True
                     row.calendar_sync_status = "excluded"

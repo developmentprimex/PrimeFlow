@@ -6,6 +6,7 @@ import { useAuth } from "@/lib/auth"
 import { clock, dmy, readError, type MeetingNote, type NoteSessionContext } from "@/lib/meeting-notes"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
+import { TranscriptSummaryDialog, type TranscriptRequest } from "./transcript-summary-dialog"
 
 type Finding = {
   topic: string
@@ -19,12 +20,13 @@ type Finding = {
 type SummaryResult = { notes: { id: string; content: string; findings: Finding[] }[]; topics: Finding[] }
 
 type Summary = {
-  status: "NONE" | "QUEUED" | "GENERATING" | "READY" | "STALE" | "FAILED"
+  status: "NONE" | "WAIT_TRANSCRIPT" | "QUEUED" | "GENERATING" | "READY" | "STALE" | "FAILED"
   configured: boolean
   can_shorten?: boolean
   has_transcript: boolean
   partial: boolean
-  recordings: { id: string; title: string; media_status: string; analysis_status: string | null }[]
+  transcript_failed?: boolean
+  recordings: { id: string; title: string; media_status: string; analysis_status: string | null; analysis_language?: string | null }[]
   result: SummaryResult | null
   result_sq?: SummaryResult | null
   result_version?: string | null
@@ -49,30 +51,37 @@ export function useSessionSummary(meetingId: string, day: string | null, revisio
   const { apiFetch } = useAuth()
   const path = day ? `/meeting-notes/meetings/${meetingId}/session-summary?session=${day}` : ""
   const [state, setState] = React.useState<{ path: string; data?: Summary; error?: string }>()
+  const [actionError, setActionError] = React.useState<{ path: string; message: string }>()
   const [pendingPath, setPendingPath] = React.useState("")
   const data = state?.path === path ? state.data : undefined
-  const polling = data?.status === "QUEUED" || data?.status === "GENERATING"
+  const polling = data?.status === "WAIT_TRANSCRIPT" || data?.status === "QUEUED" || data?.status === "GENERATING"
   const transcribing = data?.recordings.some(recording =>
     ["QUEUED", "TRANSCRIBING", "SUMMARIZING"].includes(recording.analysis_status || ""))
 
-  const refresh = React.useCallback(async (method: "GET" | "POST", signal?: AbortSignal) => {
+  const refresh = React.useCallback(async (method: "GET" | "POST", signal?: AbortSignal, transcript?: TranscriptRequest) => {
     try {
-      const response = await apiFetch(path, { method, cache: "no-store", signal })
+      const response = await apiFetch(path, {
+        method, cache: "no-store", signal,
+        ...(transcript && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(transcript) }),
+      })
       if (!response.ok) throw new Error(await readError(response, "The session summary could not be loaded."))
       const next = await response.json() as Summary
       if (!signal?.aborted) setState({ path, data: next })
+      return true
     } catch (error) {
-      if (!signal?.aborted) setState(previous => ({
-        path, data: previous?.path === path ? previous.data : undefined,
-        error: error instanceof Error ? error.message : "The session summary could not be loaded.",
-      }))
+      if (!signal?.aborted) {
+        const message = error instanceof Error ? error.message : "The session summary could not be loaded."
+        if (method === "POST") setActionError({ path, message })
+        else setState(previous => ({ path, data: previous?.path === path ? previous.data : undefined, error: message }))
+      }
+      return false
     }
   }, [apiFetch, path])
 
   React.useEffect(() => {
     if (!path || pendingPath === path) return
     const controller = new AbortController()
-    void refresh("GET", controller.signal)
+    void Promise.resolve().then(() => refresh("GET", controller.signal))
     return () => controller.abort()
   }, [path, pendingPath, refresh, revision])
 
@@ -89,12 +98,14 @@ export function useSessionSummary(meetingId: string, day: string | null, revisio
     }
   }, [path, pendingPath, polling, refresh, transcribing])
 
-  const generate = async () => {
+  const generate = async (transcript?: TranscriptRequest) => {
+    setActionError(undefined)
     setPendingPath(path)
-    try { await refresh("POST") }
+    try { return await refresh("POST", undefined, transcript) }
     finally { setPendingPath(previous => previous === path ? "" : previous) }
   }
-  return { data, error: state?.path === path ? state.error : undefined, polling, busy: pendingPath === path, generate }
+  const error = actionError?.path === path ? actionError.message : state?.path === path ? state.error : undefined
+  return { data, error, polling, busy: pendingPath === path, generate }
 }
 
 function FindingsList({ findings, compact = false, shqip = false }: { findings: Finding[]; compact?: boolean; shqip?: boolean }) {
@@ -173,15 +184,30 @@ export function SessionSummaryPanel({ summary, meetingId, day, notes, visibleNot
     return () => controller.abort()
   }, [apiFetch, attempt, day, localized, meetingId, shqip, version])
 
-  const result = shqip && !translationError ? localized : data?.result
+  const savedResult = shqip && !translationError ? localized : data?.result
   const labels = shqip ? statusSq : statusLabel
   const byId = new Map(notes.map(note => [note.id, note]))
+  const result = savedResult && {
+    ...savedResult,
+    notes: savedResult.notes.filter(note => {
+      const origin = byId.get(note.id)
+      return note.findings.length > 0 && origin?.meeting_id === meetingId && origin.occurrence_date === day
+    }),
+  }
   const visible = new Set(visibleNotes.map(note => note.id))
   const findings = result ? [...result.topics, ...result.notes.flatMap(note => note.findings)] : []
   const answers = findings.filter(item => item.status === "ANSWERED" && item.answer && !item.remaining)
   const open = findings.filter(item => item.remaining)
   const questionCount = result?.notes.length ?? 0
   const title = shqip ? "Përmbledhja e seancës" : "Session Summary"
+  const readyMedia = data?.recordings.filter(recording => recording.media_status === "READY") ?? []
+  const generateLabel = data?.status === "WAIT_TRANSCRIPT" ? (shqip ? "Duke transkriptuar…" : "Transcribing…")
+    : data?.status === "QUEUED" ? (shqip ? "Në radhë…" : "Queued…")
+    : busy || polling ? (shqip ? "Duke përgatitur…" : "Generating…")
+    : data?.status === "STALE" ? (shqip ? "Rifresko përmbledhjen" : "Refresh summary")
+    : data?.status === "FAILED" ? (shqip ? "Riprovo përmbledhjen" : "Retry summary")
+    : data?.status === "READY" ? (shqip ? "Shkurto përgjigjet" : "Shorten answers")
+    : (shqip ? "Përgatit përmbledhjen" : "Generate Session Summary")
   return <section lang={shqip ? "sq" : "en"} aria-labelledby="meeting-session-summary-heading"
     className="space-y-3 rounded-md border p-3 text-sm">
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -195,15 +221,13 @@ export function SessionSummaryPanel({ summary, meetingId, day, notes, visibleNot
           <Button type="button" size="sm" variant={shqip ? "outline" : "default"} className="h-7 px-2 text-xs"
             aria-pressed={!shqip} onClick={() => setShqip(false)}>English</Button>
         </div>
-        {data && (data.status !== "READY" || data.can_shorten) && <Button size="sm" variant="outline" disabled={busy || polling || !data.has_transcript || !data.configured}
-        onClick={() => void generate()}>
-          {data.status === "QUEUED" ? (shqip ? "Në radhë…" : "Queued…")
-            : busy || polling ? (shqip ? "Duke përgatitur…" : "Generating…")
-            : data.status === "STALE" ? (shqip ? "Rifresko përmbledhjen" : "Refresh summary")
-            : data.status === "FAILED" ? (shqip ? "Riprovo përmbledhjen" : "Retry summary")
-            : data.status === "READY" ? (shqip ? "Shkurto përgjigjet" : "Shorten answers")
-            : (shqip ? "Përgatit përmbledhjen" : "Generate Session Summary")}
-        </Button>}
+        {data && (data.status !== "READY" || data.can_shorten) && (
+          !data.has_transcript && readyMedia.length > 0 && data.configured
+            ? <TranscriptSummaryDialog key={`${meetingId}:${day}`} recordings={readyMedia} shqip={shqip} busy={busy}
+              error={error} generate={generate} trigger={<Button size="sm" variant="outline" disabled={busy || polling}>{generateLabel}</Button>} />
+            : <Button size="sm" variant="outline" disabled={busy || polling || !data.has_transcript || !data.configured}
+              onClick={() => void generate()}>{generateLabel}</Button>
+        )}
       </div>
     </div>
     {error && <p role="alert" className="text-destructive">{error}</p>}
@@ -211,8 +235,14 @@ export function SessionSummaryPanel({ summary, meetingId, day, notes, visibleNot
     {data?.status === "QUEUED" && <p role="status" className="text-muted-foreground">
       {shqip ? "Në pritje të përpunimit." : "Waiting for the background worker."}
     </p>}
+    {data?.status === "WAIT_TRANSCRIPT" && <p role="status" className="text-muted-foreground">
+      {shqip ? "Përmbledhja nis automatikisht kur të përfundojë transkriptimi." : "The summary will start automatically after transcription."}
+    </p>}
     {data?.status === "FAILED" && <p role="alert">
-      {shqip ? "Përmbledhja nuk u verifikua. Provo përsëri." : "The summary could not be verified. Retry generation."}
+      {data.transcript_failed
+        ? (shqip ? "Transkriptimi nuk përfundoi. Hape regjistrimin për hollësi ose provo përsëri."
+          : "Transcription did not finish. Open the recording for details or retry.")
+        : (shqip ? "Përmbledhja nuk u verifikua. Provo përsëri." : "The summary could not be verified. Retry generation.")}
     </p>}
     {data?.status === "STALE" && <p role="status">
       {shqip ? "Shënimet ose regjistrimet ndryshuan. Rifresko përmbledhjen." : "The meeting notes or recordings changed. Refresh the summary."}
@@ -243,8 +273,8 @@ export function SessionSummaryPanel({ summary, meetingId, day, notes, visibleNot
       {(questionCount > 0 || result.topics.length > 0) && <details className="space-y-2">
         <summary className="cursor-pointer font-medium underline">
           {questionCount
-            ? shqip ? (questionCount === 1 ? "Shiko pyetjen" : `Shiko të ${questionCount} pyetjet`)
-              : `View all ${questionCount} ${questionCount === 1 ? "question" : "questions"}`
+            ? shqip ? (questionCount === 1 ? "Shiko pyetjen e diskutuar" : `Shiko ${questionCount} pyetjet e diskutuara`)
+              : `View ${questionCount} discussed ${questionCount === 1 ? "question" : "questions"}`
             : (shqip ? "Shiko detajet e diskutimit" : "View discussion details")}
         </summary>
         {result.topics.length > 0 && <div className="space-y-2">
@@ -254,12 +284,9 @@ export function SessionSummaryPanel({ summary, meetingId, day, notes, visibleNot
         {result.notes.map(note => <details key={note.id} className="rounded border px-3 py-2">
           <summary className="cursor-pointer">
             <span className="font-medium">{note.content.trim().split("\n")[0].replace(/^\s*[-*]\s+/, "").replaceAll("**", "").slice(0, 150)}</span>
-            <span className="text-muted-foreground"> · {note.findings.length
-              ? [...new Set(note.findings.map(item => labels[item.status]))].join(", ")
-              : (shqip ? "Pa dëshmi në transkriptin e disponueshëm" : "No evidence in the available transcript")}
-            </span>
+            <span className="text-muted-foreground"> · {[...new Set(note.findings.map(item => labels[item.status]))].join(", ")}</span>
           </summary>
-          {note.findings.length > 0 && <div className="mt-2"><FindingsList findings={note.findings} shqip={shqip} /></div>}
+          <div className="mt-2"><FindingsList findings={note.findings} shqip={shqip} /></div>
           {byId.get(note.id)?.answer?.trim() && <p className="mt-2 whitespace-pre-wrap">
             <strong>{shqip ? "Përgjigjja manuale" : "Manual answer"}</strong> · {byId.get(note.id)?.answer}
           </p>}

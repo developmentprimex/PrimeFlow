@@ -64,8 +64,9 @@ type CalendarEvent = {
   starts_at: string | null
   ends_at: string | null
   is_all_day: boolean
+  is_cancelled?: boolean
 }
-type CalendarHoliday = { id: string; category: string; title: string; entry_date: string | null; created_at: string }
+type CalendarHoliday = { id: string; category: string; title: string; entry_date: string | null; created_at: string; calendar_synced?: boolean }
 type CalendarLeave = { entry_id: string; user_id: string; start_date: string; end_date: string }
 type Project = { id: string; status: string; is_active: boolean }
 type PlannedProject = { project_id: string; project_title: string; tasks: { status: string }[] }
@@ -141,6 +142,15 @@ function calendarFinding(id: string, title: string, startDate: string, lastDate:
   return [{ id, label: `${range} · ${title}`, day: first }]
 }
 
+function primeFlowHolidayFindings(entries: CalendarHoliday[], week: string, end: string) {
+  return entries.flatMap((entry) => {
+    const day = entry.entry_date ?? taskDateKey(entry.created_at)
+    if (!day || !["PX Holiday", "External Holiday"].includes(entry.category)) return []
+    const label = entry.category === "PX Holiday" ? "Festë PX" : "Festë Externe"
+    return calendarFinding(entry.id, `${label} · ${entry.title}`, day, day, week, end)
+  })
+}
+
 async function leaveFindings(apiFetch: ApiFetch, week: string): Promise<Finding[]> {
   const end = shiftDate(week, 13)
   // Allow for the UTC offset at both ends, then clip in the planning timezone.
@@ -148,11 +158,18 @@ async function leaveFindings(apiFetch: ApiFetch, week: string): Promise<Finding[
     start: `${shiftDate(week, -1)}T00:00:00Z`,
     end: `${shiftDate(end, 2)}T00:00:00Z`,
   })
-  const events = await request<CalendarEvent[]>(apiFetch, `/microsoft/events?${params}`)
-  return events.flatMap((event) => {
+  const [events, entries] = await Promise.all([
+    request<CalendarEvent[]>(apiFetch, `/microsoft/events?${params}`),
+    request<CalendarHoliday[]>(apiFetch, `/common-entries?from=${week}&to=${end}`).catch(() => []),
+  ])
+  const findings = events.flatMap((event) => {
+    if (event.is_cancelled) return []
     const subject = event.subject?.trim()
+    const categories = event.categories.map((item) => item.trim().toLowerCase())
+    const holiday = categories.includes("px holiday") ? "Festë PX"
+      : categories.includes("de holiday") ? "Festë Externe" : null
     const category = event.categories.find((item) => calendarTopic.test(item))
-    if (!category && !calendarTopic.test(subject || "")) return []
+    if (!holiday && !category && !calendarTopic.test(subject || "")) return []
 
     const starts = calendarTimestamp(event.starts_at)
     const finishes = calendarTimestamp(event.ends_at)
@@ -163,8 +180,12 @@ async function leaveFindings(apiFetch: ApiFetch, week: string): Promise<Finding[
     if (finishes && endDate && endDate > startDate) {
       lastDate = event.is_all_day ? shiftDate(endDate, -1) : taskDateKey(new Date(Date.parse(finishes) - 1).toISOString()) ?? startDate
     }
-    return calendarFinding(event.id, subject || category || "PV/FEST", startDate, lastDate, week, end)
-  }).sort((left, right) => left.day.localeCompare(right.day) || left.label.localeCompare(right.label))
+    const label = subject || category
+    const title = holiday && label ? `${holiday} · ${label}` : holiday || label || "PV/FEST"
+    return calendarFinding(event.id, title, startDate, lastDate, week, end)
+  })
+  return [...findings, ...primeFlowHolidayFindings(entries.filter((entry) => !entry.calendar_synced), week, end)]
+    .sort((left, right) => left.day.localeCompare(right.day) || left.label.localeCompare(right.label))
 }
 
 async function primeFlowLeaveFindings(apiFetch: ApiFetch, week: string): Promise<Finding[]> {
@@ -175,12 +196,11 @@ async function primeFlowLeaveFindings(apiFetch: ApiFetch, week: string): Promise
     fetchUsersLookupCached(apiFetch).catch(() => null),
   ])
   const names = new Map(((people ?? []) as Pick<User, "id" | "full_name">[]).map((person) => [person.id, person.full_name]))
+  const pxHolidayIds = new Set(entries.filter((entry) => entry.category === "PX Holiday").map((entry) => entry.id))
   return [
-    ...entries.flatMap((entry) => {
-      const day = entry.entry_date ?? taskDateKey(entry.created_at)
-      return day && entry.category === "External Holiday" ? calendarFinding(entry.id, entry.title, day, day, week, end) : []
-    }),
-    ...leave.flatMap((item) => calendarFinding(item.entry_id, `PV · ${names.get(item.user_id) || "Punonjës"}`, item.start_date, item.end_date, week, end)),
+    ...primeFlowHolidayFindings(entries, week, end),
+    ...leave.filter((item) => !pxHolidayIds.has(item.entry_id))
+      .flatMap((item) => calendarFinding(item.entry_id, `PV · ${names.get(item.user_id) || "Punonjës"}`, item.start_date, item.end_date, week, end)),
   ].sort((left, right) => left.day.localeCompare(right.day) || left.label.localeCompare(right.label))
 }
 

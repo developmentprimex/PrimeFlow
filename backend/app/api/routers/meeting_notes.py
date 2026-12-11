@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.api.routers.meeting_recordings import load_recording
+from app.api.routers.recording_analysis import AnalysisStart, queue_recording_analysis
 from app.config import settings
 from app.db import get_db
 from app.models.ga_note_attachment import GaNoteAttachment
@@ -46,7 +47,8 @@ from app.services.meeting_clients import resolve_meeting_client
 from app.services.ga_note_creation import build_ga_note
 from app.services.meeting_occurrence import meeting_occurs_on_date
 from app.services.meeting_session_summary import (
-    SummaryTranslationUnavailable, fingerprint, localized_summary, ready_recordings, summary_inputs, summary_is_current,
+    WAIT_TRANSCRIPT, SummaryTranslationUnavailable, fingerprint, localized_summary, ready_recordings,
+    summary_inputs, summary_is_current, summary_with_findings,
 )
 from app.services.recording_session import recording_session_date, recording_session_date_sql
 from app.services.meeting_participants import manual_participant_ids, meeting_to_out
@@ -338,6 +340,16 @@ def _is_recurring(meeting: Meeting) -> bool:
     return str(meeting.recurrence_type or "").lower() in ("weekly", "monthly", "yearly")
 
 
+def _listed_occurrences(meeting: Meeting, today: date) -> set[date]:
+    if not _is_recurring(meeting):
+        day = _local_date(meeting.starts_at) or _local_date(meeting.created_at)
+        return {day} if day else set()
+    window = 120 if str(meeting.recurrence_type).lower() == "weekly" else 400
+    past = _occurrences(meeting, today - timedelta(days=window), today)[-10:]
+    future = _occurrences(meeting, today + timedelta(days=1), today + timedelta(days=62))[:1]
+    return set(past + future)
+
+
 def _meeting_kind(meeting: Meeting) -> str:
     if getattr(meeting, "is_training", False):
         return "TRAINING"
@@ -563,12 +575,52 @@ async def note_page_detail(page_id: uuid.UUID, db: AsyncSession = Depends(get_db
                 "occurrence_date": change.occurrence_date, "author_id": change.author_id,
                 "changed_fields": change.changed_fields, "created_at": change.created_at,
             })
-    return {
+    data = {
         **_page_out(page, client.name if client else None),
         "meetings": [{"id": m.id, "title": m.title, "kind": _meeting_kind(m)} for m in meetings],
         "notes": await _notes_out(db, notes),
         "history": history,
     }
+    if meeting_id and session:
+        data["linked_sessions"] = await _linked_page_sessions(db, page, meetings, notes, history)
+    return data
+
+
+async def _linked_page_sessions(db, page, meetings, notes, history):
+    today = _today()
+    additional_meetings = (await db.scalars(select(Meeting).join(
+        MeetingSessionSummary, MeetingSessionSummary.meeting_id == Meeting.id,
+    ).where(MeetingSessionSummary.note_page_id == page.id, MeetingSessionSummary.inherits_page.is_(False),
+            Meeting.client_id == page.client_id, Meeting.id.not_in([meeting.id for meeting in meetings])).distinct())).all()
+    meetings = [*meetings, *additional_meetings]
+    days_by_meeting = {meeting.id: _listed_occurrences(meeting, today) for meeting in meetings}
+    for note in notes:
+        days_by_meeting[note.meeting_id].add(note.occurrence_date)
+    for changes in history.values():
+        for change in changes:
+            if change["meeting_id"] in days_by_meeting:
+                days_by_meeting[change["meeting_id"]].add(change["occurrence_date"])
+
+    ids = list(days_by_meeting)
+    recording_days = (await db.execute(select(MeetingRecording.meeting_id, recording_session_date_sql())
+        .where(MeetingRecording.meeting_id.in_(ids), MeetingRecording.deleted_at.is_(None)).distinct())).all()
+    for meeting_id, day in recording_days:
+        if day is not None:
+            days_by_meeting[meeting_id].add(day)
+    overrides = {}
+    rows = (await db.execute(select(
+        MeetingSessionSummary.meeting_id, MeetingSessionSummary.occurrence_date, MeetingSessionSummary.note_page_id,
+    ).where(MeetingSessionSummary.meeting_id.in_(ids), MeetingSessionSummary.inherits_page.is_(False)))).all()
+    for meeting_id, day, registered_page in rows:
+        overrides[meeting_id, day] = registered_page
+        if registered_page == page.id:
+            days_by_meeting[meeting_id].add(day)
+
+    return sorted((
+        {"meeting_id": meeting.id, "title": meeting.title, "date": day}
+        for meeting in meetings for day in days_by_meeting[meeting.id]
+        if overrides.get((meeting.id, day), meeting.note_page_id) == page.id
+    ), key=lambda entry: (entry["date"], entry["title"], entry["meeting_id"]))
 
 
 @router.patch("/meetings/{meeting_id}/page")
@@ -605,14 +657,7 @@ async def meeting_detail(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_d
         db, meeting, user, participants.get(meeting.id, []),
     )
     today = _today()
-    if _is_recurring(meeting):
-        window = 400 if str(meeting.recurrence_type).lower() != "weekly" else 120
-        past = _occurrences(meeting, today - timedelta(days=window), today)[-10:]
-        future = _occurrences(meeting, today + timedelta(days=1), today + timedelta(days=62))[:1]
-        days = set(past + future)
-    else:
-        day = _local_date(meeting.starts_at) or _local_date(meeting.created_at)
-        days = {day} if day else set()
+    days = _listed_occurrences(meeting, today)
     note_days = (await db.execute(
         select(MeetingNote.occurrence_date).where(MeetingNote.meeting_id == meeting.id).distinct()
     )).scalars().all()
@@ -651,6 +696,7 @@ async def meeting_detail(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_d
             .outerjoin(MeetingNotePage, MeetingNotePage.id == MeetingSessionSummary.note_page_id)
             .where(MeetingSessionSummary.meeting_id == meeting.id, MeetingSessionSummary.inherits_page.is_(False),
                    or_(MeetingSessionSummary.note_page_id.is_(None), MeetingNotePage.client_id == meeting.client_id)))).all())
+        days.update(session_pages)
     sessions = [
         {"date": day, "status": statuses.get(day) or ("planned" if day > today else None),
          "is_today": day == today, "recordings": rec_by_day.get(day, []),
@@ -686,9 +732,11 @@ def _summary_output(job, source):
     current = summary_is_current(job, source)
     result = job.result if current and job.status == "READY" else None
     return {
-        "status": (job.status if current else "STALE") if job and job.status else "NONE",
-        "result": {"notes": result.get("notes", []), "topics": result.get("topics", [])} if result else None,
-        "result_sq": result.get("albanian_result") if result else None,
+        "status": (job.status if current or job.status in (WAIT_TRANSCRIPT, "QUEUED", "GENERATING") else "STALE")
+        if job and job.status else "NONE",
+        "transcript_failed": bool(job and job.status == "FAILED" and (job.source or {}).get("wait_for_recording")),
+        "result": summary_with_findings(result),
+        "result_sq": summary_with_findings(result.get("albanian_result")) if result else None,
         "result_version": job.fingerprint if result else None,
         "can_shorten": legacy and job.status == "READY",
         "note_page_id": source["page_id"],
@@ -709,9 +757,18 @@ async def get_session_summary(meeting_id: uuid.UUID, session: date, db: AsyncSes
     return _summary_output(job, await summary_inputs(db, meeting, session, job))
 
 
+class SessionSummaryWithTranscript(AnalysisStart):
+    recording_id: uuid.UUID
+
+
 @router.post("/meetings/{meeting_id}/session-summary", status_code=202)
 async def start_session_summary(meeting_id: uuid.UUID, session: date, db: AsyncSession = Depends(get_db),
-                                user=Depends(get_current_user)):
+                                user=Depends(get_current_user), payload: SessionSummaryWithTranscript | None = None):
+    recording = None
+    if payload is not None:
+        recording = await load_recording(db, payload.recording_id, user, lock=True)
+        if recording.meeting_id != meeting_id or recording_session_date(recording) != session:
+            raise HTTPException(409, "Choose a recording linked to this session.")
     # The meeting lock serializes the first insert and edits to the session sheet.
     meeting = await db.get(Meeting, meeting_id, with_for_update=True)
     if meeting is None or _meeting_kind(meeting) != "EXTERNAL":
@@ -719,12 +776,17 @@ async def start_session_summary(meeting_id: uuid.UUID, session: date, db: AsyncS
     job = await db.get(MeetingSessionSummary, (meeting_id, session), with_for_update=True)
     source = await summary_inputs(db, meeting, session, job)
     output = _summary_output(job, source)
-    if not output["has_transcript"]:
-        raise HTTPException(409, "Transcribe a recording from this session first.")
-    if output["status"] in ("QUEUED", "GENERATING") or (output["status"] == "READY" and not output["can_shorten"]):
+    if (job and job.status in (WAIT_TRANSCRIPT, "QUEUED", "GENERATING")
+            or output["status"] == "READY" and not output["can_shorten"]):
         return output
+    if recording is None and not output["has_transcript"]:
+        raise HTTPException(409, "Transcribe a recording from this session first.")
     if not output["configured"]:
         raise HTTPException(503, "The recording analysis service is unavailable.")
+    analysis = await queue_recording_analysis(db, user, recording, payload) if recording is not None else None
+    if analysis is not None:
+        await db.flush()
+        source = await summary_inputs(db, meeting, session, job)
     if job is None:
         job = MeetingSessionSummary(meeting_id=meeting_id, occurrence_date=session,
                                     note_page_id=uuid.UUID(source["page_id"]) if source["page_id"] else None,
@@ -733,6 +795,9 @@ async def start_session_summary(meeting_id: uuid.UUID, session: date, db: AsyncS
     elif job.inherits_page and source["page_id"]:
         job.note_page_id, job.inherits_page = uuid.UUID(source["page_id"]), False
     job.status, job.fingerprint, job.source = "QUEUED", fingerprint(source), source
+    if analysis is not None and analysis.status != "READY":
+        job.status = WAIT_TRANSCRIPT
+        job.source = {**source, "wait_for_recording": str(recording.id)}
     job.result = job.lease_id = job.lease_until = None
     await db.commit()
     return _summary_output(job, source)

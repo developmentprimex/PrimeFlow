@@ -1081,28 +1081,30 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
       const rows = [...department.rows, ...extraDays.map((day): DayRow => ({ day, periods: { am: new Map(), pm: new Map() } }))]
       return { ...department, rows }
     })
-  const canOutput = Boolean(confirmation && !loading && !failed && !tableFailed && leaveBlocks !== null
-    && externalMeetings !== undefined && pending === null && (visibleSections.length || showMeetingSidebar))
+  const outputReady = Boolean(confirmation && !loading && !failed && !tableFailed && leaveBlocks !== null && pending === null)
+  const canPrint = outputReady && visibleSections.length > 0
+  const canOutput = outputReady && externalMeetings !== undefined && Boolean(visibleSections.length || showMeetingSidebar)
   const confirmationLabel = confirmation?.confirmed_at
     ? ["Konfirmuar", confirmation.confirmed_by_name, confirmationFormat.format(new Date(confirmation.confirmed_at))].filter(Boolean).join(" · ")
     : "Draft"
 
-  function buildOutput(forPrint: boolean, includeSharedMeetings = true): ShortPlanOutput {
+  function buildOutput(format: "print" | "excel" | "png"): ShortPlanOutput {
+    const usePrintLayout = format !== "excel"
     const kinds = ["SYS", "FT", "PRJK"] as const
     const calendar = visibleSections.map((department) => ({
       name: department.name,
       columns: department.columns.map(([, name]) => name),
-      rows: department.rows.flatMap((row) => periods.flatMap((period) => {
+      rows: department.rows.filter((row) => format !== "print" || days.includes(row.day)).flatMap((row) => periods.flatMap((period) => {
         const cells = department.columns.map(([id]) => {
           const key = meetingCell(row.day, period, id)
           const leave = leaveCells.get(key)
           const base: ShortPlanOutputItem[] = leave
-            ? [{ text: ["PV/FEST", leave.note].filter(Boolean).join(" · "), fill: forPrint ? "D3D3D3" : "E2E8F0" }]
+            ? [{ text: ["PV/FEST", leave.note].filter(Boolean).join(" · "), fill: usePrintLayout ? "D3D3D3" : "E2E8F0" }]
             : []
-          base.push(...(meetingsByCell.get(key) ?? []).map(shortMeetingOutput))
+          if (format !== "print") base.push(...(meetingsByCell.get(key) ?? []).map(shortMeetingOutput))
           const groups = row.periods[period].get(id) ?? []
           const items: Record<typeof kinds[number], ShortPlanOutputItem[]> = { SYS: [], PRJK: [], FT: base }
-          if (!forPrint) {
+          if (!usePrintLayout) {
             for (const group of groups) {
               if (group.title) base.push({ text: group.title, fill: "F1F5F9" })
               base.push(...group.entries.map((entry) => shortTaskOutput(entry)))
@@ -1123,7 +1125,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
           }
           return items
         })
-        const rowKinds = forPrint ? kinds.filter((kind) => kind !== "SYS" || cells.some((cell) => cell.SYS.length)) : ["FT"] as const
+        const rowKinds = usePrintLayout ? kinds.filter((kind) => kind !== "SYS" || cells.some((cell) => cell.SYS.length)) : ["FT"] as const
         return rowKinds.map((kind) => ({
           day: shortOutputDay(row.day),
           period: period.toUpperCase(),
@@ -1132,7 +1134,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
         }))
       })),
     }))
-    const extraMeetings = (includeSharedMeetings ? externalMeetingGroups(sharedMeetings, outsideMeetings) : [])
+    const extraMeetings = (format === "excel" ? externalMeetingGroups(sharedMeetings, outsideMeetings) : [])
       .filter(({ meetings }) => meetings.length > 0)
       .map(({ title, meetings }) => {
         const bySlot = new Map<string, ShortPlanOutput["sections"][number]["rows"][number]>()
@@ -1153,7 +1155,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
     if (!canOutput || exporting) return
     setExporting(true)
     try {
-      const { status, sections } = buildOutput(false)
+      const { status, sections } = buildOutput("excel")
       const response = await apiFetch(`${root(week)}/plan.xlsx`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1184,7 +1186,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
     pngRequest.current = controller
     setGeneratingPng(true)
     try {
-      const { blob, width, height } = await createShortPlanPng(buildOutput(true, false))
+      const { blob, width, height } = await createShortPlanPng(buildOutput("png"))
       if (!controller.signal.aborted) setPng({ url: URL.createObjectURL(blob), width, height, department: department.name })
     } catch {
       if (!controller.signal.aborted) toast.error("Parapamja PNG nuk u krijua. Provo përsëri.")
@@ -1312,8 +1314,8 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
               </SelectContent>
             </Select>
           </div>
-          <Button type="button" size="sm" variant="outline" disabled={!canOutput} onClick={() => {
-            if (!printShortPlan(buildOutput(true))) toast.error("Lejo dritaret e reja për të printuar planin.")
+          <Button type="button" size="sm" variant="outline" disabled={!canPrint} onClick={() => {
+            if (!printShortPlan(buildOutput("print"))) toast.error("Lejo dritaret e reja për të printuar planin.")
           }}>
             <Printer aria-hidden="true" /> Print
           </Button>

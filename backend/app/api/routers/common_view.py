@@ -33,7 +33,7 @@ from app.models.meeting import Meeting, MeetingParticipant
 from app.models.meeting_occurrence_status import MeetingOccurrenceStatus
 from app.models.project import Project
 from app.services.project_classification import has_mst_identity, is_vs_or_vl_project
-from app.services.common_leave import parse_common_view_annual_leave
+from app.services.common_leave import LEAVE_CATEGORIES, parse_common_view_annual_leave
 from app.models.system_task_template import SystemTaskTemplate
 from app.models.system_task_template_alignment_user import SystemTaskTemplateAlignmentUser
 from app.models.task import Task
@@ -80,7 +80,7 @@ BUCKETS = [
 
 DEFAULT_MAX_ITEMS_PER_BUCKET = int(os.getenv("COMMON_VIEW_MAX_ITEMS_PER_BUCKET", "1000"))
 SERVER_CACHE_TTL_SECONDS = int(os.getenv("COMMON_VIEW_CACHE_TTL_SECONDS", "15"))
-COMMON_VIEW_CACHE_VERSION = "26"
+COMMON_VIEW_CACHE_VERSION = "27"
 
 _cache: dict[str, tuple[float, str, dict[str, Any]]] = {}
 
@@ -633,14 +633,14 @@ async def _build_common_view(
         effective_date = func.coalesce(CommonEntry.entry_date, func.date(CommonEntry.created_at))
         date_filter = and_(effective_date >= week_start_date, effective_date <= week_end)
         non_annual_stmt = select(CommonEntry).where(
-            CommonEntry.category != CommonCategory.annual_leave,
+            CommonEntry.category.not_in(LEAVE_CATEGORIES),
             or_(date_filter, _daily_feedback_filter()),
         )
         non_annual_entries = (await db.execute(non_annual_stmt)).scalars().all()
 
         two_years_ago = datetime.now().date() - timedelta(days=730)
         annual_stmt = select(CommonEntry).where(
-            CommonEntry.category == CommonCategory.annual_leave,
+            CommonEntry.category.in_(LEAVE_CATEGORIES),
             or_(
                 CommonEntry.entry_date.is_(None),
                 CommonEntry.entry_date >= two_years_ago,
@@ -661,7 +661,8 @@ async def _build_common_view(
                 user_for_entry = users_map.get(e.assigned_to_user_id)
             if user_for_entry is None:
                 user_for_entry = users_map.get(e.created_by_user_id)
-            if department_id and user_for_entry and user_for_entry.department_id != department_id:
+            global_holiday = e.category in (CommonCategory.px_holiday, CommonCategory.external_holiday)
+            if department_id and not global_holiday and user_for_entry and user_for_entry.department_id != department_id:
                 continue
             person_name = (
                 user_for_entry.full_name
@@ -733,13 +734,14 @@ async def _build_common_view(
                         else None,
                     }
                 )
-            elif e.category == CommonCategory.annual_leave:
+            elif e.category in LEAVE_CATEGORIES:
                 start_date, end_date, full_day, start_time, end_time, note, is_all_users = _parse_annual_leave(e)
+                px_holiday = e.category == CommonCategory.px_holiday
                 items["leave"].append(
                     {
                         "id": f"entry:{e.id}",
-                        "entryId": str(e.id),
-                        "person": person_name or "Unknown",
+                        "entryId": None if e.calendar_event_id else str(e.id),
+                        "person": "ALL" if px_holiday else person_name or "Unknown",
                         "startDate": start_date.isoformat(),
                         "endDate": end_date.isoformat(),
                         "fullDay": full_day,
@@ -747,7 +749,8 @@ async def _build_common_view(
                         "to": end_time,
                         "note": note,
                         "isAllUsers": is_all_users,
-                        "userId": str(e.assigned_to_user_id or e.created_by_user_id),
+                        "isPxHoliday": px_holiday,
+                        "userId": None if px_holiday else str(e.assigned_to_user_id or e.created_by_user_id),
                     }
                 )
             elif e.category == CommonCategory.blocks:
@@ -776,7 +779,7 @@ async def _build_common_view(
                 items["externalHoliday"].append(
                     {
                         "id": f"entry:{e.id}",
-                        "entryId": str(e.id),
+                        "entryId": None if e.calendar_event_id else str(e.id),
                         "title": e.title,
                         "date": entry_date.isoformat(),
                         "note": e.description or None,

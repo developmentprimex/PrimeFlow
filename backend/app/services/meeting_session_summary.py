@@ -6,16 +6,17 @@ from collections import defaultdict
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import and_, or_, select
+from sqlalchemy import select
 
 from app.config import settings
-from app.models.meeting import Meeting
-from app.models.meeting_note import MeetingNote, MeetingNoteChange, MeetingNotePage
+from app.models.meeting_note import MeetingNote, MeetingNotePage
 from app.models.meeting_recording import MeetingRecording
 from app.models.recording_analysis import RecordingAnalysis
 from app.services.recording_session import recording_session_date_sql
 
 SUMMARY_VERSION = 2
+WAIT_TRANSCRIPT = "WAIT_TRANSCRIPT"
+ACTIVE_TRANSCRIPT_STATUSES = ("QUEUED", "TRANSCRIBING", "SUMMARIZING")
 
 
 async def summary_inputs(db, meeting, day, session):
@@ -24,27 +25,19 @@ async def summary_inputs(db, meeting, day, session):
     if page is None or page.client_id != meeting.client_id:
         page_id = None
 
-    current = and_(MeetingNote.meeting_id == meeting.id, MeetingNote.occurrence_date == day)
-    earlier_open = and_(MeetingNote.occurrence_date <= day, MeetingNote.is_closed.is_(False),
-                        MeetingNote.manual_status != "DONE")
-    if page_id:
-        on_page = select(Meeting.id).where(Meeting.note_page_id == page_id, Meeting.client_id == meeting.client_id)
-        touched = select(MeetingNoteChange.note_id).where(MeetingNoteChange.page_id == page_id,
-            MeetingNoteChange.meeting_id == meeting.id, MeetingNoteChange.occurrence_date == day)
-        in_scope = or_(current, and_(or_(MeetingNote.meeting_id == meeting.id, MeetingNote.meeting_id.in_(on_page)),
-                       or_(earlier_open, MeetingNote.id.in_(touched))))
-    else:
-        in_scope = and_(MeetingNote.meeting_id == meeting.id, or_(current, earlier_open))
     notes = (await db.execute(select(MeetingNote.id, MeetingNote.content, MeetingNote.reference)
-        .where(in_scope).order_by(MeetingNote.occurrence_date, MeetingNote.position, MeetingNote.id))).all()
+        .where(MeetingNote.meeting_id == meeting.id, MeetingNote.occurrence_date == day)
+        .order_by(MeetingNote.position, MeetingNote.id))).all()
     rows = (await db.execute(select(MeetingRecording.id, MeetingRecording.title,
         MeetingRecording.status, MeetingRecording.is_partial, RecordingAnalysis.status,
-        RecordingAnalysis.created_at).outerjoin(RecordingAnalysis, RecordingAnalysis.recording_id == MeetingRecording.id)
+        RecordingAnalysis.created_at, RecordingAnalysis.language)
+        .outerjoin(RecordingAnalysis, RecordingAnalysis.recording_id == MeetingRecording.id)
         .where(MeetingRecording.meeting_id == meeting.id, MeetingRecording.deleted_at.is_(None),
                recording_session_date_sql() == day)
         .order_by(MeetingRecording.recording_started_at, MeetingRecording.id))).all()
     recordings = [{"id": str(r[0]), "title": r[1], "media_status": r[2], "partial": r[3],
-                   "analysis_status": r[4], "analysis_created_at": r[5].isoformat() if r[5] else None} for r in rows]
+                   "analysis_status": r[4], "analysis_created_at": r[5].isoformat() if r[5] else None,
+                   "analysis_language": r[6]} for r in rows]
     return {
         "version": SUMMARY_VERSION, "title": meeting.title, "date": day.isoformat(),
         "page_id": str(page_id) if page_id else None,
@@ -54,7 +47,12 @@ async def summary_inputs(db, meeting, day, session):
 
 
 def fingerprint(source):
-    return hashlib.sha256(json.dumps(source, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    # Retry settings are UI metadata; they do not change transcript evidence or older fingerprints.
+    inputs = {**source, "recordings": [
+        {key: value for key, value in recording.items() if key != "analysis_language"}
+        for recording in source["recordings"]
+    ]}
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 def ready_recordings(source):
@@ -106,6 +104,15 @@ def summary_findings(result):
     yield from result.get("topics", [])
     for note in result.get("notes", []):
         yield from note.get("findings", [])
+
+
+def summary_with_findings(result):
+    if result is None:
+        return None
+    return {
+        "notes": [note for note in result.get("notes", []) if note.get("findings")],
+        "topics": result.get("topics", []),
+    }
 
 
 def summary_texts(result):
@@ -175,8 +182,8 @@ async def translate_summary(result):
 
 async def localized_summary(job):
     if "albanian_result" not in job.result:
-        job.result = {**job.result, "albanian_result": await translate_summary(job.result)}
-    return job.result["albanian_result"]
+        job.result = {**job.result, "albanian_result": await translate_summary(summary_with_findings(job.result))}
+    return summary_with_findings(job.result["albanian_result"])
 
 
 RULES = """You are reviewing an external meeting. Write concise English; preserve names and codes.
@@ -288,5 +295,5 @@ async def generate_summary(source, transcripts, heartbeat):
         ]}
 
     return {"notes": [{**note, "findings": [output(item) for item in matches[note["id"]]]}
-                      for note in source["notes"]],
+                      for note in source["notes"] if matches.get(note["id"])],
             "topics": [output(item) for item in matches[None]]}

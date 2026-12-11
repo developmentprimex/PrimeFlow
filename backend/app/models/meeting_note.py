@@ -9,7 +9,7 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Integer, String, Text, exists, func
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, exists, func
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
@@ -19,12 +19,14 @@ from app.models.ga_note import GaNote
 
 class MeetingNotePage(Base):
     __tablename__ = "meeting_note_pages"
+    __table_args__ = (UniqueConstraint("weekly_series_key", name="uq_meeting_note_pages_weekly_series"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     client_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("meeting_clients.id", ondelete="CASCADE"), index=True,
     )
+    weekly_series_key: Mapped[str | None] = mapped_column(Text)
 
 
 class MeetingNote(Base):

@@ -23,6 +23,7 @@ class CommonEntryOut(BaseModel):
     rejected_at: datetime | None = None
     rejection_reason: str | None = None
     generated_task_id: uuid.UUID | None = None
+    calendar_synced: bool = False
     created_at: datetime
     updated_at: datetime
 
@@ -32,6 +33,7 @@ class CommonEntryCreate(BaseModel):
     title: str = Field(min_length=2, max_length=300)
     description: str | None = Field(default=None, max_length=8000)
     entry_date: date | None = None
+    end_date: date | None = None
     assigned_to_user_id: uuid.UUID | None = None
 
 

@@ -84,16 +84,21 @@ async def get_analysis(recording_id: uuid.UUID, db: AsyncSession = Depends(get_d
 
 @router.post('/{recording_id}/analysis', status_code=202)
 async def start_analysis(recording_id: uuid.UUID, payload: AnalysisStart, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
-    # Any authorized viewer may start/retry; serialize requests on the recording
-    # so simultaneous clicks still produce a single durable analysis job.
     row = await load_recording(db, recording_id, user, lock=True)
+    job = await queue_recording_analysis(db, user, row, payload)
+    await db.commit()
+    return {'status': job.status}
+
+
+async def queue_recording_analysis(db, user, row, payload: AnalysisStart):
+    """Queue or reuse the analysis while the caller holds the recording lock."""
     if row.status != 'READY':
         raise HTTPException(409, 'Regjistrimi ende nuk është ruajtur.')
     if not available():
         raise HTTPException(503, 'Transkriptimi kërkon konfigurimin e OPENAI_API_KEY në server.')
     job = await db.get(Analysis, row.id)
     if job and job.status != 'FAILED':
-        return {'status': job.status}
+        return job
     if job:
         if job.language != payload.language:
             raise HTTPException(409, 'Riprovo me gjuhën fillestare që të ruhen pjesët e përpunuara.')
@@ -102,12 +107,15 @@ async def start_analysis(recording_id: uuid.UUID, payload: AnalysisStart, db: As
         job.status, job.error_message, job.lease_token, job.lease_until, job.attempts = 'QUEUED', None, None, None, 0
     else:
         from app.services.recording_analysis_provider import segment_plan
-        job = Analysis(recording_id=row.id, requested_by=user.id, language=payload.language,
-            total_segments=len(segment_plan(row.duration_seconds or 0)))
+        try:
+            total_segments = len(segment_plan(row.duration_seconds or 0))
+        except ValueError:
+            raise HTTPException(409, 'Kohëzgjatja e regjistrimit nuk është e vlefshme për transkriptim.') from None
+        job = Analysis(recording_id=row.id, requested_by=user.id, language=payload.language, status='QUEUED',
+            total_segments=total_segments)
         db.add(job)
     audit(db, user, row, 'recording_analysis_requested', provider='openai', language=payload.language, consent_acknowledged=True)
-    await db.commit()
-    return {'status': job.status}
+    return job
 
 
 @router.post('/{recording_id}/transcript-review', status_code=202)

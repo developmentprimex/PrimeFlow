@@ -37,7 +37,7 @@ from app.services.after_break_report import (
     load_blue_notes,
     order_blue_notes_table,
 )
-from app.services.common_leave import parse_common_view_annual_leave
+from app.services.common_leave import LEAVE_CATEGORIES, parse_common_view_annual_leave
 from app.services.microsoft_calendar_sync import is_common_view_visible_meeting
 from app.services.daily_report_logic import daily_report_tyo_label, planned_range_for_daily_report
 from app.services.discord_ga_replies import GA_REPLIES_SECTION_TITLE, GA_REPLIES_WINDOW_VERSION
@@ -1249,7 +1249,7 @@ async def _day_context_section(
     holiday_rows: list[list[str]] = []
     common_block_lines: list[str] = []
     for entry in entries:
-        if entry.category == CommonCategory.annual_leave:
+        if entry.category in LEAVE_CATEGORIES:
             start, end, full_day, start_time, end_time, note, is_all_users = parse_common_view_annual_leave(entry)
             if start <= report_day <= end:
                 # _leave_lines is shared with M3 and expects the complete
@@ -1363,7 +1363,7 @@ async def build_morning_report_sections(
     report_categories = [
         CommonCategory.delays,
         CommonCategory.absences,
-        CommonCategory.annual_leave,
+        *LEAVE_CATEGORIES,
         CommonCategory.external_holiday,
         CommonCategory.blocks,
     ]
@@ -1395,7 +1395,7 @@ async def build_morning_report_sections(
     leave_user_ids = {
         entry.assigned_to_user_id or entry.created_by_user_id
         for entry in entries
-        if entry.category == CommonCategory.annual_leave
+        if entry.category in LEAVE_CATEGORIES
         and (entry.assigned_to_user_id or entry.created_by_user_id)
     }
     leave_user_sort_keys = await weekly_planner_user_sort_keys(db, leave_user_ids, department_codes)

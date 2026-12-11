@@ -6,6 +6,7 @@ import tempfile
 import subprocess
 import unittest
 import uuid
+from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from recording_test_support import TEST_URL
@@ -86,7 +87,7 @@ class AnalysisApiTests(unittest.TestCase):
         from app.jobs import meeting_session_summary as worker
         from app.models.meeting import Meeting
         from app.models.meeting_client import MeetingClient
-        from app.models.meeting_note import MeetingNotePage
+        from app.models.meeting_note import MeetingNote, MeetingNotePage
         from app.models.meeting_recording import MeetingRecording
         from app.models.recording_analysis import RecordingAnalysis, RecordingTranscript
 
@@ -101,10 +102,14 @@ class AnalysisApiTests(unittest.TestCase):
                                   client_id=client.id)
                 page = MeetingNotePage(title="Complaints", client_id=client.id)
                 db.add_all([meeting, page])
+                await db.flush()
+                earlier = Meeting(title=meeting.title, department_id=base.department_id, client_id=client.id,
+                                  note_page_id=page.id, starts_at=datetime(2025, 12, 1, 13, 30, tzinfo=timezone.utc))
+                db.add(earlier)
                 await db.commit()
-                return meeting.id, page.id
+                return meeting.id, page.id, earlier.id
 
-        meeting_id, page_id = asyncio.run(setup())
+        meeting_id, page_id, earlier_id = asyncio.run(setup())
         day = "2025-12-08"
         meeting_path = f"/api/meeting-notes/meetings/{meeting_id}"
         owner = uuid.UUID(self.fixture["owner"]["id"])
@@ -117,13 +122,20 @@ class AnalysisApiTests(unittest.TestCase):
             })
             self.assertEqual(response.status_code, 201, response.text)
 
-        async def add_transcripts():
+        async def save_media():
             async with self.session() as db:
                 for recording_id in ids:
                     row = await db.get(MeetingRecording, recording_id)
                     row.status = "READY"
-                    db.add(RecordingAnalysis(recording_id=recording_id, requested_by=owner, status="READY",
-                                             language="en", total_segments=1, segments_done=1))
+                    row.duration_seconds = 180
+                await db.commit()
+
+        async def add_transcripts():
+            async with self.session() as db:
+                first = await db.get(RecordingAnalysis, ids[0])
+                first.status, first.segments_done = "READY", 1
+                db.add(RecordingAnalysis(recording_id=ids[1], requested_by=owner, status="READY",
+                                         language="en", total_segments=1, segments_done=1))
                 await db.flush()
                 db.add_all([
                     RecordingTranscript(recording_id=ids[0], index=0, start_seconds=120, duration_seconds=40,
@@ -133,7 +145,7 @@ class AnalysisApiTests(unittest.TestCase):
                 ])
                 await db.commit()
 
-        asyncio.run(add_transcripts())
+        asyncio.run(save_media())
         details = self.client.get(meeting_path, headers=self.auth()).json()
         selected = next(item for item in details["sessions"] if item["date"] == day)
         self.assertEqual(selected["note_page_id"], str(page_id))
@@ -144,9 +156,53 @@ class AnalysisApiTests(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 201, response.text)
         note = response.json()
+
+        async def add_other_agenda_items():
+            async with self.session() as db:
+                unmentioned = MeetingNote(meeting_id=meeting_id, occurrence_date=date.fromisoformat(day),
+                                          content="A current question without transcript evidence.")
+                db.add_all([
+                    unmentioned,
+                    MeetingNote(meeting_id=meeting_id, occurrence_date=date(2025, 12, 1),
+                                content="An open point from an earlier occurrence."),
+                    MeetingNote(meeting_id=earlier_id, occurrence_date=date(2025, 12, 1),
+                                content="An open point from another meeting on the shared page."),
+                ])
+                await db.commit()
+                return str(unmentioned.id)
+
+        unmentioned_id = asyncio.run(add_other_agenda_items())
         summary_path = meeting_path + "/session-summary?session=" + day
-        self.assertEqual(self.client.post(summary_path, headers=self.auth()).json()["status"], "QUEUED")
-        self.assertEqual(self.client.post(summary_path, headers=self.auth()).json()["status"], "QUEUED")
+        request = {"recording_id": str(ids[0]), "language": "en", "consent_acknowledged": True}
+        self.assertEqual(self.client.post(summary_path, headers=self.auth()).status_code, 409)
+        self.assertEqual(self.client.post(summary_path, headers=self.auth(),
+                                         json={**request, "consent_acknowledged": False}).status_code, 422)
+        wrong_date = meeting_path + "/session-summary?session=2025-12-01"
+        self.assertEqual(self.client.post(wrong_date, headers=self.auth(), json=request).status_code, 409)
+        for _ in range(2):
+            response = self.client.post(summary_path, headers=self.auth(), json=request)
+            self.assertEqual(response.status_code, 202, response.text)
+            self.assertEqual(response.json()["status"], "WAIT_TRANSCRIPT")
+        with patch.object(worker, "SessionLocal", self.session):
+            self.assertEqual(asyncio.run(worker.process_meeting_session_summary()), 0)
+        self.assertEqual(self.client.get(summary_path, headers=self.auth()).json()["status"], "WAIT_TRANSCRIPT")
+
+        async def fail_transcription():
+            async with self.session() as db:
+                analysis = await db.get(RecordingAnalysis, ids[0])
+                analysis.status = "FAILED"
+                await db.commit()
+
+        asyncio.run(fail_transcription())
+        with patch.object(worker, "SessionLocal", self.session):
+            self.assertEqual(asyncio.run(worker.process_meeting_session_summary()), 1)
+        failed = self.client.get(summary_path, headers=self.auth()).json()
+        self.assertEqual(failed["status"], "FAILED")
+        self.assertTrue(failed["transcript_failed"])
+        self.assertEqual(self.client.post(summary_path, headers=self.auth(),
+                                         json={**request, "language": "sq"}).status_code, 409)
+        self.assertEqual(self.client.post(summary_path, headers=self.auth(), json=request).json()["status"], "WAIT_TRANSCRIPT")
+        asyncio.run(add_transcripts())
         findings = {"items": [
             {"note_id": note["id"], "topic": "Logistics centers", "status": "PARTIAL",
              "discussion": "The list was requested.", "answer": "The list is due Friday.", "remaining": "Wait for the list.",
@@ -161,10 +217,13 @@ class AnalysisApiTests(unittest.TestCase):
         provider = {"output": [{"type": "message", "content": [{"type": "output_text", "text": json.dumps(findings)}]}]}
         with patch.object(worker, "SessionLocal", self.session), patch(
             "app.services.recording_analysis_provider.request", new=AsyncMock(return_value=provider),
-        ):
+        ) as provider_request:
             self.assertEqual(asyncio.run(worker.process_meeting_session_summary()), 1)
+        agenda = json.loads(provider_request.await_args.kwargs["json"]["input"][1]["content"])["agenda"]
+        self.assertEqual({item["id"] for item in agenda}, {note["id"], unmentioned_id})
         output = self.client.get(summary_path, headers=self.auth()).json()
         self.assertEqual(output["status"], "READY", output)
+        self.assertEqual([item["id"] for item in output["result"]["notes"]], [note["id"]])
         review = output["result"]["notes"][0]["findings"]
         self.assertEqual([item["status"] for item in review], ["PARTIAL", "DEFERRED"])
         self.assertEqual(review[1]["evidence"][0]["recording_id"], str(ids[1]))
@@ -180,7 +239,9 @@ class AnalysisApiTests(unittest.TestCase):
         }).status_code, 409)
         page = self.client.get(f"/api/meeting-notes/pages/{page_id}", headers=self.auth(),
                                params={"meeting_id": str(meeting_id), "session": day}).json()
-        self.assertEqual(page["notes"][0]["answer"], "The list is due Friday.")
+        self.assertIn({"meeting_id": str(earlier_id), "title": "FRG weekly", "date": "2025-12-01"},
+                      page["linked_sessions"])
+        self.assertEqual(next(item["answer"] for item in page["notes"] if item["id"] == note["id"]), "The list is due Friday.")
         self.assertIn("answer", page["history"][note["id"]][0]["changed_fields"])
         self.assertEqual(self.client.get(summary_path, headers=self.auth()).json()["status"], "READY")
         self.assertEqual(self.client.patch(note_path, headers=self.auth(), json={

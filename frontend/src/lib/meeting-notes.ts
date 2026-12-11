@@ -18,6 +18,7 @@ export type MeetingNoteChange = {
 }
 export type MeetingNotePageDetail = MeetingNotePage & {
   meetings: { id: string; title: string; kind: MeetingKind }[]
+  linked_sessions?: { meeting_id: string; title: string; date: string }[]
   notes: MeetingNote[]
   history: Record<string, MeetingNoteChange[]>
 }

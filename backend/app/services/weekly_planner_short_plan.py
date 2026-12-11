@@ -119,15 +119,22 @@ def leave_periods(full_day: bool, start_time: str | None, end_time: str | None) 
 
 
 async def leave_slots_for_week(db, week_start: date) -> LeaveSlots:
-    """PV/FEST (annual leave) half-days per person, as /common-entries/blocks shows them."""
+    """PV/FEST half-days per person, as /common-entries/blocks shows them."""
     from app.api.routers.common_entries import _parse_annual_leave
     from app.models.common_entry import CommonEntry
     from app.models.enums import CommonCategory
+    from app.models.user import User
+    from app.services.common_leave import LEAVE_CATEGORIES
 
     week_end = week_start + timedelta(days=4)
     result: LeaveSlots = defaultdict(set)
-    entries = (await db.scalars(select(CommonEntry).where(CommonEntry.category == CommonCategory.annual_leave))).all()
+    entries = (await db.scalars(select(CommonEntry).where(CommonEntry.category.in_(LEAVE_CATEGORIES)))).all()
+    holidays = set()
     for entry in entries:
+        if getattr(entry, "category", None) == CommonCategory.px_holiday:
+            if week_start <= entry.entry_date <= week_end:
+                holidays.add(entry.entry_date)
+            continue
         owner = entry.assigned_to_user_id or entry.created_by_user_id
         start, end, full_day, start_time, end_time, _ = _parse_annual_leave(entry)
         if owner is None or end < week_start or start > week_end:
@@ -135,6 +142,10 @@ async def leave_slots_for_week(db, week_start: date) -> LeaveSlots:
         for slot in workweek_slots(week_start):
             if start <= slot.day <= end and slot.period in leave_periods(full_day, start_time, end_time):
                 result[owner].add((slot.day, slot.period))
+    if holidays:
+        users = (await db.scalars(select(User.id).where(User.work_staff_filter(), User.is_active.is_(True)))).all()
+        for user_id in users:
+            result[user_id].update((day, period) for day in holidays for period in ("am", "pm"))
     return result
 
 

@@ -1431,16 +1431,17 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Lidhjet nga Mira dhe Discord hapin pyetjet. “Hap planin” nga PX JAV, lidhjet
   nga Weekly Planner dhe kthimi nga PX Notes hapin skedën e planit.
   Filtri “Departamenti” në krye kufizon tabelën dhe listën e personave
-  te “Detyrat aktuale”. Butonat “Print” dhe “Export Excel” përdorin javën dhe departamentet e
-  shfaqura në Short, me AM/PM, PV/FEST, detyrat, shënimet e vendosura dhe
-  takimet externe. Printimi ndjek formatin e Weekly Planner me rreshtat
-  SYS, FT dhe PRJK, numërimin e faqeve dhe fushat për komente. Excel-i
-  eksporton tabelat e Short në një skedar me fletë sipas departamentit.
+  te “Detyrat aktuale”. Butonat “Print” dhe “Export Excel” përdorin javën
+  dhe departamentet e shfaqura në Short, me AM/PM, PV/FEST, detyrat dhe
+  shënimet e vendosura. Printimi përfshin ditët e punës me rreshtat SYS,
+  FT dhe PRJK, numërimin e faqeve dhe fushat për komente. Takimet externe
+  shfaqen në ekran dhe eksportohen në Excel. Excel-i organizon tabelat
+  e Short në një skedar me fletë sipas departamentit.
   “PNG” hap parapamjen dhe shkarkon tabelën për një departament të zgjedhur,
   me takimet e vendosura në qelizat e tij. Në pamjen “Të gjitha departamentet”,
   butoni “PNG” hap filtrin e departamentit në krye.
   Kontrollo javën Draft dhe të konfirmuar, filtrin e departamentit,
-  takimet në fundjavë dhe kolonat në print me shumë persona.
+  përjashtimin e takimeve nga printimi dhe kolonat me shumë persona.
   Skeda Plani i javës ruan lidhjet me detyrat
   ekzistuese sipas javës së zgjedhur. Kontrollo shtimin nga dritarja që
   hapet kur klikon titullin e detyrës në Weekly Planner,
@@ -1622,7 +1623,19 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   një herë në panelin e përbashkët dhe që rastet e anuluara fshihen nga plani.
   Kontrollo edhe takimet periodike dhe që pikat 6/7 tregojnë javën pasuese.
   Pika 1 lexon PV/festat nga kalendari Microsoft dhe përdor PV/FEST
-  të PrimeFlow kur Microsoft nuk përgjigjet. Pika 2 lexon PRJK nga Common View
+  të PrimeFlow kur Microsoft nuk përgjigjet. Sinkronizimi i kalendarit të
+  përbashkët ruan kategorinë `PX HOLIDAY` si Festë PX, një hyrje gjithëditore
+  për ekipin në çdo datë të ngjarjes. `DE HOLIDAY` ruhet si Festë Externe
+  informuese. Ndryshimi i datës, kategorisë ose anulimi në Microsoft
+  pasqyrohet në hyrjet e sinkronizuara brenda intervalit të kontrolluar.
+  Festë PX nga Common View mund të krijohet edhe manualisht për një ditë
+  ose për interval me `Until (optional)`. Data e fundit përfshihet dhe
+  API-ja i ruan të gjitha datat bashkë. Kontrollo
+  disponueshmërinë në Meeting Scheduler, AM/PM dhe konfirmimin te Short,
+  Weekly Planner dhe Snapshots, 1H SHTYPI Sot/Nesër, 1H Reports, M1/M2/M3,
+  PIKAT dhe kontrollet që përdorin praninë. Festat externe vazhdojnë të
+  shfaqen në Common View, pikën 1 të Short dhe tabelën e festave në M1.
+  Pika 2 lexon PRJK nga Common View
   për të hënën deri të premten, bashkon projektet e përsëritura sipas ID-së
   dhe shfaq gjithë listën menjëherë.
   Klikimi te projekti në pikën 2 hap listën e plotë të detyrave aktive
@@ -2233,6 +2246,30 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   shënimet nga Regjistrimet dhe rregullin e bashkimit në PX për një takim të
   vetëm. Raportet dhe eksportet vazhdojnë të lexojnë orarin dhe statusin e
   seancës nga burimet ekzistuese.
+- Seritë javore përdorin faqen e përbashkët sipas titullit dhe klientit,
+  ose sipas titullit, departamentit dhe llojit për takimet pa klient.
+  Migrimi 0247 përfshin takimet me përsëritje javore dhe takimet me
+  `Weekly` në titull (p.sh. importet nga Outlook), duke toleruar hapësirat,
+  nënvizat dhe shkronjat e mëdha e të vogla. Ruaj lidhjet ekzistuese,
+  zgjedhjet ose shkëputjet manuale dhe përzgjedhjet në nivel seance.
+  Kontrollo listën Takimet, shënimet dhe datat në faqen e përbashkët,
+  detajet e seancave dhe lidhjen te Regjistrimet. Historia e klientit
+  përdor identifikimin nga projekti.
+- Shiriti i datave në detajin e takimit lidh seancat nga e njëjta faqe
+  shënimesh dhe respekton faqen e zgjedhur posaçërisht për një seancë.
+  Kalimi te një seancë tjetër hap pikat e trajtuara atje me vlerat e sotme
+  të fushave. Historiku ekzistues mban seancën dhe emrat e fushave të ndryshuara.
+- **Generate Session Summary** mund të nisë analizën e regjistrimit të asaj
+  seance dhe ta vendosë përmbledhjen në pritje të transkriptit. Worker-i
+  vazhdon edhe pas mbylljes së faqes. Kontrollo autorizimin, datën e
+  regjistrimit, riprovimin me gjuhën fillestare dhe rrjedhën te Regjistrimet,
+  BZ ME dhe emaili i Asistentit GA.
+- Përmbledhja merr pyetjet sipas ID-së së takimit dhe datës së seancës. Në
+  Shqip dhe English shfaqen pyetjet me dëshmi në transkript dhe temat e
+  tjera të diskutuara në atë seancë. Kontrollo një faqe të përbashkët me
+  pika të hapura nga seanca të vjetra dhe ripërgatitjen e përmbledhjeve që
+  i përfshinin ato. BZ ME dhe emaili i Asistentit GA lexojnë përmbledhjen e seancës.
+  M3 Control MCP lexon rezultatin e ruajtur të seancës.
 - Kolonat **Klienti** dhe **Faqja e shënimeve** te Takimet ruajnë zgjedhjen
   direkt nga dropdown-i dhe hapin formularin për klient ose faqe të re.
   Përdorin të njëjtat API si

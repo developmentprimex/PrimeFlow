@@ -1229,12 +1229,6 @@ def _meeting_unavailable_initials(
             and start_minutes <= meeting_minutes <= end_minutes
         )
 
-    if any(
-        isinstance(row, dict) and str(row.get("date") or "")[:10] == target_iso
-        for row in items.get("externalHoliday") or []
-    ):
-        return {label for label, _ in users}
-
     unavailable: set[str] = set()
     for label, user_id in users:
         for row in items.get("leave") or []:

@@ -38,7 +38,7 @@ from app.models.task_daily_rlz_state import TaskDailyRlzState
 from app.services.daily_realization_events import postponement_explanation_from_events
 from app.models.user import User
 from app.services.calendar_meeting_time import calendar_meeting_time_range, meeting_time_columns
-from app.services.common_leave import parse_common_view_annual_leave
+from app.services.common_leave import LEAVE_CATEGORIES, parse_common_view_annual_leave
 from app.services.daily_report_logic import business_days_between, planned_range_for_daily_report
 from app.services.daily_rlz_compliance import REASON_LABELS
 from app.services.report_reorganization_reasons import (
@@ -1976,7 +1976,7 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
         if getattr(meeting, "meeting_type", None) == "external"
     }
     leave_entries = (
-        await db.execute(select(CommonEntry).where(CommonEntry.category == CommonCategory.annual_leave))
+        await db.execute(select(CommonEntry).where(CommonEntry.category.in_(LEAVE_CATEGORIES)))
     ).scalars().all()
     leave_tomorrow = []
     for entry in leave_entries:
@@ -3335,7 +3335,7 @@ async def refresh_saved_leave_table(
                 continue
 
             entries = (await db.execute(
-                select(CommonEntry).where(CommonEntry.category == CommonCategory.annual_leave)
+                select(CommonEntry).where(CommonEntry.category.in_(LEAVE_CATEGORIES))
             )).scalars().all()
             active = []
             for entry in entries:

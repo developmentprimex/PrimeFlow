@@ -6327,6 +6327,8 @@ async def export_common_xlsx(
                 from_time = from_to_match.group(1)
                 to_time = from_to_match.group(2)
             add_for_day(entry_iso, "absent", f"{_initials(person_label)} {from_time} - {to_time}")
+        elif entry.category == CommonCategory.px_holiday:
+            add_for_day(entry_iso, "leave", f"ALL · Festë PX · {entry.title}")
         elif entry.category == CommonCategory.annual_leave:
             note = entry.description or ""
             start_date = entry_date

@@ -535,6 +535,8 @@ async def _load_pv_fest_blocks_for_snapshot(
     week_start: date,
     week_end: date,
 ) -> list[dict]:
+    from app.api.routers.common_entries import load_px_holiday_blocks
+
     users_in_department = (
         await db.execute(select(User.id).where(User.work_staff_filter()).where(User.department_id == department_id, User.is_active == True))
     ).scalars().all()
@@ -568,6 +570,9 @@ async def _load_pv_fest_blocks_for_snapshot(
                 "note": note,
             }
         )
+    blocks.extend(block.model_dump() for block in await load_px_holiday_blocks(
+        db, week_start, week_end, users_in_department
+    ))
     return blocks
 
 
