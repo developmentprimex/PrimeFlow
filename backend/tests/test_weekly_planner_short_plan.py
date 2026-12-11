@@ -17,7 +17,7 @@ os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@127.0.0.1/
 os.environ.setdefault("JWT_SECRET", "short-planner-tests")
 
 from app.api.deps import get_current_user
-from app.api.routers.tasks import create_task_in_session
+from app.api.routers.tasks import create_task_in_session, remove_task_from_day
 from app.api.routers.ga_notes import get_ga_note, list_ga_notes
 from app.api.routers.exports import export_ga_notes_xlsx
 from app.api.routers.planners import weekly_table_planner
@@ -37,7 +37,7 @@ from app.models.task import Task
 from app.models.task_daily_progress import TaskDailyProgress
 from app.models.user import User
 from app.models.weekly_planner_short import WeeklyPlannerShortSelection, WeeklyPlannerShortWeek
-from app.schemas.task import TaskCreate
+from app.schemas.task import TaskCreate, TaskRemoveFromDayRequest
 from app.services.m1_reporting_points import select_sections
 from app.services.weekly_planner_short_plan import MoveAssignment, Slot, SlotRange, note_slot_date
 from app.services.task_pause import pause_until_on_day
@@ -329,6 +329,52 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             await reopen_week(week, db, user)
             self.assertEqual(await weekly_slots(), {})
             self.assertEqual(await weekly_slots(preview_short=True), preview)
+
+    async def test_weekly_planner_removes_short_am_without_removing_native_pm(self):
+        week = date(2026, 12, 14)
+        zone = ZoneInfo(settings.APP_TIMEZONE)
+        async with self.sessions() as db:
+            user = await db.get(User, self.uid)
+            colleague = User(username="short_colleague", full_name="Planner colleague", email="colleague@example.com",
+                             password_hash="test", role=UserRole.STAFF, department_id=self.did)
+            db.add(colleague)
+            task = Task(title="Finalized in PM", assigned_to=self.uid, department_id=self.did,
+                        start_date=datetime(2026, 12, 14, 13, tzinfo=zone),
+                        due_date=datetime(2026, 12, 14, 17, tzinfo=zone), finish_period="PM")
+            db.add(task)
+            await db.commit()
+            await place_task(week, task.id, PlaceTaskInput(day=week, period="am", user_id=self.uid), db, user)
+            remove = TaskRemoveFromDayRequest(day_date=week, user_id=user.id, time_slot="AM")
+            with self.assertRaises(HTTPException) as draft:
+                await remove_task_from_day(task.id, remove, db, colleague)
+            self.assertEqual(draft.exception.status_code, 403)
+            await confirm_week(week, db, user)
+
+            async def monday(*, preview=False):
+                table = await weekly_table_planner(week_start=week, department_id=self.did, db=db, user=user,
+                                                   include_short=not preview, preview_short=preview)
+                return next(person for dept in table.departments for day in dept.days if day.date == week
+                            for person in day.users if person.user_id == user.id)
+
+            self.assertEqual([(entry.task_id, entry.period) for entry in (await monday()).short_assignments],
+                             [(task.id, "am")])
+            for slot in ("PM", "ALL"):
+                with self.assertRaises(HTTPException) as regular:
+                    await remove_task_from_day(task.id, remove.model_copy(update={"time_slot": slot}), db, colleague)
+                self.assertEqual(regular.exception.status_code, 403)
+            outsider = User(role=UserRole.STAFF, department_id=uuid.uuid4())
+            with self.assertRaises(HTTPException) as other_department:
+                await remove_task_from_day(task.id, remove, db, outsider)
+            self.assertEqual(other_department.exception.status_code, 403)
+            self.assertEqual((await remove_task_from_day(task.id, remove, db, colleague)).status_code, 204)
+
+            finalized = await monday()
+            self.assertEqual(finalized.short_assignments, [])
+            self.assertIn(task.id, [entry.task_id for entry in finalized.pm_fast_tasks])
+            self.assertEqual((await monday(preview=True)).short_assignments, [])
+            self.assertEqual(task.finish_period, "PM")
+            placement = (await get_plan(week, db, user))[0].placement
+            self.assertEqual(placement.overrides[f"{task.id}:{user.id}"], SlotRange(day=week, period="am"))
 
     async def test_weekly_planner_limits_single_day_task_to_its_local_date(self):
         week = date(2026, 12, 14)

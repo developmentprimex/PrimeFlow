@@ -1548,6 +1548,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   e detyrave që merr te lista e planifikimit, sipas ID-së së detyrës.
   Kartat nga Short përdorin ngjyrat e statusit të Weekly Planner. “Ndrysho planin”
   hap të njëjtin redaktues edhe për detyrat e projektit, të shpejta dhe sistemore.
+  “Hiqe vetëm nga kjo qelizë” përdor përjashtimin ekzistues sipas detyrës,
+  personit, datës dhe AM/PM. Përjashtimi vlen edhe për kartat nga Short në
+  Weekly Planner dhe në parapamjen e tij. Stafi mund të heqë intervalet e
+  konfirmuara nga Short në departamentin e vet. Kontrollo që karta AM të hiqet pas
+  rifreskimit, ndërsa karta PM, plani burimor në Short dhe periudha në Daily
+  Report të ruhen.
   Në parapamjen nga Short, redaktimi i planit nuk shfaqet.
   Kontrollo një qelizë bosh, disa intervale, qelizat e hequra,
   një interval që përkon me kartën ekzistuese, PV/FEST, rihapjen e javës dhe

@@ -499,6 +499,7 @@ export default function WeeklyPlannerPage() {
   const [isSavingToday, setIsSavingToday] = React.useState(false)
   const canDeleteProjects = !previewWeek && user?.role === "ADMIN"
   const canSaveSnapshots = user?.role === "ADMIN" || user?.role === "MANAGER"
+  const canRemoveRegularTasks = !previewWeek && canSaveSnapshots
   const canReorderUsers = !previewWeek && (user?.role === "ADMIN" || user?.role === "MANAGER")
   const canEditUserOrder = canReorderUsers && departmentId !== ALL_DEPARTMENTS_VALUE
   const canManageUserVisibility = canReorderUsers && departmentId !== ALL_DEPARTMENTS_VALUE
@@ -4867,25 +4868,44 @@ export default function WeeklyPlannerPage() {
                                 return !singleDay || singleDay === dayDate
                               })
                               .map((entry) => [entry.task_id, entry]))
+                            const canRemoveSlot = (taskId: string) => !previewWeek && (
+                              canRemoveRegularTasks || confirmedByTask.has(taskId)
+                            )
                             const nativeTaskIds = new Set(userDay && confirmedByTask.size > 0 && !isBlocked ? [
                               ...userDay[`${timeSlot}_projects`].flatMap((project) => project.tasks.map((task) => task.task_id)),
                               ...userDay[`${timeSlot}_fast_tasks`].map((task) => task.task_id),
                               ...userDay[`${timeSlot}_system_tasks`].map((task) => task.task_id),
                             ] : [])
                             const shortCards = Array.from(confirmedByTask.values()).filter((entry) => !nativeTaskIds.has(entry.task_id) &&
-                              row === (entry.project_id ? "projects" : "fast")).map((entry) => (
-                              <div key={entry.task_id} className={[
-                                "space-y-0.5 rounded border p-1.5 text-xs",
-                                getTaskCardClassesForDay(entry.status, entry.completed_at, dayDate, entry.daily_status,
-                                  entry.created_at, entry.is_deadline_important, entry.is_paused),
-                              ].join(" ")}>
-                                <Link href={`/tasks/${entry.task_id}`} className="block break-words font-semibold hover:underline">
-                                  {getPlannerTaskDisplayTitle(entry)}
-                                </Link>
-                                <PlannerTaskPlanDetails assignment={entry} week={data.week_start} title={getPlannerTaskDisplayTitle(entry)}
-                                  onEdit={previewWeek ? undefined : () => void editPlannerTask(entry.task_id)} />
-                              </div>
-                            ))
+                              row === (entry.project_id ? "projects" : "fast")).map((entry) => {
+                              const title = getPlannerTaskDisplayTitle(entry)
+                              return (
+                                <div key={entry.task_id} className={[
+                                  "space-y-0.5 rounded border p-1.5 text-xs",
+                                  getTaskCardClassesForDay(entry.status, entry.completed_at, dayDate, entry.daily_status,
+                                    entry.created_at, entry.is_deadline_important, entry.is_paused),
+                                ].join(" ")}>
+                                  <div className="flex items-start justify-between gap-1">
+                                    <Link href={`/tasks/${entry.task_id}`} className="min-w-0 break-words font-semibold hover:underline">
+                                      {title}
+                                    </Link>
+                                    {canRemoveSlot(entry.task_id) && <button type="button"
+                                      aria-label={`Hiqe ${title} nga ${timeSlot.toUpperCase()} më ${dayDate}`}
+                                      title="Hiqe vetëm nga kjo qelizë"
+                                      className="inline-flex size-5 shrink-0 items-center justify-center rounded text-red-600 hover:bg-red-100 focus-visible:outline dark:text-red-400 dark:hover:bg-red-900/30"
+                                      disabled={deletingTaskId === entry.task_id}
+                                      onClick={(event) => {
+                                        event.stopPropagation()
+                                        void deleteTask(entry.task_id, title, timeSlot, dayDate, userId)
+                                      }}>
+                                      <X className="size-3" />
+                                    </button>}
+                                  </div>
+                                  <PlannerTaskPlanDetails assignment={entry} week={data.week_start} title={title}
+                                    onEdit={previewWeek ? undefined : () => void editPlannerTask(entry.task_id)} />
+                                </div>
+                              )
+                            })
                             const taskPlanDetails = (taskId: string | null, title: string) => taskId && (
                               <PlannerTaskPlanDetails assignment={confirmedByTask.get(taskId)} week={data.week_start} title={title}
                                 onEdit={previewWeek ? undefined : () => void editPlannerTask(taskId)} />
@@ -5026,7 +5046,7 @@ export default function WeeklyPlannerPage() {
                                                       </span>
                                                     )
                                                   })()}
-                                                  {!previewWeek && <button
+                                                  {canRemoveSlot(task.task_id) && <button
                                                     type="button"
                                                     onClick={(e) => {
                                                       e.stopPropagation()
@@ -5110,7 +5130,7 @@ export default function WeeklyPlannerPage() {
                                                 {statusBadge.label}
                                               </span>
                                             )}
-                                            {!previewWeek && task.task_id && (
+                                            {task.task_id && canRemoveSlot(task.task_id) && (
                                               <button
                                                 type="button"
                                                 onClick={(e) => {
@@ -5185,7 +5205,7 @@ export default function WeeklyPlannerPage() {
                                                 {statusBadge.label}
                                               </span>
                                             )}
-                                            {!previewWeek && task.task_id && (
+                                            {task.task_id && canRemoveSlot(task.task_id) && (
                                               <button
                                                 type="button"
                                                 onClick={(e) => {

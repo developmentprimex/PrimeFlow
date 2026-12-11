@@ -2440,7 +2440,7 @@ async def weekly_table_planner(
             )
 
     exclusion_map: dict[tuple[uuid.UUID, uuid.UUID, date], set[str]] = {}
-    if task_ids and all_users:
+    if status_task_ids and all_users:
         user_ids = [u.id for u in all_users]
         exclusion_rows = (
             await db.execute(
@@ -2453,7 +2453,7 @@ async def weekly_table_planner(
                 .where(TaskPlannerExclusion.day_date >= working_days[0])
                 .where(TaskPlannerExclusion.day_date <= working_days[-1])
                 .where(TaskPlannerExclusion.user_id.in_(user_ids))
-                .where(TaskPlannerExclusion.task_id.in_(task_ids))
+                .where(TaskPlannerExclusion.task_id.in_(status_task_ids))
             )
         ).all()
         for task_id, user_id, day_date, time_slot in exclusion_rows:
@@ -2587,8 +2587,13 @@ async def weekly_table_planner(
             return "P:"
         return None
 
-    for (_, day_date), entries in short_assignments.items():
-        for entry in entries:
+    for (user_id, day_date), entries in short_assignments.items():
+        visible_entries = [
+            entry for entry in entries
+            if not _is_excluded(entry.task_id, user_id, day_date, entry.period.upper())
+        ]
+        short_assignments[user_id, day_date] = visible_entries
+        for entry in visible_entries:
             if task := all_tasks_by_id.get(entry.task_id):
                 entry.status = TaskStatus(task.status) if task.status else TaskStatus.TODO
                 entry.daily_status = _daily_status_for_task_day(task, day_date)

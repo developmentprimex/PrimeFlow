@@ -4612,17 +4612,26 @@ async def remove_task_from_day(
     task = (await db.execute(select(Task).where(Task.id == task_id))).scalar_one_or_none()
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
-    
-    if task.department_id is not None:
-        ensure_department_access(current_user, task.department_id)
-    
-    # Only managers and admins can remove tasks from days
-    if current_user.role not in (UserRole.ADMIN, UserRole.MANAGER):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only managers and admins can remove tasks from days")
-    
+
     slot = (payload.time_slot or "ALL").strip().upper()
     if slot not in ("AM", "PM", "ALL"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid time slot")
+
+    if current_user.role not in (UserRole.ADMIN, UserRole.MANAGER):
+        from app.services.weekly_planner_short_plan import saved_assignments_by_user_day
+
+        assignee = await db.scalar(select(User).where(
+            User.id == payload.user_id, User.work_staff_filter(), User.is_active.is_(True),
+            User.weekly_planner_hidden.is_(False),
+        ))
+        if slot == "ALL" or assignee is None or assignee.department_id is None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Slot cannot be removed")
+        ensure_department_access(current_user, assignee.department_id)
+        week_start = payload.day_date - timedelta(days=payload.day_date.weekday())
+        assignments = await saved_assignments_by_user_day(db, week_start, {assignee.id})
+        if not any(entry.task_id == task_id and entry.period.upper() == slot
+                   for entry in assignments.get((assignee.id, payload.day_date), [])):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only managers and admins can remove regular planner slots")
 
     existing = (
         await db.execute(
