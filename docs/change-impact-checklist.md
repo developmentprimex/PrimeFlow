@@ -1430,10 +1430,17 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Skedat “Pyetjet dhe vendimet” dhe “Plani i javës” përdorin të njëjtën javë.
   Lidhjet nga Mira dhe Discord hapin pyetjet. “Hap planin” nga PX JAV, lidhjet
   nga Weekly Planner dhe kthimi nga PX Notes hapin skedën e planit.
-  “Print” dhe “Export Excel” te Short marrin tabelat e departamenteve të
-  shfaqura, qelizat AM/PM, PV/FEST, detyrat, shënimet e vendosura dhe
-  takimet externe. Kontrollo javën Draft dhe të konfirmuar, filtrin e
-  departamentit, takimet në fundjavë dhe kolonat në print me shumë persona.
+  Filtri “Departamenti” në krye kufizon tabelën dhe listën e personave
+  te “Detyrat aktuale”. Butonat “Print” dhe “Export Excel” përdorin javën dhe departamentet e
+  shfaqura në Short, me AM/PM, PV/FEST, detyrat, shënimet e vendosura dhe
+  takimet externe. Printimi ndjek formatin e Weekly Planner me rreshtat
+  SYS, FT dhe PRJK, numërimin e faqeve dhe fushat për komente. Excel-i
+  eksporton tabelat e Short në një skedar me fletë sipas departamentit.
+  “PNG” hap parapamjen dhe shkarkon tabelën për një departament të zgjedhur,
+  me takimet e vendosura në qelizat e tij. Në pamjen “Të gjitha departamentet”,
+  butoni “PNG” hap filtrin e departamentit në krye.
+  Kontrollo javën Draft dhe të konfirmuar, filtrin e departamentit,
+  takimet në fundjavë dhe kolonat në print me shumë persona.
   Skeda Plani i javës ruan lidhjet me detyrat
   ekzistuese sipas javës së zgjedhur. Kontrollo shtimin nga dritarja që
   hapet kur klikon titullin e detyrës në Weekly Planner,

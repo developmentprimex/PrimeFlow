@@ -5,7 +5,7 @@ import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
 import { editableTaskPause, taskPausePayload, type TaskPauseRange } from "@/lib/task-pause"
 import { AddToWeeklyShortButton } from "@/components/weekly-planner-short-plan"
-import { weeklyPlannerStatusClasses as getStatusCardClasses } from "@/lib/weekly-planner-card-style"
+import { isTaskNewForWeek, weeklyPlannerStatusClasses as getStatusCardClasses } from "@/lib/weekly-planner-card-style"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 
@@ -1658,14 +1658,6 @@ export default function WeeklyPlannerPage() {
     []
   )
 
-  const isTaskNewForWeek = React.useCallback((createdAt?: string | null, weekStart?: string | null) => {
-    if (!createdAt || !weekStart) return false
-    const createdAtMs = Date.parse(createdAt)
-    const weekStartMs = Date.parse(`${weekStart}T00:00:00`)
-    if (!Number.isFinite(createdAtMs) || !Number.isFinite(weekStartMs)) return false
-    return createdAtMs >= weekStartMs
-  }, [])
-
   const getStatusValueForDay = React.useCallback(
     (
       status?: string | null,
@@ -1759,7 +1751,7 @@ export default function WeeklyPlannerPage() {
       }
       return getStatusCardClassesForDay(status, completedAt, dayDate, dailyStatus)
     },
-    [data?.week_start, getStatusCardClassesForDay, getStatusValueForDay, isTaskNewForWeek]
+    [data?.week_start, getStatusCardClassesForDay, getStatusValueForDay]
   )
 
   const getTaskStatusBadge = React.useCallback((task: {
@@ -3282,7 +3274,6 @@ export default function WeeklyPlannerPage() {
     getPlannerTaskDisplayTitle,
     getStatusValueForDay,
     getTaskStatusBadge,
-    isTaskNewForWeek,
     sortFastTasks,
     users,
   ])

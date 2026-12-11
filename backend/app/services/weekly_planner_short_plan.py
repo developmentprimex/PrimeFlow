@@ -69,6 +69,8 @@ class Assignment(BaseModel):
     due_date: datetime | None
     status: str
     title: str | None = None
+    created_at: datetime | None = None
+    is_system: bool = False
     urgent: bool = False
     one_h_marker: str | None = None
     one_h_marker_by_ga: bool = False
@@ -619,6 +621,7 @@ async def load_cards(db, references, placements=None, *, week_start=None):
             marker = active_one_h_marker(task)
             assignments += [Assignment(user_id=user_id, name=name, task_id=task.id, title=task.title,
                                        due_date=task.due_date, status=status,
+                                       created_at=task.created_at, is_system=task.system_template_origin_id is not None,
                                        urgent=has_urgent_marker(task.one_h_marker), eight_am=title_has_eight_am_indicator(task.title),
                                        one_h_marker=marker, one_h_marker_by_ga=bool(marker and task.one_h_marker_by_ga),
                                        one_h_marker_comment=task.one_h_marker_comment,
