@@ -52,6 +52,12 @@ claude.ai ──HTTPS──> api-flow.primexeu.com  /.well-known/oauth-authoriza
 - Kodet dhe token-at ruhen vetëm si SHA-256. Access token jeton 60 min, refresh token 30 ditë.
 - Resource-i i asistentit aktivizohet me `MCP_ASSISTANT_ENABLED=true`.
 
+Në prodhim, `deploy/write-production-env.py` shton callback-un e ChatGPT
+`https://chatgpt.com/connector_platform_oauth_redirect` te `OAUTH_ALLOWED_REDIRECT_URIS`.
+Për lidhësin e detyrave në ChatGPT përdor `https://mcp-flow.primexeu.com/mcp` me OAuth
+dhe cakto `primeflow` si scope te **Advanced OAuth settings**. Qasja kërkon një
+llogari PrimeFlow nga `MCP_ASSISTANT_ALLOWED_EMAILS`.
+
 ## OAuth për Knowledge PX në provë
 
 Knowledge PX regjistrohet si resource i veçantë dhe autorizon vetëm scope-in `knowledge.read`.
