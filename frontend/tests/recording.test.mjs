@@ -320,6 +320,26 @@ test("a lost session registration response preserves local data and retries the 
   assert.equal(outbox.removed, true)
 })
 
+test("a rejected offline meeting link keeps the recording and flags it for relinking", async () => {
+  const outbox = new MemoryOutbox()
+  outbox.manifest.registration = { title: "TT", meeting_id: "meeting", occurrence_date: "2026-12-14", note_page_id: "page" }
+  outbox.manifest.stopped = true
+  await outbox.append("session", new Blob(["recorded offline"]))
+  const registrations = []
+  const api = async (path, init) => {
+    if (path.endsWith("/session")) {
+      registrations.push(JSON.parse(init.body))
+      return registrations.length === 1 ? new Response(null, { status: 422 }) : Response.json({ id: "session" })
+    }
+    if (path.endsWith("/complete")) return Response.json({ status: "READY", meeting_id: null })
+    return receipt(0, init)
+  }
+  const saved = await new RecordingUploader("session", outbox, api, () => {}).complete()
+  assert.deepEqual(registrations, [outbox.manifest.registration, { title: "TT", meeting_id: null }])
+  assert.equal(saved.needsMeetingLink, true)
+  assert.equal(outbox.manifest.acknowledged, 1)
+})
+
 test("chunk retry uses exponential backoff and identical sequential index/hash", async () => {
   const outbox = new MemoryOutbox(), attempts = [], delays = []
   await outbox.append("session", new Blob(["chunk"]))

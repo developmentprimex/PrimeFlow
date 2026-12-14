@@ -1,6 +1,6 @@
 import unittest
 import uuid
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -9,9 +9,51 @@ from fastapi import HTTPException
 from app.api.routers.meeting_recordings import create_recording, list_recordings, update_recording
 from app.models.enums import UserRole
 from app.schemas.meeting_recording import RecordingCreate, RecordingUpdate
+from app.services.recording_session import set_recording_session_page
 
 
 class RecordingMeetingLinkTests(unittest.IsolatedAsyncioTestCase):
+    async def test_early_start_window_and_identical_titles(self):
+        db = self.database(None)
+        db.get = AsyncMock(return_value=None)
+        now = datetime(2026, 12, 14, 9, 0, tzinfo=timezone.utc)
+        meeting = SimpleNamespace(id=uuid.uuid4(), title="TT", meeting_type="internal",
+                                  recurrence_type=None, starts_at=now + timedelta(minutes=15))
+        with patch("app.services.recording_session.datetime", wraps=datetime) as clock:
+            clock.now.return_value = now
+            await set_recording_session_page(db, meeting, now.date(), None, explicit_page=False)
+            meeting.starts_at += timedelta(minutes=1)
+            with self.assertRaises(HTTPException) as early:
+                await set_recording_session_page(db, meeting, now.date(), None, explicit_page=False)
+            self.assertEqual(early.exception.status_code, 422)
+            meeting.starts_at += timedelta(days=14)
+            with self.assertRaises(HTTPException) as wrong_day:
+                await set_recording_session_page(db, meeting, now.date(), None, explicit_page=False)
+            self.assertEqual(wrong_day.exception.status_code, 422)
+
+    async def test_future_and_canceled_sessions_cannot_receive_recordings(self):
+        meeting = SimpleNamespace(id=uuid.uuid4())
+        db = self.database(None)
+        db.get = AsyncMock()
+        db.scalar.return_value = "canceled"
+        for day in (date.today() + timedelta(days=2), date.today() - timedelta(days=1)):
+            with self.assertRaises(HTTPException) as error:
+                await set_recording_session_page(db, meeting, day, None, explicit_page=False)
+            self.assertEqual(error.exception.status_code, 422)
+        db.scalar.assert_awaited_once()
+        db.get.assert_not_awaited()
+
+    async def test_relink_rejects_a_concurrent_change_of_session(self):
+        recording = SimpleNamespace(meeting_id=uuid.uuid4(), occurrence_date=date(2026, 12, 7))
+        db = self.database(recording)
+        payload = RecordingUpdate(meeting_id=uuid.uuid4(), occurrence_date=date(2026, 12, 14),
+                                  expected_meeting_id=recording.meeting_id,
+                                  expected_occurrence_date=date(2026, 12, 28))
+        with self.assertRaises(HTTPException) as error:
+            await update_recording(uuid.uuid4(), payload, db, SimpleNamespace())
+        self.assertEqual(error.exception.status_code, 409)
+        db.commit.assert_not_awaited()
+
     async def test_link_picker_orders_by_recording_start_before_pagination(self):
         user = SimpleNamespace(id=uuid.uuid4(), role=UserRole.STAFF)
         db = self.database(None)
@@ -21,6 +63,12 @@ class RecordingMeetingLinkTests(unittest.IsolatedAsyncioTestCase):
         picker_sql = str(db.execute.call_args.args[0])
         self.assertIn("meeting_recordings.meeting_id IS NULL", picker_sql)
         self.assertIn("ORDER BY meeting_recordings.recording_started_at DESC, meeting_recordings.id", picker_sql)
+        await list_recordings(offset=0, limit=50, db=db, user=user, linked_only=True,
+                              recording_day=date(2026, 12, 14))
+        linked_sql = str(db.execute.call_args.args[0])
+        self.assertIn("meeting_recordings.meeting_id IS NOT NULL", linked_sql)
+        self.assertIn("meeting_recordings.recording_started_at >=", linked_sql)
+        self.assertIn("meeting_recordings.recording_started_at <", linked_sql)
 
         await list_recordings(offset=0, limit=50, db=db, user=user)
         history_sql = str(db.execute.call_args.args[0])
@@ -29,8 +77,10 @@ class RecordingMeetingLinkTests(unittest.IsolatedAsyncioTestCase):
     async def test_every_role_can_link_another_users_meeting(self):
         for role in UserRole:
             meeting_id = uuid.uuid4()
-            meeting = SimpleNamespace(id=meeting_id, created_by=uuid.uuid4())
+            meeting = SimpleNamespace(id=meeting_id, created_by=uuid.uuid4(), meeting_type="internal",
+                                      starts_at=datetime.now(timezone.utc))
             db = self.database(meeting)
+            db.get = AsyncMock(return_value=None)
             user = SimpleNamespace(id=uuid.uuid4(), role=role)
             with patch("app.api.routers.meeting_recordings.storage"), patch("app.api.routers.meeting_recordings.audit"):
                 row = await create_recording(self.payload(meeting_id), db, user)

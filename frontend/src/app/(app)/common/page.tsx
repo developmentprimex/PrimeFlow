@@ -1545,39 +1545,29 @@ const matchesShortWeekTask = (entry: FastTaskEntry, source: WeekTaskSource) =>
   (source === "personal" && entry.isPersonalTask !== false && getPersonalTaskGroup(entry) === "GA") ||
   getShortWeekTaskPriority(entry) !== null
 
-function ShortWeekMarkerBadges({ goalsOnly = false }: { goalsOnly?: boolean }) {
+function ShortWeekMarkerBadges() {
   return (
     <span className="short-week-marker-badges">
-      {!goalsOnly && <span className="time-indicator">08:00</span>}
-      {goalsOnly && <span className="short-week-card-marker">!!!</span>}
-      {goalsOnly && "ose"}
+      <span className="time-indicator">08:00</span>
       <span className="deadline-indicator">DL</span>
-      {!goalsOnly && ["!!!", "GA", "F"].map((marker) => (
+      {["!!!", "GA", "F"].map((marker) => (
         <span key={marker} className="short-week-card-marker">{marker}</span>
       ))}
     </span>
   )
 }
 
-function ShortWeekTaskLegend({ print = false }: { print?: boolean }) {
+function ShortWeekTaskLegend() {
   return (
     <div className="short-week-task-legend">
       <div className="short-week-legend-row">
         <strong>Çfarë shfaqet</strong>
         <ul aria-label="Çfarë shfaqet">
-          <li className="short-legend-always"><strong>BLL · P: GA</strong> edhe pa shenjë</li>
-          <li className="short-legend-markers">Detyrat me <ShortWeekMarkerBadges /></li>
-        </ul>
-      </div>
-      <div className="short-week-legend-row">
-        <strong>Ku shfaqet</strong>
-        <ul aria-label="Ku shfaqet">
-          <li className="short-legend-always"><strong>BLL · P: GA</strong> → Rreshtat BLL · P: GA</li>
-          <li className="short-legend-markers">
-            <ShortWeekMarkerBadges /> → 1H (AM/PM) · R1=1H · P: KA · P: GENT · WFC INT
+          <li className="short-legend-always">
+            <strong>DET. BLLOK &amp; P: GA</strong> — shfaqen të gjitha edhe nëse nuk kanë simbole
           </li>
-          <li className="short-legend-goals">
-            Vetëm <ShortWeekMarkerBadges goalsOnly /> → {print ? "" : "P: PX · "}PRJK (me projekt) · Detyra të tjera (pa projekt)
+          <li className="short-legend-markers">
+            <strong>Simbolet që shfaqen</strong>{" "}<ShortWeekMarkerBadges /> — te detyrat <strong>1H (AM/PM) · BLLOK · P: GA</strong>
           </li>
         </ul>
       </div>
@@ -1892,6 +1882,7 @@ export default function CommonViewPage() {
   })
   const [dataLoaded, setDataLoaded] = React.useState(false)
   const [shortTaskAudit, setShortTaskAudit] = React.useState<{ week: string; candidates: ShortTaskCandidate[]; incomplete: boolean } | null>(null)
+  const [shortTaskAuditOpen, setShortTaskAuditOpen] = React.useState(false)
   const [commonViewMeta, setCommonViewMeta] = React.useState<{
     requested: string[]
     included: string[]
@@ -5431,6 +5422,7 @@ export default function CommonViewPage() {
   }
 
   const selectWeek = (weekStartDate: Date, short = false) => {
+    setShortTaskAuditOpen(false)
     const targetWeekIso = toISODate(weekStartDate)
     if (toISODate(weekStart) !== targetWeekIso) {
       setDataLoaded(false)
@@ -5443,6 +5435,7 @@ export default function CommonViewPage() {
   }
 
   const selectToday = () => {
+    setShortTaskAuditOpen(false)
     setShortWeek(false)
     const today = new Date()
     const todayMonday = getMonday(today)
@@ -9708,6 +9701,7 @@ export default function CommonViewPage() {
       }
     }
   }
+  const showMissingShortTasks = shortTaskAuditOpen && missingShortTasks.size > 0
 
   return (
     <div
@@ -10585,11 +10579,6 @@ export default function CommonViewPage() {
           --short-legend-bg: var(--oneh-bg);
           --short-legend-accent: var(--oneh-accent);
           --short-legend-text: #075985;
-        }
-        .short-legend-goals {
-          --short-legend-bg: var(--personal-bg);
-          --short-legend-accent: var(--personal-accent);
-          --short-legend-text: #7e22ce;
         }
         .short-week-marker-badges {
           display: inline-flex;
@@ -16917,34 +16906,42 @@ export default function CommonViewPage() {
       <div className="view-container" aria-busy={!dataLoaded}>
         {shortWeek && allDaysSelected ? (
           <section aria-label="Kontrolli i detyrave Short" className="short-task-audit no-print mb-2">
-            <div className="flex justify-end" role="status">
-              <span className={`rounded-md border px-3 py-1 text-xs font-semibold ${
-                audit && missingShortTasks.size ? "border-amber-500/50 text-amber-700 dark:text-amber-300" : "border-border text-muted-foreground"
-              }`}>
+            <div className="flex justify-end" aria-live="polite">
+              <button
+                type="button"
+                aria-expanded={showMissingShortTasks}
+                aria-controls="short-task-audit-results"
+                disabled={missingShortTasks.size === 0}
+                onClick={() => setShortTaskAuditOpen(open => !open)}
+                className={`rounded-md border px-3 py-1 text-xs font-semibold ${
+                  missingShortTasks.size
+                    ? "cursor-pointer border-amber-500/50 text-amber-700 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-950"
+                    : "border-border text-muted-foreground"
+                }`}
+              >
                 {!dataLoaded ? "Duke kontrolluar detyrat…" : !audit ? "Kontrolli i detyrave nuk është i disponueshëm"
                   : missingShortTasks.size ? `${missingShortTasks.size} ${missingShortTasks.size === 1 ? "detyrë" : "detyra"} pa dalë${audit.incomplete ? " · kontroll i pjesshëm" : ""}`
                   : audit.incomplete ? "Kontrolli i detyrave është i pjesshëm"
                   : "✓ Të gjitha detyrat e kontrolluara kanë dalë"}
-              </span>
+                {missingShortTasks.size > 0 && <span aria-hidden="true" className="ml-2">{showMissingShortTasks ? "▴" : "▾"}</span>}
+              </button>
             </div>
-            {missingShortTasks.size > 0 ? (
-              <ul className="mt-2 max-h-60 divide-y overflow-y-auto rounded-md border bg-background text-sm">
-                {[...missingShortTasks.values()].sort((a, b) => a.task.title.localeCompare(b.task.title, "sq")).map(({ task, badges, dates }) => (
-                  <li key={task.task_id} className="grid gap-1 px-3 py-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:gap-3">
-                    <div className="min-w-0">
-                      <Link href={`/tasks/${task.task_id}`} className="font-medium underline underline-offset-2 [overflow-wrap:anywhere]">{getPlainMarkedText(task.title)}</Link>
-                      <span className="ml-2 text-xs text-muted-foreground">{task.person}</span>
-                      <span className="ml-2 font-semibold text-amber-700 dark:text-amber-300">{[...badges].join(" · ")}</span>
-                    </div>
-                    <ul className="text-xs text-muted-foreground">
-                      {[...dates].sort(([a], [b]) => a.localeCompare(b)).map(([day, reason]) => (
-                        <li key={day}>{formatDateHuman(day)} · {reason}</li>
-                      ))}
-                    </ul>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
+            <ul id="short-task-audit-results" hidden={!showMissingShortTasks} className="mt-2 max-h-60 divide-y overflow-y-auto rounded-md border bg-background text-sm">
+              {showMissingShortTasks && [...missingShortTasks.values()].sort((a, b) => a.task.title.localeCompare(b.task.title, "sq")).map(({ task, badges, dates }) => (
+                <li key={task.task_id} className="grid gap-1 px-3 py-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:gap-3">
+                  <div className="min-w-0">
+                    <Link href={`/tasks/${task.task_id}`} className="font-medium underline underline-offset-2 [overflow-wrap:anywhere]">{getPlainMarkedText(task.title)}</Link>
+                    <span className="ml-2 text-xs text-muted-foreground">{task.person}</span>
+                    <span className="ml-2 font-semibold text-amber-700 dark:text-amber-300">{[...badges].join(" · ")}</span>
+                  </div>
+                  <ul className="text-xs text-muted-foreground">
+                    {[...dates].sort(([a], [b]) => a.localeCompare(b)).map(([day, reason]) => (
+                      <li key={day}>{formatDateHuman(day)} · {reason}</li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
           </section>
         ) : null}
         <div className="common-view-title">
@@ -16966,7 +16963,7 @@ export default function CommonViewPage() {
               <div className="print-datetime">
                 {formatDateTimeDMY(printedAt)}
               </div>
-              {shortWeek ? <ShortWeekTaskLegend print /> : null}
+              {shortWeek ? <ShortWeekTaskLegend /> : null}
             </div>
             <table className="week-table" data-task-pause-cards>
               <thead>

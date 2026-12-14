@@ -12,7 +12,7 @@ type View = {
   screenSharing: boolean; selectingScreen: boolean; sharingError?: string | null
   state: CaptureState; info: CaptureInfo; inputs: { microphone: string; system: string }; seconds: number
   manifest: RecordingManifest | null; recoveries: RecordingManifest[]; error: string | null
-  busy: boolean; saving: boolean; savedId: string | null; savedPartial: boolean; available: boolean
+  busy: boolean; saving: boolean; savedId: string | null; needsMeetingLink?: boolean; savedPartial: boolean; available: boolean
   uploadWaiting: boolean; uploadError: string | null; interruption: string | null
 }
 type MeetingRegistration = Pick<RecordingRegistration, "occurrence_date" | "note_page_id">
@@ -108,7 +108,7 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
       const saved = await r.uploader.complete()
       r.id = undefined
       r.uploader = undefined
-      if (runtime.current === r) setView(v => ({ ...v, savedId: id, savedPartial: !!saved.is_partial, manifest: null, uploadError: null }))
+      if (runtime.current === r) setView(v => ({ ...v, savedId: id, savedPartial: !!saved.is_partial, needsMeetingLink: saved.needsMeetingLink, manifest: null, uploadError: null }))
     } catch (error) {
       if (runtime.current !== r) return
       if (error instanceof RetryableRecordingUploadError) retryPending(r)
@@ -298,7 +298,7 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
       const uploader = new RecordingUploader(target, r.outbox, (...args) => api.current(...args), () => { void refresh() })
       const saved = await uploader.complete()
       if (r.id === target) { r.id = undefined; r.uploader = undefined }
-      setView(v => ({ ...v, savedId: target, savedPartial: !!saved.is_partial, uploadError: null }))
+      setView(v => ({ ...v, savedId: target, savedPartial: !!saved.is_partial, needsMeetingLink: saved.needsMeetingLink, uploadError: null }))
     } catch (error) { setView(v => ({ ...v, uploadError: error instanceof Error ? error.message : String(error) })) }
     finally { releaseRecoveryLock?.(); r.finishing = false; setView(v => ({ ...v, saving: false })); await refresh() }
   }
@@ -355,7 +355,7 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ chunks, partial: true, recover_retained: true }),
         }))
-        setView(v => ({ ...v, savedId: id, savedPartial: Boolean(saved.is_partial) }))
+        setView(v => ({ ...v, savedId: id, savedPartial: Boolean(saved.is_partial), needsMeetingLink: false }))
       })
     } finally {
       r.finishing = false

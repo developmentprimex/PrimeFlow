@@ -174,6 +174,6 @@ export async function readError(response: Response, fallback: string): Promise<s
 /** Column titles: EXT meetings show the client-facing English headers. */
 export function noteColumns(kind: MeetingKind) {
   return kind === "EXTERNAL"
-    ? { nr: "NO.", source: "SOURCE", note: "QUESTION / CASE", answer: "ANSWER", owner: "OWNER", due: "DEADLINE", status: "STATUS" }
-    : { nr: "NR", source: "BURIMI", note: "SHËNIMI / PYETJA", answer: "PËRSHKRIMI / PËRGJIGJA", owner: "KUSH", due: "AFATI", status: "STATUSI" }
+    ? { nr: "NO.", source: "SOURCE", date: "DATE", note: "QUESTION / CASE", answer: "ANSWER", owner: "OWNER", due: "DEADLINE", status: "STATUS" }
+    : { nr: "NR", source: "BURIMI", date: "DATA", note: "SHËNIMI / PYETJA", answer: "PËRSHKRIMI / PËRGJIGJA", owner: "KUSH", due: "AFATI", status: "STATUSI" }
 }

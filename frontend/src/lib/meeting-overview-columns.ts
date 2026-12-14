@@ -5,7 +5,7 @@ export function isRecurringOverviewMeeting(row: MeetingOverviewRow): boolean {
 }
 
 /** Match the local clock used throughout the calendar, preserving the occurrence date. */
-function occurrenceDateTime(row: MeetingOverviewRow) {
+export function occurrenceDateTime(row: MeetingOverviewRow) {
   if (!row.meeting.starts_at) return null
   const start = new Date(row.meeting.starts_at)
   if (!Number.isFinite(start.getTime())) return null

@@ -12,7 +12,7 @@ import { isIncludedOverviewMeeting, isOptionalOverviewMeeting } from "@/lib/meet
 import { hasOutlookBlockCategory } from "@/lib/meeting-tone"
 import { MeetingBlockBadge } from "@/components/meeting-block-badge"
 import { meetingClientLabel } from "@/lib/meeting-client-label"
-import { isRecurringOverviewMeeting, meetingOverviewDateTime, sortMeetingOverviewRows } from "@/lib/meeting-overview-columns"
+import { occurrenceDateTime, isRecurringOverviewMeeting, meetingOverviewDateTime, sortMeetingOverviewRows } from "@/lib/meeting-overview-columns"
 import { RECORDING_STATUS, recordingKindLabel } from "@/lib/recording-types"
 import { useUsersMap } from "@/components/meeting-notes/use-lookups"
 import { LinkRecordingDialog } from "@/components/meeting-recordings/link-recording-dialog"
@@ -85,7 +85,7 @@ export default function MeetingsPage() {
   const [query, setQuery] = React.useState("")
   const [clientFilter, setClientFilter] = React.useState("")
   const [editor, setEditor] = React.useState<{ kind: "client" | "page"; meetingId: string } | null>(null)
-  const [linkMeeting, setLinkMeeting] = React.useState<MeetingOverviewRow["meeting"] | null>(null)
+  const [linkMeeting, setLinkMeeting] = React.useState<MeetingOverviewRow | null>(null)
   const [clientOptions, setClientOptions] = React.useState<{ id: string; name: string }[]>([])
   const [clientOptionsError, setClientOptionsError] = React.useState("")
   const [newClientName, setNewClientName] = React.useState("")
@@ -316,7 +316,7 @@ export default function MeetingsPage() {
               <div className="min-w-0 self-center">
                 <MeetingRecordings recordings={row.recordings} english={tab === "EXTERNAL"} />
               </div>
-              <Button type="button" size="icon-sm" variant="ghost" onClick={() => setLinkMeeting(row.meeting)}
+              <Button type="button" size="icon-sm" variant="ghost" onClick={() => setLinkMeeting(row)}
                 aria-label={`${t("Lidh regjistrim")} · ${row.meeting.title} · ${meetingOverviewDateTime(row)}`}
                 title={t("Lidh regjistrim")} className="size-6 text-slate-600 focus-visible:ring-2 focus-visible:ring-slate-500">
                 <ArrowRight aria-hidden="true" className="size-4" />
@@ -367,7 +367,8 @@ export default function MeetingsPage() {
       {!visible.length && <p className="p-4 text-center text-sm text-muted-foreground">{t("Nuk ka takime për këtë filtër.")}</p>}
     </div>}
     <StatusLegend withNotes={false} english={tab === "EXTERNAL"} />
-    {linkMeeting && <LinkRecordingDialog meetingId={linkMeeting.id} meetingTitle={linkMeeting.title} english={tab === "EXTERNAL"}
+    {linkMeeting && <LinkRecordingDialog meetingId={linkMeeting.meeting.id} meetingTitle={linkMeeting.meeting.title}
+      occurrence={occurrenceDateTime(linkMeeting)} english={tab === "EXTERNAL"}
       onClose={() => setLinkMeeting(null)} onLinked={recording => {
         const occurrenceDate = recording.occurrence_date ?? isoDate(new Date(recording.recording_started_at))
         setRows(current => current.map(row => row.meeting.id === recording.meeting_id
@@ -376,7 +377,8 @@ export default function MeetingsPage() {
             ...(row.recordings ?? []).filter(item => item.id !== recording.id),
           ].sort((a, b) => b.occurrence_date.localeCompare(a.occurrence_date)
             || Date.parse(b.recording_started_at) - Date.parse(a.recording_started_at) || a.id.localeCompare(b.id)) }
-          : row))
+          : row.recordings?.some(item => item.id === recording.id)
+            ? { ...row, recordings: row.recordings.filter(item => item.id !== recording.id) } : row))
         setLinkMeeting(null)
         toast.success(t("Regjistrimi u lidh me takimin."))
       }} />}

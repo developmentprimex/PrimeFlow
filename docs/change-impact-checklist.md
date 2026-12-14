@@ -1408,7 +1408,8 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Kontrolli në krye të tabelës krahason detyrat e hapura me datë dhe me shenjë
   me kartat e shfaqura për çdo ditë. Kontrollo ID-të brenda kartave të grupuara,
   detyrat e fshehura nga filtrat, kriteret për P: PX/PRJK dhe ndërrimin e javës.
-  Lista shfaqet direkt në ekran dhe përjashtohet nga printimi javor.
+  Butoni me numrin e detyrave që mungojnë hap dhe mbyll listën. Lista nis e
+  mbyllur për secilën javë. Kontrolli përjashtohet nga printimi javor.
   Detyrat pa rresht standard ndahen sipas `project_id`. Detyrat e lidhura me
   projekt shfaqen në rreshtin PRJK të Short, me kartat dhe simbolet e tyre.
   Kontrollo edhe detyrat e planifikuara nga Weekly Planner Short, simbolin e
@@ -2325,6 +2326,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   të shënimit, edhe pa detyra të lidhura. Seanca, Historia e klientit, numëruesit
   e listës dhe filtrimi i shënimeve Done përdorin këtë fushë. Statuset e detyrave
   normale/PX Notes nuk ndryshohen dhe nuk përcaktojnë statusin e shënimit.
+  Kolona DATA / DATE e `NotesTable` tregon `note.occurrence_date` të seancës
+  së origjinës te detaji i takimit, faqja e përbashkët dhe Historia e klientit.
+  Kontrollo edhe pikat e bartura nga seancat e mëparshme dhe lidhjet e regjistrimit.
   `meeting-notes.ts` / `NotesTable` përdoren te seanca dhe Historia e klientit;
   `StatusLegend` përdoret edhe te lista. Lista ka `CountChip`, seanca numëruesit
   e vet dhe Historia e klientit `chips` më vete. Kontrollo secilin para ndryshimit
@@ -2441,11 +2445,18 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Kontrollo zero, një dhe disa regjistrime,
   rilidhjen, përjashtimin e regjistrimeve të fshira dhe hapjen e lidhjes
   së saktë kur dy takime kanë të njëjtin titull.
-  Veprimi “Lidh regjistrim” te kjo kolonë ngarkon regjistrimet pa takim
+  Veprimi “Lidh regjistrim” merr datën dhe orën e rreshtit, ngarkon si
+  parazgjedhje regjistrimet pa takim të asaj dite
   dhe përdor të njëjtën API për datën e seancës dhe faqen e shënimeve.
   API-ja rendit `unlinked_only` sipas nisjes së regjistrimit, nga më i riu,
   para ndarjes në faqe. Dialogu grupon sipas datës lokale të nisjes dhe
   shfaq orën në format 24-orësh, titullin, llojin dhe autorin në çdo rresht.
+  Kontrollo sugjerimin brenda 15 minutave, datat e tjera, rilidhjen me
+  konfirmim dhe dy takime me titull identik e ID të ndryshme. Kontrollo
+  edhe nisjen nga Regjistrimet, historikun dhe detajin e regjistrimit.
+  Seancat e anuluara dhe datat e ardhshme bllokohen në UI dhe API.
+  Kur API-ja refuzon lidhjen gjatë ngarkimit pas punës pa rrjet, skedari
+  duhet të ruhet me të njëjtën ID dhe të shfaqet njoftimi për rilidhje.
   Kontrollo përditësimin e Takimeve, Regjistrimeve, detajit të seancës dhe
   Historisë së klientit, si dhe rastin kur dikush tjetër e lidh regjistrimin
   ndërsa përzgjedhësi është i hapur.

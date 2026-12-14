@@ -1,4 +1,4 @@
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
@@ -7,6 +7,7 @@ from sqlalchemy import Date, cast, func, select
 from app.config import settings
 from app.models.meeting_note import MeetingNote, MeetingNotePage
 from app.models.meeting_recording import MeetingRecording
+from app.models.meeting_occurrence_status import MeetingOccurrenceStatus
 from app.models.meeting_session_summary import MeetingSessionSummary
 from app.services.meeting_occurrence import meeting_occurs_on_date
 
@@ -31,6 +32,23 @@ async def set_recording_session_page(db, meeting, day, page_id, *, explicit_page
         if explicit_page:
             raise HTTPException(422, "Choose a meeting session before selecting a notes page.")
         return
+    zone = ZoneInfo(settings.APP_TIMEZONE)
+    now = datetime.now(zone)
+    if day > now.date():
+        raise HTTPException(422, "Nuk mund të lidhësh regjistrimin me një seancë të ardhshme.")
+    status = await db.scalar(select(MeetingOccurrenceStatus.status).where(
+        MeetingOccurrenceStatus.meeting_id == meeting.id,
+        MeetingOccurrenceStatus.occurrence_date == day,
+    ).with_for_update())
+    if status == "canceled":
+        raise HTTPException(422, "Seanca është anuluar.")
+    start = getattr(meeting, "starts_at", None)
+    if day == now.date() and start and status != "held":
+        local_start = start.astimezone(zone)
+        if local_start.date() == day or meeting.recurrence_type in ("weekly", "monthly", "yearly"):
+            scheduled = datetime.combine(day, local_start.time(), tzinfo=zone)
+            if scheduled > now + timedelta(minutes=15):
+                raise HTTPException(422, "Seanca mund të lidhet 15 minuta para fillimit.")
     session = await db.get(MeetingSessionSummary, (meeting.id, day), with_for_update=True)
     if session is None and not meeting_occurs_on_date(meeting, day, local_timezone=ZoneInfo(settings.APP_TIMEZONE)):
         has_recording = await db.scalar(select(MeetingRecording.id).where(MeetingRecording.meeting_id == meeting.id,

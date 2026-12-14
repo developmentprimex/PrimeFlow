@@ -9,7 +9,7 @@ import { Mic, Pencil, PenLine, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/lib/auth"
 import {
-  clock, dmy, noteCellClass, noteColumns, parseMeetingNoteDueDate, PICKABLE_STATUSES, readError, shortDm, STATUS_STYLE, userInitials, userName,
+  clock, dmy, noteCellClass, noteColumns, parseMeetingNoteDueDate, PICKABLE_STATUSES, readError, STATUS_STYLE, userInitials, userName,
   type LookupUser, type MeetingKind, type MeetingNote, type MeetingNoteTaskStatus, type NoteSessionContext,
 } from "@/lib/meeting-notes"
 import { Button } from "@/components/ui/button"
@@ -130,10 +130,9 @@ function NoteTextCell({ note, field, onChanged, english = false }: { english?: b
 
 export function SourceCell({ note, users, english }: { note: MeetingNote; users: Map<string, LookupUser>; english: boolean }) {
   if (note.source === "RECORDING") {
-    const label = `${shortDm(note.occurrence_date)}${note.recording_seconds != null ? ` · ${clock(note.recording_seconds)}` : ""}`
     const content = <>
       <span className="inline-flex items-center gap-1 text-xs font-bold"><Mic className="size-3.5" aria-hidden="true" />{recordingKindLabel(note.recording_mime_type, english)}</span>
-      <span className="text-xs underline">▶ {label}</span>
+      {note.recording_seconds != null && <span className="text-xs underline">▶ {clock(note.recording_seconds)}</span>}
     </>
     return note.recording_id
       ? <Link href={`/meeting-recordings/${note.recording_id}${note.recording_seconds != null ? `?t=${Math.floor(note.recording_seconds)}` : ""}`} className="flex flex-col gap-0.5 text-violet-800">{content}</Link>
@@ -146,7 +145,7 @@ export function SourceCell({ note, users, english }: { note: MeetingNote; users:
 }
 
 export function NotesTable({
-  notes, kind, users, selected, onToggleSelect, onChanged, onRemoved, onTasksChanged, showSessionDate = false, renderNoteContext, renderAnswerDetails, renderTaskActions,
+  notes, kind, users, selected, onToggleSelect, onChanged, onRemoved, onTasksChanged, renderNoteContext, renderAnswerDetails, renderTaskActions,
 }: {
   notes: MeetingNote[]
   kind: MeetingKind
@@ -156,7 +155,6 @@ export function NotesTable({
   onChanged?: (note: MeetingNote) => void
   onRemoved?: (id: string) => void
   onTasksChanged?: () => void
-  showSessionDate?: boolean
   renderNoteContext?: (note: MeetingNote) => React.ReactNode
   renderAnswerDetails?: (note: MeetingNote) => React.ReactNode
   renderTaskActions?: (note: MeetingNote) => React.ReactNode
@@ -214,7 +212,8 @@ export function NotesTable({
           <tr>
             {onToggleSelect && <th className={`${th} w-9`}><span className="sr-only">{t("Zgjidh")}</span></th>}
             <th className={`${th} w-12`}>{cols.nr}</th>
-            <th className={`${th} w-[118px]`}>{cols.source}</th>
+            <th className={`${th} w-[96px]`}>{cols.source}</th>
+            <th className={`${th} w-[104px]`} title={t("Data e seancës")}>{cols.date}</th>
             <th className={th}>{cols.note}</th>
             <th className={`${th} w-[24%]`}>{cols.answer}</th>
             <th className={`${th} w-[160px]`}>{cols.owner}</th>
@@ -233,9 +232,14 @@ export function NotesTable({
               </td>}
               <td className={`${td} font-bold tabular-nums text-muted-foreground`}>{index + 1}</td>
               <td className={`${td} ${note.source === "RECORDING" ? "bg-violet-50" : ""}`}><SourceCell note={note} users={users} english={english} /></td>
+              <td className={`${td} whitespace-nowrap tabular-nums`}>
+                <time dateTime={note.occurrence_date}>{dmy(note.occurrence_date)}</time>
+              </td>
               <td className={`${td} whitespace-pre-wrap break-words ${noteCellClass(note)}`}>
                 {onChanged ? <NoteTextCell english={english} key={`${note.id}:content:${note.content}`} note={note} field="content" onChanged={onChanged} /> : note.content}
-                <div className="mt-1 text-xs opacity-80">{[note.reference, !renderNoteContext && (showSessionDate || note.occurrence_date) ? dmy(note.occurrence_date) : null].filter(Boolean).join(" · ")}{note.is_closed ? (english ? " · closed" : " · mbyllur") : ""}</div>
+                {(note.reference || note.is_closed) && <div className="mt-1 text-xs opacity-80">
+                  {[note.reference, note.is_closed && (english ? "closed" : "mbyllur")].filter(Boolean).join(" · ")}
+                </div>}
                 {renderNoteContext?.(note)}
                 {renderTaskActions && <div className="mt-1 empty:hidden">{renderTaskActions(note)}</div>}
                 {note.attachments.length > 0 && <div className="mt-1.5 flex flex-wrap gap-1.5">{note.attachments.map((attachment) => <AttachmentThumb english={english} key={attachment.id} attachment={attachment} />)}</div>}

@@ -10,7 +10,7 @@ import type { MeetingRecording } from "@/lib/recording-types"
 import { Button } from "@/components/ui/button"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
-import { useRecordingSession } from "./session-fields"
+import { confirmRecordingLink, linkExpectation, useRecordingSession } from "./session-fields"
 
 const fieldStyle = "h-8 w-full rounded-md border bg-background px-2 text-xs disabled:opacity-60"
 const typeLabel = { EXTERNAL: "Ekstern", INTERNAL: "Intern", TRAINING: "Trajnim" }
@@ -96,12 +96,13 @@ export function HistoryLinkCells({ recording, onLinked, onCancel }: {
 
   async function save() {
     if (saving || !meetingId || !session.ready || !changed) return
+    if (!session.detail || !session.ready || !confirmRecordingLink(recording, session.detail, session.day)) return
     setSaving(true)
     setError("")
     try {
       const updated = await recordingJson(await apiFetch(`/meeting-recordings/${recording.id}`, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ meeting_id: meetingId, ...session.registration }),
+        body: JSON.stringify({ meeting_id: meetingId, ...linkExpectation(recording), ...session.registration }),
       })) as MeetingRecording
       onLinked(updated)
     } catch (failure) {
@@ -155,7 +156,7 @@ export function HistoryLinkCells({ recording, onLinked, onCancel }: {
           </Command>
         </DialogContent>
       </Dialog>
-      {meetingId && <input type="date" aria-label={`Data e seancës · ${recording.title}`} value={sessionDate}
+      {meetingId && <input type="date" aria-label={`Data e seancës · ${recording.title}`} max={session.detail?.today} value={sessionDate}
         className={`mt-1 ${fieldStyle}`} disabled={saving}
         onChange={event => setDay(event.target.value)} />}
     </td>
@@ -172,6 +173,9 @@ export function HistoryLinkCells({ recording, onLinked, onCancel }: {
           onClick={() => void save()}>{saving ? "Duke ruajtur…" : "Ruaj"}</Button>
         <Button size="sm" variant="ghost" disabled={saving} onClick={onCancel}>Anulo</Button>
       </div>
+      {session.future && <p role="alert" className="text-destructive">Zgjidh një seancë deri më sot.</p>}
+      {session.tooEarly && <p role="alert" className="text-destructive">Seanca mund të lidhet 15 minuta para fillimit.</p>}
+      {session.canceled && <p role="alert" className="text-destructive">Seanca është anuluar.</p>}
       {(error || session.error) && <p role="alert" className="mt-1 text-xs text-destructive">{error || "Seanca nuk u ngarkua."}</p>}
     </td>
   </>

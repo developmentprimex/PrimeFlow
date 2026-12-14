@@ -807,7 +807,7 @@ test("Common View Short prints one sheet when it fits and two when it overflows"
   expect(longPdf.toString("latin1").match(/\/Type\s*\/Page\b/g)).toHaveLength(2)
 })
 
-test("Common View Short lists missing tasks immediately and counts grouped copies as visible", async ({ page }) => {
+test("Common View Short opens the missing-task list on demand and counts grouped copies as visible", async ({ page }) => {
   await fixture(page)
   let firstWeek: string | undefined
   await page.route(/\/api\/common-view\?/, route => {
@@ -840,17 +840,28 @@ test("Common View Short lists missing tasks immediately and counts grouped copie
   await page.goto("/common")
   await page.getByRole("button", { name: "This Week Short", exact: true }).click()
   const audit = page.getByRole("region", { name: "Kontrolli i detyrave Short" })
-  await expect(audit.getByText("1 detyrë pa dalë")).toBeVisible()
+  const toggle = audit.getByRole("button", { name: "1 detyrë pa dalë" })
+  const missingTask = audit.getByRole("link", { name: "Project excluded by Short" })
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
   await expect(audit).toHaveCSS("display", "block")
-  await expect(audit.getByRole("link", { name: "Project excluded by Short" })).toHaveAttribute("href", "/tasks/missing")
+  await expect(missingTask).toBeHidden()
+  await toggle.click()
+  await expect(toggle).toHaveAttribute("aria-expanded", "true")
+  await expect(missingTask).toHaveAttribute("href", "/tasks/missing")
   await expect(audit.getByText("Përjashtuar nga rregullat e rreshtave Short", { exact: false })).toBeVisible()
   await expect(audit.getByText("Grouped task")).toHaveCount(0)
   await expect(audit.getByText("Paused candidate")).toHaveCount(0)
+  await toggle.click()
+  await expect(missingTask).toBeHidden()
+  await toggle.click()
   await page.emulateMedia({ media: "print" })
   await expect(audit).toBeHidden()
   await page.emulateMedia({ media: "screen" })
   await page.getByRole("button", { name: "Next Week Short", exact: true }).click()
-  await expect(audit.getByText("Të gjitha detyrat e kontrolluara kanë dalë", { exact: false })).toBeVisible()
+  await expect(audit.getByRole("button", { name: /Të gjitha detyrat e kontrolluara kanë dalë/ })).toBeDisabled()
+  await page.getByRole("button", { name: "This Week Short", exact: true }).click()
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  await expect(missingTask).toBeHidden()
 })
 
 test("Common View Short groups 1H by period and sorts each user's tasks by priority", async ({ page }) => {
