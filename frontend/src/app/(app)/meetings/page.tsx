@@ -9,6 +9,8 @@ import { toast } from "sonner"
 import { useAuth } from "@/lib/auth"
 import { dmy, isoDate, KIND_LABEL, readError, userInitials, userName, type MeetingKind, type MeetingNotePage, type MeetingOverviewRow } from "@/lib/meeting-notes"
 import { isIncludedOverviewMeeting, isOptionalOverviewMeeting } from "@/lib/meeting-notes-overview"
+import { hasOutlookBlockCategory } from "@/lib/meeting-tone"
+import { MeetingBlockBadge } from "@/components/meeting-block-badge"
 import { meetingClientLabel } from "@/lib/meeting-client-label"
 import { isRecurringOverviewMeeting, meetingOverviewDateTime, sortMeetingOverviewRows } from "@/lib/meeting-overview-columns"
 import { RECORDING_STATUS, recordingKindLabel } from "@/lib/recording-types"
@@ -305,6 +307,7 @@ export default function MeetingsPage() {
           <tr className={isToday ? "bg-slate-50" : undefined}>
             <td className={`${td} font-bold text-muted-foreground`}>{index + 1}</td>
             <td className={td}>
+              <MeetingBlockBadge show={hasOutlookBlockCategory(row.meeting.calendar_categories)} />
               <Link href={`/meetings/${row.meeting.id}`} className="font-semibold underline underline-offset-[3px]">{row.meeting.title}</Link>
               <div className="mt-0.5 text-xs text-muted-foreground">{frequency(row)}</div>
             </td>

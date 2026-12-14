@@ -118,3 +118,7 @@ def meeting_report_tone(source: Any, *, meeting_type: str | None = None) -> str:
 
 def meeting_report_color(source: Any, *, meeting_type: str | None = None) -> str:
     return MEETING_TONE_COLORS[meeting_report_tone(source, meeting_type=meeting_type)]
+
+
+def meeting_block_title(title: str, tone: str) -> str:
+    return f"[BLLOK] {title}" if tone == "meeting-block" else title

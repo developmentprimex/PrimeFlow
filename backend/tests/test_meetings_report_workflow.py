@@ -1248,7 +1248,7 @@ class MeetingsReportTaskTypeColumnTests(unittest.TestCase):
         html = _render_ascii_table_html(_tomorrow_meeting_table("TAK EXTERNE", lines))
 
         self.assertIn('bgcolor="#B8A3D3"', html)
-        self.assertIn("External block meeting", html)
+        self.assertIn("[BLLOK] External block meeting", html)
         self.assertNotIn("[[mc:meeting-block]]", html)
 
     def test_common_view_one_time_meetings_receive_the_highlight_marker(self) -> None:

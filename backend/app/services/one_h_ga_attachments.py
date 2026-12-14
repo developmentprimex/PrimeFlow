@@ -22,7 +22,7 @@ from app.models.task import Task
 from app.models.user import User
 from app.services.ga_time_table import get_ga_time_table_rows, get_ga_time_table_tasks
 from app.services.task_pause import pause_on_day
-from app.services.meeting_palette import meeting_report_color
+from app.services.meeting_palette import MEETING_TONE_COLORS, meeting_block_title, meeting_report_tone
 from app.services.microsoft_calendar_sync import is_common_view_visible_meeting
 from app.services.meetings_report import (
     _ascii_table_is_empty,
@@ -156,14 +156,16 @@ async def _add_timetable_meetings(
     meeting_cells: dict[tuple[int, time], list[dict[str, Any]]] = {}
     for meeting in meetings:
         meeting_time = _meeting_time(meeting)
+        tone = meeting_report_tone(meeting)
+        title = meeting_block_title(meeting.title or "-", tone)
         for day_index, day in enumerate(week_dates):
             if not _meeting_occurs_on_date(meeting, day):
                 continue
             label = "TAK EXT" if (meeting.meeting_type or "").lower() == "external" else "TAK INT"
             status = status_by_occurrence.get((str(meeting.id), day), "")
             meeting_cells.setdefault((day_index, _row_start(rows, meeting_time)), []).append({
-                "text": f"{label}: {meeting.title or '-'}",
-                "fill": meeting_report_color(meeting),
+                "text": f"{label}: {title}",
+                "fill": MEETING_TONE_COLORS[tone],
                 "color": "#64748B" if status == "canceled" else "#0F3B8F",
                 "bold": False,
                 "italic": False,

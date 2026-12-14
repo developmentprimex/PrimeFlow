@@ -7,13 +7,20 @@ import ts from "typescript"
 
 const source = readFileSync(new URL("../src/app/(app)/admin-tasks/page.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n")
 const transpile = code => ts.transpileModule(code, {
-  compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2020 },
+  compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
 }).outputText
+const loadModule = path => {
+  const exports = {}
+  new Function("React", "exports", transpile(readFileSync(new URL(path, import.meta.url), "utf8")))(React, exports)
+  return exports
+}
+const { MeetingBlockBadge } = loadModule("../src/components/meeting-block-badge.tsx")
+const { internalMeetingLegendTone, meetingLegendTone } = loadModule("../src/lib/meeting-tone.ts")
 const component = source.slice(source.indexOf("function GaTimeMeetingCard("), source.indexOf("export default function AdminTasksPage()"))
-const GaTimeMeetingCard = new Function("React", "cn", "formatTimeLabel", "internalMeetingLegendTone", "meetingLegendTone",
+const GaTimeMeetingCard = new Function("React", "cn", "formatTimeLabel", "internalMeetingLegendTone", "meetingLegendTone", "MeetingBlockBadge",
   `${transpile(component)}; return GaTimeMeetingCard;`)(
     React, (...classes) => classes.filter(Boolean).join(" "), value => value,
-    () => "outlook-manual", () => "outlook-teal",
+    internalMeetingLegendTone, meetingLegendTone, MeetingBlockBadge,
   )
 
 test("external and internal timetable meetings show held/canceled or a blank status", () => {
@@ -30,6 +37,17 @@ test("external and internal timetable meetings show held/canceled or a blank sta
       assert.equal(html.includes("ga-time-meeting-canceled"), status === "canceled")
       assert.equal(html.includes("data-meeting-status"), status === "held" || status === "canceled")
     }
+  }
+})
+
+test("only the full Outlook block category adds the BLLOK label", () => {
+  for (const [category, expected] of [[" takim bllok ", true], ["Bllok", false]]) {
+    const html = renderToStaticMarkup(React.createElement(GaTimeMeetingCard, {
+      kind: "external",
+      meeting: { title: "Client meeting", time: "08:30", calendarCategories: [category] },
+    }))
+    assert.equal(html.includes(">BLLOK</span>"), expected)
+    assert.equal(html.includes("outlook-block"), expected)
   }
 })
 

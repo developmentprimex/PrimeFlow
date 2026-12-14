@@ -718,7 +718,10 @@ async def meeting_detail(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_d
         "today": today,
         "note_pages": [_page_out(page) for page in note_pages],
         "note_page_id": next((page.id for page in note_pages if page.id == meeting.note_page_id), None),
-        "related_external_meeting": ({"id": external.id, "title": external.title} if external else None),
+        "related_external_meeting": (
+            {"id": external.id, "title": external.title, "calendar_categories": external.calendar_categories or []}
+            if external else None
+        ),
         "can_edit_meeting": can_edit,
         "can_control_tak_int": can_control and tak_int_recordings.configured(),
         "can_review_bz": can_review_bz,

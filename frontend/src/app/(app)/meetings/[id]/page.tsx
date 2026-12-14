@@ -1,6 +1,8 @@
 "use client"
 
 import { meetingTranslator } from "@/lib/meeting-notes-language"
+import { hasOutlookBlockCategory } from "@/lib/meeting-tone"
+import { MeetingBlockBadge } from "@/components/meeting-block-badge"
 
 import * as React from "react"
 import Link from "next/link"
@@ -297,7 +299,14 @@ function MeetingDetailPage() {
       <div className="space-y-2">
         <Link href="/meetings" className="text-xs text-muted-foreground">{t("← Takimet")}</Link>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <h1 className="text-xl font-semibold leading-tight">{detail.meeting.title}</h1>
+          <h1 className="text-xl font-semibold leading-tight">
+            <MeetingBlockBadge show={hasOutlookBlockCategory(
+              detail.meeting.meeting_type === "internal"
+                ? detail.related_external_meeting?.calendar_categories
+                : detail.meeting.calendar_categories
+            )} />
+            {detail.meeting.title}
+          </h1>
           <div aria-busy={savingClient} className="w-56 max-w-full [&_select]:h-8 [&_select]:text-xs [&_input]:h-8 [&_input]:text-xs">
             <MeetingClientPicker english={english} id="meeting-client" value={selectedClient} onChange={changeClient} onCommit={(selection) => void saveClient(selection)} disabled={savingClient} />
           </div>

@@ -125,8 +125,9 @@ def test_meeting_title_and_planning_comment_reach_email_word_excel_and_png_block
     assert exports.render_png(report).startswith(b"\x89PNG")
 
 
-def test_linked_int_uses_common_view_para_pas_links_and_external_palette():
-    external = meeting("external", title="Weekly meeting", calendar_imported=True, calendar_categories=["Weekly"])
+@pytest.mark.parametrize("category, color", [("Weekly", "#C9A98A"), ("TAKIM BLLOK", "#B8A3D3")])
+def test_linked_int_uses_common_view_para_pas_links_and_external_palette(category, color):
+    external = meeting("external", title="Calendar meeting", calendar_imported=True, calendar_categories=[category])
     internal = meeting(title="Internal after", paired_external_meeting_id=external.id)
     before = meeting(title="Internal before", pre_external_meeting_id=external.id)
     rows = meetings.select_unheld_meetings([internal, before, external],
@@ -135,13 +136,14 @@ def test_linked_int_uses_common_view_para_pas_links_and_external_palette():
     assert by_id[str(internal.id)]["meeting_relation"] == "PAS"
     assert by_id[str(before.id)]["meeting_relation"] == "PARA"
     assert by_id[str(external.id)]["meeting_relation"] is None
-    assert all(row["origin"] == "CAL" and row["fill"] == "#C9A98A" for row in rows)
+    assert all(row["origin"] == "CAL" and row["fill"] == color for row in rows)
     groups = meetings.meeting_groups({"report_date": DAY.isoformat(), "data": {"unheld_meetings": rows}})
     assert [(label, len(items)) for label, items in groups] == [("TAK EXTERNE", 1), ("TAK INTERNE", 2)]
     for label, items in groups:
         values = meetings.meeting_values(items[0], 1)
         assert values[:3] == ["1", "10:00", "✕"]
         assert "[CAL]" in values[3]
+        assert ("[BLLOK]" in values[3]) == (category == "TAKIM BLLOK")
         if label == "TAK INTERNE":
             assert values[3].startswith("[PAS]") or values[3].startswith("[PARA]")
         assert len(values) == 5

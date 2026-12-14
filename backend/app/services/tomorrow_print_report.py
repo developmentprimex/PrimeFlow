@@ -32,7 +32,7 @@ from app.services.compact_report_questions import (
 )
 from app.services.calendar_meeting_time import meeting_time_columns
 from app.config import settings
-from app.services.meeting_palette import meeting_report_color
+from app.services.meeting_palette import meeting_block_title, meeting_report_color, meeting_report_tone
 from app.services.meetings_report import common_view_item_sort_key, next_working_day
 from app.services.email_recipients import is_blocked_recipient
 from app.services.primeflow_report import GmailService, PrimeFlowClient, REPORT_SENDER_EMAIL, report_timezone, task_calendar_day
@@ -1103,7 +1103,9 @@ def _meeting_export_title(item: dict[str, Any], *, meeting_type: str = "external
     label = _meeting_status_label(item) if include_status else ""
     marker = " X" if _meeting_status(item) == "canceled" else ""
     origin = _meeting_origin_label(item, meeting_type=meeting_type)
-    title = f"[{origin}] {_meeting_title(item)}" if origin else _meeting_title(item)
+    title = _meeting_title(item, meeting_type=meeting_type)
+    if origin:
+        title = f"[{origin}] {title}"
     return f"[{label}{marker}] {title}" if label else title
 
 
@@ -1293,8 +1295,11 @@ def _is_manual_internal_meeting(item: dict[str, Any], *, meeting_type: str) -> b
     )
 
 
-def _meeting_title(item: dict[str, Any]) -> str:
-    return _report_text(_first_line(item.get("title")))
+def _meeting_title(item: dict[str, Any], *, meeting_type: str | None = None) -> str:
+    return meeting_block_title(
+        _report_text(_first_line(item.get("title"))),
+        meeting_report_tone(item, meeting_type=meeting_type),
+    )
 
 
 def _meeting_relation(item: dict[str, Any]) -> str:
@@ -1664,13 +1669,13 @@ def _html_table(
 
             cells: list[str] = []
             for item_index, item in enumerate(chunk):
+                meeting_type = "internal" if "INT" in label.upper() else "external"
                 value = (
-                    f"{_meeting_title(item)} {str(item.get('time') or '').strip()}".strip()
+                    f"{_meeting_title(item, meeting_type=meeting_type)} {str(item.get('time') or '').strip()}".strip()
                     if meeting
                     else _task_title(item, personal=personal, marked=True)
                 )
                 if meeting:
-                    meeting_type = "internal" if "INT" in label.upper() else "external"
                     color = meeting_report_color(item, meeting_type=meeting_type)
                     cell_style = (
                         f"{CELL_STYLE};border:2px solid {NON_ROUTINE_MEETING_BORDER_COLOR}"
@@ -1756,8 +1761,8 @@ def _dated_meetings_html(
             )
             for label, _ in meeting_users
         ) or "-"
-        value = _meeting_title(item)
         meeting_type = "internal" if "INT" in label.upper() else "external"
+        value = _meeting_title(item, meeting_type=meeting_type)
         color = meeting_report_color(item, meeting_type=meeting_type)
         text_color = (
             f";color:{CALENDAR_INTERNAL_TEXT_COLOR}"
@@ -2321,8 +2326,9 @@ def _excel_table_attachment(
                     if personal:
                         label_cell.alignment = Alignment(vertical="top", wrap_text=True)
                 for item_index, item in enumerate(chunk, 3):
+                    meeting_type = "internal" if "INT" in label.upper() else "external"
                     value = (
-                        f"{_meeting_title(item)} {str(item.get('time') or '').strip()}".strip()
+                        f"{_meeting_title(item, meeting_type=meeting_type)} {str(item.get('time') or '').strip()}".strip()
                         if meeting else _task_title(item, personal=personal, marked=True)
                     )
                     if not meeting:
@@ -2377,7 +2383,6 @@ def _excel_table_attachment(
                     elif _is_non_routine_meeting(item):
                         cell.border = non_routine_meeting_border
                     if meeting:
-                        meeting_type = "internal" if "INT" in label.upper() else "external"
                         cell.fill = PatternFill(
                             "solid",
                             fgColor=meeting_report_color(item, meeting_type=meeting_type).removeprefix("#"),

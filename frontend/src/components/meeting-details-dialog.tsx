@@ -7,9 +7,11 @@ import { toast } from "sonner"
 import { playMeetingReminderSound, unlockMeetingReminderAudio } from "@/lib/meeting-reminder-audio"
 
 import type { Meeting, User } from "@/lib/types"
+import { MeetingBlockBadge } from "@/components/meeting-block-badge"
 
 type Props = {
   meeting: Meeting | null
+  isMeetingBlock: boolean
   users: User[]
   canEdit: boolean
   saving: boolean
@@ -34,6 +36,7 @@ function userLabel(user: User) {
 
 export function MeetingDetailsDialog({
   meeting,
+  isMeetingBlock,
   users,
   canEdit,
   saving,
@@ -128,7 +131,10 @@ export function MeetingDetailsDialog({
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "16px" }}>
           <div>
             <div id="meeting-details-title" style={{ fontSize: "20px", fontWeight: 800, color: "#0f172a" }}>Meeting Details</div>
-            <div style={{ marginTop: "8px", fontSize: "16px", fontWeight: 700 }}>{meeting.title}</div>
+            <div style={{ marginTop: "8px", fontSize: "16px", fontWeight: 700 }}>
+              <MeetingBlockBadge show={isMeetingBlock} />
+              {meeting.title}
+            </div>
             <Link className="text-sm underline" href={`/meeting-recordings?meeting_id=${meeting.id}&title=${encodeURIComponent(meeting.title)}`} onClick={onClose}>Regjistro këtë takim</Link>
             <div className="external-meeting-meta" style={{ marginTop: "5px" }}>
               <span>{formatWhen(meeting)}</span>

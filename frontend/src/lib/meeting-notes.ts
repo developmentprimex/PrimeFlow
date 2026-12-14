@@ -75,7 +75,7 @@ export type MeetingDetail = {
   meeting: Meeting
   kind: MeetingKind
   project: { id: string; title: string | null } | null
-  related_external_meeting: { id: string; title: string } | null
+  related_external_meeting: { id: string; title: string; calendar_categories?: string[] } | null
   can_edit_meeting: boolean
   can_control_tak_int: boolean
   can_review_bz?: boolean

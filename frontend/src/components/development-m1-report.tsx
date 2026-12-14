@@ -13,6 +13,7 @@ import type { ReorganizationReason } from "@/components/report-reorganization-re
 import { useConfirm } from "@/components/providers/confirm-dialog-provider"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { TaskMarkerDisplay } from "@/components/task-marker-display"
+import { MeetingBlockBadge } from "@/components/meeting-block-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { PxNoteActionButton } from "@/components/px-note-action-button"
@@ -403,6 +404,7 @@ export function DevelopmentMeetingAnswer({
                   </EmailNoteDisclosure>
                 ) : (
                   <span className={row.canceled ? "line-through decoration-red-600 decoration-2" : undefined}>
+                    <MeetingBlockBadge show={meeting?.tone === "outlook-block"} />
                     {row.href?.startsWith("http") ? (
                       <a href={row.href} target="_blank" rel="noreferrer" className="font-medium underline-offset-4 hover:underline">{row.title}</a>
                     ) : row.href ? (

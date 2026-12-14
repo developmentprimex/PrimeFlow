@@ -6,6 +6,7 @@ import { taskMarkerLabel, splitTaskMarkers, type TaskMarkerValue } from "@/lib/t
 
 import * as React from "react"
 import { TaskPauseBadge } from "@/components/task-pause-field"
+import { MeetingBlockBadge } from "@/components/meeting-block-badge"
 import { isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
 import { calendarMeetingTimeRange, formatTimeLabel } from "@/lib/calendar-meeting-time"
 import { getPersonalTaskGroup, type PersonalTaskGroup } from "@/lib/common-personal-task"
@@ -32,6 +33,7 @@ import { resolveProjectTitle } from "@/lib/project-display-title"
 import { isProjectCoverageDepartment, personalUsersForOneHSlot, projectUsersForOneHSlot, type ProjectTaskCoverage } from "@/lib/one-h-project-coverage"
 import { buildRepeatedTaskFirstDateMap, isRepeatedTaskInstance } from "@/lib/repeated-task-visibility"
 import {
+  hasOutlookBlockCategory,
   internalMeetingLegendTone,
   isCalendarLinkedInternalMeeting,
   internalMeetingRelation,
@@ -573,6 +575,12 @@ type InternalItem = {
   linked_external_recurrence_type?: string | null
 }
 
+const isListedMeetingBlock = (meeting: Meeting, externalMeetings: Meeting[]) => {
+  if (meeting.meeting_type !== "internal") return hasOutlookBlockCategory(meeting.calendar_categories)
+  const linkedId = meeting.pre_external_meeting_id ?? meeting.paired_external_meeting_id
+  return hasOutlookBlockCategory(externalMeetings.find((external) => external.id === linkedId)?.calendar_categories)
+}
+
 const expandExternalMeetingDates = (meeting: Meeting, start: Date | null): Date[] => {
   if (!start) return []
   if (
@@ -983,6 +991,7 @@ const commonTaskSortRank = (status?: string | null, isDone?: boolean) => {
 }
 
 type SwimlaneCell = {
+  isMeetingBlock?: boolean
   isPaused?: boolean
   pauseLabel?: string
   title: string
@@ -8572,6 +8581,7 @@ export default function CommonViewPage() {
       title: x.title,
       meetingTimeLabel: formatTimeLabel(x.time) || undefined,
       isCalendarMeeting: Boolean(x.calendarImported),
+      isMeetingBlock: hasOutlookBlockCategory(x.calendarCategories),
       subtitle: x.department || "Department TBD",
       dateLabel: formatDateHuman(x.date),
       accentClass: [
@@ -8601,6 +8611,7 @@ export default function CommonViewPage() {
       meetingTimeLabel: formatTimeLabel(x.time) || undefined,
       isManualInternalMeeting: isManualInternalMeeting(x),
       isCalendarMeeting: isCalendarLinkedInternalMeeting(x),
+      isMeetingBlock: internalMeetingLegendTone(x) === "outlook-block",
       subtitle: x.department || "Department TBD",
       dateLabel: formatDateHuman(x.date),
       accentClass: [
@@ -9498,6 +9509,7 @@ export default function CommonViewPage() {
                       <div className="single-day-print-task-content">
                         <div>
                           {chunkIndex * 6 + cellIndex + 1}.{" "}
+                          <MeetingBlockBadge show={Boolean(item.isMeetingBlock)} />
                           {item.isPaused && <TaskPauseBadge reportLabel={item.pauseLabel} />}
                           {row.id === "waitingConfirmation" ? renderWfcIndicator(item, true) : null}
                           {renderWfcText(
@@ -15805,7 +15817,10 @@ export default function CommonViewPage() {
                           <>
                             <div className="external-meeting-card-header">
                               <div className="external-meeting-card-copy">
-                                <div className="external-meeting-title">{meeting.title || "External meeting"}</div>
+                                <div className="external-meeting-title">
+                                  <MeetingBlockBadge show={hasOutlookBlockCategory(meeting.calendar_categories)} />
+                                  {meeting.title || "External meeting"}
+                                </div>
                                 {meeting.calendar_imported ? (
                                   <div className="external-meeting-meta">
                                     <span>{meeting.calendar_sync_status === "cancelled" ? "Cancelled in Outlook" : "Microsoft Calendar"}</span>
@@ -15956,6 +15971,7 @@ export default function CommonViewPage() {
 
       <MeetingDetailsDialog
         meeting={activeMeetingDetails}
+        isMeetingBlock={activeMeetingDetails ? isListedMeetingBlock(activeMeetingDetails, externalMeetings) : false}
         users={users}
         canEdit={activeMeetingDetails ? canManageMeetingParticipants(activeMeetingDetails) : false}
         saving={savingMeetingDetails}
@@ -16618,6 +16634,7 @@ export default function CommonViewPage() {
                               <div className="external-meeting-card-copy">
                                 <div className="external-meeting-title">
                                   {relation ? <span className="meeting-relation-badge" style={{ marginRight: "6px" }} title={`${relation === "PARA" ? "Para" : "Pas"} takimit extern`}>{relation}</span> : null}
+                                  <MeetingBlockBadge show={isListedMeetingBlock(meeting, externalMeetings)} />
                                   {meeting.title || "Internal meeting"}
                                 </div>
                                 <div className="external-meeting-meta">
@@ -17139,6 +17156,7 @@ export default function CommonViewPage() {
                               </span>
                               <span className="week-table-meeting-title">
                                 <span className="week-table-line-number">{idx + 1}.</span>{" "}
+                                <MeetingBlockBadge show={hasOutlookBlockCategory(e.calendarCategories)} />
                                 {commonPrintTitleLine(e.title)}
                               </span>
                             </div>
@@ -17190,6 +17208,7 @@ export default function CommonViewPage() {
                                     {internalMeetingRelation(e)}
                                   </span>
                                 ) : null}
+                                <MeetingBlockBadge show={internalMeetingLegendTone(e) === "outlook-block"} />
                                 {commonPrintTitleLine(e.title)}
                               </span>
                             </div>
@@ -17867,6 +17886,7 @@ export default function CommonViewPage() {
                                         />
                                       ) : null}
                                       <span className="swimlane-print-title">
+                                        <MeetingBlockBadge show={Boolean(cell.isMeetingBlock)} />
                                         {cell.meetingRelation ? <span className="meeting-relation-badge" title={`${cell.meetingRelation === "PARA" ? "Para" : "Pas"} takimit extern`}>{cell.meetingRelation}</span> : null}
                                         {commonPrintTitleLine(
                                           `${cell.title}${cell.meetingTimeLabel ? ` ${cell.meetingTimeLabel}` : ""}`,
@@ -17880,6 +17900,7 @@ export default function CommonViewPage() {
                                         ].filter(Boolean).join(" ")}
                                       >
                                         {cell.meetingRelation ? <span className="meeting-relation-badge" title={`${cell.meetingRelation === "PARA" ? "Para" : "Pas"} takimit extern`}>{cell.meetingRelation}</span> : null}
+                                        <MeetingBlockBadge show={Boolean(cell.isMeetingBlock)} />
                                         {isTitleRowOpen
                                           ? highlightWfcReactNode(renderMarkedNoteContent(stripInitialsPrefix(cell.title), cell.title))
                                           : renderCommonMarkedTitleLine(cell.title, !hidePauseDetails)}
