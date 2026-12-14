@@ -1402,8 +1402,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   në printimin javor Short përmbledh kriteret dhe rreshtat ku shfaqen detyrat.
   Simbolet `GA`, `F`
   dhe `!!!` përfshijnë detyrën në rreshtin e saj, edhe kur kombinohen me një
-  simbol tjetër. Te PRJK dhe Detyra të tjera, të dyja pamjet Short dhe printimi
-  javor shfaqin vetëm detyrat me `!!!` ose me afat të rëndësishëm. I njëjti
+  simbol tjetër. Te PRJK, të dyja pamjet Short dhe printimi javor shfaqin
+  detyrat me `08:00`, `DL`, `!!!`, `GA` ose `F`. Te Detyra të tjera
+  shfaqen detyrat me `!!!` ose me afat të rëndësishëm. I njëjti
   kriter vlen për P: PX në ekran. Printimi javor Short e fsheh rreshtin P: PX.
   Kontrolli në krye të tabelës krahason detyrat e hapura me datë dhe me shenjë
   me kartat e shfaqura për çdo ditë. Kontrollo ID-të brenda kartave të grupuara,

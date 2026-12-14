@@ -1567,7 +1567,7 @@ function ShortWeekTaskLegend() {
             <strong>DET. BLLOK &amp; P: GA</strong> — shfaqen të gjitha edhe nëse nuk kanë simbole
           </li>
           <li className="short-legend-markers">
-            <strong>Simbolet që shfaqen</strong>{" "}<ShortWeekMarkerBadges /> — te detyrat <strong>1H (AM/PM) · BLLOK · P: GA</strong>
+            <strong>Simbolet që shfaqen</strong>{" "}<ShortWeekMarkerBadges /> — te detyrat <strong>1H (AM/PM) · BLLOK · P: GA · PRJK</strong>
           </li>
         </ul>
       </div>
@@ -3578,9 +3578,7 @@ export default function CommonViewPage() {
       const payload = (await res.json()) as CommonViewPayload
       if (shortWeek && payload.items.important?.length) {
         // Older API versions omit the project ID from the weekly task buckets.
-        const missingProject = payload.items.important.filter((item) => item.project_id === undefined &&
-          isShortWeekGoalOrDeadline({ ...item, oneHMarker: item.oneHMarker ?? item.one_h_marker,
-            isDeadlineImportant: item.isDeadlineImportant ?? item.is_deadline_important }))
+        const missingProject = payload.items.important.filter((item) => item.project_id === undefined)
         const taskIds = [...new Set(missingProject.map((item) => item.task_id || item.taskId).filter((id): id is string => Boolean(id)))]
         const projectsByTask = new Map<string, string | null>()
         await Promise.allSettled(taskIds.map(async (id) => {
@@ -8209,7 +8207,7 @@ export default function CommonViewPage() {
     feedback: "Feedback Note",
     priority: "Projektet me prioritet- qe kane taska",
     important: "Detyra me !!! ose me afat të rëndësishëm pa rresht tjetër në Common View Short.",
-    shortProject: "Detyra projekti me !!! ose me afat të rëndësishëm në Common View Short.",
+    shortProject: "Detyra projekti me 08:00, DL, !!!, GA ose F në Common View Short.",
     diamond: "Review-t e përfunduara me diamant",
     bz: "Barazime - AM: 08:00-09:00/ 10:00-10:30/ 11:30-12:15 / PM:13:30-14:00/ 14:30-15:00 (VETEM PER URGJENCA)",
   }
@@ -9252,7 +9250,8 @@ export default function CommonViewPage() {
         blocked: sortTasksByOrder(blocked.filter((x) => x.date === iso && !isPausedCommonTask(x) && !isWaitingClientTask(x)), false, true),
         oneH: shortWeek ? dailyOneH.sort(compareShortWeekOneH) : sortTasksByOrder(dailyOneH, false),
         important: sortTasksByOrder(important.filter((entry) =>
-          entry.date === iso && isShortWeekGoalOrDeadline(entry) && !isPausedCommonTask(entry) && !isWaitingClientTask(entry)
+          entry.date === iso && (entry.projectId || isShortWeekGoalOrDeadline(entry)) &&
+          !isPausedCommonTask(entry) && !isWaitingClientTask(entry)
         ), false),
         personal: sortTasksByOrder(personal.filter((x) => x.date === iso && !isPausedCommonTask(x) && !isWaitingClientTask(x)), false),
         external: sortByTime(filtered.external.filter((x) => x.date === iso), (x) => x.time, (x) => x.title),

@@ -663,7 +663,10 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
           task(4, "DV: PX weekly goal", { one_h_marker: "CLIENT_URGENT" }),
         ],
         important: included.includes("short_tasks") ? [
-          task(0, "Flagged project task", { one_h_marker: "FLAG" }),
+          task(0, "Flagged project task", { one_h_marker: "FLAG", project_id: "project" }),
+          task(1, "Physical project task", { one_h_marker: "F", project_id: "project" }),
+          task(2, "08:00 Project review", { project_id: "project" }),
+          task(3, "Unmarked project task", { project_id: "project" }),
           task(1, "Urgent general task", { one_h_marker: "CLIENT_URGENT" }),
           task(3, "Flagged task waiting for client", { one_h_marker: "FLAG", status: "WAITING_CLIENT" }),
           ...(includeShortConfirmations ? [
@@ -703,12 +706,15 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
     ["P: KA", "Flagged personal"],
     ["WFE", "Flagged task waiting for client"],
     ["DETYRA TË TJERA", "Urgent general task"],
+    ["PRJK", "Flagged project task"],
+    ["PRJK", "Physical project task"],
+    ["PRJK", "08:00 Project review"],
   ]
   const rowWithLabel = (label: string) => table.locator(".week-table-row").filter({
     has: page.locator(".week-table-label").getByText(label, { exact: true }),
   })
   const excluded = ["Ordinary review", "Other review", "External meeting"]
-  const hiddenInShort = ["Personal PX task", "Flagged project task", "Paused flagged task"]
+  const hiddenInShort = ["Personal PX task", "Unmarked project task", "Paused flagged task"]
   for (const week of ["This Week", "Next Week"]) {
     const short = page.getByRole("button", { name: `${week} Short`, exact: true })
     await short.click()
@@ -820,7 +826,7 @@ test("Common View Short opens the missing-task list on demand and counts grouped
       user_id: owners[userIndex].id,
     })
     const grouped = [task("shown-1", "Grouped task", "F"), task("shown-2", "Grouped task", "F", 1)]
-    const hidden = { ...task("missing", "Project excluded by Short", "FLAG"), project_id: "project" }
+    const hidden = { ...task("missing", "General task excluded by Short", "FLAG"), project_id: null }
     const paused = { ...task("paused", "Paused candidate", "CLIENT_URGENT"), is_paused: true }
     const candidates = (week === firstWeek ? [...grouped, hidden] : grouped).map(entry => ({
       ...entry, marker: entry.one_h_marker, eight_am: false, deadline: false,
@@ -841,7 +847,7 @@ test("Common View Short opens the missing-task list on demand and counts grouped
   await page.getByRole("button", { name: "This Week Short", exact: true }).click()
   const audit = page.getByRole("region", { name: "Kontrolli i detyrave Short" })
   const toggle = audit.getByRole("button", { name: "1 detyrë pa dalë" })
-  const missingTask = audit.getByRole("link", { name: "Project excluded by Short" })
+  const missingTask = audit.getByRole("link", { name: "General task excluded by Short" })
   await expect(toggle).toHaveAttribute("aria-expanded", "false")
   await expect(audit).toHaveCSS("display", "block")
   await expect(missingTask).toBeHidden()
