@@ -924,6 +924,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   rinovimin dhe revokimin. Testo ndarjen e scope-ve dhe të resource-ve, duke përfshirë
   endpoint-et e brendshme të verifikimit dhe listat e qasjes. Knowledge PX përdor
   vetëm identitetin dhe scope-in për lexim.
+
+- Asistenti MCP i Diellza Veliut lexon takimet e Discord nga katalogu i Mira-s.
+  Përmbledhja, shënimet dhe segmentet e transkriptit marrin korrigjime private
+  sipas përdoruesit. Kontrollo një llogari tjetër dhe shfaqjen e origjinalit
+  në Mira, PX Notes, Discord dhe raportet që lexojnë takimin burimor.
 - Propozimet e Knowledge PX vijnë nga Claude dhe shqyrtohen në Knowledge PX →
   Propozimet nga administratorët dhe menaxherët. Për vendimin, kontrollo versionin
   e shfaqur, refuzimin me koment, historikun dhe publikimin në bibliotekën e

@@ -376,6 +376,14 @@ Pastaj `/mcp` → Authenticate.
 `https://mcp-flow.primexeu.com/mcp`. Lidhu si GA dhe zgjidh “Lejo”.
 ### Mira Takime Interne
 
+Për llogarinë `diellza.veliu`, asistenti ekzistues mund të gjejë takimet
+e Discord me `find_mira_meetings` sipas titullit ose datës lokale.
+`read_mira_meeting` lexon përmbledhjen, shënimet ose transkriptin me faqe.
+`save_mira_private_edit` ruan tekstin privat për pjesën e zgjedhur me
+ID-në dhe versionin e lexuar. Kur ka tekst privat, asistenti e shfaq atë.
+Origjinali mund të lexohet për krahasim. Korrigjimet nuk kalojnë në Mira,
+PX Notes, Discord apo në raporte.
+
 `ga_agenda` përfshin seancat e lidhura TAK INT, fushat `meeting_id` dhe
 `day` për identifikimin e seancës, `transcript_status` dhe
 `related_meeting_id`. Kur një TAK EXT ka disa takime interne të lidhura,
