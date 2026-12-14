@@ -64,7 +64,7 @@ export type ShortExternalMeeting = {
   participantIds: string[]
   occurrence?: MeetingOccurrenceStatus
 }
-type PlacedTask = { task: ShortTask; assignments: Assignment[]; taskId: string; status: string; range?: SlotRange }
+type PlacedTask = { task: ShortTask; assignments: Assignment[]; taskId: string; status: string; range?: SlotRange; repeated?: boolean }
 const periods = ["am", "pm"] as const
 type Period = typeof periods[number]
 type Slot = { day: string; period: Period }
@@ -232,17 +232,22 @@ function arrangeWeek(week: string, cards: ShortTask[], roster: UserLookup[], dep
     }
   }
   const sections = [...columnsByDepartment].map(([department, users]) => {
+    const firstDayByAssignment = new Map<string, string>()
     const rows: DayRow[] = days.map((date) => {
       const row: DayRow = { day: date, periods: { am: new Map(), pm: new Map() } }
       for (const item of manual.get(department) ?? []) {
         for (const period of periods) {
           if (!slotIsIncluded(item.range, { day: date, period })) continue
+          const key = assignmentKey(item.entry.assignments[0])
+          const firstDay = firstDayByAssignment.get(key) ?? date
+          firstDayByAssignment.set(key, firstDay)
+          const entry = { ...item.entry, repeated: !item.entry.task.is_note && date > firstDay }
           const cells = row.periods[period]
           const groups = cells.get(item.column) ?? []
           const groupId = item.entry.task.project_id ?? "standalone"
           const group = groups.find((entry) => entry.id === groupId)
-          if (group) group.entries.push(item.entry)
-          else groups.push({ id: groupId, title: item.entry.task.project_title ?? "", entries: [item.entry] })
+          if (group) group.entries.push(entry)
+          else groups.push({ id: groupId, title: item.entry.task.project_title ?? "", entries: [entry] })
           cells.set(item.column, groups)
         }
       }
@@ -485,6 +490,7 @@ function shortTaskOutput(entry: PlacedTask, products?: string, print?: { week: s
   const heading = shortTaskHeading(task)
   return {
     text: [print ? `${print.number}. ${heading}` : heading, details.join(" · ")].filter(Boolean).join("\n"),
+    text_color: entry.repeated ? "52525B" : undefined,
     fill: task.is_note ? "E0F2FE"
       : print && status === "PAUSED" ? outputStatusFills.PAUSED
       : deadlineImportant && status !== "DONE" ? "FECACA"
@@ -529,7 +535,8 @@ function ShortCard({ entry, products, busy, onRemove, showOwner = false,
     ? "border-red-800 bg-red-600 text-white"
     : weeklyPlannerStatusClasses(status)
   return (
-    <li className={cn("relative min-w-0 rounded border px-1.5 py-0.5 text-xs", color, moveTarget && "cursor-grab")}
+    <li className={cn("relative min-w-0 rounded border px-1.5 py-0.5 text-xs", color, moveTarget && "cursor-grab",
+      entry.repeated && "[&_.short-task-text]:opacity-70")}
       draggable={Boolean(moveTarget) && !busy}
       onDragStart={(event) => {
         if (!moveTarget || busy) { event.preventDefault(); return }
@@ -540,7 +547,7 @@ function ShortCard({ entry, products, busy, onRemove, showOwner = false,
       onDragEnd={onDragEnd}>
       <div className="space-y-0.5">
         <div className="flex items-start justify-between gap-1">
-          <Link draggable={false} className="min-w-0 text-sm font-bold leading-tight [overflow-wrap:anywhere] hover:underline" title={heading}
+          <Link draggable={false} className="short-task-text min-w-0 text-sm font-bold leading-tight [overflow-wrap:anywhere] hover:underline" title={heading}
             href={isPxNote ? noteHref : task.is_note ? `/next-week-plan#ga-note-content-${task.reference_id}` : `/tasks/${taskId}`}>
             {heading}{isPxNote && noteSchedule && <span className="ml-1 text-xs font-normal">· {noteSchedule}</span>}
           </Link>
@@ -557,7 +564,7 @@ function ShortCard({ entry, products, busy, onRemove, showOwner = false,
           </Link>}
           {flags.map(([enabled, label, style]) => enabled && <span key={label}
             className={cn("rounded-full border px-1 text-[10px] font-medium", style)}>{label}</span>)}
-          {products && <span className="whitespace-nowrap rounded bg-black/10 px-1.5 py-0.5 text-xs font-semibold tabular-nums">{products}</span>}
+          {products && <span className="short-task-text whitespace-nowrap rounded bg-black/10 px-1.5 py-0.5 text-xs font-semibold tabular-nums">{products}</span>}
           <TaskOneHMarkerEditor taskId={task.is_note ? undefined : taskId}
             noteId={task.is_note ? task.reference_id : undefined} noteSource={isPxNote ? "ga-notes" : "plan-notes"}
             marker={markerAssignment?.one_h_marker} markerByGa={markerAssignment?.one_h_marker_by_ga}
@@ -644,7 +651,7 @@ function ShortCard({ entry, products, busy, onRemove, showOwner = false,
             <li key={assignmentKey(entry)} className="flex flex-wrap gap-x-1.5">
               {showOwner && (entry.task_id === taskId ? <span>{entry.name ?? "Pa përgjegjës"}</span>
                 : <Link className="underline underline-offset-2" href={`/tasks/${entry.task_id}`}>{entry.name ?? "Pa përgjegjës"}</Link>)}
-              <span>{entry.due_date ? `Afati ${dateFormat.format(new Date(entry.due_date))}` : "Pa afat"}</span>
+              <span className="short-task-text">{entry.due_date ? `Afati ${dateFormat.format(new Date(entry.due_date))}` : "Pa afat"}</span>
               {task.is_note
                 ? <span>· {isPxNote ? "PX Notes" : "PX JAV"}</span>
                 : <span className="sr-only">{statusLabels[displayedStatus] ?? displayedStatus}</span>}

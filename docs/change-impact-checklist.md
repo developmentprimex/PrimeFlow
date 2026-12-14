@@ -929,6 +929,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Përmbledhja, shënimet dhe segmentet e transkriptit marrin korrigjime private
   sipas përdoruesit. Kontrollo një llogari tjetër dhe shfaqjen e origjinalit
   në Mira, PX Notes, Discord dhe raportet që lexojnë takimin burimor.
+  Karta e shënimeve në ASISTENTI DV hap `/mira/shenime-private` me sesionin
+  e PrimeFlow. Kontrollo kthimin pas hyrjes, kërkimin e takimit, krahasimin
+  me origjinalin dhe rikthimin e tekstit privat.
 - Propozimet e Knowledge PX vijnë nga Claude dhe shqyrtohen në Knowledge PX →
   Propozimet nga administratorët dhe menaxherët. Për vendimin, kontrollo versionin
   e shfaqur, refuzimin me koment, historikun dhe publikimin në bibliotekën e
@@ -1485,6 +1488,8 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   FT dhe PRJK, numërimin e faqeve dhe fushat për komente. Takimet externe
   shfaqen në ekran dhe eksportohen në Excel. Excel-i organizon tabelat
   e Short në një skedar me fletë sipas departamentit.
+  Detyra ruan theksin në ditën e parë të dukshme për secilin përgjegjës.
+  Teksti zbehet në ditët e mëvonshme në ekran, printim, Excel dhe PNG.
   “PNG” hap parapamjen dhe shkarkon tabelën për një departament të zgjedhur,
   me takimet e vendosura në qelizat e tij. Në pamjen “Të gjitha departamentet”,
   butoni “PNG” hap filtrin e departamentit në krye.

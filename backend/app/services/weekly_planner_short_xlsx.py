@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import re
+from copy import copy
 from datetime import date
 from typing import Annotated
 
@@ -18,6 +19,7 @@ Label = Annotated[str, StringConstraints(max_length=500)]
 class PlanItem(BaseModel):
     text: Annotated[str, StringConstraints(max_length=32767)]
     fill: Annotated[str, StringConstraints(pattern=r"^[0-9A-F]{6}$")] | None = None
+    text_color: Annotated[str, StringConstraints(pattern=r"^[0-9A-F]{6}$")] | None = None
 
 
 class PlanRow(BaseModel):
@@ -103,6 +105,10 @@ def build_short_plan_xlsx(week: date, plan: ShortPlanWorkbook) -> bytes:
                         write_text(cell, item.text)
                         if item.fill:
                             cell.fill = PatternFill("solid", fgColor=f"FF{item.fill}")
+                        if item.text_color:
+                            font = copy(cell.font)
+                            font.color = f"FF{item.text_color}"
+                            cell.font = font
                         lines = sum(max(1, (len(line) + 27) // 28) for line in item.text.split("\n"))
                         row_dimension = ws.row_dimensions[next_row + offset]
                         row_dimension.height = max(row_dimension.height or 16, min(409, 16 * lines))

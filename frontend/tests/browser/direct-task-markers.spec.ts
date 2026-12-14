@@ -688,6 +688,70 @@ test("Weekly Planner Short shows daily project quantities per owner and falls ba
   await expect(page.getByText("2/2 pcs", { exact: true })).toBeVisible()
 })
 
+test("Weekly Planner Short shades later days per owner in the table and outputs", async ({ page }) => {
+  await fixture(page)
+  const week = "2026-12-14"
+  const tuesday = "2026-12-15"
+  const task_id = taskIds[0]
+  const title = "Repeated catalog check"
+  await page.route(`**/api/weekly-planner-short/${week}`, route =>
+    route.fulfill({ json: { questions: [], comments: [], points: [], department_confirmations: {} } }))
+  await page.route(`**/api/weekly-planner-short/${week}/plan`, route => route.fulfill({ json: [{
+    kind: "task", reference_id: task_id, task_id, title,
+    project_id: "project", project_title: "Catalog", department_id: department.id,
+    assignments: owners.map((owner, index) => ({
+      user_id: owner.id, name: owner.full_name, task_id, status: "TODO", due_date: null,
+      deadline_slot: index ? { day: tuesday, period: "am" } : {
+        day: week, period: "am", through: { day: tuesday, period: "am" },
+      },
+    })),
+  }] }))
+  await page.route(`**/api/weekly-planner-short/${week}/plan.xlsx`, route => route.fulfill({ body: "fixture" }))
+  await page.goto(`/weekly-planner-short?tab=plan&week=${week}`)
+  const tasks = page.getByRole("link", { name: title, exact: true })
+  await expect(tasks).toHaveCount(4)
+  for (const [index, opacity] of ["1", "1", "0.7", "1"].entries()) {
+    await expect(tasks.nth(index)).toHaveCSS("opacity", opacity)
+  }
+
+  await page.evaluate(() => {
+    window.open = () => {
+      const frame = document.createElement("iframe")
+      frame.title = "Short print fixture"
+      document.body.append(frame)
+      frame.contentWindow!.focus = () => undefined
+      frame.contentWindow!.print = () => undefined
+      return frame.contentWindow
+    }
+    const drawText = CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
+      if (text.includes("Repeated catalog check")) {
+        document.body.dataset.shortPngTaskColors = [document.body.dataset.shortPngTaskColors, this.fillStyle].filter(Boolean).join(",")
+      }
+      drawText.call(this, text, x, y, maxWidth)
+    }
+  })
+  await page.getByRole("button", { name: "Print", exact: true }).click()
+  const printed = page.frameLocator('iframe[title="Short print fixture"]').locator("td p").filter({ hasText: title })
+  await expect(printed).toHaveCount(4)
+  for (const [index, color] of ["rgb(0, 0, 0)", "rgb(0, 0, 0)", "rgb(82, 82, 91)", "rgb(0, 0, 0)"].entries()) {
+    await expect(printed.nth(index)).toHaveCSS("color", color)
+  }
+
+  const [excel] = await Promise.all([
+    page.waitForRequest(`**/api/weekly-planner-short/${week}/plan.xlsx`),
+    page.getByRole("button", { name: "Export Excel", exact: true }).click(),
+  ])
+  const rows = excel.postDataJSON().sections[0].rows as { cells: { text: string; text_color?: string }[][] }[]
+  const exported = rows.flatMap(row => row.cells.flat()).filter(item => item.text.includes(title))
+  expect(exported.map(item => item.text_color)).toEqual([undefined, undefined, "52525B", undefined])
+
+  await page.getByRole("combobox", { name: "Departamenti" }).click()
+  await page.getByRole("option", { name: department.name, exact: true }).click()
+  await page.getByRole("button", { name: "PNG", exact: true }).click()
+  await expect(page.locator("body")).toHaveAttribute("data-short-png-task-colors", "#111827,#111827,#52525b,#111827")
+})
+
 test("Common View Short filters both workweeks and the weekly print", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await fixture(page)
@@ -733,6 +797,8 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
         blocked: [task(3, "Blocked review"), task(3, "GA-only block task", { one_h_marker: "FLAG" })],
         personal: [
           task(4, "GA: Personal review"),
+          task(0, "GA: Repeated GA review", { task_id: "repeated-personal-ga" }),
+          task(2, "GA: Repeated GA review", { task_id: "repeated-personal-ga" }),
           task(4, "GA: GA-only personal task", { one_h_marker: "FLAG" }),
           task(4, "KA: Other review"),
           task(4, "KA: Flagged personal", { one_h_marker: "FLAG,CLIENT_URGENT" }),
@@ -799,6 +865,8 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
   const rowWithLabel = (label: string) => table.locator(".week-table-row").filter({
     has: page.locator(".week-table-label").getByText(label, { exact: true }),
   })
+  const repeatedGA = rowWithLabel("P: GA").locator(".repeat-task-muted").filter({ hasText: "Repeated GA review" })
+  const firstGA = rowWithLabel("P: GA").locator(".week-table-entry:not(.repeat-task-muted)").filter({ hasText: "Repeated GA review" })
   const excluded = ["Ordinary review", "Other review", "External meeting"]
   const hiddenInShort = [
     "Personal PX task", "Unmarked project task", "Paused flagged task", "Flagged project task",
@@ -814,6 +882,11 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
     }
     for (const title of [...excluded, ...hiddenInShort]) await expect(table.getByText(title)).toHaveCount(0)
     await expect(rowWithLabel("P: PX").getByText("PX weekly goal")).toBeVisible()
+    await expect(firstGA).toHaveCSS("background-color", "rgb(216, 180, 254)")
+    await expect(repeatedGA).toHaveCSS("background-color", "rgb(216, 180, 254)")
+    await expect(repeatedGA).toHaveCSS("color", "rgb(76, 58, 97)")
+    await expect(firstGA.getByText("GA: Repeated GA review")).toHaveCSS("font-weight", "600")
+    await expect(repeatedGA.getByText("GA: Repeated GA review")).not.toHaveCSS("font-weight", "600")
     await expect(rowWithLabel("PRJK").getByText("20/12 pcs")).toBeVisible()
     await expect(rowWithLabel("PRJK").getByText("79/17/17 pcs")).toBeVisible()
     await expect(rowWithLabel("PAUZË")).toHaveCount(0)
@@ -831,6 +904,11 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
   await expect(table.getByText("Ordinary review")).toHaveCount(0)
   for (const title of hiddenInShort) await expect(table.getByText(title)).toHaveCount(0)
   await expect(rowWithLabel("P: PX")).toBeHidden()
+  await expect(repeatedGA).toBeVisible()
+  await expect(repeatedGA).toHaveCSS("background-color", "rgb(216, 180, 254)")
+  await expect(repeatedGA).toHaveCSS("color", "rgb(76, 58, 97)")
+  await expect(firstGA.getByText("GA: Repeated GA review")).toHaveCSS("font-weight", "600")
+  await expect(repeatedGA.getByText("GA: Repeated GA review")).not.toHaveCSS("font-weight", "600")
   await expect(rowWithLabel("PRJK").getByText("20/12 pcs")).toBeVisible()
   await expect(rowWithLabel("PRJK").getByText("79/17/17 pcs")).toBeVisible()
   await expect(table.locator(".print-header .short-week-task-legend")).not.toContainText("P: PX")

@@ -13168,7 +13168,15 @@ export default function CommonViewPage() {
         }
         .week-table-entry.personal-ga-task.repeat-task-muted,
         .week-table-view.neutral-all-days .week-table-entry.personal-ga-task.repeat-task-muted {
-          color: #9ca3af !important;
+          color: #4c3a61 !important;
+        }
+        .week-table-entry.personal-ga-task.repeat-task-muted :is(
+          .week-table-avatar, .period-indicator, .time-indicator
+        ) {
+          color: #4c3a61;
+        }
+        .week-table-entry.personal-ga-task:not(.repeat-task-muted) .week-table-personal-task-title {
+          font-weight: 600;
         }
 
         /* Modern Toolbar */
@@ -17358,7 +17366,7 @@ export default function CommonViewPage() {
                                   {renderCommonTaskStatusIndicator(e, true)}
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
-                                    <span>{renderWfcText(commonPrintTitleLine(e.title))}</span>
+                                    <span className="week-table-personal-task-title">{renderWfcText(commonPrintTitleLine(e.title))}</span>
                                     {renderTaskProducts(e, iso)}
                                   </span>
                                 </span>

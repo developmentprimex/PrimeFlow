@@ -1,6 +1,6 @@
 import { formatDateDMY, formatDateTimeDMY } from "@/lib/dates"
 
-export type ShortPlanOutputItem = { text: string; fill?: string }
+export type ShortPlanOutputItem = { text: string; fill?: string; text_color?: string }
 export type ShortPlanOutputSection = {
   name: string
   status?: string
@@ -99,6 +99,7 @@ export function printShortPlan({ week, weekEnd, author, status, sections }: Shor
             const node = doc.createElement("p")
             node.textContent = item.text
             if (item.fill) node.style.backgroundColor = `#${item.fill}`
+            if (item.text_color) node.style.color = `#${item.text_color}`
             cell.append(node)
           }
         }
@@ -167,8 +168,8 @@ export function createShortPlanPng({ week, weekEnd, status, sections }: ShortPla
     for (let offset = 0; offset < section.columns.length; offset += peoplePerTable) {
       const names = section.columns.slice(offset, offset + peoplePerTable)
       const widths = [...fixedWidths, ...names.map(() => personWidth)]
-      const header = ["DAY", "TIME", "LL", ...names].map((text) => [{ text, fill: "E2E8F0" }])
-      const rows = section.rows.map((row) => [
+      const header: ShortPlanOutputItem[][] = ["DAY", "TIME", "LL", ...names].map((text) => [{ text, fill: "E2E8F0" }])
+      const rows = section.rows.map((row): ShortPlanOutputItem[][] => [
         [{ text: row.day }], [{ text: row.period }], [{ text: row.kind }],
         ...row.cells.slice(offset, offset + peoplePerTable),
       ])
@@ -218,7 +219,7 @@ export function createShortPlanPng({ week, weekEnd, status, sections }: ShortPla
             context.fillStyle = `#${item.fill}`
             context.fillRect(left + 4, y, cellWidth - 8, itemHeight)
           }
-          context.fillStyle = "#111827"
+          context.fillStyle = item.text_color ? `#${item.text_color}` : "#111827"
           item.lines.forEach((line, index) => context.fillText(line, left + 10, y + 3 + lineHeight * index))
           y += itemHeight + 1
         }
