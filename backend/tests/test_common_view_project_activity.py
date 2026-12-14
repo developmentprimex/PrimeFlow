@@ -26,6 +26,7 @@ class CommonViewProjectActivityTests(unittest.IsolatedAsyncioTestCase):
     async def test_short_tasks_includes_marked_tasks_without_a_regular_task_row(self):
         stamp = datetime(2026, 10, 26, tzinfo=timezone.utc)
         owner = User(id=uuid.uuid4(), role=UserRole.ADMIN, full_name="Task Owner", is_active=True)
+        project_id = uuid.uuid4()
 
         def task(title, marker=None, **fields):
             return Task(
@@ -35,7 +36,7 @@ class CommonViewProjectActivityTests(unittest.IsolatedAsyncioTestCase):
             )
 
         tasks = [
-            task("GA project task", "FLAG", project_id=uuid.uuid4()),
+            task("GA project task", "FLAG", project_id=project_id),
             task("Completed F task", "F", status="DONE", completed_at=stamp),
             task("Urgent regular task", "M3,CLIENT_URGENT"),
             task("Deadline task", is_deadline_important=True),
@@ -66,6 +67,10 @@ class CommonViewProjectActivityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             {row["title"]: row["one_h_marker"] for row in short.items.important},
             {"GA project task": "FLAG", "Completed F task": "F", "Urgent regular task": "M3,CLIENT_URGENT", "Deadline task": None},
+        )
+        self.assertEqual(
+            {row["title"]: row["project_id"] for row in short.items.important},
+            {"GA project task": str(project_id), "Completed F task": None, "Urgent regular task": None, "Deadline task": None},
         )
         self.assertEqual([row["title"] for row in short.items.oneH], ["Marked 1H task"])
         self.assertEqual(short.items.priority, full.items.priority)

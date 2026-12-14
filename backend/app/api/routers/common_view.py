@@ -1103,6 +1103,7 @@ async def _build_common_view(
                         {
                             "id": f"task:{t.id}:{task_date.isoformat()}",
                             "task_id": str(t.id),
+                            "project_id": str(t.project_id) if t.project_id else None,
                             "title": display_title,
                             "task_title": t.title,
                             "person": owner_label,

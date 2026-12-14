@@ -1399,8 +1399,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Week para grupimit të kartave. Kontrollo kolonat e hënë–e premte, përfshirjen
   sipas secilit kriter dhe printimin e së njëjtës tabelë. Simbolet `GA`, `F`
   dhe `!!!` përfshijnë detyrën në rreshtin e saj, edhe kur kombinohen me një
-  simbol tjetër. Të dyja pamjet Short dhe printimi i tyre fshehin rreshtat
-  P: PX dhe Detyra të tjera. Detyrat me status përkatës vazhdojnë të shfaqen
+  simbol tjetër. Te P: PX, PRJK dhe Detyra të tjera, të dyja pamjet Short
+  dhe printimi javor shfaqin vetëm detyrat me `!!!` ose me afat të rëndësishëm.
+  Detyrat pa rresht standard ndahen sipas `project_id`. Detyrat e lidhura me
+  projekt shfaqen në rreshtin PRJK të Short, me kartat dhe simbolet e tyre.
+  Kontrollo edhe detyrat e planifikuara nga Weekly Planner Short, simbolin e
+  kombinuar dhe detyrat me të dyja kriteret. Detyrat me status përkatës shfaqen
   te WFE, WFC INT ose PAUZË. WFC INT përfshin
   vetëm detyrat me deadline të shënuar, treguesin 08:00 ose një nga këto simbole.
   Rreshti WFC INT fshihet kur asnjë detyrë e javës nuk plotëson kriteret.
@@ -1412,12 +1416,16 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Kartat 1H nuk përsërisin etiketën AM ose PM të grupit në pamjet Short
   dhe në printimin e tyre. Karta me periudhë AM/PM e shfaq etiketën.
   Pamjet Short dhe printimi i tyre fshehin etiketat COM të kartave.
+  Në printimin javor të Common View, kartat e grupuara shfaqin simbolin e kuq
+  para inicialeve të përgjegjësve. Simboli i përbashkët shfaqet një herë.
+  Kontrollo përgjegjës me simbol të njëjtë, simbol të ndryshëm dhe pa simbol.
   Brenda secilit grup
   zbatohet renditja e departamenteve dhe e përdoruesve nga Weekly Planner.
   Për secilin përdorues rendi është 08:00, deadline i shënuar, `!!!`, pastaj `GA` dhe `F`.
   Detyrat pa periudhë të caktuar futen te AM me etiketën AM/PM të kartës.
   Common View kërkon `include=tasks,short_tasks` për të marrë edhe detyrat me
-  simbol pa rresht standard në `items.important` për rreshtat sipas statusit.
+  simbol pa rresht standard në `items.important` për PRJK, Detyra të tjera dhe
+  rreshtat sipas statusit.
   P: PX fshihet gjithashtu në Excel dhe printimin ditor të Common View, si
   edhe në raportet e gjeneruara 1H SHTYPI Sot/Nesër, përfshirë eksportet
   dhe kopjen SHTYPI të integruar në 1H Reports. Common View i plotë në ekran
