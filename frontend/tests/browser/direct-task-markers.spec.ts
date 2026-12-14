@@ -644,33 +644,36 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
         priority: [], bz: [], internal: [],
         external: [task(0, "External meeting", { time: "10:00" })],
         oneH: [
-          task(2, "Paused flagged task", { one_h_marker: "F", is_paused: true }),
+          task(2, "Paused flagged task", { one_h_marker: "CLIENT_URGENT", is_paused: true }),
           task(0, "Urgent review", { oneHMarker: "M3,CLIENT_URGENT" }),
           task(2, "08:00 inventory"),
-          task(2, "GA review", { task_id: "ga-review", one_h_marker: "FLAG", one_h_marker_by_ga: true }),
+          task(2, "GA review", { task_id: "ga-review", one_h_marker: "FLAG,CLIENT_URGENT", one_h_marker_by_ga: true }),
           task(0, "Ordinary review", { oneHMarker: "DOUBLE_EXCLAM" }),
         ],
         r1: [
           task(1, "Deadline review", { is_deadline_important: true }),
           task(1, "Flagged R1", { one_h_marker: "F,M3" }),
         ],
-        blocked: [task(3, "Blocked review"), task(3, "Flagged BLL", { one_h_marker: "F" })],
+        blocked: [task(3, "Blocked review"), task(3, "GA-only block task", { one_h_marker: "FLAG" })],
         personal: [
           task(4, "GA: Personal review"),
+          task(4, "GA: GA-only personal task", { one_h_marker: "FLAG" }),
           task(4, "KA: Other review"),
-          task(4, "KA: Flagged personal", { one_h_marker: "FLAG" }),
+          task(4, "KA: Flagged personal", { one_h_marker: "FLAG,CLIENT_URGENT" }),
           task(4, "DV: Personal PX task", { one_h_marker: "FLAG" }),
           task(4, "DV: PX weekly goal", { one_h_marker: "CLIENT_URGENT" }),
         ],
         important: included.includes("short_tasks") ? [
           task(0, "Flagged project task", { one_h_marker: "FLAG", project_id: "project" }),
-          task(1, "Physical project task", { one_h_marker: "F", project_id: "project" }),
+          task(1, "Physical project task", { one_h_marker: "F,CLIENT_URGENT", project_id: "project" }),
+          task(1, "F-only project task", { one_h_marker: "F", project_id: "project" }),
+          task(1, "GA weekly project goal", { one_h_marker: "FLAG,CLIENT_URGENT", project_id: "project" }),
           task(2, "08:00 Project review", { project_id: "project" }),
           task(3, "Unmarked project task", { project_id: "project" }),
           task(1, "Urgent general task", { one_h_marker: "CLIENT_URGENT" }),
-          task(3, "Flagged task waiting for client", { one_h_marker: "FLAG", status: "WAITING_CLIENT" }),
+          task(3, "Flagged task waiting for client", { one_h_marker: "FLAG,CLIENT_URGENT", status: "WAITING_CLIENT" }),
           ...(includeShortConfirmations ? [
-            task(4, "Flagged approval", { one_h_marker: "F", status: "WAITING_CONFIRMATION" }),
+            task(4, "Flagged approval", { one_h_marker: "FLAG,CLIENT_URGENT", status: "WAITING_CONFIRMATION" }),
           ] : []),
         ] : [],
         waitingConfirmation: [
@@ -679,7 +682,7 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
             task(1, "Deadline approval", { isDeadlineImportant: true }),
             task(2, "08:00 approval workflow"),
             task(3, "Urgent approval", { oneHMarker: "M3,CLIENT_URGENT" }),
-            task(4, "Flagged approval", { task_id: "flagged-approval", one_h_marker: "F" }),
+            task(4, "Flagged approval", { task_id: "flagged-approval", one_h_marker: "FLAG,CLIENT_URGENT" }),
           ] : []),
         ].map(entry => ({ ...entry, status: "WAITING_CONFIRMATION" })),
       },
@@ -701,12 +704,10 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
   const matching = ["Urgent review", "Deadline review", "08:00 inventory", "Blocked review", "Personal review"]
   const markedTasks = [
     ["1H", "GA review"],
-    ["R1=1H", "Flagged R1"],
-    ["BLL", "Flagged BLL"],
     ["P: KA", "Flagged personal"],
     ["WFE", "Flagged task waiting for client"],
     ["DETYRA TË TJERA", "Urgent general task"],
-    ["PRJK", "Flagged project task"],
+    ["PRJK", "GA weekly project goal"],
     ["PRJK", "Physical project task"],
     ["PRJK", "08:00 Project review"],
   ]
@@ -714,7 +715,10 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
     has: page.locator(".week-table-label").getByText(label, { exact: true }),
   })
   const excluded = ["Ordinary review", "Other review", "External meeting"]
-  const hiddenInShort = ["Personal PX task", "Unmarked project task", "Paused flagged task"]
+  const hiddenInShort = [
+    "Personal PX task", "Unmarked project task", "Paused flagged task", "Flagged project task",
+    "F-only project task", "Flagged R1", "GA-only block task", "GA-only personal task",
+  ]
   for (const week of ["This Week", "Next Week"]) {
     const short = page.getByRole("button", { name: `${week} Short`, exact: true })
     await short.click()
@@ -729,8 +733,8 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
     for (const title of matchingApprovals) await expect(confirmation.getByText(title, { exact: true })).toBeVisible()
     for (const [label, title] of markedTasks) await expect(rowWithLabel(label).getByText(title)).toBeVisible()
     await expect(table.getByText("Flagged approval", { exact: true })).toHaveCount(1)
-    await expect(table.locator('[data-task-marker-symbol="FLAG"]')).toHaveText("(GA)")
-    await expect(confirmation.locator('[data-task-marker-symbol="F"]')).toBeVisible()
+    await expect(rowWithLabel("1H").locator('[data-task-marker-symbol="FLAG"]')).toHaveText("(GA)")
+    await expect(confirmation.locator('[data-task-marker-symbol="FLAG"]')).toBeVisible()
     await expect(excludedApproval).toHaveCount(0)
   }
 
@@ -825,11 +829,16 @@ test("Common View Short opens the missing-task list on demand and counts grouped
       task_id, title, date: week, one_h_marker, status: "TODO", person: owners[userIndex].full_name,
       user_id: owners[userIndex].id,
     })
-    const grouped = [task("shown-1", "Grouped task", "F"), task("shown-2", "Grouped task", "F", 1)]
-    const hidden = { ...task("missing", "General task excluded by Short", "FLAG"), project_id: null }
+    const grouped = [task("shown-1", "Grouped task", "F,CLIENT_URGENT"), task("shown-2", "Grouped task", "F,CLIENT_URGENT", 1)]
+    const hidden = { ...task("missing", "08:00 General task excluded by Short", ""), project_id: null }
     const paused = { ...task("paused", "Paused candidate", "CLIENT_URGENT"), is_paused: true }
+    const excluded = [
+      paused,
+      task("physical", "Physical candidate", "F"),
+      task("ga-only", "GA-only candidate", "FLAG"),
+    ]
     const candidates = (week === firstWeek ? [...grouped, hidden] : grouped).map(entry => ({
-      ...entry, marker: entry.one_h_marker, eight_am: false, deadline: false,
+      ...entry, marker: entry.one_h_marker, eight_am: entry.task_id === hidden.task_id, deadline: false,
     }))
     const empty = Object.fromEntries([
       "late", "absent", "leave", "externalHoliday", "waitingConfirmation", "blocked", "r1", "personal",
@@ -838,7 +847,10 @@ test("Common View Short opens the missing-task list on demand and counts grouped
     return route.fulfill({ json: {
       week_start: week, included, requested: included, missing: [], users: owners, departments: [department],
       short_task_candidates: included.includes("short_tasks")
-        ? [...candidates, { ...paused, marker: paused.one_h_marker, eight_am: false, deadline: false }] : null,
+        ? [...candidates, ...excluded.map(entry => ({
+          ...entry, marker: entry.one_h_marker, eight_am: false, deadline: false,
+        }))]
+        : null,
       items: { ...empty, oneH: grouped, important: week === firstWeek ? [hidden] : [] },
     } })
   })
@@ -847,7 +859,7 @@ test("Common View Short opens the missing-task list on demand and counts grouped
   await page.getByRole("button", { name: "This Week Short", exact: true }).click()
   const audit = page.getByRole("region", { name: "Kontrolli i detyrave Short" })
   const toggle = audit.getByRole("button", { name: "1 detyrë pa dalë" })
-  const missingTask = audit.getByRole("link", { name: "General task excluded by Short" })
+  const missingTask = audit.getByRole("link", { name: "08:00 General task excluded by Short" })
   await expect(toggle).toHaveAttribute("aria-expanded", "false")
   await expect(audit).toHaveCSS("display", "block")
   await expect(missingTask).toBeHidden()

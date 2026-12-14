@@ -1405,10 +1405,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Week para grupimit të kartave. Kontrollo kolonat e hënë–e premte, përfshirjen
   sipas secilit kriter dhe printimin e së njëjtës tabelë. Kreu në ekran dhe
   në printimin javor Short përmbledh kriteret dhe rreshtat ku shfaqen detyrat.
-  Simbolet `GA`, `F`
-  dhe `!!!` përfshijnë detyrën në rreshtin e saj, edhe kur kombinohen me një
-  simbol tjetër. Te PRJK, të dyja pamjet Short dhe printimi javor shfaqin
-  detyrat me `08:00`, `DL`, `!!!`, `GA` ose `F`. Te Detyra të tjera
+  Për detyrat me `F` ose `GA` kërkohet edhe `08:00`, `DL` ose `!!!`.
+  Te PRJK, të dyja pamjet Short
+  dhe printimi javor shfaqin detyrat me `08:00`, `DL` ose `!!!`. Te Detyra të tjera
   shfaqen detyrat me `!!!` ose me afat të rëndësishëm. I njëjti
   kriter vlen për P: PX në ekran. Printimi javor Short e fsheh rreshtin P: PX.
   Kontrolli në krye të tabelës krahason detyrat e hapura me datë dhe me shenjë
@@ -1438,7 +1437,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Kontrollo përgjegjës me simbol të njëjtë, simbol të ndryshëm dhe pa simbol.
   Brenda secilit grup
   zbatohet renditja e departamenteve dhe e përdoruesve nga Weekly Planner.
-  Për secilin përdorues rendi është 08:00, deadline i shënuar, `!!!`, pastaj `GA` dhe `F`.
+  Për secilin përdorues rendi është 08:00, deadline i shënuar, pastaj `!!!`.
   Detyrat pa periudhë të caktuar futen te AM me etiketën AM/PM të kartës.
   Common View kërkon `include=tasks,short_tasks` për të marrë edhe detyrat me
   simbol pa rresht standard në `items.important` për PRJK, Detyra të tjera dhe

@@ -11,6 +11,7 @@ import { MeetingBlockBadge } from "@/components/meeting-block-badge"
 import { isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
 import { calendarMeetingTimeRange, formatTimeLabel } from "@/lib/calendar-meeting-time"
 import { getPersonalTaskGroup, type PersonalTaskGroup } from "@/lib/common-personal-task"
+import { taskProductLabel, useWeeklyPlannerProductLabels } from "@/lib/weekly-planner-task-products"
 import { checkMeetingAvailability, computeNextOccurrenceDate, type MeetingAvailability } from "@/lib/meeting-creation"
 import { useVisibleRefresh } from "@/lib/use-visible-refresh"
 import { toast } from "sonner"
@@ -1534,25 +1535,24 @@ const isShortWeekGoalOrDeadline = (entry: FastTaskEntry) =>
 const getShortWeekTaskPriority = (entry: FastTaskEntry) => {
   if (hasEightAmIndicator(entry.title, entry.isSystemTask)) return 0
   if (entry.isDeadlineImportant) return 1
-  const markers = splitTaskMarkers(entry.oneHMarker)
-  if (markers.includes("CLIENT_URGENT")) return 2
-  if (markers.some(marker => marker === "FLAG" || marker === "F")) return 3
+  if (splitTaskMarkers(entry.oneHMarker).includes("CLIENT_URGENT")) return 2
   return null
 }
 
-const matchesShortWeekTask = (entry: FastTaskEntry, source: WeekTaskSource) =>
-  source === "blocked" ||
-  (source === "personal" && entry.isPersonalTask !== false && getPersonalTaskGroup(entry) === "GA") ||
-  getShortWeekTaskPriority(entry) !== null
+const matchesShortWeekTask = (entry: FastTaskEntry, source: WeekTaskSource) => {
+  const markers = splitTaskMarkers(entry.oneHMarker)
+  if (getShortWeekTaskPriority(entry) !== null) return true
+  if (markers.some((marker) => marker === "FLAG" || marker === "F")) return false
+  return source === "blocked" ||
+    (source === "personal" && entry.isPersonalTask !== false && getPersonalTaskGroup(entry) === "GA")
+}
 
 function ShortWeekMarkerBadges() {
   return (
     <span className="short-week-marker-badges">
       <span className="time-indicator">08:00</span>
       <span className="deadline-indicator">DL</span>
-      {["!!!", "GA", "F"].map((marker) => (
-        <span key={marker} className="short-week-card-marker">{marker}</span>
-      ))}
+      <span className="short-week-card-marker">!!!</span>
     </span>
   )
 }
@@ -1564,7 +1564,7 @@ function ShortWeekTaskLegend() {
         <strong>Çfarë shfaqet</strong>
         <ul aria-label="Çfarë shfaqet">
           <li className="short-legend-always">
-            <strong>DET. BLLOK &amp; P: GA</strong> — shfaqen të gjitha edhe nëse nuk kanë simbole
+            <strong>DET. BLLOK &amp; P: GA</strong> — shfaqen edhe pa simbole
           </li>
           <li className="short-legend-markers">
             <strong>Simbolet që shfaqen</strong>{" "}<ShortWeekMarkerBadges /> — te detyrat <strong>1H (AM/PM) · BLLOK · P: GA · PRJK</strong>
@@ -2258,7 +2258,7 @@ export default function CommonViewPage() {
     if (periodCmp) return periodCmp
     const assigneeCmp = compareTaskAssigneeOrder(a, b)
     if (assigneeCmp) return assigneeCmp
-    const priorityCmp = (getShortWeekTaskPriority(a) ?? 4) - (getShortWeekTaskPriority(b) ?? 4)
+    const priorityCmp = (getShortWeekTaskPriority(a) ?? 3) - (getShortWeekTaskPriority(b) ?? 3)
     return priorityCmp || compareTaskOrder(a, b)
   }, [compareTaskAssigneeOrder, compareTaskOrder])
   const compareReportPrintOrder = React.useCallback(
@@ -2429,6 +2429,7 @@ export default function CommonViewPage() {
 
   // Derived
   const weekISOs = React.useMemo(() => getWeekdays(weekStart).map(toISODate), [weekStart])
+  const productLabels = useWeeklyPlannerProductLabels(apiFetch, weekISOs[0], !authLoading && Boolean(userId))
   const loadDiamonds = React.useCallback(async (options: { active?: () => boolean } = {}) => {
       if (authLoading || !userId || !weekISOs.length) return
       const params = new URLSearchParams({
@@ -6162,6 +6163,13 @@ export default function CommonViewPage() {
     }
 
     const renderCellLines = (rowId: CommonType, iso: string) => {
+      if (shortWeek && rowId === "priority") {
+        const projectRow = weekTableRows.find(({ row }) => row.id === "shortProject")
+        return (projectRow?.dayEntries[iso] as OneHItem[] | undefined ?? []).map((entry, index) =>
+          [`${index + 1}. ${exportTaskTitle(entry.title)}${assigneesSuffix(entry)}`,
+            taskProductLabel(productLabels, entry.taskId, iso, entry.userId)].filter(Boolean).join(" · ")
+        )
+      }
       const dayData = dataByDay[iso]
       if (!dayData) return []
       if (rowId === "waitingConfirmation") {
@@ -6284,7 +6292,10 @@ export default function CommonViewPage() {
     }
 
     const visibleRows = swimlaneRows.filter((row) =>
-      row.id !== "personalPX" && (!shortWeek || row.id !== "paused") && showCard(row.id, row.items.length)
+      row.id !== "personalPX" && (!shortWeek || row.id !== "paused") &&
+      (shortWeek && row.id === "priority"
+        ? weekTableRows.some(({ row: shortRow }) => shortRow.id === "shortProject")
+        : showCard(row.id, row.items.length))
     )
     const columns = ["NR", "LLOJI", ...exportISOs.map((iso) => `${getDayCode(fromISODate(iso))} = ${formatDateHuman(iso)}`)]
     const rows = visibleRows.map((row, rowIndex) => [
@@ -8207,7 +8218,7 @@ export default function CommonViewPage() {
     feedback: "Feedback Note",
     priority: "Projektet me prioritet- qe kane taska",
     important: "Detyra me !!! ose me afat të rëndësishëm pa rresht tjetër në Common View Short.",
-    shortProject: "Detyra projekti me 08:00, DL, !!!, GA ose F në Common View Short.",
+    shortProject: "Detyra projekti me 08:00, DL ose !!!.",
     diamond: "Review-t e përfunduara me diamant",
     bz: "Barazime - AM: 08:00-09:00/ 10:00-10:30/ 11:30-12:15 / PM:13:30-14:00/ 14:30-15:00 (VETEM PER URGJENCA)",
   }
@@ -9684,6 +9695,9 @@ export default function CommonViewPage() {
       if (visible.has(key)) continue
       const source = raw.get(key)
       if (candidate.is_paused || (source && isPausedCommonTask(source))) continue
+      const markers = splitTaskMarkers(candidate.marker)
+      const isWeeklyGoal = markers.includes("CLIENT_URGENT")
+      if (!(candidate.eight_am || candidate.deadline || isWeeklyGoal)) continue
       const reason = source && (!afterFilters.has(key) || typeFilters.size > 0)
         ? "Fshehur nga filtrat ose disponueshmëria"
         : "Përjashtuar nga rregullat e rreshtave Short"
@@ -9695,9 +9709,7 @@ export default function CommonViewPage() {
       missing.dates.set(candidate.date, reason)
       if (candidate.eight_am) missing.badges.add("08:00")
       if (candidate.deadline) missing.badges.add("DL")
-      for (const marker of splitTaskMarkers(candidate.marker)) {
-        if (marker === "CLIENT_URGENT" || marker === "FLAG" || marker === "F") missing.badges.add(taskMarkerLabel(marker))
-      }
+      if (isWeeklyGoal) missing.badges.add("!!!")
     }
   }
   const showMissingShortTasks = shortTaskAuditOpen && missingShortTasks.size > 0
@@ -17279,6 +17291,11 @@ export default function CommonViewPage() {
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
                                     <span>{renderWfcText(commonPrintTitleLine(e.title))}</span>
+                                    {taskProductLabel(productLabels, e.taskId, iso, e.userId) && (
+                                      <span className="w-fit rounded bg-primary/10 px-1 text-[10px] font-medium text-primary">
+                                        {taskProductLabel(productLabels, e.taskId, iso, e.userId)}
+                                      </span>
+                                    )}
                                   </span>
                                 </span>
                               </div>

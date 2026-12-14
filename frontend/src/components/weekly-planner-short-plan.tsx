@@ -1,5 +1,7 @@
 "use client"
 
+import { taskProductLabel, useWeeklyPlannerProductLabels } from "@/lib/weekly-planner-task-products"
+
 import Link from "next/link"
 import Image from "next/image"
 import { CalendarDays, Download, GripVertical, ImageIcon, Plus, Printer, X } from "lucide-react"
@@ -466,7 +468,7 @@ const outputStatusFills: Record<string, string> = {
   WAITING_CLIENT: "E2C15B", WAITING_CONFIRMATION: "CCFBF1", PAUSED: "CBD5E1",
 }
 
-function shortTaskOutput(entry: PlacedTask, print?: { week: string; number: number }): ShortPlanOutputItem {
+function shortTaskOutput(entry: PlacedTask, products?: string, print?: { week: string; number: number }): ShortPlanOutputItem {
   const { task, status } = entry
   const { markerAssignment, deadlineImportant, flags } = shortTaskFlags(entry)
   const isNew = print && isTaskNewForWeek(markerAssignment?.created_at, print.week)
@@ -474,6 +476,7 @@ function shortTaskOutput(entry: PlacedTask, print?: { week: string; number: numb
     ...flags.filter(([enabled]) => enabled).map(([, label]) => label),
     taskMarkerLabel(markerAssignment?.one_h_marker, markerAssignment?.one_h_marker_by_ga),
     task.note_task_type,
+    products,
     isNew && "NEW",
     markerAssignment?.due_date && `Afati ${dateFormat.format(new Date(markerAssignment.due_date))}`,
   ].filter(Boolean)
@@ -498,9 +501,9 @@ function shortOutputDay(day: string) {
   return `${weekdayFormat.format(date)} · ${dateFormat.format(date)}`
 }
 
-function ShortCard({ entry, busy, onRemove, showOwner = false,
+function ShortCard({ entry, products, busy, onRemove, showOwner = false,
   week, days, moveTarget, onDragStart, onDragEnd, onMove, onEditTask, onNoteType, onAddAssignees, onSourceSaved }: {
-  entry: PlacedTask; busy: boolean; onRemove?: () => void; showOwner?: boolean
+  entry: PlacedTask; products?: string; busy: boolean; onRemove?: () => void; showOwner?: boolean
   week: string; days: string[]; moveTarget: MoveTarget | null
   onDragStart: (target: MoveTarget) => void; onDragEnd: () => void
   onMove: (target: MoveTarget, slot: Slot) => void
@@ -552,6 +555,7 @@ function ShortCard({ entry, busy, onRemove, showOwner = false,
           </Link>}
           {flags.map(([enabled, label, style]) => enabled && <span key={label}
             className={cn("rounded-full border px-1 text-[10px] font-medium", style)}>{label}</span>)}
+          {products && <span className="rounded bg-background px-1 text-[10px] font-medium text-primary">{products}</span>}
           <TaskOneHMarkerEditor taskId={task.is_note ? undefined : taskId}
             noteId={task.is_note ? task.reference_id : undefined} noteSource={isPxNote ? "ga-notes" : "plan-notes"}
             marker={markerAssignment?.one_h_marker} markerByGa={markerAssignment?.one_h_marker_by_ga}
@@ -756,6 +760,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
     if (pngUrl) return () => URL.revokeObjectURL(pngUrl)
   }, [pngUrl])
   const [revision, setRevision] = useState(0)
+  const productLabels = useWeeklyPlannerProductLabels(apiFetch, week, Boolean(user), revision)
   const [open, setOpen] = useState(false)
   const [cellNote, setCellNote] = useState<CellNote | null>(null)
   const cellNoteLastSlot: Slot | null = cellNote?.startPeriods.length ? {
@@ -1115,7 +1120,8 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
           if (!usePrintLayout) {
             for (const group of groups) {
               if (group.title) base.push({ text: group.title, fill: "F1F5F9" })
-              base.push(...group.entries.map((entry) => shortTaskOutput(entry)))
+              base.push(...group.entries.map((entry) =>
+                shortTaskOutput(entry, taskProductLabel(productLabels, entry.taskId, row.day, id))))
             }
             return items
           }
@@ -1125,10 +1131,11 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
           for (const group of groups) {
             const projectEntries = group.entries.filter((entry) => entry.task.project_id && !entry.assignments[0].is_system)
             if (projectEntries.length && group.title) items.PRJK.push({ text: group.title, fill: "F1F5F9" })
-            items.PRJK.push(...projectEntries.map((entry) => shortTaskOutput(entry, { week, number: ++projectNumber })))
+            items.PRJK.push(...projectEntries.map((entry) =>
+              shortTaskOutput(entry, taskProductLabel(productLabels, entry.taskId, row.day, id), { week, number: ++projectNumber })))
             for (const entry of group.entries) {
-              if (entry.assignments[0].is_system) items.SYS.push(shortTaskOutput(entry, { week, number: ++systemNumber }))
-              else if (!entry.task.project_id) items.FT.push(shortTaskOutput(entry, { week, number: ++fastNumber }))
+              if (entry.assignments[0].is_system) items.SYS.push(shortTaskOutput(entry, undefined, { week, number: ++systemNumber }))
+              else if (!entry.task.project_id) items.FT.push(shortTaskOutput(entry, undefined, { week, number: ++fastNumber }))
             }
           }
           return items
@@ -1270,6 +1277,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
       else void update(entry.task, selectionKey(entry.task))
     }
     return <ShortCard key={`${selectionKey(entry.task)}:${entry.taskId}:${assignment?.user_id ?? ""}`} entry={entry} showOwner={!cell}
+      products={taskProductLabel(productLabels, entry.taskId, cell?.slot.day, assignment?.user_id)}
       busy={pending !== null} week={week} days={days} moveTarget={target}
       onDragStart={markDrag} onDragEnd={() => markDrag(null)}
       onMove={(target, slot) => void move(target, slot)}

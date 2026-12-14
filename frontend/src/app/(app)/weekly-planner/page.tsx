@@ -1,5 +1,7 @@
 "use client"
 
+import { formatTaskProducts } from "@/lib/weekly-planner-task-products"
+
 import { compareDepartments } from "@/lib/department-name"
 import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
@@ -275,15 +277,6 @@ const normalizeDepartmentKey = (name?: string) => {
   if (normalized === "productcontent" || normalized === "produktcontent") return "productcontent"
   if (normalized === "projectcontentmanager") return "productcontent"
   return normalized
-}
-
-const isMstOrTtProjectForWeeklyPlanner = (project?: WeeklyTableProjectEntry | null) => {
-  if (!project) return false
-  const title = (project.project_title || "").trim().toUpperCase()
-  const projectType = (project.project_type || "").trim().toUpperCase()
-  const isTt = title === "TT" || title.startsWith("TT ") || title.startsWith("TT-")
-  const isMst = projectType === "MST" || title.includes("MST")
-  return isTt || (isMst && !isTt)
 }
 
 const hasVisibleProjectTasks = (project?: WeeklyTableProjectEntry | null) => {
@@ -1792,35 +1785,6 @@ export default function WeeklyPlannerPage() {
     }
     return { label: "N", className: "border-slate-200 bg-slate-50 text-slate-700" }
   }, [getStatusValueForDay])
-
-  const formatTaskProducts = React.useCallback((
-    task: WeeklyTableProjectTaskEntry,
-    project?: WeeklyTableProjectEntry | null,
-    departmentName?: string
-  ) => {
-    const isProductContentDepartment = normalizeDepartmentKey(departmentName) === "productcontent"
-    const isScopedMstOrTt = isProductContentDepartment && isMstOrTtProjectForWeeklyPlanner(project)
-
-    if (isScopedMstOrTt) {
-      const weeklyPlanned = task.weekly_planned_products ?? null
-      const dayTotal = task.day_total_products ?? null
-      const dayDone = task.day_done_products ?? null
-      if (weeklyPlanned == null && dayTotal == null && dayDone == null) return null
-      const toLabel = (value: number | null) => (value == null ? "-" : String(value))
-      const base = `${toLabel(weeklyPlanned)}/${toLabel(dayTotal)}/${toLabel(dayDone)} pcs`
-      // A day nobody has touched yet is already pink; only annotate real over/under delivery.
-      if (dayTotal == null || dayDone == null || dayTotal <= 0 || dayDone <= 0) return base
-      const delta = dayDone - dayTotal
-      if (delta === 0) return base
-      return `${base} (${delta > 0 ? "+" : ""}${delta})`
-    }
-
-    const total = task.total_products ?? task.daily_products ?? null
-    if (total == null) return null
-    const completed = task.completed_products
-    if (completed != null) return `${total}/${completed} pcs`
-    return `${total} pcs`
-  }, [])
 
   const getProjectDisplayTitle = React.useCallback((project: WeeklyTableProjectEntry) => {
     return project.project_title || "Untitled project"
