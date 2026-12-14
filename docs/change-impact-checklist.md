@@ -1402,8 +1402,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   në printimin javor Short përmbledh kriteret dhe rreshtat ku shfaqen detyrat.
   Simbolet `GA`, `F`
   dhe `!!!` përfshijnë detyrën në rreshtin e saj, edhe kur kombinohen me një
-  simbol tjetër. Te P: PX, PRJK dhe Detyra të tjera, të dyja pamjet Short
-  dhe printimi javor shfaqin vetëm detyrat me `!!!` ose me afat të rëndësishëm.
+  simbol tjetër. Te PRJK dhe Detyra të tjera, të dyja pamjet Short dhe printimi
+  javor shfaqin vetëm detyrat me `!!!` ose me afat të rëndësishëm. I njëjti
+  kriter vlen për P: PX në ekran. Printimi javor Short e fsheh rreshtin P: PX.
   Kontrolli në krye të tabelës krahason detyrat e hapura me datë dhe me shenjë
   me kartat e shfaqura për çdo ditë. Kontrollo ID-të brenda kartave të grupuara,
   detyrat e fshehura nga filtrat, kriteret për P: PX/PRJK dhe ndërrimin e javës.
@@ -1412,7 +1413,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   projekt shfaqen në rreshtin PRJK të Short, me kartat dhe simbolet e tyre.
   Kontrollo edhe detyrat e planifikuara nga Weekly Planner Short, simbolin e
   kombinuar dhe detyrat me të dyja kriteret. Detyrat me status përkatës shfaqen
-  te WFE, WFC INT ose PAUZË. WFC INT përfshin
+  te WFE ose WFC INT. Të dyja pamjet Short dhe printimi e eksporti nga to
+  përjashtojnë ditët në pauzë. Kontrolli i detyrave që mungojnë përjashton
+  po ashtu ditët në pauzë. WFC INT përfshin
   vetëm detyrat me deadline të shënuar, treguesin 08:00 ose një nga këto simbole.
   Rreshti WFC INT fshihet kur asnjë detyrë e javës nuk plotëson kriteret.
   Rreshti 1H ndahet në AM dhe PM në të dyja pamjet Short dhe në printim.

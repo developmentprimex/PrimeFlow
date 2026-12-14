@@ -80,7 +80,7 @@ BUCKETS = [
 
 DEFAULT_MAX_ITEMS_PER_BUCKET = int(os.getenv("COMMON_VIEW_MAX_ITEMS_PER_BUCKET", "1000"))
 SERVER_CACHE_TTL_SECONDS = int(os.getenv("COMMON_VIEW_CACHE_TTL_SECONDS", "15"))
-COMMON_VIEW_CACHE_VERSION = "28"
+COMMON_VIEW_CACHE_VERSION = "29"
 
 _cache: dict[str, tuple[float, str, dict[str, Any]]] = {}
 
@@ -978,6 +978,7 @@ async def _build_common_view(
                             "task_id": str(t.id), "title": display_title, "date": task_date.isoformat(),
                             "person": owner_label, "marker": marker, "eight_am": eight_am,
                             "deadline": bool(t.is_deadline_important),
+                            "is_paused": bool(pause_label) or task_status.upper() == "PAUSED",
                         })
                 if t.is_bllok:
                     items["blocked"].append(

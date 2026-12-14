@@ -777,6 +777,7 @@ type ShortTaskCandidate = {
   marker: string | null
   eight_am: boolean
   deadline: boolean
+  is_paused?: boolean
 }
 
 const COMMON_VIEW_CACHE = new Map<
@@ -1558,7 +1559,7 @@ function ShortWeekMarkerBadges({ goalsOnly = false }: { goalsOnly?: boolean }) {
   )
 }
 
-function ShortWeekTaskLegend() {
+function ShortWeekTaskLegend({ print = false }: { print?: boolean }) {
   return (
     <div className="short-week-task-legend">
       <div className="short-week-legend-row">
@@ -1576,7 +1577,7 @@ function ShortWeekTaskLegend() {
             <ShortWeekMarkerBadges /> → 1H (AM/PM) · R1=1H · P: KA · P: GENT · WFC INT
           </li>
           <li className="short-legend-goals">
-            Vetëm <ShortWeekMarkerBadges goalsOnly /> → P: PX · PRJK (me projekt) · Detyra të tjera (pa projekt)
+            Vetëm <ShortWeekMarkerBadges goalsOnly /> → {print ? "" : "P: PX · "}PRJK (me projekt) · Detyra të tjera (pa projekt)
           </li>
         </ul>
       </div>
@@ -6291,7 +6292,9 @@ export default function CommonViewPage() {
       return []
     }
 
-    const visibleRows = swimlaneRows.filter((row) => row.id !== "personalPX" && showCard(row.id, row.items.length))
+    const visibleRows = swimlaneRows.filter((row) =>
+      row.id !== "personalPX" && (!shortWeek || row.id !== "paused") && showCard(row.id, row.items.length)
+    )
     const columns = ["NR", "LLOJI", ...exportISOs.map((iso) => `${getDayCode(fromISODate(iso))} = ${formatDateHuman(iso)}`)]
     const rows = visibleRows.map((row, rowIndex) => [
       String(rowIndex + 1),
@@ -9208,7 +9211,7 @@ export default function CommonViewPage() {
       ...important,
     ]
     const waitingClient = taskRowSources.filter((entry) => isWaitingClientTask(entry) && !isPausedCommonTask(entry))
-    const paused = [...taskRowSources, ...waitingConfirmation].filter(isPausedCommonTask)
+    const paused = shortWeek ? [] : [...taskRowSources, ...waitingConfirmation].filter(isPausedCommonTask)
     
     weekISOs.forEach((iso) => {
       if (filtered.fullyCoveredDates.has(iso)) {
@@ -9609,8 +9612,8 @@ export default function CommonViewPage() {
   const weekTableRows = tableDataByDay
     ? orderCommonRowsForPrint(shortWeek ? [...swimlaneRows, shortProjectRow, otherTasksRow] : swimlaneRows).flatMap<{ row: SwimlaneRow; dayEntries: Record<string, CommonWeekTableEntry[]> }>((row) => {
       const shortExtraTaskRow = row.id === "important" || row.id === "shortProject"
-      if (shortWeek && !isFastTaskRowId(row.id) && !shortExtraTaskRow) return []
-      const shortRowWithDerivedCount = shortWeek && (row.id === "paused" || row.id === "waitingClient" || shortExtraTaskRow)
+      if (shortWeek && (row.id === "paused" || (!isFastTaskRowId(row.id) && !shortExtraTaskRow))) return []
+      const shortRowWithDerivedCount = shortWeek && (row.id === "waitingClient" || shortExtraTaskRow)
       if (!shortRowWithDerivedCount && !showCard(row.id, row.items.length)) return []
       if (!shortWeek && collapsedWeekRows.has(row.id)) return [{ row, dayEntries: {} }]
       const includeOneH = typeFilters.size === 0 || typeFilters.has("oneH")
@@ -9688,6 +9691,7 @@ export default function CommonViewPage() {
       const key = taskDay(candidate.task_id, candidate.date)
       if (visible.has(key)) continue
       const source = raw.get(key)
+      if (candidate.is_paused || (source && isPausedCommonTask(source))) continue
       const reason = source && (!afterFilters.has(key) || typeFilters.size > 0)
         ? "Fshehur nga filtrat ose disponueshmëria"
         : "Përjashtuar nga rregullat e rreshtave Short"
@@ -12869,6 +12873,9 @@ export default function CommonViewPage() {
           }
           .common-view-week-short .week-table tbody tr {
             break-inside: auto;
+          }
+          .week-table-row.short-personal-px {
+            display: none !important;
           }
           .week-table th,
           .week-table td {
@@ -16959,7 +16966,7 @@ export default function CommonViewPage() {
               <div className="print-datetime">
                 {formatDateTimeDMY(printedAt)}
               </div>
-              {shortWeek ? <ShortWeekTaskLegend /> : null}
+              {shortWeek ? <ShortWeekTaskLegend print /> : null}
             </div>
             <table className="week-table" data-task-pause-cards>
               <thead>
@@ -17624,7 +17631,7 @@ export default function CommonViewPage() {
                     }
                     
                     return (
-                      <tr key={row.id} className={`week-table-row ${weekRowClass}`}>
+                      <tr key={row.id} className={`week-table-row ${weekRowClass}${shortWeek && row.id === "personalPX" ? " short-personal-px" : ""}`}>
                         <td className="week-table-number">{rowIndex + 1}</td>
                         <td className="week-table-label">
                           {renderWeekRowToggle(row)}
