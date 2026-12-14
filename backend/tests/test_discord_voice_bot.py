@@ -276,6 +276,9 @@ class VoiceBotTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(auto_join_slot(monday(8,3),times))
         self.assertEqual(auto_join_slot(monday(9,58,30),times),monday(9,58))
         self.assertEqual(auto_join_slot(monday(11,49,59),times),monday(11,48))
+        self.assertIsNone(auto_join_slot(monday(13,14,59),times))
+        self.assertEqual(auto_join_slot(monday(13,15),times),monday(13,15))
+        self.assertIsNone(auto_join_slot(monday(13,19),times))
         self.assertIsNone(auto_join_slot(monday(9,57,59),times))
         # Failed connections are retried until 2 minutes after the 1H starts.
         self.assertEqual(auto_join_slot(monday(10,1,59),times),monday(9,58))

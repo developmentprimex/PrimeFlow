@@ -1417,6 +1417,17 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   mbyllur për secilën javë. Kontrolli përjashtohet nga printimi javor.
   Detyrat pa rresht standard ndahen sipas `project_id`. Detyrat e lidhura me
   projekt shfaqen në rreshtin PRJK të Short, me kartat dhe simbolet e tyre.
+  Kartat e Common View dhe të Planifikimit Javor Short, printimi javor dhe
+  eksportet përdorin formatin e sasive të Weekly Planner. Kontrollo sasitë
+  e regjistruara në detyrë, sasitë për datën dhe përgjegjësin dhe formatin
+  javor/ditor për MST/TT në Product Content.
+  Te Weekly Planner Short kontrollo edhe me një përdorues të Development
+  që sheh karta të Product Content. API-ja e planit sjell sasitë për secilën
+  kartë sipas detyrës, përgjegjësit dhe datës, edhe kur tabela e Weekly Planner
+  kufizohet në departamentin e përdoruesit.
+  Common View Short kërkon edhe `short_products` për kartat e javës, printim
+  dhe Excel. Kur API-ja e vjetër nuk sjell sasitë, të dyja pamjet Short
+  përdorin sasitë e detyrave të javës sipas ID-së.
   Kontrollo edhe detyrat e planifikuara nga Weekly Planner Short, simbolin e
   kombinuar dhe detyrat me të dyja kriteret. Detyrat me status përkatës shfaqen
   te WFE ose WFC INT. Të dyja pamjet Short dhe printimi e eksporti nga to
@@ -1804,7 +1815,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   kontrollet e konflikteve pa fushë të re në API. Çaktivizimi rikthen orët e
   zgjedhura për mungesë të pjesshme; zgjedhja është e ndarë nga “All day” i PV.
 
-- Mira regjistruese hyn në kanalin 1H edhe në 07:59 në ditët e punës, sipas
+- Mira regjistruese hyn në kanalin 1H edhe në 07:59 dhe 13:15 në ditët e punës, sipas
   `DISCORD_1H_AUTO_JOIN_TIMES` dhe `APP_TIMEZONE`. Kontrollo hyrjen në Discord,
   gjendjen te `mira-kontrolli` dhe ruajtjen te Mira → Shënimet dhe PX Notes.
   Mira Host dhe Mira Zhvillim kanë orare të veçanta.
@@ -2542,9 +2553,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   nuk krijohet.
 - Diktimi i një detyre nga 1H ose Mira Zhvillim ruan në të njëjtin transaksion
   detyrën 1H dhe shënimin e lidhur në PX Notes. Pas inicialeve, “fund titulli”
-  dhe variantet e tij e ruajnë pjesën e parë me shkronja të mëdha si titull të
-  detyrës. Vazhdimi ruhet në rreshtin pasues të shënimit të lidhur. Pa ndarës
+  dhe variantet e tij, përfshirë “font titulle”, e ruajnë pjesën e parë me
+  shkronja të mëdha si titull të detyrës. Vazhdimi ruhet në rreshtin pasues
+  të shënimit të lidhur. Pa ndarës
   të njohur, i gjithë diktimi pas inicialeve përdoret si titull, si më parë.
+  “Fond detyrës” e mbyll detyrën edhe kur shprehja ndahet në dy segmente.
+  Kontrollo diktimin e një shënimi PX Notes dhe një planifikimi PX JAV menjëherë pas saj.
   Kontrollo që “Task Created”
   të hapë detyrën ekzistuese dhe që burimi të shfaqet te Task Details,
   Common View, My View, Development, Graphic Design, Product Content,

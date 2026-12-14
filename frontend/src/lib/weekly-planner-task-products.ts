@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react"
+import { shiftDate } from "./weekly-planner-short-date"
+import type { Task } from "./types"
 
-type ProductMetrics = {
+export type ProductMetrics = {
   daily_products?: number | null
   total_products?: number | null
   completed_products?: number | null
@@ -47,17 +49,49 @@ export function formatTaskProducts(task: ProductMetrics, project?: Project | nul
 const emptyLabels = new Map<string, string>()
 type ApiFetch = (path: string, options?: RequestInit) => Promise<Response>
 
-export function useWeeklyPlannerProductLabels(apiFetch: ApiFetch, week: string, enabled: boolean, revision = 0) {
-  const [result, setResult] = useState<{ week: string; labels: Map<string, string> } | null>(null)
+// Older Short APIs omit quantities. Read the same week-scoped task list as Common View.
+async function loadTaskCounts(apiFetch: ApiFetch, week: string, labels: Map<string, string>) {
+  const query = new URLSearchParams({
+    include_done: "true", include_all_departments: "true", window_from: week, window_to: shiftDate(week, 6),
+  })
+  const response = await apiFetch(`/tasks?${query}`)
+  if (!response.ok) return
+  const tasks = await response.json() as Task[]
+  const totals = new Map<string, number>()
+  for (const task of tasks) {
+    const match = task.internal_notes?.match(/total_products\s*[:=]\s*(\d+)/i)
+    const total = task.daily_products ?? (match ? Number(match[1]) : null)
+    if (total != null && total > 0) totals.set(task.id, total)
+  }
+  for (const task of tasks) {
+    const notes = task.internal_notes ?? ""
+    const origin = notes.match(/origin_task_id\s*[:=]\s*([a-f0-9-]+)/i)?.[1]
+    const total = totals.get(task.id) ?? (origin && task.phase === "CONTROL" ? totals.get(origin) : undefined)
+    if (total == null) continue
+    const done = notes.match(/completed_products\s*[:=]\s*(\d+)/i)
+    const label = formatTaskProducts({ total_products: total, completed_products: done ? Number(done[1]) : null })
+    if (label) labels.set(task.id, label)
+  }
+}
+
+export function useWeeklyPlannerProductLabels(apiFetch: ApiFetch, week: string, enabled: boolean, revision = 0, legacyShort = false) {
+  const [result, setResult] = useState<{ week: string; revision: number; legacyShort: boolean; labels: Map<string, string> } | null>(null)
   useEffect(() => {
     if (!enabled) return
     let active = true
-    const query = new URLSearchParams({ week_start: week, preview_short: "true" })
+    const query = new URLSearchParams({ week_start: week, include_short: "true" })
     const load = async () => {
       const labels = new Map<string, string>()
+      const fallback = legacyShort ? loadTaskCounts(apiFetch, week, labels).catch(() => undefined) : null
       try {
-        const response = await apiFetch(`/planners/weekly-table?${query}`)
-        if (!response.ok) return
+        let response = await apiFetch(`/planners/weekly-table?${query}`)
+        if (!response.ok && active) {
+          // Native project rows still carry quantities if Short confirmations are unavailable.
+          console.warn("Weekly Planner product lookup failed with Short", response.status)
+          query.delete("include_short")
+          response = await apiFetch(`/planners/weekly-table?${query}`)
+        }
+        if (!response.ok) throw new Error(`Weekly table HTTP ${response.status}`)
         const payload = await response.json() as PlannerTable
         for (const department of payload.departments) {
           for (const day of department.days) {
@@ -73,18 +107,22 @@ export function useWeeklyPlannerProductLabels(apiFetch: ApiFetch, week: string, 
             }
           }
         }
+      } catch (error) {
+        if (active) console.warn("Could not load Weekly Planner product quantities", error)
       } finally {
-        if (active) setResult({ week, labels })
+        await fallback
+        if (active) setResult({ week, revision, legacyShort, labels })
       }
     }
-    void load().catch(() => undefined)
+    void load()
     return () => { active = false }
-  }, [apiFetch, enabled, revision, week])
-  return enabled && result?.week === week ? result.labels : emptyLabels
+  }, [apiFetch, enabled, revision, week, legacyShort])
+  const isCurrent = result?.week === week && result.revision === revision && result.legacyShort === legacyShort
+  return { labels: enabled && isCurrent ? result.labels : emptyLabels, ready: !enabled || isCurrent }
 }
 
 export function taskProductLabel(labels: ReadonlyMap<string, string>, taskId: string | undefined, day?: string, userId?: string | null) {
   if (!taskId || !day) return undefined
   const key = `${taskId}:${day}`
-  return (userId ? labels.get(`${key}:${userId}`) : undefined) ?? labels.get(key)
+  return labels.get(userId ? `${key}:${userId}` : key) ?? labels.get(taskId)
 }

@@ -142,9 +142,10 @@ class VoiceJobTests(PostgresMeetingTests):
         from app.models.task import Task
         from app.models.task_assignee import TaskAssignee
         from app.models.user import User
+        from app.models.weekly_planner_short import WeeklyPlannerShortSelection
         from app.services import mira_meeting_catalog
 
-        tables = {Task.__table__, TaskAssignee.__table__, Notification.__table__}
+        tables = {Task.__table__, TaskAssignee.__table__, Notification.__table__, WeeklyPlannerShortSelection.__table__}
         while (expanded := tables | {fk.column.table for table in tables for fk in table.foreign_keys}) != tables:
             tables = expanded
         async with self.engine.begin() as conn:

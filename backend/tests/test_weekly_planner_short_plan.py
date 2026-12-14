@@ -32,6 +32,8 @@ from app.models.department import Department
 from app.models.enums import GaNoteStatus, UserRole
 from app.models.ga_note import GaNote
 from app.models.plan_note import PlanNote
+from app.models.project import Project
+from app.models.enums import ProjectPhaseStatus
 from app.models.system_task_template import SystemTaskTemplate
 from app.models.task import Task
 from app.models.task_daily_progress import TaskDailyProgress
@@ -116,6 +118,35 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
         async with self.engine.begin() as conn:
             await conn.execute(text(f'DROP SCHEMA IF EXISTS {self.schema} CASCADE'))
         await self.engine.dispose()
+
+    async def test_short_card_keeps_product_counts_for_other_department(self):
+        week = date(2026, 12, 14)
+        async with self.sessions() as db:
+            viewer = await db.get(User, self.uid)
+            viewer.role = UserRole.STAFF
+            pc = Department(name="Project Content Manager", code="PCM")
+            db.add(pc)
+            await db.flush()
+            owner = User(username="pc_staff", full_name="PC Staff", email="pc@example.com",
+                         password_hash="test", department_id=pc.id)
+            project = Project(title="TT - Catalog", department_id=pc.id)
+            db.add_all([owner, project])
+            await db.flush()
+            task = Task(title="Products", project_id=project.id, department_id=pc.id,
+                        assigned_to=owner.id, phase=ProjectPhaseStatus.PRODUCT.value,
+                        daily_products=17, due_date=datetime(2026, 12, 14, 10, tzinfo=timezone.utc))
+            db.add(task)
+            await db.flush()
+            db.add(TaskDailyProgress(task_id=task.id, day_date=week, total_value=17, completed_value=8))
+            await db.commit()
+            await include_task(week, task.id, db, owner)
+            table = await weekly_table_planner(week_start=week, db=db, user=viewer)
+            self.assertNotIn(pc.id, [dept.department_id for dept in table.departments])
+            card = next(c for c in await get_plan(week, db, viewer) if c.task_id == task.id)
+            assignment = card.assignments[0]
+            self.assertEqual(assignment.products_by_day[week], (17, 8))
+            self.assertEqual(assignment.planner_products[week]["weekly_planned_products"], 17)
+            self.assertEqual(assignment.planner_products[week]["day_done_products"], 8)
 
     async def test_confirmations_publish_and_lock_only_the_selected_department(self):
         week = date(2026, 12, 14)

@@ -1,6 +1,6 @@
 "use client"
 
-import { taskProductLabel, useWeeklyPlannerProductLabels } from "@/lib/weekly-planner-task-products"
+import { formatTaskProducts, taskProductLabel, useWeeklyPlannerProductLabels, type ProductMetrics } from "@/lib/weekly-planner-task-products"
 
 import Link from "next/link"
 import Image from "next/image"
@@ -38,12 +38,14 @@ type ShortTask = {
   project_id: string | null
   project_title: string | null
   department_id?: string | null
-  assignments: {
+  assignments: (ProductMetrics & {
+    products_by_day?: Record<string, [number, number]> | null
+    planner_products?: Record<string, ProductMetrics & { department_name: string; project_type?: string | null }>
     user_id: string | null; name: string | null; task_id: string; due_date: string | null; status: string
     created_at?: string | null; is_system?: boolean
     urgent?: boolean; automatic?: boolean; eight_am?: boolean; is_deadline_important?: boolean; deadline_slot?: SlotRange | null
     one_h_marker?: Task["one_h_marker"]; one_h_marker_by_ga?: boolean; one_h_marker_comment?: string | null
-  }[]
+  })[]
   is_bllok: boolean
   is_r1: boolean
   is_1h_report: boolean
@@ -555,7 +557,7 @@ function ShortCard({ entry, products, busy, onRemove, showOwner = false,
           </Link>}
           {flags.map(([enabled, label, style]) => enabled && <span key={label}
             className={cn("rounded-full border px-1 text-[10px] font-medium", style)}>{label}</span>)}
-          {products && <span className="rounded bg-background px-1 text-[10px] font-medium text-primary">{products}</span>}
+          {products && <span className="whitespace-nowrap rounded bg-black/10 px-1.5 py-0.5 text-xs font-semibold tabular-nums">{products}</span>}
           <TaskOneHMarkerEditor taskId={task.is_note ? undefined : taskId}
             noteId={task.is_note ? task.reference_id : undefined} noteSource={isPxNote ? "ga-notes" : "plan-notes"}
             marker={markerAssignment?.one_h_marker} markerByGa={markerAssignment?.one_h_marker_by_ga}
@@ -760,7 +762,21 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
     if (pngUrl) return () => URL.revokeObjectURL(pngUrl)
   }, [pngUrl])
   const [revision, setRevision] = useState(0)
-  const productLabels = useWeeklyPlannerProductLabels(apiFetch, week, Boolean(user), revision)
+  const needsWeeklyTable = cards.some(card => card.project_id && card.assignments.some(a => !a.planner_products))
+  const { labels: productLabels, ready: productLabelsReady } = useWeeklyPlannerProductLabels(
+    apiFetch, week, Boolean(user) && needsWeeklyTable, revision + selectionRevision, true
+  )
+  const productsForEntry = (entry: PlacedTask, day?: string) => {
+    const assignment = entry.assignments.find((item) => item.task_id === entry.taskId)
+    const daily = day && assignment?.products_by_day?.[day]
+    const planned = day && assignment?.planner_products?.[day]
+    if (planned) return formatTaskProducts(planned, {
+      project_title: entry.task.project_title, project_type: planned.project_type,
+    }, planned.department_name) ?? undefined
+    return taskProductLabel(productLabels, entry.taskId, day, assignment?.user_id)
+      ?? (daily ? formatTaskProducts({ total_products: daily[0], completed_products: daily[1] }) : null)
+      ?? (assignment ? formatTaskProducts(assignment) ?? undefined : undefined)
+  }
   const [open, setOpen] = useState(false)
   const [cellNote, setCellNote] = useState<CellNote | null>(null)
   const cellNoteLastSlot: Slot | null = cellNote?.startPeriods.length ? {
@@ -935,6 +951,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
       const placement = await response.json() as ShortTask["placement"]
       setCards((items) => items.map((item) => selectionKey(item) === key ? { ...item, placement } : item))
       if (removeSlot || target.task.kind === "px_note") setRevision((value) => value + 1)
+      else if (target.task.project_id && needsWeeklyTable) setRevision((value) => value + 1)
     } catch {
       toast.error(removeSlot ? "Detyra nuk u hoq nga kjo qelizë." : "Ndryshimi i intervalit nuk u ruajt.")
     } finally {
@@ -1090,7 +1107,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
       const rows = [...department.rows, ...extraDays.map((day): DayRow => ({ day, periods: { am: new Map(), pm: new Map() } }))]
       return { ...department, rows }
     })
-  const outputReady = Boolean(confirmations && !loading && !failed && !tableFailed && leaveBlocks !== null && pending === null)
+  const outputReady = Boolean(confirmations && !loading && !failed && !tableFailed && leaveBlocks !== null && pending === null && productLabelsReady)
   const canPrint = outputReady && visibleSections.length > 0
   const canOutput = outputReady && externalMeetings !== undefined && Boolean(visibleSections.length || showMeetingSidebar)
   function confirmationLabel(departmentId: string) {
@@ -1121,7 +1138,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
             for (const group of groups) {
               if (group.title) base.push({ text: group.title, fill: "F1F5F9" })
               base.push(...group.entries.map((entry) =>
-                shortTaskOutput(entry, taskProductLabel(productLabels, entry.taskId, row.day, id))))
+                shortTaskOutput(entry, productsForEntry(entry, row.day))))
             }
             return items
           }
@@ -1132,10 +1149,10 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
             const projectEntries = group.entries.filter((entry) => entry.task.project_id && !entry.assignments[0].is_system)
             if (projectEntries.length && group.title) items.PRJK.push({ text: group.title, fill: "F1F5F9" })
             items.PRJK.push(...projectEntries.map((entry) =>
-              shortTaskOutput(entry, taskProductLabel(productLabels, entry.taskId, row.day, id), { week, number: ++projectNumber })))
+              shortTaskOutput(entry, productsForEntry(entry, row.day), { week, number: ++projectNumber })))
             for (const entry of group.entries) {
-              if (entry.assignments[0].is_system) items.SYS.push(shortTaskOutput(entry, undefined, { week, number: ++systemNumber }))
-              else if (!entry.task.project_id) items.FT.push(shortTaskOutput(entry, undefined, { week, number: ++fastNumber }))
+              if (entry.assignments[0].is_system) items.SYS.push(shortTaskOutput(entry, productsForEntry(entry, row.day), { week, number: ++systemNumber }))
+              else if (!entry.task.project_id) items.FT.push(shortTaskOutput(entry, productsForEntry(entry, row.day), { week, number: ++fastNumber }))
             }
           }
           return items
@@ -1277,7 +1294,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
       else void update(entry.task, selectionKey(entry.task))
     }
     return <ShortCard key={`${selectionKey(entry.task)}:${entry.taskId}:${assignment?.user_id ?? ""}`} entry={entry} showOwner={!cell}
-      products={taskProductLabel(productLabels, entry.taskId, cell?.slot.day, assignment?.user_id)}
+      products={productsForEntry(entry, cell?.slot.day)}
       busy={pending !== null} week={week} days={days} moveTarget={target}
       onDragStart={markDrag} onDragEnd={() => markDrag(null)}
       onMove={(target, slot) => void move(target, slot)}

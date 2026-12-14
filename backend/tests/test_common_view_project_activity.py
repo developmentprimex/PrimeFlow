@@ -61,6 +61,16 @@ class CommonViewProjectActivityTests(unittest.IsolatedAsyncioTestCase):
                 request, Response(), week_start=stamp.date(), include="tasks,short_tasks",
                 include_all_departments=True, db=db, user=owner,
             )
+            counts = {"weekly_planned_products": 10, "day_total_products": 2, "day_done_products": 2}
+            with patch("app.api.routers.planners.short_product_metrics", new=AsyncMock(
+                return_value={(tasks[0].id, owner.id, stamp.date()): counts}
+            )):
+                detailed = await common_view.get_common_view(
+                    request, Response(), week_start=stamp.date(), include="tasks,short_tasks,short_products",
+                    include_all_departments=True, db=db, user=owner,
+                )
+            self.assertEqual([row["planner_products"] for row in detailed.items.important
+                              if "planner_products" in row], [counts])
 
         self.assertEqual([row["title"] for row in full.items.important], ["Deadline task"])
         self.assertEqual(set(short.included), {"tasks", "short_tasks"})
@@ -158,6 +168,9 @@ class CommonViewProjectActivityTests(unittest.IsolatedAsyncioTestCase):
         engine = create_engine('sqlite://')
         try:
             with engine.begin() as connection:
+                connection.exec_driver_sql('CREATE TABLE departments (id CHAR(32), code TEXT, name TEXT)')
+                connection.exec_driver_sql('CREATE TABLE users (id CHAR(32), department_id CHAR(32))')
+                connection.exec_driver_sql('CREATE TABLE task_assignees (task_id CHAR(32), user_id CHAR(32))')
                 connection.exec_driver_sql('CREATE TABLE projects (id CHAR(32), updated_at DATETIME, is_active BOOLEAN)')
                 connection.exec_driver_sql('CREATE TABLE tasks (id CHAR(32), project_id CHAR(32), is_active BOOLEAN, '
                     'start_date DATETIME, due_date DATETIME, created_at DATETIME, planned_for DATETIME, phase TEXT)')
@@ -165,6 +178,7 @@ class CommonViewProjectActivityTests(unittest.IsolatedAsyncioTestCase):
                 connection.exec_driver_sql("INSERT INTO projects VALUES (?, '2026-10-26 08:00:00', 1)", (pid,))
                 connection.exec_driver_sql("INSERT INTO tasks VALUES (?, ?, 1, '2026-10-26', '2026-10-26', '2026-10-26', NULL, 'TESTING')",
                                            (uuid.uuid4().hex, pid))
+                connection.exec_driver_sql('ALTER TABLE tasks ADD COLUMN assigned_to CHAR(32)')
                 db = AsyncMock()
 
                 async def execute(statement):

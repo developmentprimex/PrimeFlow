@@ -11,7 +11,7 @@ import { MeetingBlockBadge } from "@/components/meeting-block-badge"
 import { isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
 import { calendarMeetingTimeRange, formatTimeLabel } from "@/lib/calendar-meeting-time"
 import { getPersonalTaskGroup, type PersonalTaskGroup } from "@/lib/common-personal-task"
-import { taskProductLabel, useWeeklyPlannerProductLabels } from "@/lib/weekly-planner-task-products"
+import { formatTaskProducts, taskProductLabel, useWeeklyPlannerProductLabels, type ProductMetrics } from "@/lib/weekly-planner-task-products"
 import { checkMeetingAvailability, computeNextOccurrenceDate, type MeetingAvailability } from "@/lib/meeting-creation"
 import { useVisibleRefresh } from "@/lib/use-visible-refresh"
 import { toast } from "sonner"
@@ -480,7 +480,8 @@ type InternalMeetingParticipantConflict = {
   userName: string
   reasons: string[]
 }
-type FastTaskItemMeta = {
+type FastTaskItemMeta = ProductMetrics & {
+  planner_products?: ProductMetrics & { department_name: string; project_title: string; project_type?: string | null }
   isPaused?: boolean
   pauseLabel?: string
   taskId?: string
@@ -2429,7 +2430,22 @@ export default function CommonViewPage() {
 
   // Derived
   const weekISOs = React.useMemo(() => getWeekdays(weekStart).map(toISODate), [weekStart])
-  const productLabels = useWeeklyPlannerProductLabels(apiFetch, weekISOs[0], !authLoading && Boolean(userId))
+  const { labels: productLabels, ready: productLabelsReady } =
+    useWeeklyPlannerProductLabels(apiFetch, weekISOs[0], !authLoading && Boolean(userId), 0, shortWeek)
+  const productsForTask = (entry: FastTaskItemMeta, day: string) =>
+    (shortWeek && entry.planner_products
+      ? formatTaskProducts(entry.planner_products, entry.planner_products, entry.planner_products.department_name)
+      : null)
+    ?? taskProductLabel(productLabels, entry.taskId, day, entry.userId)
+    ?? formatTaskProducts(entry)
+  const productSuffix = (entry: FastTaskItemMeta, day: string) => {
+    const products = productsForTask(entry, day)
+    return products ? ` · ${products}` : ""
+  }
+  const renderTaskProducts = (entry: FastTaskItemMeta, day: string) => {
+    const products = productsForTask(entry, day)
+    return products && <span className="w-fit rounded bg-primary/10 px-1 text-[10px] font-medium text-primary">{products}</span>
+  }
   const loadDiamonds = React.useCallback(async (options: { active?: () => boolean } = {}) => {
       if (authLoading || !userId || !weekISOs.length) return
       const params = new URLSearchParams({
@@ -3540,7 +3556,9 @@ export default function CommonViewPage() {
 
   const fetchCommonViewStage = React.useCallback(
     async (weekStartIso: string, includeList: string[], bypassCache = false) => {
-      const includeKey = (includeList.includes("tasks") ? [...includeList, "short_tasks"] : includeList).join(",")
+      const includeKey = (includeList.includes("tasks")
+        ? [...includeList, "short_tasks", ...(shortWeek ? ["short_products"] : [])]
+        : includeList).join(",")
       const freezeParam = freezeOneHSlots ? "&freeze_one_h_slots=true" : ""
       const cacheKey = [
         weekStartIso,
@@ -6167,14 +6185,14 @@ export default function CommonViewPage() {
         const projectRow = weekTableRows.find(({ row }) => row.id === "shortProject")
         return (projectRow?.dayEntries[iso] as OneHItem[] | undefined ?? []).map((entry, index) =>
           [`${index + 1}. ${exportTaskTitle(entry.title)}${assigneesSuffix(entry)}`,
-            taskProductLabel(productLabels, entry.taskId, iso, entry.userId)].filter(Boolean).join(" · ")
+            productsForTask(entry, iso)].filter(Boolean).join(" · ")
         )
       }
       const dayData = dataByDay[iso]
       if (!dayData) return []
       if (rowId === "waitingConfirmation") {
         return dayData.waitingConfirmation.map((entry, index) =>
-          `${index + 1}. [${confirmationAssigneeLabel(entry)}] ${exportTaskTitle(entry.title)}${assigneesSuffix(entry)}`
+          `${index + 1}. [${confirmationAssigneeLabel(entry)}] ${exportTaskTitle(entry.title)}${assigneesSuffix(entry)}${productSuffix(entry, iso)}`
         )
       }
       const entries =
@@ -6237,12 +6255,12 @@ export default function CommonViewPage() {
       }
       if (rowId === "waitingClient" || rowId === "paused") {
         return (entries as FastTaskEntry[]).map(
-          (e, idx: number) => `${markerCommentPrefix(e)}${idx + 1}. ${exportTaskTitle(e.title)}${e.pauseLabel ? ` ${e.pauseLabel}` : ""}${assigneesSuffix(e)}`
+          (e, idx: number) => `${markerCommentPrefix(e)}${idx + 1}. ${exportTaskTitle(e.title)}${e.pauseLabel ? ` ${e.pauseLabel}` : ""}${assigneesSuffix(e)}${productSuffix(e, iso)}`
         )
       }
       if (rowId === "blocked") {
         return (entries as BlockedItem[]).map(
-          (e) => `${markerCommentPrefix(e)}${getFastTaskDisplayNumber(entries as FastTaskEntry[], e)}. ${exportTaskTitle(e.title)}${assigneesSuffix(e)}`
+          (e) => `${markerCommentPrefix(e)}${getFastTaskDisplayNumber(entries as FastTaskEntry[], e)}. ${exportTaskTitle(e.title)}${assigneesSuffix(e)}${productSuffix(e, iso)}`
         )
       }
       if (isOneHSlotRowId(rowId) || rowId === "r1") {
@@ -6256,14 +6274,14 @@ export default function CommonViewPage() {
                     ? `(${getOneHMarkerLabel((e as OneHItem).oneHMarker)})`
                     : `[${getOneHMarkerLabel((e as OneHItem).oneHMarker)}]`} `
                 : ""
-            }${exportTaskTitle(e.title)}${assigneesSuffix(e)}`
+            }${exportTaskTitle(e.title)}${assigneesSuffix(e)}${productSuffix(e, iso)}`
         )
       }
       if (isPersonalRowId(rowId)) {
         return (entries as PersonalItem[]).map(
           (e) => `${markerCommentPrefix(e)}${getFastTaskDisplayNumber(entries as FastTaskEntry[], e)}. `
             + `[${getCommonTaskPeriodLabel(e.finishPeriod)}] ${isWaitingConfirmationTask(e) ? "[WFC INT] " : ""}`
-            + `${exportTaskTitle(e.title)}${assigneesSuffix(e)}`
+            + `${exportTaskTitle(e.title)}${assigneesSuffix(e)}${productSuffix(e, iso)}`
         )
       }
       if (rowId === "external") {
@@ -13864,11 +13882,11 @@ export default function CommonViewPage() {
               className="btn-outline no-print"
               type="button"
               onClick={handleExportExcel}
-              disabled={exportingExcel}
+              disabled={exportingExcel || !productLabelsReady}
             >
               {exportingExcel ? "Exporting..." : "Export Excel"}
             </button>
-            <button className="btn-primary no-print" type="button" onClick={() => void handlePrint()} disabled={printingToday}>
+            <button className="btn-primary no-print" type="button" onClick={() => void handlePrint()} disabled={printingToday || (allDaysSelected && !productLabelsReady)}>
               {printingToday ? "Preparing print..." : "Print"}
             </button>
             <button
@@ -17219,6 +17237,7 @@ export default function CommonViewPage() {
                                       {renderWfcText(commonPrintTaskTitle(e))}
                                     </span>
                                     {e.mira_dictation_source && <span className="text-xs text-muted-foreground">{miraDictationLabel(e.mira_dictation_source)}</span>}
+                                    {renderTaskProducts(e, iso)}
                                   </span>
                                 </span>
                               </div>
@@ -17291,11 +17310,7 @@ export default function CommonViewPage() {
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
                                     <span>{renderWfcText(commonPrintTitleLine(e.title))}</span>
-                                    {taskProductLabel(productLabels, e.taskId, iso, e.userId) && (
-                                      <span className="w-fit rounded bg-primary/10 px-1 text-[10px] font-medium text-primary">
-                                        {taskProductLabel(productLabels, e.taskId, iso, e.userId)}
-                                      </span>
-                                    )}
+                                    {renderTaskProducts(e, iso)}
                                   </span>
                                 </span>
                               </div>
@@ -17344,6 +17359,7 @@ export default function CommonViewPage() {
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
                                     <span>{renderWfcText(commonPrintTitleLine(e.title))}</span>
+                                    {renderTaskProducts(e, iso)}
                                   </span>
                                 </span>
                               </div>
@@ -18110,6 +18126,7 @@ export default function CommonViewPage() {
                                       </span>
                                     ) : null}
                                     <div className="swimlane-title">
+                                      {renderTaskProducts(cell, cell.entryDate || "")}
                                       {cell.mira_dictation_source && <span className="block text-xs text-muted-foreground">{miraDictationLabel(cell.mira_dictation_source)}</span>}
                                       {cell.isPaused && (
                                         <div className={hidePauseDetails ? "contents swimlane-pause-badge-collapsed" : "contents"}>

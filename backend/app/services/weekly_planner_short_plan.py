@@ -13,7 +13,8 @@ from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.exc import DBAPIError
 
 from app.config import settings
-from app.models.enums import GaNoteStatus
+from app.models.enums import GaNoteStatus, ProjectPhaseStatus
+from app.models.task_daily_progress import TaskDailyProgress
 from app.models.ga_note import GaNote
 from app.models.plan_note import PlanNote
 from app.models.project import Project
@@ -24,6 +25,7 @@ from app.models.weekly_planner_short import WeeklyPlannerShortSelection as Selec
 from app.models.weekly_planner_short import WeeklyPlannerShortWeek
 from app.schemas.planner import WeeklyTableShortAssignment
 from app.services.task_pause import pause_until_on_day
+from app.services.task_product_counts import planner_product_counts, product_origin_id
 from app.services.task_marker import active_one_h_marker
 from app.services.task_title_rules import title_has_eight_am_indicator
 
@@ -69,6 +71,10 @@ class Assignment(BaseModel):
     task_id: UUID
     due_date: datetime | None
     status: str
+    total_products: int | None = None
+    completed_products: int | None = None
+    products_by_day: dict[date, tuple[int, int]] | None = None
+    planner_products: dict[date, dict[str, int | str | None]] = Field(default_factory=dict)
     title: str | None = None
     created_at: datetime | None = None
     is_system: bool = False
@@ -549,6 +555,25 @@ async def load_cards(db, references, placements=None, *, week_start=None):
     today = datetime.now(zone).date()
     owners = defaultdict(list)
     task_ids = [task.id for task, _ in task_rows]
+    daily_counts = defaultdict(dict)
+    if task_ids and week_start:
+        progress = TaskDailyProgress
+        for task_id, day, total, done in await db.execute(
+            select(progress.task_id, progress.day_date, progress.total_value, progress.completed_value)
+            .where(progress.task_id.in_(task_ids), progress.total_value > 0,
+                   progress.day_date.between(week_start, week_start + timedelta(days=4)))
+        ):
+            daily_counts[task_id][day] = (total, done)
+    origins = {task.id: origin for task, _ in task_rows
+               if task.phase == ProjectPhaseStatus.CONTROL.value and task.daily_products is None
+               and (origin := product_origin_id(task.internal_notes))}
+    origin_totals = {}
+    if origins:
+        for origin_id, daily, notes in await db.execute(
+            select(Task.id, Task.daily_products, Task.internal_notes)
+            .where(Task.work_staff_filter(), Task.id.in_(set(origins.values())))
+        ):
+            origin_totals[origin_id] = planner_product_counts(daily, notes)[0]
     if task_ids:
         fallback = select(Task.id.label("task_id"), Task.assigned_to.label("user_id")).where(
             Task.id.in_(task_ids), Task.assigned_to.is_not(None),
@@ -639,8 +664,13 @@ async def load_cards(db, references, placements=None, *, week_start=None):
                 if start_day == task.due_date.astimezone(zone).date():
                     single_day = start_day
             marker = active_one_h_marker(task)
+            total, completed = planner_product_counts(task.daily_products, task.internal_notes)
+            if total is None:
+                total = origin_totals.get(origins.get(task.id))
             assignments += [Assignment(user_id=user_id, name=name, department_id=department_id, task_id=task.id, title=task.title,
                                        due_date=task.due_date, status=status,
+                                       total_products=total, completed_products=completed,
+                                       products_by_day=daily_counts.get(task.id),
                                        created_at=task.created_at, is_system=task.system_template_origin_id is not None,
                                        urgent=has_urgent_marker(task.one_h_marker), eight_am=title_has_eight_am_indicator(task.title),
                                        one_h_marker=marker, one_h_marker_by_ga=bool(marker and task.one_h_marker_by_ga),

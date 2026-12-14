@@ -130,7 +130,12 @@ async def get_plan(
     db: Annotated[AsyncSession, Depends(get_db)],
     user: Annotated[User, Depends(get_current_user)],
 ):
-    return await plan.cards_for_week(db, week_start)
+    from app.api.routers.planners import attach_short_products
+
+    cards = await plan.cards_for_week(db, week_start)
+    if cards:
+        await attach_short_products(db, week_start, cards)
+    return cards
 
 
 @router.post("/{week_start}/plan.xlsx")

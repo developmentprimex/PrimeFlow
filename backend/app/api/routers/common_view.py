@@ -20,6 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.access import ensure_department_access
 from app.services.department_order import DEPARTMENT_ORDER, canonical_department_code, department_sort_key
 from app.services.task_pause import pause_label_on_day
+from app.services.task_product_counts import planner_product_counts
+from app.models.task_daily_progress import TaskDailyProgress
 from app.services.ga_identity import is_ga_username
 from app.api.deps import get_current_user
 from app.config import settings
@@ -56,7 +58,7 @@ router = APIRouter()
 FEEDBACK_DAILY_MARKER = "[EVERYDAY]"
 
 
-KNOWN_INCLUDES = {"users", "departments", "entries", "meetings", "system_tasks", "tasks", "short_tasks"}
+KNOWN_INCLUDES = {"users", "departments", "entries", "meetings", "system_tasks", "tasks", "short_tasks", "short_products"}
 DEFAULT_INCLUDES = ["users", "departments", "entries", "meetings", "system_tasks", "tasks"]
 SHORT_WEEK_TASK_MARKERS = {"FLAG", "F", "CLIENT_URGENT"}
 BUCKETS = [
@@ -80,7 +82,7 @@ BUCKETS = [
 
 DEFAULT_MAX_ITEMS_PER_BUCKET = int(os.getenv("COMMON_VIEW_MAX_ITEMS_PER_BUCKET", "1000"))
 SERVER_CACHE_TTL_SECONDS = int(os.getenv("COMMON_VIEW_CACHE_TTL_SECONDS", "15"))
-COMMON_VIEW_CACHE_VERSION = "29"
+COMMON_VIEW_CACHE_VERSION = "31"
 
 _cache: dict[str, tuple[float, str, dict[str, Any]]] = {}
 
@@ -403,6 +405,10 @@ async def _compute_etag(
         fingerprint_fields.append(
             ("system_tasks_created", _max_timestamp_scalar(SystemTaskTemplate.created_at), False)
         )
+    if "short_products" in requested:
+        fingerprint_fields.append(("product_progress", _max_timestamp_scalar(
+            TaskDailyProgress.updated_at, [TaskDailyProgress.day_date.between(week_start, week_end)]
+        ), False))
     if "tasks" in requested:
         task_filters = [
             Task.is_active.is_(True),
@@ -944,6 +950,10 @@ async def _build_common_view(
                 "confirmation_owner": confirmation_owner,
                 "is_system_task": is_system_task,
             }
+            if t.project_id:
+                total, completed = planner_product_counts(t.daily_products, t.internal_notes)
+                if total is not None:
+                    confirmation_fields.update(total_products=total, completed_products=completed)
             dept_id = None
             if assignees:
                 dept_id = assignees[0].department_id
@@ -1306,6 +1316,18 @@ async def _build_common_view(
             for item in items[bucket]:
                 item["weekly_planner_sort"] = weekly_planner_sort(item)
 
+        if include_short_tasks and "short_products" in requested:
+            from app.api.routers.planners import short_product_metrics
+
+            project_ids = {str(t.id) for t in tasks if t.project_id}
+            rows = [(item, uuid.UUID(item["task_id"]), uuid.UUID(item["user_id"]))
+                    for bucket in items.values() for item in bucket
+                    if item.get("task_id") in project_ids and item.get("user_id")]
+            metrics = await short_product_metrics(db, week_start_date, {(task, owner) for _, task, owner in rows})
+            for item, task, owner in rows:
+                if values := metrics.get((task, owner, date.fromisoformat(item["date"]))):
+                    item["planner_products"] = values
+            included.append("short_products")
         included.append("tasks")
         if include_short_tasks:
             included.append("short_tasks")

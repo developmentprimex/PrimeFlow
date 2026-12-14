@@ -44,6 +44,7 @@ from app.services.department_order import department_sort_key
 from app.services.task_classification import is_fast_task as is_fast_task_model
 from app.services.task_marker import active_one_h_marker_comment, historical_marker_for_day, visible_one_h_marker_comment
 from app.services.task_pause import pause_label_on_day
+from app.services.task_product_counts import planner_product_counts, product_origin_id
 from app.services.system_task_schedule import matches_template_date
 from app.services.project_display_title import build_project_display_title_map
 from app.services.weekly_planner_short_plan import saved_assignments_by_user_day
@@ -117,19 +118,6 @@ def _parse_ko_user_id(internal_notes: str | None) -> uuid.UUID | None:
     return None
 
 
-def _parse_origin_task_id(internal_notes: str | None) -> uuid.UUID | None:
-    """Parse origin_task_id from task internal_notes."""
-    if not internal_notes:
-        return None
-    match = re.search(r"origin_task_id[:=]\s*([a-f0-9-]+)", internal_notes, re.IGNORECASE)
-    if not match:
-        return None
-    try:
-        return uuid.UUID(match.group(1))
-    except (ValueError, AttributeError):
-        return None
-
-
 def _parse_total_products(internal_notes: str | None) -> int | None:
     """Parse total_products from task internal_notes."""
     if not internal_notes:
@@ -143,36 +131,11 @@ def _parse_total_products(internal_notes: str | None) -> int | None:
         return None
 
 
-COMPLETED_PRODUCTS_RE = re.compile(r"completed_products[:=]\s*(\d+)", re.IGNORECASE)
-
-
-def _parse_completed_products(internal_notes: str | None) -> int | None:
-    """Parse completed_products from task internal_notes."""
-    if not internal_notes:
-        return None
-    match = COMPLETED_PRODUCTS_RE.search(internal_notes)
-    if not match:
-        return None
-    try:
-        value = int(match.group(1))
-    except Exception:
-        return None
-    if value < 0:
-        return 0
-    return value
-
-
 def _extract_total_and_completed(
     total_hint: int | None,
     internal_notes: str | None,
 ) -> tuple[int | None, int | None]:
-    total = total_hint
-    if total is None:
-        total = _parse_total_products(internal_notes)
-    if total is not None and total < 0:
-        total = 0
-    completed = _parse_completed_products(internal_notes)
-    return total, completed
+    return planner_product_counts(total_hint, internal_notes)
 
 
 def _build_weekly_task_product_metrics(
@@ -1811,8 +1774,7 @@ async def weekly_table_planner(
 ) -> WeeklyTableResponse:
     """Get weekly planner in table format organized by departments, users, days, and AM/PM"""
     today = datetime.now(timezone.utc).date()
-    today_local = _today_app_date()
-    
+
     # Determine which week to show
     if is_this_week:
         # This week: show the plan that was made for next week but is now this week
@@ -1824,15 +1786,6 @@ async def weekly_table_planner(
     working_days = _get_next_5_working_days(week_start_date)
     week_end = working_days[-1]
     
-    # Identify departments with special weekly planner logic (use all departments, not filtered)
-    all_dept_rows = (await db.execute(select(Department.id, Department.name))).all()
-    dev_dept_names = {"Development"}
-    dev_dept_ids = {dept_id for dept_id, name in all_dept_rows if name in dev_dept_names}
-    # Product Content department: tasks should only show on due_date, not from start_date to due_date
-    # Note: Database may store "Project Content Manager" but display name is "Product Content"
-    pc_dept_names = {"Product Content", "Project Content Manager"}
-    pc_dept_ids = {dept_id for dept_id, name in all_dept_rows if name in pc_dept_names}
-
     # Get departments to show
     # For STAFF users, always use their own department
     if user.role == UserRole.STAFF:
@@ -1870,6 +1823,67 @@ async def weekly_table_planner(
                 saved_plan_id=None,
             )
     
+    return await _build_weekly_table(db, week_start_date, dept_stmt, department_id, include_short, preview_short)
+
+
+async def attach_short_products(db: AsyncSession, week_start: date, cards) -> None:
+    """Only return quantities for task/owner pairs already visible in Short."""
+    targets = {}
+    for card in cards:
+        if not card.project_id or card.is_note:
+            continue
+        for assignment in card.assignments:
+            if assignment.user_id:
+                targets.setdefault((assignment.task_id, assignment.user_id), []).append(assignment)
+    for (task_id, owner_id, day), metrics in (await short_product_metrics(db, week_start, set(targets))).items():
+        for assignment in targets[task_id, owner_id]:
+            assignment.planner_products[day] = metrics
+
+
+async def short_product_metrics(db: AsyncSession, week_start: date, targets: set[tuple[uuid.UUID, uuid.UUID]]):
+    result = {}
+    if not targets:
+        return result
+    owner_ids = {owner_id for _, owner_id in targets}
+    departments = select(Department).where(Department.id.in_(
+        select(User.department_id).where(User.id.in_(owner_ids))
+    ))
+    table = await _build_weekly_table(db, week_start, departments, None, False, False, owner_ids)
+    for department in table.departments:
+        for day in department.days:
+            for owner in day.users:
+                for project in (*owner.am_projects, *owner.pm_projects):
+                    for task in project.tasks:
+                        if task.day_total_products is None:
+                            continue
+                        if (task.task_id, owner.user_id) in targets:
+                            result[task.task_id, owner.user_id, day.date] = {
+                                "project_title": project.project_title,
+                                "weekly_planned_products": task.weekly_planned_products,
+                                "day_total_products": task.day_total_products,
+                                "day_done_products": task.day_done_products,
+                                "total_products": task.total_products,
+                                "completed_products": task.completed_products,
+                                "project_type": project.project_type,
+                                "department_name": department.department_name,
+                            }
+    return result
+
+
+async def _build_weekly_table(db, week_start_date, dept_stmt, department_id, include_short, preview_short,
+                              owner_ids: set[uuid.UUID] | None = None) -> WeeklyTableResponse:
+    today_local = _today_app_date()
+    working_days = _get_next_5_working_days(week_start_date)
+    week_end = working_days[-1]
+    # Identify departments with special weekly planner logic (use all departments, not filtered)
+    all_dept_rows = (await db.execute(select(Department.id, Department.name))).all()
+    dev_dept_names = {"Development"}
+    dev_dept_ids = {dept_id for dept_id, name in all_dept_rows if name in dev_dept_names}
+    # Product Content department: tasks should only show on due_date, not from start_date to due_date
+    # Note: Database may store "Project Content Manager" but display name is "Product Content"
+    pc_dept_names = {"Product Content", "Project Content Manager"}
+    pc_dept_ids = {dept_id for dept_id, name in all_dept_rows if name in pc_dept_names}
+
     # Check if there's a saved plan for this week (after department_id is finalized)
     saved_plan_id: uuid.UUID | None = None
     if department_id is not None:
@@ -1887,6 +1901,8 @@ async def weekly_table_planner(
     users_stmt = select(User).where(User.work_staff_filter()).where(User.is_active == True)
     if department_id is not None:
         users_stmt = users_stmt.where(User.department_id == department_id)
+    if owner_ids is not None:
+        users_stmt = users_stmt.where(User.id.in_(owner_ids))
     all_users = (await db.execute(users_stmt.order_by(User.full_name))).scalars().all()
     
     # Get projects (not templates). Completed projects are included for weekly overlap logic.
@@ -1901,7 +1917,7 @@ async def weekly_table_planner(
         Task.is_active == True,
         Task.system_template_origin_id.is_(None),
     )
-    if department_id is not None:
+    if department_id is not None or owner_ids is not None:
         selected_user_ids = [user.id for user in all_users]
         if selected_user_ids:
             task_stmt = task_stmt.where(
@@ -2369,7 +2385,7 @@ async def weekly_table_planner(
         if notes_total is not None:
             mst_tt_control_total_by_task_id[t.id] = notes_total
             continue
-        origin_id = _parse_origin_task_id(t.internal_notes)
+        origin_id = product_origin_id(t.internal_notes)
         if origin_id is not None:
             mst_tt_control_origin_by_task_id[t.id] = origin_id
             origin_task_ids.add(origin_id)
