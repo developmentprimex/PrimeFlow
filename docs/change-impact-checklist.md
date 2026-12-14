@@ -100,6 +100,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 | Titulli i redaktueshëm te Mira → Takimet | Admin dhe Manager mund të redaktojnë titullin e regjistrimeve Discord. Titulli shfaqet në listë dhe detaje dhe përfshihet në kërkim. Kategoria dhe bashkimi me Host përdorin të dhënat e regjistrimit. Kontrollo lidhjet nga PX Notes dhe Kujtesa, titullin e regjistrimit në Discord dhe tekstin e ruajtur të shënimeve. |
 | Mira Notetaker / Diktimi i detyrës | “Mira, detyrë për [inicialet] … fund detyre” nga një folës i lidhur në Discord krijon një detyrë 1H pa slot të paracaktuar në kanalin 1H ose Mira Zhvillim dhe e cakton vetëm kur përputhet një punonjës aktiv. Verifiko My View, pamjen e departamentit, Open Tasks, Task Details, njoftimin e caktimit, filtrin e raportimit 1H dhe riprovimin pa kopje. |
 | Mira Zhvillim / hyrja automatike | Discord Mira Zhvillim (orari, prania, regjistrimi), mira-kontrolli (paneli Mira Zhvillim), Mira / shënimet, PX Notes (shikimi dhe ruajtja). Orari dhe request_id `autoai-` janë të veçantë nga regjistruesi 1H (`auto1h-`) dhe Mira Host. Finalizuesi i përbashkët ruan automatikisht shënimet e `auto1h-` dhe të `autoai-` me recorder `ai_agent`; nisjet manuale mbeten me ruajtje manuale. Kontrollo deduplikimin, lidhjen me transkriptin, statusin Ruajtur dhe kthimin te ruajtja manuale pas dështimit. |
+| Mira / rilidhja me Discord Gateway | Mira 1H, Mira Zhvillim, Mira Javor Short dhe Mira Takime Interne presin deri në 15 sekonda. Regjistrimi vazhdon kur lidhja rikthehet, boti është në të njëjtin kanal zanor dhe procesi i audios vazhdon. Mira Host 1H përdor lidhje të veçantë, me të njëjtin afat për të rimarrë seancën Discord dhe me rikthim në kanalin e takimit kur duhet një seancë e re. Kontrollo logjet sipas ID-së së takimit, `mira-kontrolli`, Mira → Takimet, PX Notes, transkriptin e Weekly Planner Short dhe të Takimeve Interne, raportet 1H dhe propozimet e komenteve kur audioja është e pjesshme. |
 | Emri i takimeve ZHVILLIM dhe botit Mira Zhvillim | Mira → Takimet (filtri ZHVILLIM, lista, kërkimi, detajet dhe historiku), Discord (emri i botit, paneli, komandat dhe ftesat), PX Notes dhe printimi, Task Details, Common View, My View, Development, Graphic Design, Product Content, Finance dhe eksportet Excel që lexojnë burimin e diktimit. Kontrollo titujt e vjetër dhe shënimet e ruajtura me emrin e mëparshëm. |
 | Takimet (shënimet e takimeve) | Takimet, Takimi (seancat), Historia e klientit, Regjistrimet (Shënim / Injoro / screenshot), PX Notes (Dërgo / Bashko në PX), Meeting Scheduler (Trajnim), Sidebar |
 | Takimet externe → Session Summary | Regjistrimet përdorin datën e seancës së zgjedhur, me datën lokale të nisjes për regjistrimet e vjetra. Kontrollo nisjen nga seanca, rilidhjen nga Regjistrimet, historinë e klientit, shënimet/screenshot-et nga regjistrimi, faqen e zgjedhur të seancës dhe citimet që hapin audion. Përmbledhja lexon transkriptin origjinal. Në detajin e TAK EXT, përmbledhja dhe BZ ME ndajnë panelin e seancës. Kontrollo ndërrimin Shqip/English, riprovimin e përkthimit, ruajtjen e citimeve dhe përdorimin e të njëjtit version shqip në emailin e Asistentit GA. Veprimi në Answer përdor redaktimin ekzistues të shënimeve me kontroll të versionit. Verifiko historikun dhe çfarë dërgohet te PX Notes. |
@@ -1397,10 +1398,16 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 
 - Common View Short filtron detyrat e tabelës javore për This Week dhe Next
   Week para grupimit të kartave. Kontrollo kolonat e hënë–e premte, përfshirjen
-  sipas secilit kriter dhe printimin e së njëjtës tabelë. Simbolet `GA`, `F`
+  sipas secilit kriter dhe printimin e së njëjtës tabelë. Kreu në ekran dhe
+  në printimin javor Short përmbledh kriteret dhe rreshtat ku shfaqen detyrat.
+  Simbolet `GA`, `F`
   dhe `!!!` përfshijnë detyrën në rreshtin e saj, edhe kur kombinohen me një
   simbol tjetër. Te P: PX, PRJK dhe Detyra të tjera, të dyja pamjet Short
   dhe printimi javor shfaqin vetëm detyrat me `!!!` ose me afat të rëndësishëm.
+  Kontrolli në krye të tabelës krahason detyrat e hapura me datë dhe me shenjë
+  me kartat e shfaqura për çdo ditë. Kontrollo ID-të brenda kartave të grupuara,
+  detyrat e fshehura nga filtrat, kriteret për P: PX/PRJK dhe ndërrimin e javës.
+  Lista shfaqet direkt në ekran dhe përjashtohet nga printimi javor.
   Detyrat pa rresht standard ndahen sipas `project_id`. Detyrat e lidhura me
   projekt shfaqen në rreshtin PRJK të Short, me kartat dhe simbolet e tyre.
   Kontrollo edhe detyrat e planifikuara nga Weekly Planner Short, simbolin e
@@ -2433,6 +2440,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   së saktë kur dy takime kanë të njëjtin titull.
   Veprimi “Lidh regjistrim” te kjo kolonë ngarkon regjistrimet pa takim
   dhe përdor të njëjtën API për datën e seancës dhe faqen e shënimeve.
+  API-ja rendit `unlinked_only` sipas nisjes së regjistrimit, nga më i riu,
+  para ndarjes në faqe. Dialogu grupon sipas datës lokale të nisjes dhe
+  shfaq orën në format 24-orësh, titullin, llojin dhe autorin në çdo rresht.
   Kontrollo përditësimin e Takimeve, Regjistrimeve, detajit të seancës dhe
   Historisë së klientit, si dhe rastin kur dikush tjetër e lidh regjistrimin
   ndërsa përzgjedhësi është i hapur.

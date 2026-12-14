@@ -5,6 +5,7 @@ import { titleHasEightAmIndicator as hasEightAmIndicator } from "@/lib/task-titl
 import { taskMarkerLabel, splitTaskMarkers, type TaskMarkerValue } from "@/lib/task-markers"
 
 import * as React from "react"
+import Link from "next/link"
 import { TaskPauseBadge } from "@/components/task-pause-field"
 import { MeetingBlockBadge } from "@/components/meeting-block-badge"
 import { isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
@@ -482,6 +483,7 @@ type FastTaskItemMeta = {
   isPaused?: boolean
   pauseLabel?: string
   taskId?: string
+  groupedTaskIds?: string[]
   userId?: string
   departmentId?: string
   fastTaskOrder?: number | null
@@ -733,6 +735,7 @@ type CommonViewGuardrails = {
   truncated: Record<CommonBucket, boolean>
 }
 type CommonViewPayload = {
+  short_task_candidates?: ShortTaskCandidate[] | null
   schema_version: number
   generated_at: string
   week_start: string
@@ -764,6 +767,16 @@ type CommonViewPayload = {
   timings_ms?: Record<string, number> | null
   users?: User[]
   departments?: Department[]
+}
+
+type ShortTaskCandidate = {
+  task_id: string
+  title: string
+  date: string
+  person: string
+  marker: string | null
+  eight_am: boolean
+  deadline: boolean
 }
 
 const COMMON_VIEW_CACHE = new Map<
@@ -1012,6 +1025,7 @@ type SwimlaneCell = {
   status?: string
   isDone?: boolean
   taskId?: string
+  groupedTaskIds?: string[]
   confirmationAssigneeInitials?: string | null
   userId?: string
   fastTaskOrder?: number | null
@@ -1473,6 +1487,8 @@ const mergePrintTaskEntries = <T extends FastTaskEntry | SwimlaneCell>(rowId: Co
     merged.set(key, {
       ...existing,
       ...strongestStatus,
+      groupedTaskIds: [...(existing.groupedTaskIds ?? (existing.taskId ? [existing.taskId] : [])),
+        ...(entry.groupedTaskIds ?? (entry.taskId ? [entry.taskId] : []))],
       assignees: mergeAssigneeNames(entryAssignees(existing), entryAssignees(entry)),
       isDeadlineImportant: Boolean(existing.isDeadlineImportant || entry.isDeadlineImportant),
       dateIsToday: Boolean(existing.dateIsToday || entry.dateIsToday),
@@ -1527,6 +1543,46 @@ const matchesShortWeekTask = (entry: FastTaskEntry, source: WeekTaskSource) =>
   source === "blocked" ||
   (source === "personal" && entry.isPersonalTask !== false && getPersonalTaskGroup(entry) === "GA") ||
   getShortWeekTaskPriority(entry) !== null
+
+function ShortWeekMarkerBadges({ goalsOnly = false }: { goalsOnly?: boolean }) {
+  return (
+    <span className="short-week-marker-badges">
+      {!goalsOnly && <span className="time-indicator">08:00</span>}
+      {goalsOnly && <span className="short-week-card-marker">!!!</span>}
+      {goalsOnly && "ose"}
+      <span className="deadline-indicator">DL</span>
+      {!goalsOnly && ["!!!", "GA", "F"].map((marker) => (
+        <span key={marker} className="short-week-card-marker">{marker}</span>
+      ))}
+    </span>
+  )
+}
+
+function ShortWeekTaskLegend() {
+  return (
+    <div className="short-week-task-legend">
+      <div className="short-week-legend-row">
+        <strong>Çfarë shfaqet</strong>
+        <ul aria-label="Çfarë shfaqet">
+          <li className="short-legend-always"><strong>BLL · P: GA</strong> edhe pa shenjë</li>
+          <li className="short-legend-markers">Detyrat me <ShortWeekMarkerBadges /></li>
+        </ul>
+      </div>
+      <div className="short-week-legend-row">
+        <strong>Ku shfaqet</strong>
+        <ul aria-label="Ku shfaqet">
+          <li className="short-legend-always"><strong>BLL · P: GA</strong> → Rreshtat BLL · P: GA</li>
+          <li className="short-legend-markers">
+            <ShortWeekMarkerBadges /> → 1H (AM/PM) · R1=1H · P: KA · P: GENT · WFC INT
+          </li>
+          <li className="short-legend-goals">
+            Vetëm <ShortWeekMarkerBadges goalsOnly /> → P: PX · PRJK (me projekt) · Detyra të tjera (pa projekt)
+          </li>
+        </ul>
+      </div>
+    </div>
+  )
+}
 
 const getFinishPeriodIndicatorLabel = (finishPeriod?: string | null) => {
   const normalized = (finishPeriod || "").trim().toUpperCase()
@@ -1834,6 +1890,7 @@ export default function CommonViewPage() {
     bz: [] as BzItem[],
   })
   const [dataLoaded, setDataLoaded] = React.useState(false)
+  const [shortTaskAudit, setShortTaskAudit] = React.useState<{ week: string; candidates: ShortTaskCandidate[]; incomplete: boolean } | null>(null)
   const [commonViewMeta, setCommonViewMeta] = React.useState<{
     requested: string[]
     included: string[]
@@ -3274,6 +3331,14 @@ export default function CommonViewPage() {
         guardrails: payload.guardrails || null,
       })
       const weekStartIso = payload.week_start
+      if (payload.included.includes("short_tasks")) {
+        setShortTaskAudit(payload.short_task_candidates ? {
+          week: weekStartIso,
+          candidates: payload.short_task_candidates,
+          incomplete: (["blocked", "oneH", "personal", "r1", "waitingConfirmation", "important"] as const)
+            .some(bucket => payload.guardrails?.truncated?.[bucket]),
+        } : null)
+      }
       const normalizedFeedback = payload.items.feedback.map((item) => {
         const parsed = parseFeedbackNote(item.note)
         return {
@@ -3603,6 +3668,7 @@ export default function CommonViewPage() {
             }
           }
         }
+        if (mounted) setShortTaskAudit(null)
         const weekStartIso = toISODate(weekStart)
         const weekEndIso = toISODate(addDays(weekStart, 6))
         const weekDates = getWeekdays(weekStart).map(toISODate)
@@ -9594,6 +9660,51 @@ export default function CommonViewPage() {
     })
     : []
 
+  const audit = shortWeek && allDaysSelected && dataLoaded && shortTaskAudit?.week === weekISOs[0] ? shortTaskAudit : null
+  const missingShortTasks = new Map<string, { task: ShortTaskCandidate; badges: Set<string>; dates: Map<string, string> }>()
+  if (audit) {
+    const taskDay = (id: string, day: string) => `${id}:${day}`
+    const visible = new Set<string>()
+    for (const { dayEntries } of weekTableRows) {
+      for (const [day, entries] of Object.entries(dayEntries)) {
+        for (const entry of entries) {
+          const ids = "groupedTaskIds" in entry ? entry.groupedTaskIds : undefined
+          for (const id of ids ?? ("taskId" in entry && entry.taskId ? [entry.taskId] : [])) {
+            visible.add(taskDay(id, day))
+          }
+        }
+      }
+    }
+    const indexTasks = (data: typeof filtered | typeof commonData) => {
+      const entries = new Map<string, FastTaskEntry>()
+      for (const item of [...data.blocked, ...data.oneH, ...data.personal, ...data.r1, ...data.waitingConfirmation, ...data.important]) {
+        if (item.taskId) entries.set(taskDay(item.taskId, item.date), item)
+      }
+      return entries
+    }
+    const raw = indexTasks(commonData)
+    const afterFilters = indexTasks(filtered)
+    for (const candidate of audit.candidates) {
+      const key = taskDay(candidate.task_id, candidate.date)
+      if (visible.has(key)) continue
+      const source = raw.get(key)
+      const reason = source && (!afterFilters.has(key) || typeFilters.size > 0)
+        ? "Fshehur nga filtrat ose disponueshmëria"
+        : "Përjashtuar nga rregullat e rreshtave Short"
+      let missing = missingShortTasks.get(candidate.task_id)
+      if (!missing) {
+        missing = { task: candidate, badges: new Set(), dates: new Map() }
+        missingShortTasks.set(candidate.task_id, missing)
+      }
+      missing.dates.set(candidate.date, reason)
+      if (candidate.eight_am) missing.badges.add("08:00")
+      if (candidate.deadline) missing.badges.add("DL")
+      for (const marker of splitTaskMarkers(candidate.marker)) {
+        if (marker === "CLIENT_URGENT" || marker === "FLAG" || marker === "F") missing.badges.add(taskMarkerLabel(marker))
+      }
+    }
+  }
+
   return (
     <div
       className={shortWeek ? "common-view-page-root common-view-week-short" : "common-view-page-root"}
@@ -9775,6 +9886,7 @@ export default function CommonViewPage() {
         }
 
         .no-print { display: inline-flex; }
+        @media screen { .short-task-audit.no-print { display: block; } }
         .print-scale-hint {
           font-size: 11px;
           color: #475569;
@@ -10429,6 +10541,71 @@ export default function CommonViewPage() {
           background: #ffffff;
           border-bottom: 1px solid #e2e8f0;
           box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+        }
+        .short-week-task-legend {
+          display: grid;
+          gap: 4px;
+          padding: 5px 8px 0;
+          font-size: 11px;
+          font-weight: 600;
+          line-height: 1.3;
+          letter-spacing: normal;
+          text-transform: none;
+        }
+        .short-week-legend-row,
+        .short-week-legend-row > ul {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          flex-wrap: wrap;
+          gap: 4px 6px;
+        }
+        .short-week-legend-row > ul {
+          margin: 0;
+          padding: 0;
+          list-style: none;
+        }
+        .short-week-legend-row li {
+          padding: 2px 8px;
+          border: 1px solid color-mix(in srgb, var(--short-legend-accent) 42%, var(--short-legend-bg));
+          border-radius: 999px;
+          background: var(--short-legend-bg);
+          color: var(--short-legend-text);
+        }
+        .short-legend-always {
+          --short-legend-bg: var(--blocked-bg);
+          --short-legend-accent: var(--blocked-accent);
+          --short-legend-text: #9f1239;
+        }
+        .short-legend-markers {
+          --short-legend-bg: var(--oneh-bg);
+          --short-legend-accent: var(--oneh-accent);
+          --short-legend-text: #075985;
+        }
+        .short-legend-goals {
+          --short-legend-bg: var(--personal-bg);
+          --short-legend-accent: var(--personal-accent);
+          --short-legend-text: #7e22ce;
+        }
+        .short-week-marker-badges {
+          display: inline-flex;
+          align-items: center;
+          gap: 3px;
+          vertical-align: middle;
+        }
+        .short-week-marker-badges > span {
+          margin: 0;
+          height: auto;
+          padding: 1px 4px;
+          font-size: inherit;
+          line-height: 1.1;
+        }
+        .short-week-card-marker {
+          border: 1px solid #93c5fd;
+          border-radius: 4px;
+          background: #eff6ff;
+          color: #dc2626;
+          font-weight: 900;
         }
         .meeting-panel {
           margin: 16px 24px 0;
@@ -12666,6 +12843,12 @@ export default function CommonViewPage() {
           .week-table-view .print-header {
             page-break-after: avoid;
             margin-bottom: 6px;
+          }
+          .print-header .short-week-task-legend {
+            grid-column: 1 / -1;
+            font-size: 9px;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
           }
           .week-table {
             page-break-inside: auto;
@@ -16725,7 +16908,42 @@ export default function CommonViewPage() {
       ) : null}
 
       <div className="view-container" aria-busy={!dataLoaded}>
-        <div className="common-view-title">PERMBLEDHJA - COMMON VIEW{shortWeek ? " SHORT" : ""}</div>
+        {shortWeek && allDaysSelected ? (
+          <section aria-label="Kontrolli i detyrave Short" className="short-task-audit no-print mb-2">
+            <div className="flex justify-end" role="status">
+              <span className={`rounded-md border px-3 py-1 text-xs font-semibold ${
+                audit && missingShortTasks.size ? "border-amber-500/50 text-amber-700 dark:text-amber-300" : "border-border text-muted-foreground"
+              }`}>
+                {!dataLoaded ? "Duke kontrolluar detyrat…" : !audit ? "Kontrolli i detyrave nuk është i disponueshëm"
+                  : missingShortTasks.size ? `${missingShortTasks.size} ${missingShortTasks.size === 1 ? "detyrë" : "detyra"} pa dalë${audit.incomplete ? " · kontroll i pjesshëm" : ""}`
+                  : audit.incomplete ? "Kontrolli i detyrave është i pjesshëm"
+                  : "✓ Të gjitha detyrat e kontrolluara kanë dalë"}
+              </span>
+            </div>
+            {missingShortTasks.size > 0 ? (
+              <ul className="mt-2 max-h-60 divide-y overflow-y-auto rounded-md border bg-background text-sm">
+                {[...missingShortTasks.values()].sort((a, b) => a.task.title.localeCompare(b.task.title, "sq")).map(({ task, badges, dates }) => (
+                  <li key={task.task_id} className="grid gap-1 px-3 py-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:gap-3">
+                    <div className="min-w-0">
+                      <Link href={`/tasks/${task.task_id}`} className="font-medium underline underline-offset-2 [overflow-wrap:anywhere]">{getPlainMarkedText(task.title)}</Link>
+                      <span className="ml-2 text-xs text-muted-foreground">{task.person}</span>
+                      <span className="ml-2 font-semibold text-amber-700 dark:text-amber-300">{[...badges].join(" · ")}</span>
+                    </div>
+                    <ul className="text-xs text-muted-foreground">
+                      {[...dates].sort(([a], [b]) => a.localeCompare(b)).map(([day, reason]) => (
+                        <li key={day}>{formatDateHuman(day)} · {reason}</li>
+                      ))}
+                    </ul>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </section>
+        ) : null}
+        <div className="common-view-title">
+          PERMBLEDHJA - COMMON VIEW{shortWeek ? " SHORT" : ""}
+          {shortWeek && allDaysSelected ? <ShortWeekTaskLegend /> : null}
+        </div>
         {!dataLoaded ? (
           <div className="common-view-loading no-print" role="status" aria-live="polite">
             <span className="common-view-loading-spinner" aria-hidden="true" />
@@ -16741,6 +16959,7 @@ export default function CommonViewPage() {
               <div className="print-datetime">
                 {formatDateTimeDMY(printedAt)}
               </div>
+              {shortWeek ? <ShortWeekTaskLegend /> : null}
             </div>
             <table className="week-table" data-task-pause-cards>
               <thead>

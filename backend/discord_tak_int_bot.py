@@ -94,6 +94,8 @@ class TakIntBot(AIAgentBot):
 
     @tasks.loop(seconds=5)
     async def watch_capture(self):
+        if self.meeting_capture.gateway_reconnecting:
+            return
         try:
             await self.meeting_capture.tick(discord.utils.utcnow())
         except Exception as exc:
@@ -103,13 +105,17 @@ class TakIntBot(AIAgentBot):
     async def before_watch_capture(self):
         await self.wait_until_ready()
 
-    async def on_ready(self):
+    async def refresh_capture_status(self, event):
+        await self.meeting_capture.gateway_reconnected(event)
         await self.meeting_capture.cleanup_idle_voice()
         await self.verify_release()
         self.publish_status()
 
+    async def on_ready(self):
+        await self.refresh_capture_status('ready')
+
     async def on_resumed(self):
-        await self.on_ready()
+        await self.refresh_capture_status('resumed')
 
     async def verify_release(self):
         if not os.getenv("PRIMEFLOW_MIRA_RELEASE_PROBE"):

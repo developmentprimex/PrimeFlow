@@ -4,6 +4,55 @@ import {EventEmitter} from 'node:events';
 import {FRAME_BYTES,Mixer,SpeakerTimeline,Playback,createOpusEncoder,toDiscord,toRealtime,int16FromBase64,int16ToBase64} from '../host-audio.mjs';
 import {createOpusDecoder} from '../opus.mjs';
 import {BARGE_IN_MS,SAY_WAIT_MS,createHost,decodeCommand} from '../host-worker.mjs';
+import {createGateway} from '../host-gateway.mjs';
+
+function gatewayFixture(){
+  const sockets=[],timers=new Set(),diagnostics=[],closed=[];
+  class Socket {
+    constructor(url){this.url=url;this.readyState=1;this.sent=[];sockets.push(this);}
+    send(payload){this.sent.push(JSON.parse(payload));}
+    receive(packet){this.onmessage({data:JSON.stringify(packet)});}
+    close(code){this.readyState=3;this.onclose({code});}
+  }
+  const gateway=createGateway({token:'test-token',WebSocketImpl:Socket,
+    setTimer:(fn,delay)=>{const timer={fn,delay};timers.add(timer);return timer;},
+    clearTimer:timer=>timers.delete(timer),onDiagnostic:event=>diagnostics.push(event),
+    onClose:code=>closed.push(code)});
+  const tick=delay=>{
+    const timer=[...timers].find(item=>item.delay===delay);
+    assert.ok(timer);
+    timers.delete(timer);timer.fn();
+  };
+  return {gateway,sockets,timers,diagnostics,closed,tick};
+}
+
+test('Host resumes the same Discord session after a gateway reconnect request',()=>{
+  const {gateway,sockets,timers,diagnostics,closed,tick}=gatewayFixture();
+  sockets[0].receive({op:10,d:{heartbeat_interval:45000}});
+  assert.equal(sockets[0].sent[0].op,2);
+  sockets[0].receive({op:0,t:'READY',s:5,d:{user:{id:'9'},session_id:'test-session',resume_gateway_url:'wss://resume.example'}});
+  sockets[0].receive({op:7});
+  tick(1000);
+  assert.equal(sockets[1].url,'wss://resume.example/?v=10&encoding=json');
+  sockets[1].receive({op:10,d:{heartbeat_interval:45000}});
+  assert.deepEqual(sockets[1].sent[0],{op:6,d:{token:'test-token',session_id:'test-session',seq:5}});
+  sockets[1].receive({op:0,t:'RESUMED',s:6,d:{}});
+  assert.equal(diagnostics.at(-1).outcome,'resumed');
+  assert.equal([...timers].some(timer=>timer.delay===15000),false);
+  assert.deepEqual(closed,[]);
+  gateway.close();
+});
+
+test('Host retires a disconnected gateway once its reconnect deadline expires',()=>{
+  const {sockets,timers,diagnostics,closed,tick}=gatewayFixture();
+  sockets[0].close(1006);
+  tick(1000);
+  tick(15000);
+  assert.deepEqual(closed,[1006]);
+  assert.equal(diagnostics.at(-1).outcome,'timeout');
+  assert.equal(sockets[1].readyState,3);
+  assert.equal(timers.size,0);
+});
 
 test('48 kHz stereo becomes 24 kHz mono and back without changing the level',()=>{
   const pcm=Buffer.alloc(960*4);

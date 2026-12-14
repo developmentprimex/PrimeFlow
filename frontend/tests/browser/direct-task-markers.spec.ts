@@ -702,12 +702,13 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
     ["P: KA", "Flagged personal"],
     ["PAUZË", "Paused flagged task"],
     ["WFE", "Flagged task waiting for client"],
+    ["DETYRA TË TJERA", "Urgent general task"],
   ]
   const rowWithLabel = (label: string) => table.locator(".week-table-row").filter({
     has: page.locator(".week-table-label").getByText(label, { exact: true }),
   })
   const excluded = ["Ordinary review", "Other review", "External meeting"]
-  const hiddenInShort = ["Personal PX task", "Flagged project task", "Urgent general task"]
+  const hiddenInShort = ["Personal PX task", "Flagged project task"]
   for (const week of ["This Week", "Next Week"]) {
     const short = page.getByRole("button", { name: `${week} Short`, exact: true })
     await short.click()
@@ -718,7 +719,6 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
     }
     for (const title of [...excluded, ...hiddenInShort]) await expect(table.getByText(title)).toHaveCount(0)
     await expect(rowWithLabel("P: PX")).toHaveCount(0)
-    await expect(rowWithLabel("DETYRA TË TJERA")).toHaveCount(0)
     for (const title of matchingApprovals) await expect(confirmation.getByText(title, { exact: true })).toBeVisible()
     for (const [label, title] of markedTasks) await expect(rowWithLabel(label).getByText(title)).toBeVisible()
     await expect(table.getByText("Flagged approval", { exact: true })).toHaveCount(1)
@@ -733,7 +733,6 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
   await expect(table.getByText("Ordinary review")).toHaveCount(0)
   for (const title of hiddenInShort) await expect(table.getByText(title)).toHaveCount(0)
   await expect(rowWithLabel("P: PX")).toHaveCount(0)
-  await expect(rowWithLabel("DETYRA TË TJERA")).toHaveCount(0)
   for (const title of matchingApprovals) await expect(confirmation.getByText(title, { exact: true })).toBeVisible()
   for (const [label, title] of markedTasks) await expect(rowWithLabel(label).getByText(title)).toBeVisible()
   await expect(table.locator('[data-task-marker-print="ga-review"]')).toBeVisible()
@@ -795,6 +794,49 @@ test("Common View Short prints one sheet when it fits and two when it overflows"
   await expect(table.getByText("Weekly review task 20 with")).toBeVisible()
   const longPdf = await page.pdf({ path: testInfo.outputPath("long-week.pdf"), preferCSSPageSize: true })
   expect(longPdf.toString("latin1").match(/\/Type\s*\/Page\b/g)).toHaveLength(2)
+})
+
+test("Common View Short lists missing tasks immediately and counts grouped copies as visible", async ({ page }) => {
+  await fixture(page)
+  let firstWeek: string | undefined
+  await page.route(/\/api\/common-view\?/, route => {
+    const query = new URL(route.request().url()).searchParams
+    const week = query.get("week_start")!
+    const included = query.get("include")!.split(",")
+    firstWeek ??= week
+    const task = (task_id: string, title: string, one_h_marker: string, userIndex = 0) => ({
+      task_id, title, date: week, one_h_marker, status: "TODO", person: owners[userIndex].full_name,
+      user_id: owners[userIndex].id,
+    })
+    const grouped = [task("shown-1", "Grouped task", "F"), task("shown-2", "Grouped task", "F", 1)]
+    const hidden = { ...task("missing", "Project excluded by Short", "FLAG"), project_id: "project" }
+    const candidates = (week === firstWeek ? [...grouped, hidden] : grouped).map(entry => ({
+      ...entry, marker: entry.one_h_marker, eight_am: false, deadline: false,
+    }))
+    const empty = Object.fromEntries([
+      "late", "absent", "leave", "externalHoliday", "waitingConfirmation", "blocked", "r1", "personal",
+      "external", "internal", "bz", "problems", "feedback", "priority",
+    ].map(key => [key, []]))
+    return route.fulfill({ json: {
+      week_start: week, included, requested: included, missing: [], users: owners, departments: [department],
+      short_task_candidates: included.includes("short_tasks") ? candidates : null,
+      items: { ...empty, oneH: grouped, important: week === firstWeek ? [hidden] : [] },
+    } })
+  })
+
+  await page.goto("/common")
+  await page.getByRole("button", { name: "This Week Short", exact: true }).click()
+  const audit = page.getByRole("region", { name: "Kontrolli i detyrave Short" })
+  await expect(audit.getByText("1 detyrë pa dalë")).toBeVisible()
+  await expect(audit).toHaveCSS("display", "block")
+  await expect(audit.getByRole("link", { name: "Project excluded by Short" })).toHaveAttribute("href", "/tasks/missing")
+  await expect(audit.getByText("Përjashtuar nga rregullat e rreshtave Short", { exact: false })).toBeVisible()
+  await expect(audit.getByText("Grouped task")).toHaveCount(0)
+  await page.emulateMedia({ media: "print" })
+  await expect(audit).toBeHidden()
+  await page.emulateMedia({ media: "screen" })
+  await page.getByRole("button", { name: "Next Week Short", exact: true }).click()
+  await expect(audit.getByText("Të gjitha detyrat e kontrolluara kanë dalë", { exact: false })).toBeVisible()
 })
 
 test("Common View Short groups 1H by period and sorts each user's tasks by priority", async ({ page }) => {

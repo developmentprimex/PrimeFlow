@@ -6,12 +6,26 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi import HTTPException
 
-from app.api.routers.meeting_recordings import create_recording, update_recording
+from app.api.routers.meeting_recordings import create_recording, list_recordings, update_recording
 from app.models.enums import UserRole
 from app.schemas.meeting_recording import RecordingCreate, RecordingUpdate
 
 
 class RecordingMeetingLinkTests(unittest.IsolatedAsyncioTestCase):
+    async def test_link_picker_orders_by_recording_start_before_pagination(self):
+        user = SimpleNamespace(id=uuid.uuid4(), role=UserRole.STAFF)
+        db = self.database(None)
+        db.execute.return_value.all.return_value = []
+
+        await list_recordings(offset=50, limit=50, db=db, user=user, unlinked_only=True)
+        picker_sql = str(db.execute.call_args.args[0])
+        self.assertIn("meeting_recordings.meeting_id IS NULL", picker_sql)
+        self.assertIn("ORDER BY meeting_recordings.recording_started_at DESC, meeting_recordings.id", picker_sql)
+
+        await list_recordings(offset=0, limit=50, db=db, user=user)
+        history_sql = str(db.execute.call_args.args[0])
+        self.assertIn("ORDER BY meeting_recordings.created_at DESC, meeting_recordings.id", history_sql)
+
     async def test_every_role_can_link_another_users_meeting(self):
         for role in UserRole:
             meeting_id = uuid.uuid4()

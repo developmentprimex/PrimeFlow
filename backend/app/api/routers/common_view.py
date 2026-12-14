@@ -80,7 +80,7 @@ BUCKETS = [
 
 DEFAULT_MAX_ITEMS_PER_BUCKET = int(os.getenv("COMMON_VIEW_MAX_ITEMS_PER_BUCKET", "1000"))
 SERVER_CACHE_TTL_SECONDS = int(os.getenv("COMMON_VIEW_CACHE_TTL_SECONDS", "15"))
-COMMON_VIEW_CACHE_VERSION = "27"
+COMMON_VIEW_CACHE_VERSION = "28"
 
 _cache: dict[str, tuple[float, str, dict[str, Any]]] = {}
 
@@ -146,6 +146,7 @@ class CommonViewResponse(BaseModel):
     meetings: list[dict[str, Any]] | None = None
     system_tasks: list[dict[str, Any]] | None = None
     tasks: list[dict[str, Any]] | None = None
+    short_task_candidates: list[dict[str, Any]] | None = None
 
 
 def _week_start_for(value: date | None) -> date:
@@ -597,6 +598,7 @@ async def _build_common_view(
     max_items = max_items_per_bucket or DEFAULT_MAX_ITEMS_PER_BUCKET
 
     items = {bucket: [] for bucket in BUCKETS}
+    short_task_candidates = [] if include_short_tasks else None
     included: list[str] = []
     missing: list[str] = []
 
@@ -968,6 +970,15 @@ async def _build_common_view(
                 marker_by_ga = own_marker.get("marker_by_ga", False) if own_marker is not None else active_one_h_marker_by_ga(t, task_date, slot_effective_now)
                 marker_comment = visible_one_h_marker_comment(t, own_marker.get("marker_comment")) if own_marker is not None else active_one_h_marker_comment(t)
                 slot = own_slot["value"] if own_slot is not None else one_h_slots_by_task_date.get((t.id, one_h_slot_date), t.one_h_report_slot)
+                has_short_marker = include_short_tasks and not SHORT_WEEK_TASK_MARKERS.isdisjoint((marker or "").split(","))
+                if short_task_candidates is not None and not is_done and (t.start_date or t.due_date or getattr(t, "planned_for", None)):
+                    eight_am = title_has_eight_am_indicator(display_title, is_system_task=is_system_task)
+                    if has_short_marker or eight_am or t.is_deadline_important:
+                        short_task_candidates.append({
+                            "task_id": str(t.id), "title": display_title, "date": task_date.isoformat(),
+                            "person": owner_label, "marker": marker, "eight_am": eight_am,
+                            "deadline": bool(t.is_deadline_important),
+                        })
                 if t.is_bllok:
                     items["blocked"].append(
                         {
@@ -1091,7 +1102,6 @@ async def _build_common_view(
                             **confirmation_fields,
                         }
                     )
-                has_short_marker = include_short_tasks and not SHORT_WEEK_TASK_MARKERS.isdisjoint((marker or "").split(","))
                 if not has_task_row and (
                     has_short_marker
                     or (include_regular_task and (
@@ -1546,6 +1556,7 @@ async def _build_common_view(
         meetings=None,
         system_tasks=None,
         tasks=None,
+        short_task_candidates=short_task_candidates,
     )
 
     payload_dict = payload.dict()

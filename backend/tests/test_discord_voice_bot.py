@@ -177,6 +177,20 @@ class VoiceBotTests(unittest.IsolatedAsyncioTestCase):
             await client.on_socket_raw_receive(json.dumps({'op':0,'t':'VOICE_STATE_UPDATE','d':{}}))
         client.meeting_capture.gateway.assert_not_awaited()
 
+    async def test_1h_gateway_callbacks_use_shared_recovery(self):
+        import discord_bot
+        capture = SimpleNamespace(gateway_disconnected=AsyncMock(), gateway_reconnected=AsyncMock(),
+                                  log_gateway_signal=Mock())
+        client = SimpleNamespace(meeting_capture=capture, clear_ready_status=Mock(),
+                                 publish_ready_status=Mock(), verify_release=AsyncMock())
+        with patch('discord_bot.settings.DISCORD_MEETING_NOTES_ENABLED', True):
+            await discord_bot.PrimeFlowBot.on_socket_raw_receive(client, '{"op":7,"d":null}')
+            await discord_bot.PrimeFlowBot.on_disconnect(client)
+            await discord_bot.PrimeFlowBot.on_resumed(client)
+        capture.log_gateway_signal.assert_called_once_with({'op': 7, 'd': None})
+        capture.gateway_disconnected.assert_awaited_once()
+        capture.gateway_reconnected.assert_awaited_once_with('resumed')
+
     def fixture(self):
         bot=SimpleNamespace(bridge=AsyncMock(),private_channel=AsyncMock(),user=SimpleNamespace(id=3),
             ws=SimpleNamespace(send_as_json=AsyncMock()),get_guild=Mock(),get_channel=Mock())

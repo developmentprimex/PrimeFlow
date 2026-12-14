@@ -168,9 +168,11 @@ async def list_recordings(offset: int = Query(0, ge=0), limit: int = Query(50, g
                           db: AsyncSession = Depends(get_db), user=Depends(get_current_user),
                           unlinked_only: bool = False):
     stmt = recordings_with_links(user)
+    sort_time = Recording.created_at
     if unlinked_only:
         stmt = stmt.where(Recording.meeting_id.is_(None))
-    rows = (await db.execute(stmt.order_by(Recording.created_at.desc(), Recording.id).offset(offset).limit(limit))).all()
+        sort_time = Recording.recording_started_at
+    rows = (await db.execute(stmt.order_by(sort_time.desc(), Recording.id).offset(offset).limit(limit))).all()
     return [await recording_link_output(row) for row in rows]
 
 
