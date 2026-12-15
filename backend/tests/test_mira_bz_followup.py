@@ -3,8 +3,9 @@
 import asyncio
 import os
 import unittest
-from datetime import timedelta
-from unittest.mock import AsyncMock, patch
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 from sqlalchemy import func, select
@@ -23,6 +24,45 @@ from app.models.task_user_comment import TaskUserComment
 from app.models.user import User
 from app.services import mira_bz_followup as bz
 from tests import test_discord_voice_model
+
+
+class MeetingBzMatchingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_report_passes_slot_and_accepts_a_task_from_another_slot(self):
+        reports = bz.reports
+        meeting_id, local_task, other_task = uuid4(), uuid4(), uuid4()
+        meeting = SimpleNamespace(
+            started_at=datetime(2026, 12, 15, 8, 58, tzinfo=timezone.utc),
+            recorder="primary", request_id="auto1h-202612150958",
+            title="1H", mira_title=None, quick_summary=None, partial=False,
+        )
+        segment = SimpleNamespace(id=uuid4(), sequence=1, speaker_name="Mira Test",
+                                  start_ms=500, transcript="Vazhdo punën për Dream Robot.")
+        db = AsyncMock()
+        db.execute.return_value = Mock(all=Mock(return_value=[segment]))
+        base = dict(segment=1, owner=None, due=None, proposed_title=None)
+        points = [
+            reports.Point(**base, text=segment.transcript, task_id=other_task, search=None),
+            reports.Point(**base, text="Përditëso listën.", task_id=None, search="Lista PX"),
+            reports.Point(**base, text="Të sqarohet kërkesa.", task_id=None, search=None),
+        ]
+        cards = [{"id": str(local_task), "slot": "10:00"}, {"id": str(other_task), "slot": "11:00"}]
+        snapshots = {other_task: {"title": "VL DR"}}
+        with (patch.object(reports.comments, "get_meeting", AsyncMock(return_value=meeting)),
+              patch.object(reports, "extraction_cards", AsyncMock(return_value=cards)) as get_cards,
+              patch.object(reports.comments, "candidates", AsyncMock(return_value=[])) as search,
+              patch.object(reports, "task_snapshots", AsyncMock(return_value=snapshots)),
+              patch.object(reports, "generate", AsyncMock(side_effect=[
+                  reports.Extraction(info=[], points=points),
+                  reports.Comparisons(items=[reports.Comparison(
+                      index=0, status="matched", field="title", evidence="VL DR", proposal=None)]),
+              ])) as generate):
+            result = await reports.report(db, meeting_id, None, None)
+
+        get_cards.assert_awaited_once_with(db, meeting, None, "10:00")
+        self.assertEqual(generate.await_args_list[0].args[2]["meeting_slot"], "10:00")
+        search.assert_awaited_once_with(db, meeting, None, search="Lista PX", preferred_slot="10:00")
+        self.assertEqual(result["points"][0]["task_id"], str(other_task))
+        self.assertEqual([point["status"] for point in result["points"]], ["matched", "unlinked", "clarify"])
 
 
 @unittest.skipUnless(os.environ.get("VOICE_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")

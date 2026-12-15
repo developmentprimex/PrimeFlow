@@ -2986,6 +2986,9 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   të Task Details, zgjedhjen kur ka disa detyra të ngjashme dhe rileximin KO2
   pas një redaktimi. Kontrollet manuale KO1 dhe KO2 ruhen sipas takimit dhe
   llogarisë. Kontrollo rihapjen, rifreskimin dhe gjenerimin nga dy skeda.
+  Për 1H me slot të identifikuar, kontrollo që KO1 u jep përparësi detyrave
+  të përgjegjësit nga ai slot dhe mund të lidhë edhe një detyrë më të
+  përshtatshme nga një slot tjetër. Kandidatët lexohen me qasjen e raportit.
   BZ ME (Takim), Raportimi 1H dhe dërgesat e GA përdorin
   rrjedhat e tyre ekzistuese.
 - Raporti automatik i ndryshimeve BZ përdor `MIRA_BZ_AUTOMATIC_ENABLED` në API,

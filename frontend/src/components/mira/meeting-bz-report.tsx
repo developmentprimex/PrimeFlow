@@ -14,6 +14,7 @@ const labels = {
   missing: "Mungon",
   changed: "Ka ndryshim",
   clarify: "Kërkohet sqarim",
+  unlinked: "Detyra për t’u identifikuar",
   unverified: "Pa verifikuar",
 }
 const fields: Record<string, string> = {
@@ -132,7 +133,13 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
   }
 
   const current = second ?? first
-  const tasksToUpdate = new Set(current?.points.filter(point => point.proposal && point.task_id).map(point => point.task_id)).size
+  const proposalsByTask = new Map<string, Point[]>()
+  for (const point of current?.points ?? []) {
+    if (!point.task_id || !point.proposal) continue
+    const points = proposalsByTask.get(point.task_id)
+    if (points) points.push(point)
+    else proposalsByTask.set(point.task_id, [point])
+  }
   return <section className="space-y-4 text-sm" aria-label="Raporti BZ">
     {automatic && <section className="space-y-2">
       <h3 className="font-semibold">Ndryshimet pas takimit</h3>
@@ -235,11 +242,18 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
       </section>
       <section className="space-y-1">
         <h3 className="font-semibold">Shënime për shtim ose korrigjim</h3>
-        {current.points.some(point => point.proposal) ? <ul className="list-disc space-y-1 pl-5">
-          {current.points.filter(point => point.proposal).map((point, index) => <li key={index}>
-            {point.task_id && <Link href={`/tasks/${point.task_id}`} target="_blank" rel="noopener"
-              className="line-clamp-2 font-semibold underline [overflow-wrap:anywhere]">{taskHeading(point.task_title)}</Link>}
-            <p>{point.proposal}</p>
+        {proposalsByTask.size > 0 ? <ul className="space-y-3">
+          {Array.from(proposalsByTask, ([taskId, points]) => <li key={taskId}>
+            <Link href={`/tasks/${taskId}`} target="_blank" rel="noopener"
+              className="line-clamp-2 font-semibold underline [overflow-wrap:anywhere]">{taskHeading(points[0].task_title)}</Link>
+            <ul className="list-disc space-y-1 pl-5">
+              {points.map((point, index) => <li key={`${point.segment_id}-${index}`}>
+                {point.proposal}{" "}
+                <Link className="text-muted-foreground underline" href={`${transcriptUrl}#segment-${point.segment_id}`}>
+                  {transcriptTime(point.start_ms)}
+                </Link>
+              </li>)}
+            </ul>
           </li>)}
         </ul> : <p>Nuk ka shënime të propozuara.</p>}
       </section>
@@ -260,7 +274,7 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
             {label} · {current.points.filter(point => point.status === status).length}
           </li>)}
         </ul>
-        <p>Detyra me plotësime të propozuara · {tasksToUpdate}</p>
+        <p>Detyra me plotësime të propozuara · {proposalsByTask.size}</p>
         <p className="text-muted-foreground">Burimet · Transkripti i takimit dhe detyrat e lexuara nga PrimeFlow</p>
       </section>
     </>}
