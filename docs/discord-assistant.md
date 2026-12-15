@@ -215,12 +215,12 @@ parazgjedhja është `node`. Kërkohet Node >=22.12.
    dërgohet skedar UTF-8. Përdor **Shiko shënimet**, pastaj **Ruaj në PX Notes**.
    Dy klikime nuk krijojnë dy Notes. **Hap PX Notes** hap listën për redaktim.
 
-Takimet 1H: nga e hëna në të premte Mira hyn vetë në kanalin 1H në 07:59 për
-takimin e orës 08:00 dhe dy minuta para takimeve të tjera. Orari parazgjedhje
-i `DISCORD_1H_AUTO_JOIN_TIMES` është 07:59, 09:58, 10:58, 11:48, 14:18, 15:58,
+Nga e hëna në të premte Mira hyn vetë në kanalin 1H. Orari i parazgjedhur
+i `DISCORD_1H_AUTO_JOIN_TIMES` është 07:59, 08:10, 09:58, 10:58, 11:48, 13:15, 14:18, 15:58,
 sipas `APP_TIMEZONE`. Mira hyn në emër të `DISCORD_1H_AUTO_OWNER_DISCORD_ID`.
-Del me `/takimi mbaro`,
-30 sekonda pasi del personi i fundit, ose pas 10 minutash nëse s'vjen askush.
+Në 08:10 Mira hyn përsëri vetëm nëse nuk ka takim aktiv. Nëse nuk vjen askush,
+pret 5 minuta nga hyrja e orës 08:10 dhe 10 minuta në oraret e tjera.
+Mira del me `/takimi mbaro` ose 30 sekonda pasi del personi i fundit.
 Shënimet e këtyre takimeve ruhen direkt në PX Notes dhe nuk dërgohen në Discord.
 
 Mbahet një takim në një kohë për regjistrues; 1H dhe Mira Zhvillim mund të dëgjohen

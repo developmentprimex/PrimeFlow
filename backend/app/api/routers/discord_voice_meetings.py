@@ -9,6 +9,7 @@ from app.schemas.discord_voice_meeting import ControlScope, DeliveryClaim, Meeti
 from app.schemas.discord_voice_meeting import RecordingNotice, VoiceRecorder
 from app.services import discord_voice_meetings as service
 from app.services import tak_int_recordings
+from app.services import mira_bz_followup
 
 from app.services.discord_meeting_control import control_identity
 
@@ -19,6 +20,17 @@ class TakIntControl(VoiceActor):
     meeting_id: uuid.UUID | None = None
     date: Date | None = None
     confirm_overlap: bool = False
+
+
+@router.post('/bz-delivery/claim')
+async def claim_bz_delivery(db: AsyncSession = Depends(get_db)):
+    return {"jobs": await mira_bz_followup.claim_discord(db)}
+
+
+@router.post('/bz-delivery/{claim}/ack')
+async def acknowledge_bz_delivery(claim: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    await mira_bz_followup.acknowledge_discord(db, claim)
+    return {"ok": True}
 
 
 @router.post('/tak-int/plan')

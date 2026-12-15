@@ -274,6 +274,8 @@ class VoiceBotTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(auto_join_slot(monday(7,59),times),monday(7,59))
         self.assertEqual(auto_join_slot(monday(8,2,59),times),monday(7,59))
         self.assertIsNone(auto_join_slot(monday(8,3),times))
+        self.assertEqual(auto_join_slot(monday(8,10),times),monday(8,10))
+        self.assertIsNone(auto_join_slot(monday(8,14),times))
         self.assertEqual(auto_join_slot(monday(9,58,30),times),monday(9,58))
         self.assertEqual(auto_join_slot(monday(11,49,59),times),monday(11,48))
         self.assertIsNone(auto_join_slot(monday(13,14,59),times))
@@ -355,6 +357,42 @@ class VoiceBotTests(unittest.IsolatedAsyncioTestCase):
             await c.check_presence(t+timedelta(seconds=30));stop.assert_not_awaited()
             await c.check_presence(t+timedelta(seconds=36))
         stop.assert_awaited_once_with('everyone_left')
+
+    async def test_active_meeting_covers_morning_rejoin_even_if_stopped_at_0811(self):
+        from datetime import datetime
+        bot,c,voice,private,guild=self.auto_fixture()
+        c.active={'finishing':False,'listening':True,'voice_channel':voice}
+        voice.members=[SimpleNamespace(bot=False)]
+        with patch('discord_voice_meetings.settings') as s,patch.object(c,'auto_start',AsyncMock()) as start:
+            s.DISCORD_1H_AUTO_OWNER_DISCORD_ID='77';s.DISCORD_1H_AUTO_JOIN_TIMES='08:10'
+            await c.tick(datetime(2026,10,19,8,10))
+            c.active=None
+            await c.tick(datetime(2026,10,19,8,11))
+            start.assert_not_awaited()
+
+    async def test_morning_rejoin_waits_five_minutes_unless_someone_arrives(self):
+        from datetime import datetime, timedelta
+        bot,c,voice,private,guild=self.auto_fixture()
+        t=datetime(2026,10,19,8,10)
+        with patch('discord_voice_meetings.settings') as s,patch.object(c,'begin',AsyncMock()) as begin:
+            s.DISCORD_GUILD_ID='123';s.DISCORD_1H_VOICE_CHANNEL_ID='55'
+            s.DISCORD_1H_AUTO_OWNER_DISCORD_ID='77';s.DISCORD_1H_AUTO_JOIN_TIMES='07:59,08:10'
+            await c.tick(t);await c.tick(t+timedelta(seconds=10))
+        begin.assert_awaited_once()
+        self.assertEqual(begin.await_args.kwargs['request_id'],'auto1h-202610190810')
+        self.assertEqual(begin.await_args.kwargs['title'],'1H · 19.10.2026 08:10')
+        for arrives in (False,True):
+            voice.members=[SimpleNamespace(bot=True)]
+            c.active=dict(finishing=False,voice_channel=voice,seen_people=False,empty_since=None,
+                          listening=True,arrival_timeout=begin.await_args.kwargs['arrival_timeout'])
+            with patch.object(c,'auto_stop',AsyncMock()) as stop:
+                await c.check_presence(t)
+                if arrives:voice.members.append(SimpleNamespace(bot=False))
+                await c.check_presence(t+timedelta(seconds=299))
+                stop.assert_not_awaited()
+                await c.check_presence(t+timedelta(seconds=300))
+                if arrives:stop.assert_not_awaited()
+                else:stop.assert_awaited_once_with('nobody_came')
 
     async def test_mira_leaves_if_nobody_comes_within_ten_minutes(self):
         from datetime import datetime, timedelta

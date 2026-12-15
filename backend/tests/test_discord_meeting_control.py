@@ -20,6 +20,15 @@ from tests.test_discord_voice_model import PostgresMeetingTests
 
 
 class PanelTests(unittest.IsolatedAsyncioTestCase):
+    async def test_morning_rejoin_panel(self):
+        meeting = dict(id='s', status='LISTENING', automatic_slot='08:10')
+        embed, _ = panel_content('primary', {'meeting': meeting})
+        self.assertIn('08:10', embed.description)
+        self.assertIn('5 minutash', embed.description)
+        meeting['private'] = True
+        embed, _ = panel_content('primary', {'meeting': meeting})
+        self.assertNotIn('08:10', embed.description)
+
     async def test_release_probe_requires_live_start_button_and_voice_permissions(self):
         for recorder, setting in [('primary', 'DISCORD_1H_VOICE_CHANNEL_ID'),
                                   ('ai_agent', 'DISCORD_AI_AGENT_VOICE_CHANNEL_ID')]:
@@ -194,6 +203,19 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SharedDatabaseTests(PostgresMeetingTests):
+    async def test_retried_morning_rejoin_is_identified_in_shared_panel(self):
+        from app.models.discord_voice_meeting import DiscordVoiceMeeting
+        with patch.multiple(settings, DISCORD_GUILD_ID='123', DISCORD_MEETING_CONTROL_CHANNEL_ID='77',
+                            DISCORD_1H_VOICE_CHANNEL_ID='55'):
+            async with self.sessions() as db:
+                db.add(DiscordVoiceMeeting(id=uuid.uuid4(), link_id=self.lid, user_id=self.uid,
+                    guild_id='123', recorder='primary', voice_channel_id='55', private_channel_id='77',
+                    request_id='auto1h-202612150810-2', instance_id=uuid.uuid4(), capture_token_hash='test',
+                    title='1H · 15.12.2026 08:10', status='LISTENING'))
+                await db.commit()
+                data=await service.panel_state(db,ControlScope(guild_id='123',channel_id='77'),'primary')
+                self.assertEqual(data['meeting']['automatic_slot'],'08:10')
+
     async def test_different_staff_start_stop_and_save_same_shared_meeting_once(self):
         import asyncio
         from sqlalchemy import select,func

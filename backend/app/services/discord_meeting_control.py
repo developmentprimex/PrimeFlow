@@ -79,6 +79,9 @@ async def panel_state(db, scope, recorder):
     # A personal session can be stopped here, but its private notes are never exposed.
     result = view(row) if row.private_channel_id == scope.channel_id else {
         'id': str(row.id), 'status': row.status, 'title': row.title, 'private': True}
+    if recorder == 'primary' and row.request_id.startswith('auto1h-') and not result.get('private'):
+        if row.request_id.split('-')[1].endswith('0810'):
+            result['automatic_slot'] = '08:10'
     events = (await db.execute(select(AuditLog).where(AuditLog.entity_type == 'discord_voice_meeting',
         AuditLog.entity_id == row.id, AuditLog.action.in_(['CONTROL_START','CONTROL_STOP','CONTROL_SAVE']))
         .order_by(AuditLog.created_at))).scalars().all()

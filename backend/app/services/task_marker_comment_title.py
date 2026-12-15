@@ -62,6 +62,18 @@ def split_title_comment_block(content: str) -> tuple[list[str], list[str], list[
     return lines[:start], lines[start:end], lines[end:]
 
 
+def insert_below_title_comments(title: str, text: str) -> str:
+    head, comments, _ = split_title_comment_block(title)
+    lines = title.splitlines(keepends=True)
+    boundary = sum(map(len, lines[:len(head) + len(comments)]))
+    newline = "\r\n" if "\r\n" in title else "\n"
+    prefix, suffix = title[:boundary], title[boundary:]
+    addition = newline.join(text.splitlines())
+    if prefix and not prefix.endswith(("\r", "\n")):
+        return prefix + newline + addition
+    return prefix + addition + newline + suffix
+
+
 def preserve_title_comment_block(previous: str, content: str) -> str:
     _, comments, _ = split_title_comment_block(previous)
     if not comments:

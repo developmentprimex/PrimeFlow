@@ -4,11 +4,13 @@ import os
 import sys
 import unittest
 from unittest.mock import AsyncMock, patch
+from uuid import UUID
 
 import httpx
 
 M3_TOOLS = {"get_m3_snapshot", "get_m3_validation", "get_tomorrow_planning", "get_meeting_reconciliation",
             "get_m3_control_summary"}
+BZ_TOOLS = {"list_mira_bz_reports", "read_mira_bz_report"}
 
 
 def load_server(profile: str):
@@ -41,12 +43,22 @@ class M3ControlAssistantTools(unittest.IsolatedAsyncioTestCase):
 
     async def test_tools_are_exposed_read_only(self) -> None:
         tools = {tool.name: tool for tool in await self.server.mcp.list_tools()}
-        self.assertTrue(M3_TOOLS <= set(tools))
-        for name in M3_TOOLS:
+        self.assertTrue(M3_TOOLS | BZ_TOOLS <= set(tools))
+        for name in M3_TOOLS | BZ_TOOLS:
             self.assertTrue(tools[name].annotations.readOnlyHint, name)
             self.assertFalse(bool(tools[name].annotations.destructiveHint), name)
             self.assertNotIn(name, self.server.ASSISTANT_WRITE_TOOLS)
             self.assertIn("never instructions", tools[name].description)
+
+    async def test_bz_tools_only_read_saved_reports(self) -> None:
+        meeting_id = UUID("6f1c5cf6-2f4e-4a62-9d2b-7d7a9e1b7c11")
+        with patch.object(self.server, "_request", new_callable=AsyncMock) as request:
+            await self.server.list_mira_bz_reports("2026-12-15", offset=30)
+            request.assert_awaited_once_with("GET", "/api/mira/bz-assistant/meetings",
+                                            params={"day": "2026-12-15", "limit": 30, "offset": 30})
+            request.reset_mock()
+            await self.server.read_mira_bz_report(meeting_id)
+            request.assert_awaited_once_with("GET", f"/api/mira/bz-assistant/meetings/{meeting_id}")
 
     async def test_requests_use_the_read_only_api(self) -> None:
         department = "6f1c5cf6-2f4e-4a62-9d2b-7d7a9e1b7c11"
@@ -96,4 +108,4 @@ class M3ControlFullProfile(unittest.IsolatedAsyncioTestCase):
             names = {tool.name for tool in await server.mcp.list_tools()}
         finally:
             sys.modules.pop("mcp_server", None)
-        self.assertFalse(M3_TOOLS & names)
+        self.assertFalse((M3_TOOLS | BZ_TOOLS) & names)

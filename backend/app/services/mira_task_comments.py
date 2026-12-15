@@ -131,7 +131,7 @@ def task_scope(meeting, user):
     return or_(*filters)
 
 
-async def candidates(db, meeting, user, *, search=None, speaker_id=None, for_reporting=False):
+async def candidates(db, meeting, user, *, search=None, speaker_id=None, for_reporting=False, preferred_slot=None):
     stamp = meeting.started_at or meeting.created_at
     tz = report_timezone()
     day = stamp.astimezone(tz).date()
@@ -163,7 +163,8 @@ async def candidates(db, meeting, user, *, search=None, speaker_id=None, for_rep
                                 User.full_name.ilike(pattern)))
     else:
         query = query.where(planned, Task.is_active.is_(True))
-    return (await db.execute(query.order_by(in_plan_today.desc(), Task.due_date.desc().nulls_last(),
+    slot_order = [(effective_slot == preferred_slot).desc().nulls_last()] if preferred_slot else []
+    return (await db.execute(query.order_by(in_plan_today.desc(), *slot_order, Task.due_date.desc().nulls_last(),
         Task.created_at.desc(), Task.id).limit(30 if search else 500))).mappings().all()
 
 

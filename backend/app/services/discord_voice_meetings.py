@@ -156,6 +156,14 @@ async def start_session(db, actor):
         reservation.voice_session_id = row.id
     if shared:
         audit(db, row, user, actor, 'START')
+    if settings.MIRA_BZ_AUTOMATIC_ENABLED:
+        from app.services import mira_bz_followup
+
+        try:
+            async with db.begin_nested():
+                await mira_bz_followup.capture(db, row, user)
+        except Exception as exc:
+            mira_bz_followup.log.warning("Mira BZ baseline meeting=%s error=%s", row.id, type(exc).__name__)
     await db.commit()
     return view(row)
 

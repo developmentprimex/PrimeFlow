@@ -5,6 +5,7 @@ import logging
 import secrets
 import uuid
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from contextlib import suppress
 import discord
 from discord import app_commands
@@ -21,6 +22,7 @@ log=logging.getLogger('primeflow.discord.voice')
 # or when nobody arrived this long after she joined.
 EMPTY_AFTER_LAST_LEFT=30
 EMPTY_BEFORE_ANYONE_CAME=600
+MORNING_REJOIN='08:10'
 # A failed voice connection is retried within the slot's join window; one attempt
 # takes at most ~40 s (preflight + ready), so three fit before the window closes.
 AUTO_JOIN_WINDOW=timedelta(minutes=4)
@@ -72,7 +74,8 @@ class MeetingCaptureCoordinator:
         await self.begin(actor=identity(interaction),guild=interaction.guild,voice=channel,
             request_id=str(interaction.id),title=title,department_id=department_id,notify=notify)
 
-    async def begin(self,*,actor,guild,voice,request_id,title,department_id,notify,tak_int_recording_id=None):
+    async def begin(self,*,actor,guild,voice,request_id,title,department_id,notify,tak_int_recording_id=None,
+                    arrival_timeout=EMPTY_BEFORE_ANYONE_CAME):
         from discord_meeting_control import release_accepts_meetings
         if not release_accepts_meetings():
             raise ValueError('Mira po kontrollohet pas përditësimit. Provo pas pak.')
@@ -96,7 +99,7 @@ class MeetingCaptureCoordinator:
                 **({'tak_int_recording_id': tak_int_recording_id} if tak_int_recording_id else {})})
             active={'id':row['id'],'worker':worker,'actor':actor,'capture':None,
                 'partial':False,'heartbeat':None,'finishing':False,'voice_channel':channel,
-                'listening':False,'seen_people':False,'empty_since':None}
+                'listening':False,'seen_people':False,'empty_since':None,'arrival_timeout':arrival_timeout}
             if recorder == 'primary' and request_id.startswith('auto1h-'):
                 active['observed_members'] = set()
             self.active=active
@@ -125,6 +128,8 @@ class MeetingCaptureCoordinator:
                 if active['finishing'] or self.active is not active:raise ValueError('Nisja e takimit u anulua.')
                 await self.bot.bridge(PREFIX+f"/{row['id']}/listening",worker)
                 row['status']='LISTENING';active['listening']=True
+                if arrival_timeout != EMPTY_BEFORE_ANYONE_CAME:
+                    await self.check_presence(datetime.now(ZoneInfo(settings.APP_TIMEZONE)))
                 self.observe_members(active)
                 if recorder != 'tak_int':
                     active['notice']=await notify('Mira po dëgjon në heshtje.',view=meeting_view(row))
@@ -245,6 +250,9 @@ class MeetingCaptureCoordinator:
             return
         owner=settings.DISCORD_1H_AUTO_OWNER_DISCORD_ID
         slot=auto_join_slot(now,settings.DISCORD_1H_AUTO_JOIN_TIMES)
+        if self.active and slot and slot.strftime('%H:%M') == MORNING_REJOIN:
+            # An ongoing meeting covers this slot even if it ends during the retry window.
+            self.scheduled.add(slot)
         if not owner or slot is None or slot in self.scheduled or self.active:return
         attempt=self.attempts.get(slot,0)+1;self.attempts[slot]=attempt
         try:
@@ -277,8 +285,10 @@ class MeetingCaptureCoordinator:
         actor=dict(discord_user_id=str(owner),guild_id=str(guild.id),channel_id=str(private.id),voice_channel_id=str(voice.id))
         # Each attempt needs its own request id: the API replays a known id instead of starting again.
         request_id=f"auto1h-{slot.strftime('%Y%m%d%H%M')}"+(f'-{attempt}' if attempt>1 else '')
+        rejoin=slot.strftime('%H:%M') == MORNING_REJOIN
         await self.begin(actor=actor,guild=guild,voice=voice,request_id=request_id,
-            title=None,department_id=None,notify=private.send)
+            title=f'1H · {slot:%d.%m.%Y %H:%M}' if rejoin else None,department_id=None,notify=private.send,
+            arrival_timeout=300 if rejoin else EMPTY_BEFORE_ANYONE_CAME)
 
     async def check_presence(self,now):
         active=self.active
@@ -292,7 +302,7 @@ class MeetingCaptureCoordinator:
         empty=now-active['empty_since']
         if active['seen_people'] and empty>timedelta(seconds=EMPTY_AFTER_LAST_LEFT):
             await self.auto_stop('everyone_left')
-        elif not active['seen_people'] and empty>=timedelta(seconds=EMPTY_BEFORE_ANYONE_CAME):
+        elif not active['seen_people'] and empty>=timedelta(seconds=active.get('arrival_timeout',EMPTY_BEFORE_ANYONE_CAME)):
             await self.auto_stop('nobody_came')
 
     @staticmethod
@@ -523,3 +533,32 @@ async def deliver_meeting_results(bot):
         except Exception:
             # Leave the lease unacknowledged; next claim retries without public fallback.
             continue
+    if recorder == 'primary' and settings.MIRA_BZ_AUTOMATIC_ENABLED:
+        await deliver_bz_followups(bot)
+
+
+async def deliver_bz_followups(bot):
+    jobs = (await bot.bridge(PREFIX + '/bz-delivery/claim', {}))['jobs']
+    for job in jobs:
+        try:
+            channel = await bot.private_channel(job['guild_id'], job['channel_id'], job['discord_user_id'])
+            sent = set()
+            async for message in channel.history(limit=None, after=datetime.fromisoformat(job['since'])):
+                if message.author.id == bot.user.id:
+                    for embed in message.embeds:
+                        footer = embed.footer.text or ''
+                        if footer.startswith('Mira BZ '):
+                            sent.update(footer.split()[2:])
+            remaining = [item for item in job['items'] if item['marker'] not in sent]
+            base = settings.FRONTEND_URL.rstrip('/')
+            for start in range(0, len(remaining), 10):
+                batch = remaining[start:start + 10]
+                lines = [f"[{discord.utils.escape_markdown(item['title'] or 'Detyra')}]({base}/tasks/{item['task']})"
+                         for item in batch]
+                embed = discord.Embed(title="Mira · Ndryshime për BZ në 1H",
+                    description="Hap detyrat dhe përgatitu për barazim në 1H-në e ardhshme.\n\n" + "\n".join(lines))
+                embed.set_footer(text="Mira BZ " + " ".join(item['marker'] for item in batch))
+                await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+            await bot.bridge(PREFIX + f"/bz-delivery/{job['claim']}/ack", {})
+        except Exception as exc:
+            log.warning("Mira BZ Discord delivery error=%s", type(exc).__name__)

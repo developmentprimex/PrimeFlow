@@ -48,7 +48,7 @@ import { getDepartmentBootstrapCache, setDepartmentBootstrapCache } from "@/lib/
 import { readPersistentPageCache, writePersistentPageCache } from "@/lib/persistent-page-cache"
 import { formatDepartmentName } from "@/lib/department-name"
 import { loadGaNoteTaskAssigneeIds, replaceGaNoteTaskAssignees } from "@/lib/ga-note-task-membership"
-import { getPlainMarkedText, mergeTaskTitleComments, renderMarkedNoteContent, taskTitleWithoutComments } from "@/lib/note-markup"
+import { getPlainMarkedText, hasMiraBzTitleAddition, mergeMiraBzTitleAdditions, mergeTaskTitleComments, renderMarkedNoteContent, taskTitleWithoutComments } from "@/lib/note-markup"
 import { SourceNoteTaskEditDialog } from "@/components/comment-task-edit-dialog"
 import { TaskTitleStrikeEditor } from "@/components/task-title-strike-editor"
 import { getConfirmerCandidates, isWaitingConfirmation, validateWaitingConfirmation } from "@/lib/task-confirmation"
@@ -2244,11 +2244,15 @@ export default function DepartmentKanban() {
   const renderAllTodayTaskTitle = React.useCallback(
     (task: Task, systemTitleOnly = false) => (
       <CollapsibleTaskTitle
-        title={systemTitleOnly ? task.title || "-" : mergeTaskTitleComments(getCompleteTaskTitle(task), task.title)}
+        title={systemTitleOnly ? task.title || "-" : mergeMiraBzTitleAdditions(
+          mergeTaskTitleComments(getCompleteTaskTitle(task), task.title), task.title,
+        )}
         enabled={viewMode === "mine"}
         alignToggle={viewMode === "mine"}
         renderTitle={(visibleTitle) => {
-          const title = systemTitleOnly || !visibleTitle.includes("[[") ? visibleTitle
+          const title = viewMode === "mine" && hasMiraBzTitleAddition(visibleTitle)
+            ? renderMarkedNoteContent(visibleTitle, visibleTitle)
+            : systemTitleOnly || !visibleTitle.includes("[[") ? visibleTitle
             : task.ga_note_origin_id || task.plan_note_origin_id || isTaskStartingOnSelectedAllDate(task)
               ? renderMarkedNoteContent(visibleTitle, visibleTitle)
               : getPlainMarkedText(visibleTitle)

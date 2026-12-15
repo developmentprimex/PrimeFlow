@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, type FormEvent } from "react"
+import { useEffect, useId, useState, type FormEvent } from "react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { useAuth } from "@/lib/auth"
@@ -107,6 +107,8 @@ export function MeetingTaskComments({ meetingId, transcriptUrl }: { meetingId: s
   const { apiFetch } = useAuth()
   const path = `/mira/meeting-catalog/discord/${meetingId}/task-comments`
   const [analysis, setAnalysis] = useState<Analysis | null>(null)
+  const [expanded, setExpanded] = useState(false)
+  const listId = useId()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
 
@@ -135,6 +137,7 @@ export function MeetingTaskComments({ meetingId, transcriptUrl }: { meetingId: s
     setError("")
     try {
       setAnalysis(await json<Analysis>(await apiFetch(path, { method: "POST" })))
+      setExpanded(true)
     } catch (error) {
       setError(error instanceof Error ? error.message : "Transkripti nuk u analizua.")
     } finally {
@@ -144,17 +147,30 @@ export function MeetingTaskComments({ meetingId, transcriptUrl }: { meetingId: s
 
   if (!analysis) return error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null
 
-  return <section className="space-y-3 rounded-lg border p-3 text-sm">
+  const pending = analysis.proposals.filter(proposal => !proposal.saved_task_id).length
+
+  return <section className="rounded-lg border px-3 py-2 text-sm">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="font-semibold">Komente për detyrat</h3>
-      {(!analysis.analyzed || analysis.proposals.some(proposal => !proposal.saved_task_id)) &&
-        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void analyze()}>
-          {busy ? "Duke analizuar…" : analysis.analyzed ? "Kontrollo përputhjet e mia" : "Analizo transkriptin"}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h3 className="font-semibold">Komente për detyrat</h3>
+        {analysis.proposals.length > 0 && <span className="text-xs text-muted-foreground">
+          {pending > 0 ? `${pending} në pritje` : `${analysis.proposals.length} të ruajtura`}
+        </span>}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {(!analysis.analyzed || pending > 0) &&
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void analyze()}>
+            {busy ? "Duke analizuar…" : analysis.analyzed ? "Kontrollo përputhjet e mia" : "Analizo transkriptin"}
+          </Button>}
+        {analysis.proposals.length > 0 && <Button type="button" size="sm" variant="ghost"
+          aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(value => !value)}>
+          {expanded ? "Mbyll komentet" : "Shfaq komentet"}
         </Button>}
+      </div>
     </div>
-    {error && <p role="alert" className="text-destructive">{error}</p>}
-    {analysis.analyzed && !analysis.proposals.length && <p>Nuk u gjetën përditësime konkrete për detyrat.</p>}
-    {!!analysis.proposals.length && <ul className="space-y-2">
+    {error && <p role="alert" className="mt-2 text-destructive">{error}</p>}
+    {analysis.analyzed && !analysis.proposals.length && <p className="mt-1 text-muted-foreground">Nuk u gjetën përditësime konkrete për detyrat.</p>}
+    {!!analysis.proposals.length && <ul id={listId} hidden={!expanded} className="mt-2 space-y-2">
       {analysis.proposals.map(proposal => <TaskCommentProposal key={proposal.id} proposal={proposal} path={path}
         source={`${transcriptUrl}#segment-${proposal.segment_id}`} onSaved={id => setAnalysis(current => current && ({
           ...current, proposals: current.proposals.map(item => item.id === proposal.id ? { ...item, saved_task_id: id } : item),

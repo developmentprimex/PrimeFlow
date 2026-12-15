@@ -13,6 +13,8 @@ import { Textarea } from "@/components/ui/textarea"
 import { HostMeetingPanel, Summary } from "@/components/mira/meetings-tab"
 import { MeetingNotes, type MeetingNote } from "@/components/mira/notes-tab"
 import { MeetingTaskComments } from "@/components/mira/meeting-task-comments"
+import { MeetingBzReport } from "@/components/mira/meeting-bz-report"
+import { LiveMeetingBzAgenda, MeetingBzAgenda } from "@/components/mira/meeting-bz-agenda"
 import { useAuth } from "@/lib/auth"
 import { formatDateDMY } from "@/lib/dates"
 import { dayLabel, groupTranscriptBySpeaker, json, STATUS_LABELS, transcriptTime as timestamp, type MeetingDetail as HostDetail } from "@/lib/mira"
@@ -59,6 +61,8 @@ type MemoryPoint = Pick<MemoryListItem, "id" | "title" | "kind" | "status"> & {
 type PreviousPoint = { id: string; title: string; text: string; meeting_id: string; meeting_title: string; date: string; status?: MemoryListItem["status"] }
 type MeetingDetail = Pick<Meeting, "id" | "source" | "title" | "has_custom_title"> & {
   recorder?: string
+  bz_available?: boolean
+  bz_agenda_available?: boolean
   started_at?: string
   status?: string
   partial?: boolean
@@ -117,6 +121,7 @@ const views = {
   full: "Shënimet dhe transkripti",
   memory: "Pikat e takimit",
   report: "Raportimi 1H",
+  bz: "Raporti BZ",
 } as const
 
 export function miraMeetingUrl(id: string, source: MeetingSource = "discord", view?: string, anchor?: string) {
@@ -477,6 +482,7 @@ export function NotetakerTab({ meetingId, source, view, filter }: {
 
   if (!meetingId) return (
     <section className="mt-5 space-y-3">
+      <LiveMeetingBzAgenda />
       <Dialog open={editingTitle !== null} onOpenChange={(open) => { if (!open && !savingTitle) setEditingTitle(null) }}>
         <DialogContent>
           <DialogHeader>
@@ -579,7 +585,8 @@ export function NotetakerTab({ meetingId, source, view, filter }: {
   const quick = detail.quick_summary
   const hostIds = detail.host ? [detail.host.id] : detail.host_ids
   const available = (Object.keys(views) as (keyof typeof views)[]).filter((key) =>
-    key === "report" ? hostIds.length > 0 :
+    key === "bz" ? canManage && detail.bz_available && detail.transcript.length > 0 :
+      key === "report" ? hostIds.length > 0 :
     key === "quick" || key === "memory" ? detail.source === "discord" :
     detail.host?.status !== "DISCORD_REPORT")
   const active = available.includes(selected) ? selected : available[0]
@@ -612,6 +619,7 @@ export function NotetakerTab({ meetingId, source, view, filter }: {
         </Link>}
       </header>
       {detail.partial && <p className="rounded-md border border-amber-500/50 px-3 py-2 text-sm">Regjistrimi ose transkripti është i pjesshëm.</p>}
+      {detail.bz_agenda_available && <MeetingBzAgenda key={detail.id} meetingId={detail.id} />}
       {detail.source === "discord" && detail.recorder === "ai_agent" &&
         (detail.status === "READY" || detail.status === "SAVED") && detail.transcript.length > 0 &&
         <MeetingTaskComments key={`task-comments:${detail.id}`} meetingId={detail.id} transcriptUrl={url("transcript")} />}
@@ -681,6 +689,9 @@ export function NotetakerTab({ meetingId, source, view, filter }: {
         {summaryRequest?.id === detail.id && summaryRequest.error && <p role="alert">{summaryRequest.error}</p>}
       </div>)}
       {active === "report" && hostIds.map(id => <HostMeetingPanel key={id} id={id} initial={detail.host} canManage={canManage} />)}
+      {available.includes("bz") && <div hidden={active !== "bz"}>
+        <MeetingBzReport key={detail.id} meetingId={detail.id} transcriptUrl={url("transcript")} />
+      </div>}
       {active === "full" && <>
         {detail.error && <p className="text-sm">{detail.error}</p>}
         <MeetingNotes key={`notes:${detail.id}`} notes={detail.notes} draft={detail.full_notes ?? detail.host?.recorder?.notes}

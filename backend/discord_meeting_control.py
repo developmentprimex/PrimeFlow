@@ -69,6 +69,10 @@ def panel_content(recorder, data):
         'INTERRUPTED':'Regjistrimi u ndërpre'}
     text = f'**🎧 Shënimet {label}**\n'
     text += f'**Gjendja: {states.get(status, "Gati")}**\n'
+    if recorder == 'primary' and meeting.get('automatic_slot') == '08:10' and not meeting.get('private'):
+        text += 'Hyrja automatike e orës 08:10\n'
+        if status in ('STARTING', 'LISTENING'):
+            text += 'Nëse nuk hyn askush, Mira del pas 5 minutash.\n'
     if meeting.get('private'):
         text += '\nRegjistrimi u nis jashtë panelit; shënimet mbeten në kanalin e organizatorit.'
     if meeting.get('partial'):

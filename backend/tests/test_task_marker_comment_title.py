@@ -5,7 +5,9 @@ from unittest.mock import AsyncMock
 from app.services.note_markup import parse_marked_note_content
 from app.services.meetings_report import _clean_task_title
 from app.services.task_marker import sync_task_marker_comment
-from app.services.task_marker_comment_title import preserve_title_comment_block, task_comment_history, update_comment_in_title
+from app.services.task_marker_comment_title import (
+    insert_below_title_comments, preserve_title_comment_block, task_comment_history, update_comment_in_title,
+)
 from app.services.tomorrow_print_report import _html_table
 
 
@@ -18,6 +20,14 @@ def test_unchanged_old_comments_are_not_backfilled():
     content = "Old task\nDetails"
     assert update_comment_in_title(content, "Existing comment", "Existing comment") == content
     assert update_comment_in_title(content, None, None) == content
+
+
+def test_bz_title_addition_preserves_the_heading_and_existing_content():
+    assert insert_below_title_comments("Task", "New point") == "Task\nNew point"
+    content = "\r\nTask\r\n[[added]]COM: Symbol[[/added]]\r\nCOM: Earlier\r\n\r\nDetails\r\n"
+    assert insert_below_title_comments(content, "New point\nNext point") == (
+        "\r\nTask\r\n[[added]]COM: Symbol[[/added]]\r\nCOM: Earlier\r\nNew point\r\nNext point\r\n\r\nDetails\r\n"
+    )
 
 
 def test_comment_updates_and_removal_preserve_other_com_notes():

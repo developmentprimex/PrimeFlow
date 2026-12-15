@@ -80,6 +80,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 | Mungesa dhe pushime | Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow (edhe tabelat hyrëse), 1H Reports, Weekly Planner, PX JAV / PX JAV Kontrolli, Realization / Kontrolli ditor RLZ, Weekly Planning Check, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT, End Week BZ, Reports / Daily Report, eksportet e detyrave, raportimi personal Discord 1H/M2/M3 |
 | WFC INT / Waiting Client | WFC INT, My View, Department Views, Finance View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, PX Notes, PX JAV, Reports, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT |
 | Planifikim | Weekly Planner, Monthly Planner, PX JAV, My View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, Realization, Weekly Planning Check, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT |
+| Hijezimi i detyrave të përsëritura në Weekly Planner Short | Ekrani, Print, Excel dhe PNG përdorin gri `#9CA3AF` për përsëritjen pas ditës së parë të caktimit, si Weekly Planner në ekran dhe printim. Tabelat javore në Common View dhe Admin Tasks përdorin të njëjtën nuancë në stilet e tyre. |
 | Realization dhe Reviews | My View, Department Views, Finance View, Realization, Reviews, Common View, Weekly Planner, Kontrolli ditor RLZ, M3 PIKAT |
 | M3 Control MCP (lexim) | Mjetet `get_m3_*`, `get_tomorrow_planning` dhe `get_meeting_reconciliation` (`app/services/m3_control.py`) lexojnë rregullat e M3 End of Day, M3 PIKAT, Common View 1H/mungesat, Realizimin ditor, PX Notes, takimet/TAK INT/Mira dhe festat. Kur ndryshon një nga këto rregulla, kontrollo edhe `tests/test_m3_control.py` dhe `PRIMEFLOW_M3_MCP_DOCUMENTATION.md`. Mjetet janë vetëm për lexim dhe nuk ndryshojnë raportet. |
 | Regjistrime dhe Mira | Regjistrimet, Mira, Meetings, PX Notes, Task Details |
@@ -1820,10 +1821,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   kontrollet e konflikteve pa fushë të re në API. Çaktivizimi rikthen orët e
   zgjedhura për mungesë të pjesshme; zgjedhja është e ndarë nga “All day” i PV.
 
-- Mira regjistruese hyn në kanalin 1H edhe në 07:59 dhe 13:15 në ditët e punës, sipas
+- Mira regjistruese hyn në kanalin 1H edhe në 07:59, 08:10 dhe 13:15 në ditët e punës, sipas
   `DISCORD_1H_AUTO_JOIN_TIMES` dhe `APP_TIMEZONE`. Kontrollo hyrjen në Discord,
   gjendjen te `mira-kontrolli` dhe ruajtjen te Mira → Shënimet dhe PX Notes.
-  Mira Host dhe Mira Zhvillim kanë orare të veçanta.
+  Në 08:10 kontrollo që takimi aktiv të vazhdojë pa rihyrje. Kur Mira hyn në
+  08:10, pret 5 minuta nëse nuk hyn askush. Raporti i kontrollit GA për M1
+  përdor vetëm regjistrimin e 07:59. Mira Host dhe Mira Zhvillim kanë orare të veçanta.
   `DISCORD_1H_AUTO_OWNER_DISCORD_ID` cakton organizatorin e regjistrimit
   automatik 1H dhe përdoruesin me të cilin Mira Host krijon PX Notes dhe detyra
   nga ato shënime. Kur ndryshon organizatori, kontrollo lidhjen aktive me Discord,
@@ -2982,6 +2985,42 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
 - Mira → Takimet përdor një panel të vetëm për komentet e detyrave në detajet
   e një regjistrimi ZHVILLIM. Kontrollo që paneli të mos përsëritet kur kalon
   midis Përmbledhjes, Shënimeve dhe transkriptit dhe Pikave të takimit.
+- Raporti BZ te Mira → Takimet përdor segmentet e ruajtura të 1H ose ZHVILLIM
+  dhe fushat e detyrave në PrimeFlow. Kontrollo qasjen, hapjen e segmentit dhe
+  të Task Details, zgjedhjen kur ka disa detyra të ngjashme dhe rileximin KO2
+  pas një redaktimi. Kontrollet manuale KO1 dhe KO2 ruhen sipas takimit dhe
+  llogarisë. Kontrollo rihapjen, rifreskimin dhe gjenerimin nga dy skeda.
+  Për 1H me slot të identifikuar, kontrollo që KO1 u jep përparësi detyrave
+  të përgjegjësit nga ai slot dhe mund të lidhë edhe një detyrë më të
+  përshtatshme nga një slot tjetër. Kandidatët lexohen me qasjen e raportit.
+  Kontrollo renditjen Titulli, Pika e diskutuar, Statusi dhe Barazimi në
+  tabelën kryesore. Te shënimet, kolona pas titullit shfaq plotësimin e
+  propozuar dhe lidhjen te transkripti. Kontrollo arsyen e mospërputhjes në KO1/KO2.
+  Për kontrollet e vjetra verifiko etiketën që tregon burimin aktual të statusit.
+  Kontrollo ngjyrat e statuseve kundrejt paletës së Common View dhe etiketat
+  e barazimit në të dyja tabelat e Mira BZ, në temën e çelur dhe të errët.
+  Pranimi i një plotësimi shton tekstin në titull poshtë rreshtit të parë
+  dhe bllokut COM. Përdor rrjedhën e redaktimit të titullit, përfshirë sinkronizimin
+  e kopjeve dhe shënimeve burimore aty ku aplikohet. Kontrollo titullin në
+  Common View, Task Details dhe 1H SHTYPI Today/Tomorrow, refuzimin e një propozimi
+  të ndryshuar, klikimet e përsëritura dhe rihapjen e BZ.
+  Kontrollo shenjimin e kaltër të rreshtit Mira BZ në My View të Development,
+  Graphic Design dhe Product Content, si dhe në Finance. Hap titullin kur
+  pamja fillimisht shfaq vetëm rreshtin e parë dhe kontrollo edhe titujt nga shënimet.
+  BZ ME (Takim), Raportimi 1H dhe dërgesat e GA përdorin
+  rrjedhat e tyre ekzistuese.
+- ASISTENTI DV në Claude lexon raportet e ruajtura BZ me mjetet
+  `list_mira_bz_reports` dhe `read_mira_bz_report`, me OAuth të PrimeFlow,
+  lejen M3 dhe rolin menaxher ose administrator. Kontrollo KO1/KO2 të llogarisë
+  së lidhur, raportin automatik, datën e takimit dhe lidhjet me PrimeFlow.
+  Qasja e versioneve private të Diellzës përdor lejen e vet.
+- Raporti automatik i ndryshimeve BZ përdor `MIRA_BZ_AUTOMATIC_ENABLED` në API,
+  worker dhe botin kryesor Discord. Regjistruesi ruan gjendjen para seancës,
+  worker-i krahason detyrat e lidhura me transkriptin dhe ruan konfirmimet sipas
+  përgjegjësit dhe versionit të ndryshimit. Kontrollo Mira → Takimet → Raporti
+  BZ dhe listën personale në 1H-në aktive, njoftimin PrimeFlow, kanalin privat
+  Discord, përsëritjen pas dështimit dhe bartjen kur mbetet sqarim. Regjistrimet
+  pa gjendje fillestare përdorin raportin manual.
 - Njoftimi automatik i deployment-it në Discord përdor workflow-n dhe
   `backend/scripts/notify_discord_deploy.py`: lexon lidhjet aktive dhe dërgon
   paralajmërimin 7 minuta në kanalet personale para migrimeve/rinisjeve.

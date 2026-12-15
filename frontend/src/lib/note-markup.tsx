@@ -287,6 +287,25 @@ export function mergeTaskTitleComments(content: string, taskTitle: string) {
   return insertion ? serializeMarkedNoteContent(parsed.text, parsed.doneRanges, parsed.addedRanges) : content
 }
 
+const miraBzAddition = "[[added]]Mira BZ · "
+
+export function hasMiraBzTitleAddition(title: string) {
+  return title.includes(miraBzAddition)
+}
+
+export function mergeMiraBzTitleAdditions(content: string, taskTitle: string) {
+  if (content === taskTitle || !hasMiraBzTitleAddition(taskTitle)) return content
+  const newline = content.includes("\r\n") ? "\r\n" : "\n"
+  const lines = content.split(newline)
+  const existing = new Set(lines.map(line => getPlainMarkedText(line).trim()))
+  const additions = taskTitle.split(/\r?\n/).filter(line =>
+    hasMiraBzTitleAddition(line) && !existing.has(getPlainMarkedText(line).trim()))
+  if (!additions.length) return content
+  const { end } = titleCommentBlock(getPlainMarkedText(content))
+  lines.splice(end, 0, ...additions)
+  return lines.join(newline)
+}
+
 export function renderMarkedNoteContent(content?: string | null, emptyFallback: React.ReactNode = "-") {
   if (!content) return emptyFallback
 
