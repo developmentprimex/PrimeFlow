@@ -42,6 +42,7 @@ const comparisonColors: Partial<Record<keyof typeof labels, string>> = {
 
 type Candidate = { id: string; title: string; assignee: string | null; project: string | null }
 type TaskDetails = { status: string }
+type AcceptedProposal = { task_id: string; segment_id: string; proposal: string }
 type Point = {
   segment: number
   text: string
@@ -83,6 +84,7 @@ type SavedChecks = {
   ko2: Report | null
   automatic: AutomaticReport | null
   current_task_details?: Record<string, TaskDetails>
+  accepted_proposals?: AcceptedProposal[]
 }
 
 function formatValue(value: Value, assignees: Record<string, string>) {
@@ -136,6 +138,8 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
   const [reload, setReload] = useState(0)
   const [chosen, setChosen] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState(false)
+  const [accepting, setAccepting] = useState<number | null>(null)
+  const [acceptError, setAcceptError] = useState("")
   const [error, setError] = useState("")
   const path = `/mira/meeting-catalog/discord/${meetingId}/bz-report`
   const automatic = saved?.automatic ?? null
@@ -143,7 +147,7 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
   const second = saved?.ko2 ?? null
 
   useEffect(() => {
-    if (busy) return
+    if (busy || accepting !== null) return
     const controller = new AbortController()
     async function refresh() {
       try {
@@ -159,7 +163,7 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
     void refresh()
     const poll = window.setInterval(() => void refresh(), 60_000)
     return () => { controller.abort(); window.clearInterval(poll) }
-  }, [apiFetch, path, busy, reload])
+  }, [apiFetch, path, busy, accepting, reload])
 
   function selectedTask(point: Point, index: number) {
     return chosen[index] ?? second?.points[index]?.task_id ?? point.task_id
@@ -192,19 +196,39 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
     }
   }
 
+  async function accept(point: Point, index: number) {
+    if (busy || accepting !== null || !point.task_id || !point.proposal) return
+    setAcceptError("")
+    setAccepting(index)
+    try {
+      const accepted = await json<AcceptedProposal>(await apiFetch(`${path}/accept`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ index, task_id: point.task_id, segment_id: point.segment_id, proposal: point.proposal }),
+      }))
+      setSaved(current => current && {
+        ...current, accepted_proposals: [...(current.accepted_proposals ?? []), accepted],
+      })
+    } catch (failure) {
+      setAcceptError(failure instanceof Error ? failure.message : "Plotësimi nuk u shtua te detyra.")
+    } finally {
+      setAccepting(null)
+    }
+  }
+
   const current = second ?? first
   function taskDetails(taskId: string | null) {
     if (!taskId) return undefined
     return (current?.task_details ?? saved?.current_task_details)?.[taskId]
   }
   const usesCurrentDetails = current && !current.task_details && Object.keys(saved?.current_task_details ?? {}).length > 0
-  const proposalsByTask = new Map<string, Point[]>()
-  for (const point of current?.points ?? []) {
-    if (!point.task_id || !point.proposal) continue
+  const proposalsByTask = new Map<string, { point: Point; index: number }[]>()
+  current?.points.forEach((point, index) => {
+    if (!point.task_id || !point.proposal) return
     const points = proposalsByTask.get(point.task_id)
-    if (points) points.push(point)
-    else proposalsByTask.set(point.task_id, [point])
-  }
+    if (points) points.push({ point, index })
+    else proposalsByTask.set(point.task_id, [{ point, index }])
+  })
   return <section className="space-y-4 text-sm" aria-label="Raporti BZ">
     {automatic && <section className="space-y-2">
       <h3 className="font-semibold">Ndryshimet pas takimit</h3>
@@ -246,7 +270,7 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
     <div className="flex flex-wrap items-center gap-2">
       {saved && !saved.ko1 && !automatic &&
         <Button size="sm" disabled={busy} onClick={() => void generate(null)}>Gjenero raportin BZ</Button>}
-      {first && <Button size="sm" variant="outline" disabled={busy || !first.points.some(selectedTask)}
+      {first && <Button size="sm" variant="outline" disabled={busy || accepting !== null || !first.points.some(selectedTask)}
         onClick={() => void generate(first)}>Rikontrollo detyrat (KO2)</Button>}
       {busy && <span role="status">Mira po krahason takimin me detyrat…</span>}
     </div>
@@ -312,14 +336,17 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
       </section>
       <section className="space-y-1">
         <h3 className="font-semibold">Shënime për shtim ose korrigjim</h3>
+        {acceptError && <p role="alert">{acceptError}</p>}
         {proposalsByTask.size > 0 ? <Table containerClassName="rounded-md border" className="min-w-[44rem] table-fixed [&_td]:align-top [&_td]:whitespace-normal [&_td]:[overflow-wrap:anywhere]">
           <TableHeader><TableRow>
             <TableHead className="w-[23%]">Titulli</TableHead><TableHead className="w-[35%]">Plotësimi i propozuar</TableHead>
             <TableHead className="w-24">Statusi</TableHead><TableHead>Barazimi</TableHead>
           </TableRow></TableHeader>
-          <TableBody>{Array.from(proposalsByTask, ([taskId, points]) => points.map((point, index) =>
-            <TableRow key={`${taskId}-${index}`}>
-              {index === 0 && <TableCell rowSpan={points.length}><Link href={`/tasks/${taskId}`} target="_blank" rel="noopener"
+          <TableBody>{Array.from(proposalsByTask, ([taskId, points]) => points.map(({ point, index }, groupIndex) => {
+            const accepted = saved?.accepted_proposals?.some(item =>
+              item.task_id === taskId && item.segment_id === point.segment_id && item.proposal === point.proposal)
+            return <TableRow key={index}>
+              {groupIndex === 0 && <TableCell rowSpan={points.length}><Link href={`/tasks/${taskId}`} target="_blank" rel="noopener"
                 className="line-clamp-3 underline">{taskHeading(point.task_title)}</Link></TableCell>}
               <TableCell>
                 <p>{point.proposal}</p>
@@ -327,12 +354,20 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
                   {transcriptTime(point.start_ms)}
                 </Link>
               </TableCell>
-              {index === 0 && <TableCell rowSpan={points.length}><TaskStatusBadge details={taskDetails(taskId)} /></TableCell>}
-              <TableCell>
+              {groupIndex === 0 && <TableCell rowSpan={points.length}><TaskStatusBadge details={taskDetails(taskId)} /></TableCell>}
+              <TableCell className="space-y-1">
                 <ComparisonBadge status={point.status} />
                 {point.reason && <p>{point.reason}</p>}
+                <div>{accepted
+                  ? <Badge variant="secondary" className={comparisonColors.unlinked}>U shtua në titull</Badge>
+                  : <Button size="sm" variant="outline" disabled={busy || accepting !== null}
+                      onClick={() => void accept(point, index)}>
+                      {accepting === index ? "Duke shtuar…" : "Prano"}
+                    </Button>}
+                </div>
               </TableCell>
-            </TableRow>))}</TableBody>
+            </TableRow>
+          }))}</TableBody>
         </Table> : <p>Nuk ka shënime të propozuara.</p>}
       </section>
       <section className="space-y-1">

@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
+from fastapi import HTTPException
 
 from sqlalchemy import func, select
 
@@ -80,6 +81,7 @@ class MeetingBzMatchingTests(unittest.IsolatedAsyncioTestCase):
         db = AsyncMock()
         db.get.side_effect = [SimpleNamespace(ko1=legacy, ko2=current), None]
         db.execute.return_value = [SimpleNamespace(id=task_id, status="DONE")]
+        db.scalars.return_value = Mock(all=Mock(return_value=[]))
 
         with patch.object(reports.comments, "get_meeting", AsyncMock(return_value=meeting)):
             result = await reports.saved_checks(db, meeting_id, user)
@@ -88,6 +90,37 @@ class MeetingBzMatchingTests(unittest.IsolatedAsyncioTestCase):
                          {"status": "DONE"})
         self.assertNotIn("task_details", legacy)
         self.assertEqual(result["ko2"]["task_details"][str(task_id)]["status"], "TODO")
+
+    async def test_accept_checks_saved_text_and_inserts_the_proposal_below_symbol_comments_once(self):
+        reports = bz.reports
+        meeting_id, task_id, segment_id = [uuid4() for _ in range(3)]
+        user = SimpleNamespace(id=uuid4(), role=UserRole.ADMIN)
+        meeting = SimpleNamespace(recorder="primary", request_id="auto1h-202612150958")
+        point = {"task_id": str(task_id), "segment_id": str(segment_id), "proposal": "Shto afatin."}
+        checks = SimpleNamespace(ko1={"points": [point]}, ko2=None)
+        original_title = "Detyra BZ\r\nCOM: Komenti i simbolit\r\nRreshti ekzistues"
+        task = SimpleNamespace(title=original_title)
+        db = AsyncMock()
+        db.get.side_effect = [checks, None] * 3
+        db.scalar.side_effect = [task_id, None, task_id, point]
+
+        with (patch.object(reports.comments, "get_meeting", AsyncMock(return_value=meeting)),
+              patch.object(reports.task_reporting_choices, "lock_task_group", AsyncMock(return_value=(task, [task]))),
+              patch("app.api.routers.tasks.update_task_in_session", AsyncMock()) as update,
+              patch.object(reports, "add_audit_log") as audit):
+            with self.assertRaises(HTTPException) as stale:
+                await reports.accept_proposal(db, meeting_id, 0, task_id, segment_id, "Tekst tjetër", user)
+            self.assertEqual(stale.exception.status_code, 409)
+            for _ in range(2):
+                self.assertEqual(await reports.accept_proposal(
+                    db, meeting_id, 0, task_id, segment_id, point["proposal"], user), point)
+
+        update.assert_awaited_once()
+        payload = update.await_args.args[1]
+        self.assertEqual(payload.expected_title, original_title)
+        self.assertEqual(payload.title, "Detyra BZ\r\nCOM: Komenti i simbolit\r\n"
+                                        "[[added]]Mira BZ · Shto afatin.[[/added]]\r\nRreshti ekzistues")
+        audit.assert_called_once()
 
 
 @unittest.skipUnless(os.environ.get("VOICE_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")

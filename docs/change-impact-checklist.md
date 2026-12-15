@@ -2995,6 +2995,14 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   Për kontrollet e vjetra verifiko etiketën që tregon burimin aktual të statusit.
   Kontrollo ngjyrat e statuseve kundrejt paletës së Common View dhe etiketat
   e barazimit në të dyja tabelat e Mira BZ, në temën e çelur dhe të errët.
+  Pranimi i një plotësimi shton tekstin në titull poshtë rreshtit të parë
+  dhe bllokut COM. Përdor rrjedhën e redaktimit të titullit, përfshirë sinkronizimin
+  e kopjeve dhe shënimeve burimore aty ku aplikohet. Kontrollo titullin në
+  Common View, Task Details dhe 1H SHTYPI Today/Tomorrow, refuzimin e një propozimi
+  të ndryshuar, klikimet e përsëritura dhe rihapjen e BZ.
+  Kontrollo shenjimin e kaltër të rreshtit Mira BZ në My View të Development,
+  Graphic Design dhe Product Content, si dhe në Finance. Hap titullin kur
+  pamja fillimisht shfaq vetëm rreshtin e parë dhe kontrollo edhe titujt nga shënimet.
   BZ ME (Takim), Raportimi 1H dhe dërgesat e GA përdorin
   rrjedhat e tyre ekzistuese.
 - ASISTENTI DV në Claude lexon raportet e ruajtura BZ me mjetet

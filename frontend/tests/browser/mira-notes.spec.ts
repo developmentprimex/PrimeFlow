@@ -189,9 +189,16 @@ test("a generated BZ report reopens without another generation request", async (
     }],
   }
   let generated = 0
+  let accepted: { task_id: string; segment_id: string; proposal: string } | undefined
   await page.route(`${path}/bz-report/checks`, route => route.fulfill({ json: {
-    ko1: generated ? result : null, ko2: null, automatic: null,
+    ko1: generated ? result : null, ko2: null, automatic: null, accepted_proposals: accepted ? [accepted] : [],
   } }))
+  await page.route(`${path}/bz-report/accept`, route => {
+    const { index, task_id, segment_id, proposal } = route.request().postDataJSON()
+    expect(index).toBe(0)
+    accepted = { task_id, segment_id, proposal }
+    return route.fulfill({ json: accepted })
+  })
   await page.route(`${path}/bz-report`, route => {
     generated++
     return route.fulfill({ json: result })
@@ -219,6 +226,12 @@ test("a generated BZ report reopens without another generation request", async (
   }
   await expect(generate).toHaveCount(0)
   expect(generated).toBe(1)
+  await tables.nth(1).getByRole("button", { name: "Prano", exact: true }).click()
+  expect(accepted).toEqual({ task_id: taskId, segment_id: "speech", proposal: "Shto datën e re." })
+  await expect(page.getByText("U shtua në titull")).toHaveClass(/bg-blue-100/)
+  await page.reload()
+  await expect(page.getByText("U shtua në titull")).toBeVisible()
+  await expect(page.getByRole("button", { name: "Prano", exact: true })).toHaveCount(0)
 })
 
 test("a meeting opens its own report in the Mira GA archive", async ({ page }) => {

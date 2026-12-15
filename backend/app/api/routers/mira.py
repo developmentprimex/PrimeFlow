@@ -89,6 +89,13 @@ class MeetingBzRequest(BaseModel):
     previous: list[mira_bz_report.Point] | None = Field(default=None, max_length=250)
 
 
+class MeetingBzProposalAcceptance(BaseModel):
+    index: int = Field(ge=0, lt=250)
+    task_id: uuid.UUID
+    segment_id: uuid.UUID
+    proposal: str = Field(min_length=1)
+
+
 class MeetingBzConfirmation(BaseModel):
     source: uuid.UUID
     task: uuid.UUID
@@ -177,6 +184,13 @@ async def saved_meeting_bz_report(meeting_id: uuid.UUID, db: AsyncSession = Depe
 async def meeting_bz_checks(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_db),
         user=Depends(require_manager_or_admin)):
     return await mira_bz_report.saved_checks(db, meeting_id, user)
+
+
+@router.post('/meeting-catalog/discord/{meeting_id}/bz-report/accept')
+async def accept_meeting_bz_proposal(meeting_id: uuid.UUID, payload: MeetingBzProposalAcceptance,
+        db: AsyncSession = Depends(get_db), user=Depends(require_manager_or_admin)):
+    return await mira_bz_report.accept_proposal(db, meeting_id, payload.index, payload.task_id,
+                                               payload.segment_id, payload.proposal, user)
 
 
 def require_dv_bz_reader(user: User = Depends(require_m3_controller)) -> User:

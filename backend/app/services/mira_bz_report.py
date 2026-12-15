@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.config import settings
+from app.models.audit_log import AuditLog
 from app.models.checklist import Checklist
 from app.models.checklist_item import ChecklistItem
 from app.models.discord_voice_meeting import DiscordVoiceSegment
@@ -18,8 +19,11 @@ from app.models.task import Task
 from app.models.task_assignee import TaskAssignee
 from app.models.task_user_comment import TaskUserComment
 from app.models.user import User
-from app.services import mira_task_comments as comments
+from app.services.audit import add_audit_log
+from app.services import mira_task_comments as comments, task_reporting_choices
+from app.services.note_markup import NOTE_MARK_TOKEN_RE
 from app.services.primeflow_report import report_timezone
+from app.services.task_marker_comment_title import insert_below_title_comments
 
 
 EXTRACT = """Ti je Mira. Përgatit një raport të thjeshtë në shqip për takimin.
@@ -286,7 +290,58 @@ async def saved_checks(db, meeting_id, user):
             .where(Task.id.in_(legacy_ids), comments.task_scope(meeting, user)))
         result["current_task_details"] = {str(row.id): {"status": row.status}
                                           for row in rows}
+    if any(result.get(key) for key in ("ko1", "ko2", "automatic")):
+        approvals = (await db.scalars(proposal_approvals(meeting_id))).all()
+        if approvals:
+            result["accepted_proposals"] = approvals
     return result
+
+
+def proposal_approvals(meeting_id):
+    return select(AuditLog.after).where(
+        AuditLog.entity_type == "mira_bz_meeting", AuditLog.entity_id == meeting_id,
+        AuditLog.action == "ACCEPT_PROPOSAL",
+    )
+
+
+async def accept_proposal(db, meeting_id, index, task_id, segment_id, proposal, user):
+    from app.api.routers.tasks import update_task_in_session
+    from app.schemas.task import TaskUpdate
+
+    meeting = await comments.get_meeting(db, meeting_id, user)
+    checks = await db.get(MiraBzChecks, (meeting_id, user.id), with_for_update=True)
+    run = await db.get(MiraBzRun, meeting_id)
+    manual = (checks.ko2 or checks.ko1) if checks else None
+    active = manual or (run.report if run else None)
+    points = active["points"] if active else []
+    if not 0 <= index < len(points):
+        raise HTTPException(409, "Propozimi nuk është më në raport. Rifresko raportin.")
+    point = points[index]
+    accepted = {"task_id": str(task_id), "segment_id": str(segment_id), "proposal": proposal}
+    text = NOTE_MARK_TOKEN_RE.sub("", proposal).strip()
+    if any(point.get(key) != value for key, value in accepted.items()) or not text:
+        raise HTTPException(409, "Propozimi ka ndryshuar. Rifresko raportin.")
+
+    permitted = await db.scalar(select(Task.id).where(
+        Task.id == task_id, comments.task_scope(meeting, user),
+    ))
+    if not permitted:
+        raise HTTPException(404, "Detyra nuk është e disponueshme për këtë takim.")
+    task, _ = await task_reporting_choices.lock_task_group(db, task_id)
+    existing = await db.scalar(proposal_approvals(meeting_id).where(AuditLog.after == accepted).limit(1))
+    if existing:
+        return accepted
+
+    add_audit_log(db=db, actor_user_id=user.id, entity_type="mira_bz_meeting", entity_id=meeting_id,
+                  action="ACCEPT_PROPOSAL", after=accepted)
+    await update_task_in_session(
+        task_id, TaskUpdate(
+            title=insert_below_title_comments(task.title, f"[[added]]Mira BZ · {' '.join(text.split())}[[/added]]"),
+            expected_title=task.title,
+        ),
+        db, user, return_dto=False,
+    )
+    return accepted
 
 
 async def save_check(db, meeting_id, user, previous):

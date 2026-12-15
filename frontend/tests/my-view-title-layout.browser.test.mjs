@@ -21,12 +21,16 @@ test("expanding and collapsing long My View titles keeps column and toggle posit
       import {createRoot} from 'react-dom/client';
       import {CollapsibleTaskTitle} from '${path.join(root, "src/components/collapsible-task-title").replaceAll("\\", "/")}';
       import {MyViewTaskColumns} from '${path.join(root, "src/components/my-view-task-columns").replaceAll("\\", "/")}';
+      import {mergeMiraBzTitleAdditions, renderMarkedNoteContent} from '${path.join(root, "src/lib/note-markup").replaceAll("\\", "/")}';
+      const titleWithAddition = (title) => mergeMiraBzTitleAdditions(title, 'Task\\n[[added]]Mira BZ · Added from meeting[[/added]]');
       createRoot(document.getElementById('root')).render(<>
         <div style={{height:500}} />
         <table style={{tableLayout:'fixed',width:'100%'}}><MyViewTaskColumns kind="project" />
           <thead><tr>{Array.from({length:11},(_,i)=><th key={i}>Col {i}</th>)}</tr></thead>
           <tbody>{[0,1].map(n=><tr key={n}>{Array.from({length:11},(_,i)=><td key={i}>
-            {i===4 ? <div style={{position:'relative',paddingRight:32}}><CollapsibleTaskTitle alignToggle title={'Short preview '+n+'\\n'+('Long detailed title with multiple words and important notes '.repeat(15))} /><span> GA · 1H</span></div> : 'Value'}
+            {i===4 ? <div style={{position:'relative',paddingRight:32}}><CollapsibleTaskTitle alignToggle
+              title={titleWithAddition('Short preview '+n+'\\nCOM: Existing comment\\n'+('Long detailed title with multiple words and important notes '.repeat(15)))}
+              renderTitle={renderMarkedNoteContent} /><span> GA · 1H</span></div> : 'Value'}
           </td>)}</tr>)}</tbody>
         </table><div style={{height:1500}} />
       </>);
@@ -43,7 +47,7 @@ test("expanding and collapsing long My View titles keeps column and toggle posit
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
     await page.route("http://my-view.test/**", route => route.fulfill(route.request().url().endsWith("bundle.js")
       ? {contentType:"text/javascript",body:bundle}
-      : {contentType:"text/html",body:`<style>td{vertical-align:top;padding:8px;overflow-wrap:anywhere} .inline-flex{display:inline-flex}.max-w-full{max-width:100%}.min-w-0{min-width:0}.whitespace-pre-wrap{white-space:pre-wrap}.absolute{position:absolute}.right-0{right:0}.top-0{top:0} button{width:26px}</style><div id="root"></div><script src="/bundle.js"></script>`}))
+      : {contentType:"text/html; charset=utf-8",body:`<style>td{vertical-align:top;padding:8px;overflow-wrap:anywhere} .inline-flex{display:inline-flex}.max-w-full{max-width:100%}.min-w-0{min-width:0}.whitespace-pre-wrap{white-space:pre-wrap}.absolute{position:absolute}.right-0{right:0}.top-0{top:0} button{width:26px}</style><div id="root"></div><script src="/bundle.js"></script>`}))
     await page.goto("http://my-view.test/")
     const button = page.getByRole("button", { name: "Expand task title" }).first()
     await button.waitFor()
@@ -51,6 +55,9 @@ test("expanding and collapsing long My View titles keeps column and toggle posit
     const before = await widths()
     const buttonX = (await button.boundingBox()).x
     await button.click()
+    const addition = page.getByText("Mira BZ · Added from meeting", { exact: true })
+    await addition.waitFor()
+    assert.match(await addition.getAttribute("class"), /bg-blue-200/)
     assert.deepEqual(await widths(), before)
     const collapse = page.getByRole("button", { name: "Collapse task title" })
     assert.equal((await collapse.boundingBox()).x, buttonX)

@@ -36,7 +36,7 @@ import { useDailyReportScope } from "@/lib/use-daily-report-scope"
 import { loadDailyReportWithCache } from "@/lib/daily-report-cache"
 import { DailyTaskTitleCell } from "@/components/daily-task-title-cell"
 import { formatDateDMY, toDateInputValue } from "@/lib/dates"
-import { renderMarkedNoteContent } from "@/lib/note-markup"
+import { mergeMiraBzTitleAdditions, renderMarkedNoteContent } from "@/lib/note-markup"
 import { financeRowsWithoutOtherDepartmentCopies, financeTaskAlignment, financeTaskMatchesDates, financeTaskMatchesPerson, financeUserInitials as initials } from "@/lib/finance-task-rows"
 import type { DailyReportResponse, Department, SystemTaskOut, SystemTaskTemplate, Task, User } from "@/lib/types"
 import { weeklyPlanStatusBgClass } from "@/lib/weekly-plan-status"
@@ -826,7 +826,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
             return <>
               <TableCell className="font-semibold text-slate-700">{index + 1}</TableCell>
               <TableCell className="min-w-72 whitespace-normal font-medium text-slate-800">
-                <CollapsibleTaskTitle title={row?.title ?? task.title} renderTitle={renderMarkedNoteContent} />
+                <CollapsibleTaskTitle title={mergeMiraBzTitleAdditions(row?.title ?? task.title, task.title)} renderTitle={renderMarkedNoteContent} />
                 {task.is_paused && <TaskPauseBadge reportLabel={task.pause_label} />}
                 {row?.task.mira_dictation_source && <span className="block text-xs text-muted-foreground">{miraDictationLabel(row.task.mira_dictation_source)}</span>}
               </TableCell>
@@ -931,7 +931,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                             financeCell
                             allowTaskEdit={canEditDepartmentReport && row.kind !== "SYS"}
                             className="sticky left-[var(--finance-row-number-width)] z-10 whitespace-normal border-r border-slate-200 bg-background font-medium text-slate-800 group-hover/finance-row:bg-muted print:static"
-                            title={row.title}
+                            title={mergeMiraBzTitleAdditions(row.title, row.task.title)}
                             task={row.task}
                             prefix={<TaskMarkerComment comment={row.task.one_h_marker_comment} taskId={row.task.id} />}
                             onSaved={({ task }) => {
@@ -947,7 +947,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                               <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">
                                 <TaskMarkerComment comment={row.task.one_h_marker_comment} taskId={row.task.id} />
                                 <CollapsibleTaskTitle
-                                  title={row.title}
+                                  title={mergeMiraBzTitleAdditions(row.title, row.task.title)}
                                   alignToggle
                                   renderTitle={(title) => title.includes("[[") ? renderMarkedNoteContent(title, title) : title}
                                 />
