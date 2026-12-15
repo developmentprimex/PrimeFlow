@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useAuth } from "@/lib/auth"
@@ -22,13 +23,25 @@ const fields: Record<string, string> = {
   due_date: "Afati", checklist: "Checklista", comments: "Komentet",
   priority: "Prioriteti", status: "Statusi", assignees: "Përgjegjësit",
 }
-const taskStatuses: Record<string, string> = {
-  TODO: "To do", IN_PROGRESS: "In Progress", WAITING_CLIENT: "WFE", WAITING_CONFIRMATION: "WFC INT",
-  DONE: "Done", PAUSED: "Stopped",
+const taskStatuses: Record<string, { label: string; colors: string }> = {
+  TODO: { label: "To do", colors: "bg-pink-200 text-pink-900 dark:bg-pink-950 dark:text-pink-200" },
+  IN_PROGRESS: { label: "In progress", colors: "bg-yellow-200 text-yellow-900 dark:bg-yellow-950 dark:text-yellow-200" },
+  WAITING_CLIENT: { label: "WFE", colors: "bg-[#e2c15b] text-yellow-950 dark:bg-amber-950 dark:text-amber-200" },
+  WAITING_CONFIRMATION: { label: "WFC INT", colors: "bg-teal-100 text-teal-900 dark:bg-teal-950 dark:text-teal-200" },
+  DONE: { label: "Done", colors: "bg-green-200 text-green-800 dark:bg-green-950 dark:text-green-200" },
+  PAUSED: { label: "Stopped", colors: "bg-slate-300 text-slate-800 dark:bg-slate-800 dark:text-slate-200" },
+}
+const comparisonColors: Partial<Record<keyof typeof labels, string>> = {
+  matched: "bg-green-200 text-green-800 dark:bg-green-950 dark:text-green-200",
+  partial: "bg-yellow-200 text-yellow-900 dark:bg-yellow-950 dark:text-yellow-200",
+  missing: "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200",
+  changed: "bg-orange-100 text-orange-900 dark:bg-orange-950 dark:text-orange-200",
+  clarify: "bg-violet-100 text-violet-900 dark:bg-violet-950 dark:text-violet-200",
+  unlinked: "bg-blue-100 text-blue-900 dark:bg-blue-950 dark:text-blue-200",
 }
 
 type Candidate = { id: string; title: string; assignee: string | null; project: string | null }
-type TaskDetails = { description: string | null; status: string }
+type TaskDetails = { status: string }
 type Point = {
   segment: number
   text: string
@@ -80,27 +93,31 @@ function taskHeading(value: string | null) {
   return getPlainMarkedText(value ?? "").split(/\r?\n/).find(line => line.trim())?.trim() || "Detyra"
 }
 
-function taskStatusLabel(details?: TaskDetails) {
-  return details ? taskStatuses[details.status] ?? details.status : "—"
+function TaskStatusBadge({ details }: { details?: TaskDetails }) {
+  if (!details) return "—"
+  const status = taskStatuses[details.status]
+  return <Badge variant="secondary" className={status?.colors}>{status?.label ?? details.status}</Badge>
 }
 
-function TaskDescription({ details }: { details?: TaskDetails }) {
-  if (!details) return "—"
-  const description = getPlainMarkedText(details.description ?? "").trim()
-  if (!description) return "Pa përshkrim"
-  if (description.length <= 180) return <p className="whitespace-pre-wrap">{description}</p>
-  return <details className="group">
-    <summary className="cursor-pointer underline">
-      <span className="group-open:hidden">{description.slice(0, 180).trimEnd()}…</span>
-      <span className="hidden group-open:inline">Mbyll përshkrimin</span>
-    </summary>
-    <p className="mt-1 whitespace-pre-wrap">{description}</p>
-  </details>
+function ComparisonBadge({ status, count }: { status: Point["status"]; count?: number }) {
+  return <Badge variant="secondary" className={comparisonColors[status]}>
+    {labels[status]}{count != null && ` · ${count}`}
+  </Badge>
+}
+
+function DiscussedPoint({ point, transcriptUrl }: { point: Point; transcriptUrl: string }) {
+  return <>
+    <p>{point.text}</p>
+    <p className="text-muted-foreground">
+      <Link className="underline" href={`${transcriptUrl}#segment-${point.segment_id}`}>{transcriptTime(point.start_ms)}</Link>
+      {point.owner && ` · ${point.owner}`}{point.due && ` · ${point.due}`}
+    </p>
+  </>
 }
 
 function BzComparison({ point }: { point: Point }) {
   return <div className="space-y-1">
-    <p className="font-medium">{labels[point.status]}</p>
+    <ComparisonBadge status={point.status} />
     {point.reason && <p>{point.reason}</p>}
     {point.field && point.evidence && <p className="text-muted-foreground">
       {fields[point.field] ?? point.field} · {getPlainMarkedText(point.evidence)}
@@ -218,7 +235,7 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
         <h4 className="font-medium">Pikat e hapura nga takimi</h4>
         <ul className="ml-5 list-disc">
           {automatic.points.filter(point => point.status !== "matched").map((point, index) => <li key={index}>
-            {point.text} · {labels[point.status]}{" "}
+            {point.text} <ComparisonBadge status={point.status} />{" "}
             <Link className="underline" href={`${transcriptUrl}#segment-${point.segment_id}`}>{transcriptTime(point.start_ms)}</Link>
           </li>)}
         </ul>
@@ -250,22 +267,15 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
       <section className="space-y-2">
         <h3 className="font-semibold">Vendimet dhe barazimi me detyrat në PrimeFlow</h3>
         {usesCurrentDetails && <p className="text-muted-foreground">
-          Përshkrimi dhe statusi i detyrës pasqyrojnë gjendjen aktuale në PrimeFlow. Barazimi është nga kontrolli i ruajtur.
+          Statusi i detyrës pasqyron gjendjen aktuale në PrimeFlow. Barazimi është nga kontrolli i ruajtur.
         </p>}
         {current.points.length ? <Table containerClassName="rounded-md border" className="min-w-[52rem] table-fixed [&_td]:align-top [&_td]:whitespace-normal [&_td]:[overflow-wrap:anywhere]">
           <TableHeader><TableRow>
-            <TableHead className="w-[25%]">Pika e diskutuar</TableHead><TableHead className="w-[20%]">Titulli</TableHead>
-            <TableHead className="w-[22%]">Përshkrimi</TableHead>
+            <TableHead className="w-[23%]">Titulli</TableHead>
+            <TableHead className="w-[35%]">Pika e diskutuar</TableHead>
             <TableHead className="w-24">Statusi</TableHead><TableHead>Barazimi</TableHead>
           </TableRow></TableHeader>
           <TableBody>{current.points.map((point, index) => <TableRow key={index}>
-            <TableCell className="whitespace-normal">
-              <p>{point.text}</p>
-              <p className="text-muted-foreground">
-                <Link className="underline" href={`${transcriptUrl}#segment-${point.segment_id}`}>{transcriptTime(point.start_ms)}</Link>
-                {point.owner && ` · ${point.owner}`}{point.due && ` · ${point.due}`}
-              </p>
-            </TableCell>
             <TableCell className="whitespace-normal">
               {point.task_id && point.task_title ? <Link href={`/tasks/${point.task_id}`} target="_blank" rel="noopener" className="line-clamp-3 underline">
                 {taskHeading(point.task_title)}
@@ -283,8 +293,8 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
                 </select>
               </div>}
             </TableCell>
-            <TableCell><TaskDescription details={taskDetails(point.task_id)} /></TableCell>
-            <TableCell>{taskStatusLabel(taskDetails(point.task_id))}</TableCell>
+            <TableCell><DiscussedPoint point={point} transcriptUrl={transcriptUrl} /></TableCell>
+            <TableCell><TaskStatusBadge details={taskDetails(point.task_id)} /></TableCell>
             <TableCell className="space-y-2">
               <div>
                 <p className="text-xs text-muted-foreground">KO1</p>
@@ -304,23 +314,25 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
         <h3 className="font-semibold">Shënime për shtim ose korrigjim</h3>
         {proposalsByTask.size > 0 ? <Table containerClassName="rounded-md border" className="min-w-[44rem] table-fixed [&_td]:align-top [&_td]:whitespace-normal [&_td]:[overflow-wrap:anywhere]">
           <TableHeader><TableRow>
-            <TableHead className="w-[24%]">Titulli</TableHead><TableHead className="w-[27%]">Përshkrimi</TableHead>
+            <TableHead className="w-[23%]">Titulli</TableHead><TableHead className="w-[35%]">Plotësimi i propozuar</TableHead>
             <TableHead className="w-24">Statusi</TableHead><TableHead>Barazimi</TableHead>
           </TableRow></TableHeader>
-          <TableBody>{Array.from(proposalsByTask, ([taskId, points]) => <TableRow key={taskId}>
-            <TableCell><Link href={`/tasks/${taskId}`} target="_blank" rel="noopener"
-              className="line-clamp-3 underline">{taskHeading(points[0].task_title)}</Link></TableCell>
-            <TableCell><TaskDescription details={taskDetails(taskId)} /></TableCell>
-            <TableCell>{taskStatusLabel(taskDetails(taskId))}</TableCell>
-            <TableCell><ul className="space-y-2 divide-y">
-              {points.map((point, index) => <li key={`${point.segment_id}-${index}`}>
-                <p><strong>{labels[point.status]}</strong> · <Link className="underline" href={`${transcriptUrl}#segment-${point.segment_id}`}>
-                  {transcriptTime(point.start_ms)}</Link></p>
+          <TableBody>{Array.from(proposalsByTask, ([taskId, points]) => points.map((point, index) =>
+            <TableRow key={`${taskId}-${index}`}>
+              {index === 0 && <TableCell rowSpan={points.length}><Link href={`/tasks/${taskId}`} target="_blank" rel="noopener"
+                className="line-clamp-3 underline">{taskHeading(point.task_title)}</Link></TableCell>}
+              <TableCell>
+                <p>{point.proposal}</p>
+                <Link className="text-muted-foreground underline" href={`${transcriptUrl}#segment-${point.segment_id}`}>
+                  {transcriptTime(point.start_ms)}
+                </Link>
+              </TableCell>
+              {index === 0 && <TableCell rowSpan={points.length}><TaskStatusBadge details={taskDetails(taskId)} /></TableCell>}
+              <TableCell>
+                <ComparisonBadge status={point.status} />
                 {point.reason && <p>{point.reason}</p>}
-                <p className="text-muted-foreground">Plotësimi i propozuar · {point.proposal}</p>
-              </li>)}
-            </ul></TableCell>
-          </TableRow>)}</TableBody>
+              </TableCell>
+            </TableRow>))}</TableBody>
         </Table> : <p>Nuk ka shënime të propozuara.</p>}
       </section>
       <section className="space-y-1">
@@ -336,8 +348,8 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
         <p>Gjithsej {current.points.length} pika operative{current.points.length > 0 &&
           ` · ${(100 * current.points.filter(point => point.status === "matched").length / current.points.length).toLocaleString("sq-AL", { maximumFractionDigits: 2 })}% të barazuara plotësisht`}</p>
         <ul className="flex flex-wrap gap-x-4 gap-y-1">
-          {Object.entries(labels).map(([status, label]) => <li key={status}>
-            {label} · {current.points.filter(point => point.status === status).length}
+          {(Object.keys(labels) as Point["status"][]).map(status => <li key={status}>
+            <ComparisonBadge status={status} count={current.points.filter(point => point.status === status).length} />
           </li>)}
         </ul>
         <p>Detyra me plotësime të propozuara · {proposalsByTask.size}</p>

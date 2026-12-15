@@ -267,7 +267,7 @@ async def report(db, meeting_id, user, previous, *, keep_transaction=False):
         results.append(point_result(point, by_sequence[point.segment], snapshots.get(point.task_id),
                                     matches, checked.get(index)))
     return {"model": settings.MIRA_BZ_MODEL, "partial": partial, "points": results,
-            "task_details": {str(task_id): {"description": task["description"], "status": task["status"]}
+            "task_details": {str(task_id): {"status": task["status"]}
                              for task_id, task in snapshots.items()},
             "info": [] if previous is not None else [row.model_dump() for row in extracted.info]}
 
@@ -282,9 +282,9 @@ async def saved_checks(db, meeting_id, user):
                   if report is not None and "task_details" not in report
                   for point in report["points"] if point.get("task_id")}
     if legacy_ids:
-        rows = await db.execute(select(Task.id, Task.description, Task.status)
+        rows = await db.execute(select(Task.id, Task.status)
             .where(Task.id.in_(legacy_ids), comments.task_scope(meeting, user)))
-        result["current_task_details"] = {str(row.id): {"description": row.description, "status": row.status}
+        result["current_task_details"] = {str(row.id): {"status": row.status}
                                           for row in rows}
     return result
 

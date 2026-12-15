@@ -178,7 +178,16 @@ test("a generated BZ report reopens without another generation request", async (
     ...meeting, source: "discord", recorder: "primary", bz_available: true, notes: [], host_ids: [],
     transcript: [{ id: "speech", start_ms: 5000, end_ms: 8500, speaker: "Arta", text: "Kontrollo afatin." }],
   } }))
-  const result = { model: "gpt-6.2-sol", partial: false, info: [{ label: "Takimi", result: "1H" }], points: [] }
+  const taskId = "55555555-5555-4555-8555-555555555555"
+  const result = {
+    model: "gpt-6.2-sol", partial: false, info: [{ label: "Takimi", result: "1H" }],
+    task_details: { [taskId]: { status: "IN_PROGRESS" } },
+    points: [{
+      text: "Kontrollo afatin.", segment_id: "speech", start_ms: 5000, task_id: taskId,
+      task_title: "Detyra e takimit", status: "partial", reason: "Data e re mungon.",
+      proposal: "Shto datën e re.", candidates: [],
+    }],
+  }
   let generated = 0
   await page.route(`${path}/bz-report/checks`, route => route.fulfill({ json: {
     ko1: generated ? result : null, ko2: null, automatic: null,
@@ -193,6 +202,21 @@ test("a generated BZ report reopens without another generation request", async (
   await expect(page.getByRole("heading", { name: "Rezultati final" })).toBeVisible()
   await page.reload()
   await expect(page.getByRole("heading", { name: "Rezultati final" })).toBeVisible()
+  const tables = page.getByRole("region", { name: "Raporti BZ" }).getByRole("table")
+  await expect(tables).toHaveCount(2)
+  for (const [index, heading, content] of [
+    [0, "Pika e diskutuar", "Kontrollo afatin."],
+    [1, "Plotësimi i propozuar", "Shto datën e re."],
+  ] as const) {
+    const table = tables.nth(index)
+    await expect(table.getByRole("columnheader")).toHaveText(["Titulli", heading, "Statusi", "Barazimi"])
+    await expect(table.getByRole("link", { name: "Detyra e takimit" })).toHaveAttribute("href", `/tasks/${taskId}`)
+    await expect(table.getByRole("cell").nth(1)).toContainText(content)
+    await expect(table.getByRole("cell").nth(1).getByRole("link")).toHaveAttribute("href", /#segment-speech$/)
+    await expect(table.getByText("In progress", { exact: true })).toHaveClass(/bg-yellow-200/)
+    await expect(table.getByText("Barazohet pjesërisht", { exact: true })).toHaveClass(/bg-yellow-200/)
+    await expect(table.getByText("Data e re mungon.")).toBeVisible()
+  }
   await expect(generate).toHaveCount(0)
   expect(generated).toBe(1)
 })

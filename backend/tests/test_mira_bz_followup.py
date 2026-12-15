@@ -66,7 +66,7 @@ class MeetingBzMatchingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([point["status"] for point in result["points"]], ["partial", "unlinked", "clarify"])
         self.assertEqual(result["points"][0]["reason"], "Nuk figuron hapi i radhës.")
         self.assertEqual(result["task_details"][str(other_task)],
-                         {"description": "Publikimi në Amazon", "status": "IN_PROGRESS"})
+                         {"status": "IN_PROGRESS"})
 
     async def test_saved_report_returns_current_fields_for_legacy_points_without_replacing_them(self):
         reports = bz.reports
@@ -79,13 +79,13 @@ class MeetingBzMatchingTests(unittest.IsolatedAsyncioTestCase):
         }}
         db = AsyncMock()
         db.get.side_effect = [SimpleNamespace(ko1=legacy, ko2=current), None]
-        db.execute.return_value = [SimpleNamespace(id=task_id, description="Përshkrimi aktual", status="DONE")]
+        db.execute.return_value = [SimpleNamespace(id=task_id, status="DONE")]
 
         with patch.object(reports.comments, "get_meeting", AsyncMock(return_value=meeting)):
             result = await reports.saved_checks(db, meeting_id, user)
 
         self.assertEqual(result["current_task_details"][str(task_id)],
-                         {"description": "Përshkrimi aktual", "status": "DONE"})
+                         {"status": "DONE"})
         self.assertNotIn("task_details", legacy)
         self.assertEqual(result["ko2"]["task_details"][str(task_id)]["status"], "TODO")
 
@@ -128,7 +128,7 @@ class AutomaticMeetingBzTests(unittest.IsolatedAsyncioTestCase):
             async with self.sessions() as db:
                 self.assertEqual(await bz.reports.saved_checks(db, meeting_id, user),
                                  {"ko1": first, "ko2": second, "automatic": None, "current_task_details": {
-                                     str(task_id): {"description": "Përshkrimi aktual", "status": "IN_PROGRESS"},
+                                     str(task_id): {"status": "IN_PROGRESS"},
                                  }})
             self.assertEqual(await generate_first(), first)
         self.assertEqual(compare.await_count, 2)
