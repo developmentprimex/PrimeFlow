@@ -84,6 +84,28 @@ def test_database_policy_matches_one_h_attendance(record, hidden):
     assert not policy.excludes(PRESENT)
 
 
+def test_px_holiday_excludes_everyone_and_de_holiday_keeps_meeting_availability():
+    holiday = entry(CommonCategory.px_holiday, "Celebration")
+    assert service.attendance_from_entries([holiday], DAY).excludes(PRESENT)
+    assert not service.attendance_from_entries([holiday], DAY + timedelta(days=1)).all_users
+    german_holiday = entry(CommonCategory.external_holiday, "Celebration")
+    assert not service.attendance_from_entries([german_holiday], DAY).excludes(ABSENT)
+
+    items = {
+        "externalHoliday": [{"date": DAY.isoformat(), "title": "DE HOLIDAY"}],
+        "internal": [{
+            "date": DAY.isoformat(), "title": "TAK INT", "time": "10:00",
+            "assignees": ["Rina Aliu"], "assigneeUserIds": [str(PRESENT)],
+        }],
+    }
+    meetings = [row for _, rows in _meeting_rows(items, DAY) for row in rows]
+    assert len(meetings) == 1
+    assert meetings[0]["_unavailableUserInitials"] == []
+
+    items["leave"] = [{"startDate": DAY.isoformat(), "fullDay": True, "isAllUsers": True}]
+    assert all(not rows for _, rows in _meeting_rows(items, DAY))
+
+
 def test_task_context_keeps_shared_work_and_never_edits_assignments():
     solo, shared = [SimpleNamespace(id=uuid.uuid4(), assigned_to=ABSENT) for _ in range(2)]
     original_owners = {solo.id: {ABSENT}, shared.id: {ABSENT, PRESENT}}

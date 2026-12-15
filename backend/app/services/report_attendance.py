@@ -13,6 +13,7 @@ from app.models.common_entry import CommonEntry
 from app.models.enums import CommonCategory
 from app.models.user import User
 from app.services.common_leave import (
+    LEAVE_CATEGORIES,
     is_common_view_full_day_absence, parse_common_view_annual_leave,
     parse_common_view_entry_day,
 )
@@ -178,7 +179,7 @@ def attendance_from_entries(entries, day: date) -> ReportAttendance:
         if entry.category == CommonCategory.absences:
             if parse_common_view_entry_day(entry) != day or not is_common_view_full_day_absence(entry):
                 continue
-        else:
+        elif entry.category in LEAVE_CATEGORIES:
             start, end, full_day, start_time, end_time, _, all_users = parse_common_view_annual_leave(entry)
             if not start <= day <= end:
                 continue
@@ -186,6 +187,10 @@ def attendance_from_entries(entries, day: date) -> ReportAttendance:
             if not full_day and not (first is not None and last is not None and first <= 480 and last >= 960):
                 continue
             policy.all_users |= all_users
+            if entry.category == CommonCategory.px_holiday:
+                continue
+        else:
+            continue
         uid = entry.assigned_to_user_id or entry.created_by_user_id
         if uid:
             policy.user_ids.add(str(uid))
@@ -205,7 +210,7 @@ async def load_report_attendance(
     db, day: date, *, distinguish_initials=False, cutoff: datetime | None = None,
 ) -> ReportAttendance:
     query = select(CommonEntry).where(CommonEntry.category.in_(
-        [CommonCategory.absences, CommonCategory.annual_leave]
+        (CommonCategory.absences, *LEAVE_CATEGORIES)
     ))
     if cutoff is not None:
         query = query.where(CommonEntry.created_at <= cutoff, CommonEntry.updated_at <= cutoff)
@@ -218,7 +223,7 @@ async def load_period_attendance(db, start: date, end: date) -> ReportAttendance
     if start >= end:
         return await load_report_attendance(db, start)
     entries = (await db.execute(select(CommonEntry).where(CommonEntry.category.in_(
-        [CommonCategory.absences, CommonCategory.annual_leave]
+        (CommonCategory.absences, *LEAVE_CATEGORIES)
     )))).scalars().all()
     days = [start + timedelta(days=offset) for offset in range((end - start).days + 1)]
     working_days = [day for day in days if day.weekday() < 5] or days

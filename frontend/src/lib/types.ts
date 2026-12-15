@@ -217,6 +217,7 @@ export type CommonCategory =
   | "Blocks"
   | "External Tasks"
   | "External Holiday"
+  | "PX Holiday"
   | "Problems"
   | "Complaints"
   | "Requests"
@@ -769,6 +770,7 @@ export interface CommonEntry {
   rejected_at?: string | null
   rejection_reason?: string | null
   generated_task_id?: string | null
+  calendar_synced?: boolean
   created_at: string
   updated_at: string
 }

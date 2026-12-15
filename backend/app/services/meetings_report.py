@@ -38,14 +38,14 @@ from app.models.task_daily_rlz_state import TaskDailyRlzState
 from app.services.daily_realization_events import postponement_explanation_from_events
 from app.models.user import User
 from app.services.calendar_meeting_time import calendar_meeting_time_range, meeting_time_columns
-from app.services.common_leave import parse_common_view_annual_leave
+from app.services.common_leave import LEAVE_CATEGORIES, parse_common_view_annual_leave
 from app.services.daily_report_logic import business_days_between, planned_range_for_daily_report
 from app.services.daily_rlz_compliance import REASON_LABELS
 from app.services.report_reorganization_reasons import (
     REORGANIZATION_REASONS, REORGANIZATION_TITLE, is_reorganization_question, load_reorganization_reasons,
 )
 from app.services.meeting_occurrence import meeting_occurs_on_date
-from app.services.meeting_palette import MEETING_TONE_COLORS, meeting_report_tone
+from app.services.meeting_palette import MEETING_TONE_COLORS, meeting_block_title, meeting_report_tone
 from app.services.microsoft_calendar_sync import is_common_view_visible_meeting
 from app.services.personal_task_owner import personal_task_owner
 from app.services.primeflow_report import GmailService, one_h_marker_symbol, report_timezone
@@ -1976,7 +1976,7 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
         if getattr(meeting, "meeting_type", None) == "external"
     }
     leave_entries = (
-        await db.execute(select(CommonEntry).where(CommonEntry.category == CommonCategory.annual_leave))
+        await db.execute(select(CommonEntry).where(CommonEntry.category.in_(LEAVE_CATEGORIES)))
     ).scalars().all()
     leave_tomorrow = []
     for entry in leave_entries:
@@ -2591,15 +2591,15 @@ def _meeting_title_with_highlight(
     title = _clean_task_title(meeting.title)
     if getattr(meeting, "all_participants", False):
         title = f"{title} (ALL)"
-    origin = _meeting_origin_label(meeting, linked_external=linked_external)
-    if origin:
-        title = f"[{origin}] {title}"
     tone = (
         meeting_report_tone(linked_external, meeting_type="external")
         if linked_external is not None
         else meeting_report_tone(meeting)
     )
-    title = f"{title} [[mc:{tone}]]"
+    title = f"{meeting_block_title(title, tone)} [[mc:{tone}]]"
+    origin = _meeting_origin_label(meeting, linked_external=linked_external)
+    if origin:
+        title = f"[{origin}] {title}"
     recurrence = str(getattr(meeting, "recurrence_type", None) or "").strip().lower()
     if recurrence not in {"daily", "weekly"}:
         return f"{title} {MEETING_HIGHLIGHT_MARKER}"
@@ -3013,10 +3013,11 @@ def _common_meeting_lines(
         title = _clean_task_title(str(item.get("title") or item.get("task_title") or "Meeting"))
         if item.get("allParticipants"):
             title = f"{title} (ALL)"
+        tone = meeting_report_tone(item, meeting_type=meeting_type)
+        title = f"{meeting_block_title(title, tone)} [[mc:{tone}]]"
         origin = _meeting_origin_label(item, meeting_type=meeting_type)
         if origin:
             title = f"[{origin}] {title}"
-        title = f"{title} [[mc:{meeting_report_tone(item, meeting_type=meeting_type)}]]"
         recurrence = str(item.get("recurrence_type") or item.get("recurrenceType") or "").strip().lower()
         if recurrence not in {"daily", "weekly"}:
             title = f"{title} {MEETING_HIGHLIGHT_MARKER}"
@@ -3335,7 +3336,7 @@ async def refresh_saved_leave_table(
                 continue
 
             entries = (await db.execute(
-                select(CommonEntry).where(CommonEntry.category == CommonCategory.annual_leave)
+                select(CommonEntry).where(CommonEntry.category.in_(LEAVE_CATEGORIES))
             )).scalars().all()
             active = []
             for entry in entries:

@@ -72,6 +72,7 @@ from app.services.daily_report_logic import (
 )
 from app.services.ga_time_table import get_ga_time_table_rows, get_ga_time_table_tasks
 from app.services.development_m1 import DEVELOPMENT_CHECKLIST_KEY, build_development_m1
+from app.services.meeting_palette import meeting_block_title, meeting_report_tone
 from app.services.development_reorganization import read_development_reorganization
 from app.services.report_reorganization_reasons import append_reorganization_summary, load_reorganization_reasons
 from app.services.morning_report import REORGANIZATION_TITLE, normalize_morning_reorganization_body
@@ -4029,7 +4030,12 @@ async def export_department_internal_meetings_xlsx(
                         "Diskutuar" if email_review.get("is_discussed") else None,
                         "Closed" if email_review.get("is_closed") else None,
                     )))
-                    content = "\n".join(filter(None, (row["title"], details)))
+                    row_title = row["title"]
+                    if meeting := row.get("meeting"):
+                        row_title = meeting_block_title(
+                            row_title, meeting_report_tone(meeting, meeting_type=meeting["type"]),
+                        )
+                    content = "\n".join(filter(None, (row_title, details)))
                     cell = ws.cell(row=row_idx, column=2, value=content)
                     if url := row.get("discord_message_url"):
                         cell.hyperlink = url
@@ -6327,6 +6333,8 @@ async def export_common_xlsx(
                 from_time = from_to_match.group(1)
                 to_time = from_to_match.group(2)
             add_for_day(entry_iso, "absent", f"{_initials(person_label)} {from_time} - {to_time}")
+        elif entry.category == CommonCategory.px_holiday:
+            add_for_day(entry_iso, "leave", f"ALL · Festë PX · {entry.title}")
         elif entry.category == CommonCategory.annual_leave:
             note = entry.description or ""
             start_date = entry_date

@@ -18,7 +18,7 @@ from app.models.plan_note import PlanNote
 from app.models.task import Task
 from app.models.user import User
 from app.services.after_break_report import _ascii_table, _task_covers_day
-from app.services.meeting_palette import meeting_report_tone
+from app.services.meeting_palette import meeting_block_title, meeting_report_tone
 from app.services.microsoft_calendar_sync import is_common_view_visible_meeting
 from app.services.meetings_report import (
     _assignee_names,
@@ -26,6 +26,7 @@ from app.services.meetings_report import (
     _effective_task_assignee_ids,
     _initials,
     _is_open,
+    _linked_external_meeting,
     _local_date,
     _local_time,
     _m3_am_pm_label,
@@ -123,7 +124,8 @@ def _meeting_recurrence(meeting: Meeting) -> str:
 
 
 def _meeting_rows(
-    meetings: list[Meeting], status_by_meeting: dict[Any, str], participant_names: dict[Any, str]
+    meetings: list[Meeting], status_by_meeting: dict[Any, str], participant_names: dict[Any, str],
+    external_by_id: dict[str, Meeting] | None = None,
 ) -> list[list[str]]:
     rows: list[list[str]] = []
     ordered = sorted(meetings, key=lambda item: (_local_time(item.starts_at), (item.title or "").casefold()))
@@ -133,7 +135,11 @@ def _meeting_rows(
             for participant in (meeting.participants or [])
             if _initials(participant_names.get(participant.user_id)) != "-"
         })
-        title = f"{_clean_task_title(meeting.title)} [[mc:{meeting_report_tone(meeting)}]]"
+        linked = _linked_external_meeting(meeting, external_by_id)
+        tone = meeting_report_tone(meeting)
+        if linked is not None and meeting_report_tone(linked) == "meeting-block":
+            tone = "meeting-block"
+        title = f"{meeting_block_title(_clean_task_title(meeting.title), tone)} [[mc:{tone}]]"
         recurrence = _meeting_recurrence(meeting)
         if recurrence not in {"DAILY", "WEEKLY", "MONTHLY"}:
             title = f"{title} [[mt:non_daily_weekly]]"
@@ -198,6 +204,7 @@ async def build_end_week_bz_report_sections(db: AsyncSession, report_day: date) 
     ]
 
     meetings = (await db.execute(select(Meeting).options(selectinload(Meeting.participants)).where(Meeting.starts_at.is_not(None)))).scalars().unique().all()
+    external_by_id = {str(meeting.id): meeting for meeting in meetings if meeting.meeting_type == "external"}
     meetings = [meeting for meeting in meetings if is_common_view_visible_meeting(meeting)]
     meetings = [meeting for meeting in meetings if _meeting_occurs_on_date(meeting, report_day)]
     statuses = (await db.execute(select(MeetingOccurrenceStatus).where(MeetingOccurrenceStatus.occurrence_date == report_day))).scalars().all()
@@ -229,7 +236,7 @@ async def build_end_week_bz_report_sections(db: AsyncSession, report_day: date) 
     internal = [meeting for meeting in meetings if str(meeting.meeting_type or "").lower() != "external"]
     meeting_lines = [
         *_ascii_table("TAK EXT", MEETING_COLUMNS, _meeting_rows(external, status_map, participant_names)), "",
-        *_ascii_table("TAK INT", MEETING_COLUMNS, _meeting_rows(internal, status_map, participant_names)),
+        *_ascii_table("TAK INT", MEETING_COLUMNS, _meeting_rows(internal, status_map, participant_names, external_by_id)),
     ]
     bodies = {
         SECTION_TITLES[0]: "\n".join(personal_lines),

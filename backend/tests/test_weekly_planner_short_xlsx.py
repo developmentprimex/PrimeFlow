@@ -19,13 +19,17 @@ def test_short_workbook_keeps_slots_departments_and_plain_text():
                         [{"text": "PV/FEST", "fill": "E2E8F0"}],
                     ]},
                     {"day": "E hënë", "period": "PM", "cells": [[], [{"text": "Shënim PX JAV"}]]},
+                    {"day": "E martë", "period": "AM", "cells": [
+                        [{"text": "=Detyrë\n1H", "fill": "FFFF00", "text_color": "52525B"}], [],
+                    ]},
                 ],
             },
-            {"name": "Finance", "columns": ["Sara"], "rows": []},
+            {"name": "Finance", "status": "Konfirmuar", "columns": ["Sara"], "rows": []},
         ],
     })
     workbook = load_workbook(BytesIO(build_short_plan_xlsx(date(2026, 12, 14), plan)))
     assert workbook.sheetnames == ["Development", "Finance"]
+    assert workbook["Finance"]["A2"].value == "Finance · Konfirmuar"
     ws = workbook["Development"]
     assert ws["A2"].value == "Development · Draft"
     assert [ws["B4"].value, ws["B6"].value] == ["AM", "PM"]
@@ -34,5 +38,7 @@ def test_short_workbook_keeps_slots_departments_and_plain_text():
     assert ws["C5"].fill.fgColor.rgb == "FFFFFF00"
     assert ws["D4"].value == "PV/FEST"
     assert ws["D6"].value == "Shënim PX JAV"
+    assert ws["C7"].font.color.rgb == "FF52525B"
+    assert ws["C7"].fill.fgColor.rgb == ws["C5"].fill.fgColor.rgb
     assert ws.print_title_rows == "$1:$3"
     assert ws.page_setup.orientation == "landscape"

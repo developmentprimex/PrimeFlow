@@ -52,6 +52,12 @@ claude.ai ──HTTPS──> api-flow.primexeu.com  /.well-known/oauth-authoriza
 - Kodet dhe token-at ruhen vetëm si SHA-256. Access token jeton 60 min, refresh token 30 ditë.
 - Resource-i i asistentit aktivizohet me `MCP_ASSISTANT_ENABLED=true`.
 
+Në prodhim, `deploy/write-production-env.py` shton callback-un e ChatGPT
+`https://chatgpt.com/connector_platform_oauth_redirect` te `OAUTH_ALLOWED_REDIRECT_URIS`.
+Për lidhësin e detyrave në ChatGPT përdor `https://mcp-flow.primexeu.com/mcp` me OAuth
+dhe cakto `primeflow` si scope te **Advanced OAuth settings**. Qasja kërkon një
+llogari PrimeFlow nga `MCP_ASSISTANT_ALLOWED_EMAILS`.
+
 ## OAuth për Knowledge PX në provë
 
 Knowledge PX regjistrohet si resource i veçantë dhe autorizon vetëm scope-in `knowledge.read`.
@@ -375,6 +381,14 @@ Pastaj `/mcp` → Authenticate.
 **claude.ai:** Settings → Connectors → Add custom connector → URL
 `https://mcp-flow.primexeu.com/mcp`. Lidhu si GA dhe zgjidh “Lejo”.
 ### Mira Takime Interne
+
+Për llogarinë `diellza.veliu`, asistenti ekzistues mund të gjejë takimet
+e Discord me `find_mira_meetings` sipas titullit ose datës lokale.
+`read_mira_meeting` lexon përmbledhjen, shënimet ose transkriptin me faqe.
+`save_mira_private_edit` ruan tekstin privat për pjesën e zgjedhur me
+ID-në dhe versionin e lexuar. Kur ka tekst privat, asistenti e shfaq atë.
+Origjinali mund të lexohet për krahasim. Korrigjimet nuk kalojnë në Mira,
+PX Notes, Discord apo në raporte.
 
 `ga_agenda` përfshin seancat e lidhura TAK INT, fushat `meeting_id` dhe
 `day` për identifikimin e seancës, `transcript_status` dhe

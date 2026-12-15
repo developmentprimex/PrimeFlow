@@ -132,6 +132,25 @@ class DictationCommandTests(unittest.TestCase):
         for body in ("EF", "Për EF.", "Kontrollo ofertën."):
             self.assertIsNone(task_fields(body))
 
+    def test_transcribed_note_task_and_plan_note_are_recognized_in_meeting_order(self):
+        pending, commands = consume(
+            "Okay. Mirashëna, testimi i komandave zanore për Mirën në Discord. Fund shënime. "
+            "Mira, detyrë për RA, planifikimi javor short, font titulle, shtoje pikën. Fond",
+            80_000, 94_000, None,
+        )
+        self.assertEqual(commands, [("note", "testimi i komandave zanore për Mirën në Discord.")])
+        pending, commands = consume("detyrës.", 94_000, 116_000, pending)
+        self.assertEqual([kind for kind, _ in commands], ["task"])
+        self.assertEqual(task_fields(commands[0][1]), ("RA", "PLANIFIKIMI JAVOR SHORT\nshtoje pikën."))
+        pending, commands = consume("A me hitë notë sa tash? Aha.", 123_000, 129_000, pending)
+        self.assertEqual(commands, [])
+        pending, commands = consume(
+            "Okay. Mira planifiko oferta e modekos, fund shënime. Tash a me mbyllë, a?",
+            135_000, 158_000, pending,
+        )
+        self.assertIsNone(pending)
+        self.assertEqual(commands, [("plan_note", "oferta e modekos,")])
+
     def test_task_title_uses_the_note_title_marker_variants(self):
         for marker in ("Fund titulli", "fundtitull", "fundtitulli", "fundtitullë"):
             with self.subTest(marker=marker):

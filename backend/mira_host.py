@@ -944,7 +944,8 @@ class MiraHost:
                     session["reason"] = "interrupted:process_exit"
                 session["closed"].set()
         elif kind == "log":
-            log.info("MIRA_HOST %s", {k: v for k, v in message.items() if k != "type"})
+            log.info("MIRA_HOST meeting=%s %s", session.get("meeting"),
+                     {k: v for k, v in message.items() if k != "type"})
 
     async def tool(self, session, message: dict):
         async with session.setdefault("tool_lock", asyncio.Lock()):

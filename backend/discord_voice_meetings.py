@@ -25,6 +25,7 @@ EMPTY_BEFORE_ANYONE_CAME=600
 # takes at most ~40 s (preflight + ready), so three fit before the window closes.
 AUTO_JOIN_WINDOW=timedelta(minutes=4)
 AUTO_JOIN_ATTEMPTS=3
+GATEWAY_RECONNECT_SECONDS = 15
 
 
 def auto_join_slot(now,times):
@@ -329,6 +330,7 @@ class MeetingCaptureCoordinator:
     async def interrupt(self,reason):
         active=self.active
         if not active or active['finishing']:return
+        log.warning('MIRA_DIAGNOSTIC session=%s stage=capture_interrupt reason=%s',active['id'],reason)
         active['finishing']=True;active['partial']=True
         # Interrupt/leave takes precedence over every provider call.
         try:end=await active['capture'].stop() if active['capture'] else {'last_sequence':0,'partial':True}
@@ -348,6 +350,61 @@ class MeetingCaptureCoordinator:
             if not active.get('notice'):
                 await channel.send('Dëgjimi u ndërpre. Shënimet mund të jenë të pjesshme.',
                                    allowed_mentions=discord.AllowedMentions.none(),silent=True)
+
+    @property
+    def gateway_reconnecting(self):
+        return bool(self.active and 'gateway_reconnect_task' in self.active)
+
+    def log_gateway_signal(self, event):
+        if self.active:
+            log.warning('MIRA_DIAGNOSTIC session=%s stage=gateway_signal opcode=%s resumable=%s',
+                        self.active['id'], event['op'], event.get('d') is True if event['op'] == 9 else None)
+
+    async def gateway_disconnected(self):
+        active = self.active
+        if not active or active['finishing']:
+            return
+        socket = getattr(getattr(self.bot, 'ws', None), 'socket', None)
+        error = socket.exception() if socket is not None else None
+        log.warning('MIRA_DIAGNOSTIC session=%s stage=gateway_disconnect close_code=%s error_type=%s errno=%s channel_id=%s',
+                    active['id'], getattr(socket, 'close_code', None), type(error).__name__ if error else None,
+                    getattr(error, 'errno', None), active['voice_channel'].id)
+        if not active['listening']:
+            await self.interrupt('gateway_disconnected')
+            return
+        if 'gateway_reconnect_task' not in active:
+            active['gateway_disconnected_at'] = asyncio.get_running_loop().time()
+            active['gateway_reconnect_task'] = asyncio.create_task(self.wait_for_gateway(active))
+
+    async def wait_for_gateway(self, active):
+        await asyncio.sleep(GATEWAY_RECONNECT_SECONDS)
+        if self.active is active and not active['finishing']:
+            active.pop('gateway_reconnect_task')
+            active.pop('gateway_disconnected_at')
+            log.warning('MIRA_DIAGNOSTIC session=%s stage=gateway_reconnect outcome=timeout elapsed_seconds=%s',
+                        active['id'], GATEWAY_RECONNECT_SECONDS)
+            await self.interrupt('gateway_reconnect_timeout')
+
+    async def gateway_reconnected(self, event):
+        active = self.active
+        if not active or active['finishing'] or not self.bot.ws or not self.bot.ws.open:
+            return
+        task = active.pop('gateway_reconnect_task', None)
+        if task is None:
+            return
+        task.cancel()
+        elapsed = asyncio.get_running_loop().time() - active.pop('gateway_disconnected_at')
+        guild = self.bot.get_guild(int(active['actor']['guild_id']))
+        member = guild.me if guild else None
+        channel = getattr(getattr(member, 'voice', None), 'channel', None)
+        capture = active['capture']
+        audio_running = bool(capture.process and capture.process.returncode is None
+                             and not capture.failed and not capture.closing and not capture.stopped.done())
+        same_channel = getattr(channel, 'id', None) == active['voice_channel'].id
+        log.info('MIRA_DIAGNOSTIC session=%s stage=gateway_reconnect event=%s elapsed_seconds=%.3f same_channel=%s audio_running=%s',
+                 active['id'], event, elapsed, same_channel, audio_running)
+        if not same_channel or not audio_running:
+            await self.interrupt('gateway_reconnect_capture_unavailable')
 
     async def send_voice_gateway(self,payload):
         # A resumed Discord session replaces bot.ws. Never retain a bound

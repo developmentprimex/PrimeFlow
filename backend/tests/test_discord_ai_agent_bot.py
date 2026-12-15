@@ -1,4 +1,5 @@
 """The second identity stays separate from both existing bots and never joins on startup."""
+import asyncio
 import json
 import os
 import tempfile
@@ -12,6 +13,72 @@ os.environ.setdefault('DATABASE_URL', 'postgresql+asyncpg://test:test@127.0.0.1/
 os.environ.setdefault('JWT_SECRET', 'ai-agent-bot-test-secret')
 import discord
 import discord_ai_agent_bot as worker
+
+
+class AIAgentReconnectTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.channel = SimpleNamespace(id=456)
+        self.member = SimpleNamespace(voice=SimpleNamespace(channel=self.channel))
+        socket = SimpleNamespace(close_code=1006, exception=lambda: ConnectionResetError(10054, 'reset'))
+        bot = SimpleNamespace(ws=SimpleNamespace(socket=socket, open=True),
+                              get_guild=lambda _: SimpleNamespace(me=self.member))
+        self.capture = worker.AIAgentCapture(bot)
+        self.capture.interrupt = AsyncMock()
+        self.active = {'id': 'meeting', 'actor': {'guild_id': '123'}, 'voice_channel': self.channel,
+                       'finishing': False, 'listening': True, 'partial': False,
+                       'capture': SimpleNamespace(process=SimpleNamespace(returncode=None), failed=False,
+                                                  closing=False, stopped=asyncio.get_running_loop().create_future())}
+        self.capture.active = self.active
+
+    async def test_resume_keeps_same_recording_and_logs_socket_failure(self):
+        with self.assertLogs(worker.voice.log, 'INFO') as logs:
+            await self.capture.gateway_disconnected()
+            task = self.active['gateway_reconnect_task']
+            await self.capture.gateway_disconnected()
+            self.assertIs(self.active['gateway_reconnect_task'], task)
+            await asyncio.sleep(1)
+            self.capture.interrupt.assert_not_awaited()
+            await self.capture.gateway_reconnected('resumed')
+        await asyncio.gather(task, return_exceptions=True)
+        self.assertTrue(task.cancelled())
+        self.capture.interrupt.assert_not_awaited()
+        self.assertIs(self.capture.active, self.active)
+        self.assertFalse(self.active['partial'])
+        self.assertIn('close_code=1006 error_type=ConnectionResetError errno=10054', logs.output[0])
+        self.assertIn('same_channel=True audio_running=True', logs.output[-1])
+
+    async def test_gateway_timeout_interrupts_once_and_late_resume_cannot_revive_capture(self):
+        with patch.object(worker.voice, 'GATEWAY_RECONNECT_SECONDS', 0):
+            await self.capture.gateway_disconnected()
+            await self.active['gateway_reconnect_task']
+        await self.capture.gateway_reconnected('resumed')
+        self.capture.interrupt.assert_awaited_once_with('gateway_reconnect_timeout')
+
+    async def test_reconnect_without_voice_channel_interrupts_capture(self):
+        await self.capture.gateway_disconnected()
+        task = self.active['gateway_reconnect_task']
+        self.member.voice = None
+        await self.capture.gateway_reconnected('ready')
+        await asyncio.gather(task, return_exceptions=True)
+        self.capture.interrupt.assert_awaited_once_with('gateway_reconnect_capture_unavailable')
+
+    async def test_closed_gateway_cannot_confirm_reconnect(self):
+        await self.capture.gateway_disconnected()
+        task = self.active['gateway_reconnect_task']
+        self.capture.bot.ws.open = False
+        await self.capture.gateway_reconnected('resumed')
+        self.assertIs(self.active['gateway_reconnect_task'], task)
+        self.capture.bot.ws.open = True
+        await self.capture.gateway_reconnected('resumed')
+        await asyncio.gather(task, return_exceptions=True)
+        self.capture.interrupt.assert_not_awaited()
+
+    async def test_old_timeout_does_not_interrupt_replacement_capture(self):
+        with patch.object(worker.voice, 'GATEWAY_RECONNECT_SECONDS', 0):
+            await self.capture.gateway_disconnected()
+            self.capture.active = object()
+            await self.active['gateway_reconnect_task']
+        self.capture.interrupt.assert_not_awaited()
 
 
 class AIAgentScheduleTests(unittest.IsolatedAsyncioTestCase):
@@ -88,7 +155,7 @@ class AIAgentScheduleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.capture.begin.await_count, 2)
 
     async def test_worker_tick_uses_app_local_time(self):
-        bot = SimpleNamespace(meeting_capture=SimpleNamespace(tick=AsyncMock(), panel=SimpleNamespace(tick=AsyncMock())),
+        bot = SimpleNamespace(meeting_capture=SimpleNamespace(gateway_reconnecting=False, tick=AsyncMock(), panel=SimpleNamespace(tick=AsyncMock())),
                               publish_status=Mock())
         with patch.object(worker.settings, 'APP_TIMEZONE', 'Europe/Budapest'), \
              patch.object(worker.voice, 'deliver_meeting_results', AsyncMock()):
@@ -96,8 +163,34 @@ class AIAgentScheduleTests(unittest.IsolatedAsyncioTestCase):
         at = bot.meeting_capture.tick.await_args.args[0]
         self.assertEqual(str(at.tzinfo), 'Europe/Budapest')
 
+    async def test_worker_does_not_publish_ready_or_check_presence_during_reconnect(self):
+        capture = SimpleNamespace(gateway_reconnecting=True, tick=AsyncMock())
+        bot = SimpleNamespace(meeting_capture=capture, publish_status=Mock())
+        await worker.AIAgentBot.watch_capture.coro(bot)
+        capture.tick.assert_not_awaited()
+        bot.publish_status.assert_not_called()
+
 
 class AIAgentBotTests(unittest.IsolatedAsyncioTestCase):
+    async def test_development_short_and_internal_share_gateway_recovery(self):
+        from discord_px_jav_short_bot import PlannerShortBot
+        from discord_tak_int_bot import TakIntBot
+
+        for bot_type in (worker.AIAgentBot, PlannerShortBot, TakIntBot):
+            with self.subTest(recorder=bot_type.voice_recorder):
+                capture = SimpleNamespace(gateway_disconnected=AsyncMock(), gateway_reconnected=AsyncMock(),
+                                          cleanup_idle_voice=AsyncMock(), log_gateway_signal=Mock())
+                bot = object.__new__(bot_type)
+                bot.meeting_capture = capture
+                with patch.object(bot, 'clear_status'), patch.object(bot, 'publish_status'), \
+                     patch.object(bot, 'verify_release', AsyncMock()):
+                    await bot.on_socket_raw_receive('{"op":7,"d":null}')
+                    await bot.on_disconnect()
+                    await bot.on_resumed()
+                capture.log_gateway_signal.assert_called_once_with({'op': 7, 'd': None})
+                capture.gateway_disconnected.assert_awaited_once()
+                capture.gateway_reconnected.assert_awaited_once_with('resumed')
+
     async def test_recording_commands_are_separate_and_start_rejects_other_voice_channels(self):
         from unittest.mock import AsyncMock
         with patch.object(worker.settings, 'DISCORD_GUILD_ID', '123'), \

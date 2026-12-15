@@ -3,6 +3,7 @@
 import * as React from "react";
 import { calendarMeetingTimeRange } from "@/lib/calendar-meeting-time";
 import { hasOutlookBlockCategory } from "@/lib/meeting-tone";
+import { MeetingBlockBadge } from "@/components/meeting-block-badge";
 import {
   CalendarDays,
   ChevronLeft,
@@ -720,6 +721,7 @@ export default function MeetingSchedulerPage() {
                             title={[item.title, calendarWindow(item)].filter(Boolean).join(" · ")}
                           >
                             {calendarWindow(item) ? <span className="block font-semibold">{calendarWindow(item)}</span> : null}
+                            <MeetingBlockBadge show={hasOutlookBlockCategory(item.calendar_categories)} />
                             {item.title}
                           </div>
                         ))}

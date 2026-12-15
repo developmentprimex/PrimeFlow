@@ -5,10 +5,13 @@ import { titleHasEightAmIndicator as hasEightAmIndicator } from "@/lib/task-titl
 import { taskMarkerLabel, splitTaskMarkers, type TaskMarkerValue } from "@/lib/task-markers"
 
 import * as React from "react"
+import Link from "next/link"
 import { TaskPauseBadge } from "@/components/task-pause-field"
+import { MeetingBlockBadge } from "@/components/meeting-block-badge"
 import { isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
 import { calendarMeetingTimeRange, formatTimeLabel } from "@/lib/calendar-meeting-time"
 import { getPersonalTaskGroup, type PersonalTaskGroup } from "@/lib/common-personal-task"
+import { formatTaskProducts, taskProductLabel, useWeeklyPlannerProductLabels, type ProductMetrics } from "@/lib/weekly-planner-task-products"
 import { checkMeetingAvailability, computeNextOccurrenceDate, type MeetingAvailability } from "@/lib/meeting-creation"
 import { useVisibleRefresh } from "@/lib/use-visible-refresh"
 import { toast } from "sonner"
@@ -32,6 +35,7 @@ import { resolveProjectTitle } from "@/lib/project-display-title"
 import { isProjectCoverageDepartment, personalUsersForOneHSlot, projectUsersForOneHSlot, type ProjectTaskCoverage } from "@/lib/one-h-project-coverage"
 import { buildRepeatedTaskFirstDateMap, isRepeatedTaskInstance } from "@/lib/repeated-task-visibility"
 import {
+  hasOutlookBlockCategory,
   internalMeetingLegendTone,
   isCalendarLinkedInternalMeeting,
   internalMeetingRelation,
@@ -113,6 +117,8 @@ type CommonType =
   | "external"
   | "internal"
   | "r1"
+  | "important"
+  | "shortProject"
   | "problem"
   | "feedback"
   | "priority"
@@ -453,18 +459,33 @@ type LeaveItem = {
   to?: string
   note?: string
   isAllUsers?: boolean
+  isPxHoliday?: boolean
   userId?: string
 }
 type ExternalHolidayItem = { entryId?: string; title: string; date: string; note?: string }
+
+function leaveCovers(leave: LeaveItem, date: string) {
+  return date >= leave.startDate && date <= leave.endDate
+}
+
+function isFullTeamLeaveOnDate(leave: LeaveItem[], date: string, activeUserCount: number) {
+  const entries = leave.filter((entry) => leaveCovers(entry, date))
+  const coveredUsers = new Set(entries.map((entry) => entry.userId).filter(Boolean))
+  return entries.some((entry) => entry.isPxHoliday) ||
+    (activeUserCount > 0 && coveredUsers.size >= activeUserCount)
+}
+
 type InternalMeetingParticipantConflict = {
   userId: string
   userName: string
   reasons: string[]
 }
-type FastTaskItemMeta = {
+type FastTaskItemMeta = ProductMetrics & {
+  planner_products?: ProductMetrics & { department_name: string; project_title: string; project_type?: string | null }
   isPaused?: boolean
   pauseLabel?: string
   taskId?: string
+  groupedTaskIds?: string[]
   userId?: string
   departmentId?: string
   fastTaskOrder?: number | null
@@ -497,6 +518,7 @@ type BlockedItem = {
 } & FastTaskItemMeta
 type OneHItem = {
   title: string
+  projectId?: string
   person: string
   date: string
   note?: string
@@ -555,6 +577,12 @@ type InternalItem = {
   linked_external_calendar_imported?: boolean
   linkedExternalRecurrenceType?: string | null
   linked_external_recurrence_type?: string | null
+}
+
+const isListedMeetingBlock = (meeting: Meeting, externalMeetings: Meeting[]) => {
+  if (meeting.meeting_type !== "internal") return hasOutlookBlockCategory(meeting.calendar_categories)
+  const linkedId = meeting.pre_external_meeting_id ?? meeting.paired_external_meeting_id
+  return hasOutlookBlockCategory(externalMeetings.find((external) => external.id === linkedId)?.calendar_categories)
 }
 
 const expandExternalMeetingDates = (meeting: Meeting, start: Date | null): Date[] => {
@@ -709,6 +737,7 @@ type CommonViewGuardrails = {
   truncated: Record<CommonBucket, boolean>
 }
 type CommonViewPayload = {
+  short_task_candidates?: ShortTaskCandidate[] | null
   schema_version: number
   generated_at: string
   week_start: string
@@ -732,7 +761,7 @@ type CommonViewPayload = {
     problems: ProblemItem[]
     feedback: FeedbackItem[]
     priority: PriorityItem[]
-    important?: OneHItem[]
+    important?: (OneHItem & { task_id?: string; project_id?: string | null; is_deadline_important?: boolean; one_h_marker?: OneHMarker | null })[]
     bz: BzItem[]
   }
   guardrails: CommonViewGuardrails
@@ -740,6 +769,17 @@ type CommonViewPayload = {
   timings_ms?: Record<string, number> | null
   users?: User[]
   departments?: Department[]
+}
+
+type ShortTaskCandidate = {
+  task_id: string
+  title: string
+  date: string
+  person: string
+  marker: string | null
+  eight_am: boolean
+  deadline: boolean
+  is_paused?: boolean
 }
 
 const COMMON_VIEW_CACHE = new Map<
@@ -967,6 +1007,7 @@ const commonTaskSortRank = (status?: string | null, isDone?: boolean) => {
 }
 
 type SwimlaneCell = {
+  isMeetingBlock?: boolean
   isPaused?: boolean
   pauseLabel?: string
   title: string
@@ -987,6 +1028,7 @@ type SwimlaneCell = {
   status?: string
   isDone?: boolean
   taskId?: string
+  groupedTaskIds?: string[]
   confirmationAssigneeInitials?: string | null
   userId?: string
   fastTaskOrder?: number | null
@@ -1384,7 +1426,7 @@ const entryAssignees = (entry: { assignees?: string[]; person?: string; owner?: 
 const isFastTaskRowId = (rowId: CommonType): rowId is FastTaskRowId | OneHSlotRowId =>
   rowId === "blocked" || isOneHSlotRowId(rowId) || rowId === "personal" || isPersonalRowId(rowId) || rowId === "r1" || rowId === "waitingClient" || rowId === "waitingConfirmation" || rowId === "paused"
 const isPrintDedupeTaskRowId = (rowId: CommonType) =>
-  rowId === "blocked" || isOneHSlotRowId(rowId) || rowId === "personal" || isPersonalRowId(rowId) || rowId === "r1" || rowId === "waitingClient" || rowId === "paused"
+  rowId === "blocked" || isOneHSlotRowId(rowId) || rowId === "personal" || isPersonalRowId(rowId) || rowId === "r1" || rowId === "waitingClient" || rowId === "paused" || rowId === "important" || rowId === "shortProject"
 const isShtypiTaskRowId = (rowId: CommonType) =>
   rowId === "blocked" || isOneHSlotRowId(rowId) || rowId === "personal" || isPersonalRowId(rowId) || rowId === "r1" || rowId === "waitingClient"
 
@@ -1400,6 +1442,7 @@ const getFastTaskEntryDate = (entry: FastTaskEntry | SwimlaneCell) =>
 const getPrintTaskDedupeKey = (rowId: CommonType, entry: FastTaskEntry | SwimlaneCell) =>
   [
     rowId,
+    rowId === "shortProject" && "projectId" in entry ? entry.projectId : "",
     normalizeTitle(entry.title || ""),
     getFastTaskEntryDate(entry),
     rowId === "paused" ? "" : normalizeOneHReportSlot(entry.oneHReportSlot) || "",
@@ -1447,6 +1490,8 @@ const mergePrintTaskEntries = <T extends FastTaskEntry | SwimlaneCell>(rowId: Co
     merged.set(key, {
       ...existing,
       ...strongestStatus,
+      groupedTaskIds: [...(existing.groupedTaskIds ?? (existing.taskId ? [existing.taskId] : [])),
+        ...(entry.groupedTaskIds ?? (entry.taskId ? [entry.taskId] : []))],
       assignees: mergeAssigneeNames(entryAssignees(existing), entryAssignees(entry)),
       isDeadlineImportant: Boolean(existing.isDeadlineImportant || entry.isDeadlineImportant),
       dateIsToday: Boolean(existing.dateIsToday || entry.dateIsToday),
@@ -1485,19 +1530,51 @@ const getFastTaskDisplayNumber = (
 
 type WeekTaskSource = "blocked" | "oneH" | "personal" | "r1" | "waitingConfirmation" | "important"
 
+const isShortWeekGoalOrDeadline = (entry: FastTaskEntry) =>
+  Boolean(entry.isDeadlineImportant) || splitTaskMarkers(entry.oneHMarker).includes("CLIENT_URGENT")
+
 const getShortWeekTaskPriority = (entry: FastTaskEntry) => {
   if (hasEightAmIndicator(entry.title, entry.isSystemTask)) return 0
   if (entry.isDeadlineImportant) return 1
-  const markers = splitTaskMarkers(entry.oneHMarker)
-  if (markers.includes("CLIENT_URGENT")) return 2
-  if (markers.some(marker => marker === "FLAG" || marker === "F")) return 3
+  if (splitTaskMarkers(entry.oneHMarker).includes("CLIENT_URGENT")) return 2
   return null
 }
 
-const matchesShortWeekTask = (entry: FastTaskEntry, source: WeekTaskSource) =>
-  source === "blocked" ||
-  (source === "personal" && entry.isPersonalTask !== false && getPersonalTaskGroup(entry) === "GA") ||
-  getShortWeekTaskPriority(entry) !== null
+const matchesShortWeekTask = (entry: FastTaskEntry, source: WeekTaskSource) => {
+  const markers = splitTaskMarkers(entry.oneHMarker)
+  if (getShortWeekTaskPriority(entry) !== null) return true
+  if (markers.some((marker) => marker === "FLAG" || marker === "F")) return false
+  return source === "blocked" ||
+    (source === "personal" && entry.isPersonalTask !== false && getPersonalTaskGroup(entry) === "GA")
+}
+
+function ShortWeekMarkerBadges() {
+  return (
+    <span className="short-week-marker-badges">
+      <span className="time-indicator">08:00</span>
+      <span className="deadline-indicator">DL</span>
+      <span className="short-week-card-marker">!!!</span>
+    </span>
+  )
+}
+
+function ShortWeekTaskLegend() {
+  return (
+    <div className="short-week-task-legend">
+      <div className="short-week-legend-row">
+        <strong>Çfarë shfaqet</strong>
+        <ul aria-label="Çfarë shfaqet">
+          <li className="short-legend-always">
+            <strong>DET. BLLOK &amp; P: GA</strong> — shfaqen edhe pa simbole
+          </li>
+          <li className="short-legend-markers">
+            <strong>Simbolet që shfaqen</strong>{" "}<ShortWeekMarkerBadges /> — te detyrat <strong>1H (AM/PM) · BLLOK · P: GA · PRJK</strong>
+          </li>
+        </ul>
+      </div>
+    </div>
+  )
+}
 
 const getFinishPeriodIndicatorLabel = (finishPeriod?: string | null) => {
   const normalized = (finishPeriod || "").trim().toUpperCase()
@@ -1805,6 +1882,8 @@ export default function CommonViewPage() {
     bz: [] as BzItem[],
   })
   const [dataLoaded, setDataLoaded] = React.useState(false)
+  const [shortTaskAudit, setShortTaskAudit] = React.useState<{ week: string; candidates: ShortTaskCandidate[]; incomplete: boolean } | null>(null)
+  const [shortTaskAuditOpen, setShortTaskAuditOpen] = React.useState(false)
   const [commonViewMeta, setCommonViewMeta] = React.useState<{
     requested: string[]
     included: string[]
@@ -1867,7 +1946,8 @@ export default function CommonViewPage() {
 
   // Modal state
   const [modalOpen, setModalOpen] = React.useState(false)
-  const [formType, setFormType] = React.useState<"late" | "absent" | "leave" | "externalHoliday" | "problem" | "feedback">("late")
+  const [formType, setFormType] = React.useState<"late" | "absent" | "leave" | "pxHoliday" | "externalHoliday" | "problem" | "feedback">("late")
+  const formIsHoliday = formType === "pxHoliday" || formType === "externalHoliday"
   const [formPerson, setFormPerson] = React.useState("")
   const [formDate, setFormDate] = React.useState(toISODate(new Date()))
   const [formDateDisplay, setFormDateDisplay] = React.useState(toDDMMYYYY(toISODate(new Date())))
@@ -2179,7 +2259,7 @@ export default function CommonViewPage() {
     if (periodCmp) return periodCmp
     const assigneeCmp = compareTaskAssigneeOrder(a, b)
     if (assigneeCmp) return assigneeCmp
-    const priorityCmp = (getShortWeekTaskPriority(a) ?? 4) - (getShortWeekTaskPriority(b) ?? 4)
+    const priorityCmp = (getShortWeekTaskPriority(a) ?? 3) - (getShortWeekTaskPriority(b) ?? 3)
     return priorityCmp || compareTaskOrder(a, b)
   }, [compareTaskAssigneeOrder, compareTaskOrder])
   const compareReportPrintOrder = React.useCallback(
@@ -2350,6 +2430,22 @@ export default function CommonViewPage() {
 
   // Derived
   const weekISOs = React.useMemo(() => getWeekdays(weekStart).map(toISODate), [weekStart])
+  const { labels: productLabels, ready: productLabelsReady } =
+    useWeeklyPlannerProductLabels(apiFetch, weekISOs[0], !authLoading && Boolean(userId), 0, shortWeek)
+  const productsForTask = (entry: FastTaskItemMeta, day: string) =>
+    (shortWeek && entry.planner_products
+      ? formatTaskProducts(entry.planner_products, entry.planner_products, entry.planner_products.department_name)
+      : null)
+    ?? taskProductLabel(productLabels, entry.taskId, day, entry.userId)
+    ?? formatTaskProducts(entry)
+  const productSuffix = (entry: FastTaskItemMeta, day: string) => {
+    const products = productsForTask(entry, day)
+    return products ? ` · ${products}` : ""
+  }
+  const renderTaskProducts = (entry: FastTaskItemMeta, day: string) => {
+    const products = productsForTask(entry, day)
+    return products && <span className="w-fit rounded bg-primary/10 px-1 text-[10px] font-medium text-primary">{products}</span>
+  }
   const loadDiamonds = React.useCallback(async (options: { active?: () => boolean } = {}) => {
       if (authLoading || !userId || !weekISOs.length) return
       const params = new URLSearchParams({
@@ -3244,6 +3340,14 @@ export default function CommonViewPage() {
         guardrails: payload.guardrails || null,
       })
       const weekStartIso = payload.week_start
+      if (payload.included.includes("short_tasks")) {
+        setShortTaskAudit(payload.short_task_candidates ? {
+          week: weekStartIso,
+          candidates: payload.short_task_candidates,
+          incomplete: (["blocked", "oneH", "personal", "r1", "waitingConfirmation", "important"] as const)
+            .some(bucket => payload.guardrails?.truncated?.[bucket]),
+        } : null)
+      }
       const normalizedFeedback = payload.items.feedback.map((item) => {
         const parsed = parseFeedbackNote(item.note)
         return {
@@ -3287,6 +3391,7 @@ export default function CommonViewPage() {
         return {
           ...item,
           taskId: item.taskId || item.task_id || undefined,
+          projectId: item.projectId || item.project_id || undefined,
           userId: item.userId || item.user_id || undefined,
           fastTaskOrder:
             typeof (item.fastTaskOrder ?? item.fast_task_order) === "number"
@@ -3450,8 +3555,10 @@ export default function CommonViewPage() {
   )
 
   const fetchCommonViewStage = React.useCallback(
-    async (weekStartIso: string, includeList: string[]) => {
-      const includeKey = (includeList.includes("tasks") ? [...includeList, "short_tasks"] : includeList).join(",")
+    async (weekStartIso: string, includeList: string[], bypassCache = false) => {
+      const includeKey = (includeList.includes("tasks")
+        ? [...includeList, "short_tasks", ...(shortWeek ? ["short_products"] : [])]
+        : includeList).join(",")
       const freezeParam = freezeOneHSlots ? "&freeze_one_h_slots=true" : ""
       const cacheKey = [
         weekStartIso,
@@ -3460,13 +3567,15 @@ export default function CommonViewPage() {
         user?.department_id || "",
         commonDepartmentId || "all",
         freezeOneHSlots ? "freeze-1h" : "rollover-1h",
+        shortWeek ? "short" : "full",
       ].join("|")
-      const cached = COMMON_VIEW_CACHE.get(cacheKey)
+      const cached = bypassCache ? undefined : COMMON_VIEW_CACHE.get(cacheKey)
       if (cached) {
         applyCommonViewPayload(cached.payload)
       }
       const headers: Record<string, string> = {}
       if (cached?.etag) headers["If-None-Match"] = cached.etag
+      if (bypassCache) headers["Cache-Control"] = "no-cache"
       const deptParam = commonDepartmentId
         ? `&department_id=${encodeURIComponent(commonDepartmentId)}`
         : "&include_all_departments=true"
@@ -3486,12 +3595,28 @@ export default function CommonViewPage() {
         return false
       }
       const payload = (await res.json()) as CommonViewPayload
+      if (shortWeek && payload.items.important?.length) {
+        // Older API versions omit the project ID from the weekly task buckets.
+        const missingProject = payload.items.important.filter((item) => item.project_id === undefined)
+        const taskIds = [...new Set(missingProject.map((item) => item.task_id || item.taskId).filter((id): id is string => Boolean(id)))]
+        const projectsByTask = new Map<string, string | null>()
+        await Promise.allSettled(taskIds.map(async (id) => {
+          const taskRes = await apiFetch(`/tasks/${encodeURIComponent(id)}`)
+          if (taskRes?.ok) {
+            const task = (await taskRes.json()) as Task
+            projectsByTask.set(id, task.project_id ?? null)
+          }
+        }))
+        for (const item of missingProject) {
+          item.project_id = projectsByTask.get(item.task_id || item.taskId || "")
+        }
+      }
       const etag = res.headers.get("ETag")
       COMMON_VIEW_CACHE.set(cacheKey, { etag, payload, cachedAt: Date.now() })
       applyCommonViewPayload(payload)
       return true
     },
-    [apiFetch, applyCommonViewPayload, user?.department_id, user?.role, commonDepartmentId, freezeOneHSlots]
+    [apiFetch, applyCommonViewPayload, user?.department_id, user?.role, commonDepartmentId, freezeOneHSlots, shortWeek]
   )
 
   // Load data on mount
@@ -3552,6 +3677,7 @@ export default function CommonViewPage() {
             }
           }
         }
+        if (mounted) setShortTaskAudit(null)
         const weekStartIso = toISODate(weekStart)
         const weekEndIso = toISODate(addDays(weekStart, 6))
         const weekDates = getWeekdays(weekStart).map(toISODate)
@@ -3671,7 +3797,8 @@ export default function CommonViewPage() {
             if (!user) {
               user = loadedUsers.find((u) => u.id === e.created_by_user_id)
             }
-            if (commonDepartmentId && user?.department_id && user.department_id !== commonDepartmentId) {
+            const isGlobalHoliday = e.category === "PX Holiday" || e.category === "External Holiday"
+            if (!isGlobalHoliday && commonDepartmentId && user?.department_id && user.department_id !== commonDepartmentId) {
               continue
             }
             const personName = user?.full_name || user?.username || e.title || "Unknown"
@@ -3736,6 +3863,17 @@ export default function CommonViewPage() {
                 to,
                 note: note || undefined,
                 userId: e.assigned_to_user_id || e.created_by_user_id || undefined,
+              })
+            } else if (e.category === "PX Holiday") {
+              allData.leave.push({
+                entryId: e.calendar_synced ? undefined : e.id,
+                person: ALL_USERS_INITIALS,
+                startDate: date,
+                endDate: date,
+                fullDay: true,
+                note: [`Festë PX · ${e.title}`, e.description].filter(Boolean).join(" — "),
+                isAllUsers: true,
+                isPxHoliday: true,
               })
             } else if (e.category === "Annual Leave") {
               // Parse leave information from description
@@ -3814,7 +3952,7 @@ export default function CommonViewPage() {
               })
             } else if (e.category === "External Holiday") {
               allData.externalHoliday.push({
-                entryId: e.id,
+                entryId: e.calendar_synced ? undefined : e.id,
                 title: e.title,
                 date,
                 note: e.description || undefined,
@@ -4023,6 +4161,7 @@ export default function CommonViewPage() {
               if (t.is_1h_report || !hasTaskRow) {
                 const task: OneHItem = {
                   taskId: t.id,
+                  projectId: t.project_id || undefined,
                   title: t.title,
                   person: assigneeLabel,
                   assignees: assigneeNames,
@@ -4525,6 +4664,10 @@ export default function CommonViewPage() {
         return
       }
       await reloadMeetingLists()
+      if (!commonViewAggregateEnabled || !(await fetchCommonViewStage(toISODate(weekStart), ["entries"], true))) {
+        window.location.reload()
+        return
+      }
       if (showFeedback) {
         toast.success("Microsoft Calendar synchronized.")
       }
@@ -4534,7 +4677,7 @@ export default function CommonViewPage() {
     } finally {
       setSyncingExternalCalendar(false)
     }
-  }, [apiFetch, reloadMeetingLists])
+  }, [apiFetch, commonViewAggregateEnabled, fetchCommonViewStage, reloadMeetingLists, weekStart])
 
   React.useEffect(() => {
     if (!externalMeetingsOpen) return
@@ -4563,19 +4706,6 @@ export default function CommonViewPage() {
 
   // Filter helpers
   const inSelectedDates = (dateStr: string) => !selectedDates.size || selectedDates.has(dateStr)
-  const leaveCovers = (leave: LeaveItem, dateStr: string) => {
-    return dateStr >= leave.startDate && dateStr <= leave.endDate
-  }
-  const isDateFullyCovered = (dateStr: string) => {
-    const activeUserIds = users.filter((u) => u.is_active).map((u) => u.id)
-    if (!activeUserIds.length) return false
-    const coveredUsers = new Set(
-      commonData.leave
-        .filter((x) => x.userId && leaveCovers(x, dateStr))
-        .map((x) => x.userId as string)
-    )
-    return coveredUsers.size >= activeUserIds.length
-  }
   const canReorderFastTask = React.useCallback(
     (entry: FastTaskEntry | SwimlaneCell) =>
       Boolean(entry.taskId && entry.userId && !entry.isDone && (isAdmin || isManager || entry.userId === userId)),
@@ -4774,20 +4904,10 @@ export default function CommonViewPage() {
   // Filtered data
   const filtered = React.useMemo(() => {
     const datesToUse = selectedDates.size ? Array.from(selectedDates) : weekISOs
-    const activeUserIds = users.filter((u) => u.is_active).map((u) => u.id)
-    const fullyCoveredDates = new Set<string>()
-    if (activeUserIds.length) {
-      for (const dateStr of datesToUse) {
-        const coveredUsers = new Set(
-          commonData.leave
-            .filter((x) => x.userId && leaveCovers(x, dateStr))
-            .map((x) => x.userId as string)
-        )
-        if (coveredUsers.size >= activeUserIds.length) {
-          fullyCoveredDates.add(dateStr)
-        }
-      }
-    }
+    const activeUserCount = users.filter((u) => u.is_active).length
+    const fullyCoveredDates = new Set(datesToUse.filter((date) =>
+      isFullTeamLeaveOnDate(commonData.leave, date, activeUserCount)
+    ))
 
     // Match 1H SHTYPI: explicit full-day leave or a PV/MUNG range covering
     // 08:00-16:00 hides the user's work for that date.
@@ -5086,12 +5206,14 @@ export default function CommonViewPage() {
     const datesToUse = selectedDates.size ? Array.from(selectedDates) : weekISOs
     const byDate = new Map<string, LeaveItem>()
     for (const iso of datesToUse) {
-      const matching = commonData.leave.find((x) => x.isAllUsers && leaveCovers(x, iso))
+      const matching =
+        commonData.leave.find((x) => x.isPxHoliday && leaveCovers(x, iso)) ??
+        commonData.leave.find((x) => x.isAllUsers && leaveCovers(x, iso))
       if (!matching) continue
       byDate.set(iso, {
         ...matching,
         person: ALL_USERS_INITIALS,
-        entryId: undefined,
+        entryId: matching.isPxHoliday ? matching.entryId : undefined,
         startDate: iso,
         endDate: iso,
       })
@@ -5317,6 +5439,7 @@ export default function CommonViewPage() {
   }
 
   const selectWeek = (weekStartDate: Date, short = false) => {
+    setShortTaskAuditOpen(false)
     const targetWeekIso = toISODate(weekStartDate)
     if (toISODate(weekStart) !== targetWeekIso) {
       setDataLoaded(false)
@@ -5329,6 +5452,7 @@ export default function CommonViewPage() {
   }
 
   const selectToday = () => {
+    setShortTaskAuditOpen(false)
     setShortWeek(false)
     const today = new Date()
     const todayMonday = getMonday(today)
@@ -6057,11 +6181,18 @@ export default function CommonViewPage() {
     }
 
     const renderCellLines = (rowId: CommonType, iso: string) => {
+      if (shortWeek && rowId === "priority") {
+        const projectRow = weekTableRows.find(({ row }) => row.id === "shortProject")
+        return (projectRow?.dayEntries[iso] as OneHItem[] | undefined ?? []).map((entry, index) =>
+          [`${index + 1}. ${exportTaskTitle(entry.title)}${assigneesSuffix(entry)}`,
+            productsForTask(entry, iso)].filter(Boolean).join(" · ")
+        )
+      }
       const dayData = dataByDay[iso]
       if (!dayData) return []
       if (rowId === "waitingConfirmation") {
         return dayData.waitingConfirmation.map((entry, index) =>
-          `${index + 1}. [${confirmationAssigneeLabel(entry)}] ${exportTaskTitle(entry.title)}${assigneesSuffix(entry)}`
+          `${index + 1}. [${confirmationAssigneeLabel(entry)}] ${exportTaskTitle(entry.title)}${assigneesSuffix(entry)}${productSuffix(entry, iso)}`
         )
       }
       const entries =
@@ -6124,12 +6255,12 @@ export default function CommonViewPage() {
       }
       if (rowId === "waitingClient" || rowId === "paused") {
         return (entries as FastTaskEntry[]).map(
-          (e, idx: number) => `${markerCommentPrefix(e)}${idx + 1}. ${exportTaskTitle(e.title)}${e.pauseLabel ? ` ${e.pauseLabel}` : ""}${assigneesSuffix(e)}`
+          (e, idx: number) => `${markerCommentPrefix(e)}${idx + 1}. ${exportTaskTitle(e.title)}${e.pauseLabel ? ` ${e.pauseLabel}` : ""}${assigneesSuffix(e)}${productSuffix(e, iso)}`
         )
       }
       if (rowId === "blocked") {
         return (entries as BlockedItem[]).map(
-          (e) => `${markerCommentPrefix(e)}${getFastTaskDisplayNumber(entries as FastTaskEntry[], e)}. ${exportTaskTitle(e.title)}${assigneesSuffix(e)}`
+          (e) => `${markerCommentPrefix(e)}${getFastTaskDisplayNumber(entries as FastTaskEntry[], e)}. ${exportTaskTitle(e.title)}${assigneesSuffix(e)}${productSuffix(e, iso)}`
         )
       }
       if (isOneHSlotRowId(rowId) || rowId === "r1") {
@@ -6143,14 +6274,14 @@ export default function CommonViewPage() {
                     ? `(${getOneHMarkerLabel((e as OneHItem).oneHMarker)})`
                     : `[${getOneHMarkerLabel((e as OneHItem).oneHMarker)}]`} `
                 : ""
-            }${exportTaskTitle(e.title)}${assigneesSuffix(e)}`
+            }${exportTaskTitle(e.title)}${assigneesSuffix(e)}${productSuffix(e, iso)}`
         )
       }
       if (isPersonalRowId(rowId)) {
         return (entries as PersonalItem[]).map(
           (e) => `${markerCommentPrefix(e)}${getFastTaskDisplayNumber(entries as FastTaskEntry[], e)}. `
             + `[${getCommonTaskPeriodLabel(e.finishPeriod)}] ${isWaitingConfirmationTask(e) ? "[WFC INT] " : ""}`
-            + `${exportTaskTitle(e.title)}${assigneesSuffix(e)}`
+            + `${exportTaskTitle(e.title)}${assigneesSuffix(e)}${productSuffix(e, iso)}`
         )
       }
       if (rowId === "external") {
@@ -6178,7 +6309,12 @@ export default function CommonViewPage() {
       return []
     }
 
-    const visibleRows = swimlaneRows.filter((row) => row.id !== "personalPX" && showCard(row.id, row.items.length))
+    const visibleRows = swimlaneRows.filter((row) =>
+      row.id !== "personalPX" && (!shortWeek || row.id !== "paused") &&
+      (shortWeek && row.id === "priority"
+        ? weekTableRows.some(({ row: shortRow }) => shortRow.id === "shortProject")
+        : showCard(row.id, row.items.length))
+    )
     const columns = ["NR", "LLOJI", ...exportISOs.map((iso) => `${getDayCode(fromISODate(iso))} = ${formatDateHuman(iso)}`)]
     const rows = visibleRows.map((row, rowIndex) => [
       String(rowIndex + 1),
@@ -6422,7 +6558,24 @@ export default function CommonViewPage() {
 
     try {
       setFormError("")
-      if ((formType === "late" || formType === "absent") && formDate && isDateFullyCovered(formDate)) {
+      if (formType === "pxHoliday") {
+        const start = fromDDMMYYYY(formDateDisplay)
+        const end = fromDDMMYYYY(formEndDateDisplay)
+        if (!start || toISODate(fromISODate(start)) !== start) {
+          setFormError("Enter a valid Date.")
+          return
+        }
+        if (formEndDateDisplay && (!end || toISODate(fromISODate(end)) !== end)) {
+          setFormError("Enter a valid Until date.")
+          return
+        }
+        if (end && end < start) {
+          setFormError("Until must be on or after Date.")
+          return
+        }
+      }
+      if ((formType === "late" || formType === "absent") && formDate &&
+          isFullTeamLeaveOnDate(commonData.leave, formDate, users.filter((u) => u.is_active).length)) {
         setFormError("All users are on leave for this date, so VONS/MUNG entries are hidden.")
         return
       }
@@ -6430,6 +6583,7 @@ export default function CommonViewPage() {
       if (formType === "late") category = "Delays"
       else if (formType === "absent") category = "Absences"
       else if (formType === "leave") category = "Annual Leave"
+      else if (formType === "pxHoliday") category = "PX Holiday"
       else if (formType === "externalHoliday") category = "External Holiday"
       else if (formType === "problem") category = "Problems"
       else category = "Requests"
@@ -6438,7 +6592,7 @@ export default function CommonViewPage() {
 
       // Find the user by name if person is selected
       let assignedUserId: string | null = null
-      if (formPerson && formType !== "feedback" && formType !== "externalHoliday" && !isAllUsersLeave) {
+      if (formPerson && formType !== "feedback" && !formIsHoliday && !isAllUsersLeave) {
         const selectedUser = users.find(
           (u) =>
             u.full_name === formPerson ||
@@ -6477,7 +6631,7 @@ export default function CommonViewPage() {
       }
       
       // Add date information
-      if (formDate && formType !== "leave" && formType !== "feedback" && formType !== "problem" && formType !== "externalHoliday") {
+      if (formDate && formType !== "leave" && formType !== "feedback" && formType !== "problem" && !formIsHoliday) {
         description = description ? `${description}\nDate: ${formDate}` : `Date: ${formDate}`
       }
       if (formType === "feedback" || formType === "problem") {
@@ -6545,13 +6699,19 @@ export default function CommonViewPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             category,
-            title: formType === "feedback" || formType === "problem" || formType === "externalHoliday" ? formTitle : formPerson || "Untitled",
+            title: formType === "feedback" || formType === "problem" || formIsHoliday ? formTitle : formPerson || "Untitled",
             description: description || null,
             entry_date: formType === "feedback" || formType === "problem" ? null : formDate || null,
-            assigned_to_user_id: formType === "externalHoliday" ? null : assignedUserId || null,
+            end_date: formType === "pxHoliday" && formEndDate ? formEndDate : undefined,
+            assigned_to_user_id: assignedUserId || null,
           }),
         })
 
+        if (formIsHoliday && !res.ok) {
+          const body = await res.json().catch(() => null)
+          setFormError(typeof body?.detail === "string" ? body.detail : "Could not save the holiday.")
+          return
+        }
         if (res.ok) {
           if (options.movePvTasks && pendingPvTaskShift) {
             const result = await movePvAffectedTasks(pendingPvTaskShift)
@@ -6568,6 +6728,7 @@ export default function CommonViewPage() {
       closeModal()
     } catch (err) {
       console.error("Failed to submit form", err)
+      if (formIsHoliday) setFormError("Could not save the holiday.")
     } finally {
       setIsSavingEntry(false)
     }
@@ -6634,14 +6795,14 @@ export default function CommonViewPage() {
         const entryIdsMarked = Array.from(
           new Set(
             commonData.leave
-              .filter((x) => x.isAllUsers && x.entryId && leaveCovers(x, dayIso))
+              .filter((x) => !x.isPxHoliday && x.isAllUsers && x.entryId && leaveCovers(x, dayIso))
               .map((x) => x.entryId as string)
           )
         )
         const entryIdsFallback = Array.from(
           new Set(
             commonData.leave
-              .filter((x) => x.entryId && leaveCovers(x, dayIso))
+              .filter((x) => !x.isPxHoliday && x.entryId && leaveCovers(x, dayIso))
               .map((x) => x.entryId as string)
           )
         )
@@ -7521,11 +7682,6 @@ export default function CommonViewPage() {
             addConflict(participant, `Vonesë — deri në ${late.until || "09:00"}`)
           }
         }
-        for (const holiday of commonData.externalHoliday) {
-          if (holiday.date === targetDate) {
-            addConflict(participant, `Festë zyrtare — ${holiday.title}`)
-          }
-        }
       }
 
       const meetingsToCheck = [
@@ -7593,7 +7749,6 @@ export default function CommonViewPage() {
     },
     [
       commonData.absent,
-      commonData.externalHoliday,
       commonData.late,
       commonData.leave,
       externalMeetings,
@@ -8080,6 +8235,8 @@ export default function CommonViewPage() {
     problem: "Probleme",
     feedback: "Feedback Note",
     priority: "Projektet me prioritet- qe kane taska",
+    important: "Detyra me !!! ose me afat të rëndësishëm pa rresht tjetër në Common View Short.",
+    shortProject: "Detyra projekti me 08:00, DL ose !!!.",
     diamond: "Review-t e përfunduara me diamant",
     bz: "Barazime - AM: 08:00-09:00/ 10:00-10:30/ 11:30-12:15 / PM:13:30-14:00/ 14:30-15:00 (VETEM PER URGJENCA)",
   }
@@ -8337,7 +8494,7 @@ export default function CommonViewPage() {
       acc.push({
         ...x,
         person: ALL_USERS_INITIALS,
-        entryId: undefined,
+        entryId: x.isPxHoliday ? x.entryId : undefined,
       })
       return acc
     }, [] as LeaveItem[])
@@ -8359,7 +8516,7 @@ export default function CommonViewPage() {
       )
     )
     for (const item of syntheticAllUsers) {
-      const key = [item.startDate, item.endDate, "1", "", "", "", item.person].join("|")
+      const key = [item.startDate, item.endDate, "1", "", "", item.note || "", item.person].join("|")
       if (syntheticKeys.has(key)) continue
       syntheticKeys.add(key)
       leaveSource.push(item)
@@ -8373,8 +8530,8 @@ export default function CommonViewPage() {
         ? "Full day"
         : `${x.from || ""}${x.from && x.to ? "-" : ""}${x.to || ""}`.trim()
       return {
-        title: x.person,
-        subtitle: `${dateLabel} - ${timeLabel}${x.note ? ` - ${x.note}` : ""}`,
+        title: x.isPxHoliday ? x.note || "Festë PX" : x.person,
+        subtitle: `${dateLabel} - ${timeLabel}${!x.isPxHoliday && x.note ? ` - ${x.note}` : ""}`,
         dateLabel,
         accentClass: "swimlane-accent leave",
         entryId: x.entryId,
@@ -8513,6 +8670,7 @@ export default function CommonViewPage() {
       title: x.title,
       meetingTimeLabel: formatTimeLabel(x.time) || undefined,
       isCalendarMeeting: Boolean(x.calendarImported),
+      isMeetingBlock: hasOutlookBlockCategory(x.calendarCategories),
       subtitle: x.department || "Department TBD",
       dateLabel: formatDateHuman(x.date),
       accentClass: [
@@ -8542,6 +8700,7 @@ export default function CommonViewPage() {
       meetingTimeLabel: formatTimeLabel(x.time) || undefined,
       isManualInternalMeeting: isManualInternalMeeting(x),
       isCalendarMeeting: isCalendarLinkedInternalMeeting(x),
+      isMeetingBlock: internalMeetingLegendTone(x) === "outlook-block",
       subtitle: x.department || "Department TBD",
       dateLabel: formatDateHuman(x.date),
       accentClass: [
@@ -9039,6 +9198,7 @@ export default function CommonViewPage() {
       waitingConfirmation: PersonalItem[]
       blocked: BlockedItem[]
       oneH: OneHItem[]
+      important: OneHItem[]
       personal: PersonalItem[]
       external: ExternalItem[]
       internal: InternalItem[]
@@ -9071,7 +9231,7 @@ export default function CommonViewPage() {
       ...important,
     ]
     const waitingClient = taskRowSources.filter((entry) => isWaitingClientTask(entry) && !isPausedCommonTask(entry))
-    const paused = [...taskRowSources, ...waitingConfirmation].filter(isPausedCommonTask)
+    const paused = shortWeek ? [] : [...taskRowSources, ...waitingConfirmation].filter(isPausedCommonTask)
     
     weekISOs.forEach((iso) => {
       if (filtered.fullyCoveredDates.has(iso)) {
@@ -9094,6 +9254,7 @@ export default function CommonViewPage() {
           waitingConfirmation: [],
           blocked: [],
           oneH: [],
+          important: [],
           personal: [],
           external: [],
           internal: [],
@@ -9117,6 +9278,10 @@ export default function CommonViewPage() {
         waitingConfirmation: sortTasksByOrder(waitingConfirmation.filter((entry) => entry.date === iso && !isPausedCommonTask(entry)), false),
         blocked: sortTasksByOrder(blocked.filter((x) => x.date === iso && !isPausedCommonTask(x) && !isWaitingClientTask(x)), false, true),
         oneH: shortWeek ? dailyOneH.sort(compareShortWeekOneH) : sortTasksByOrder(dailyOneH, false),
+        important: sortTasksByOrder(important.filter((entry) =>
+          entry.date === iso && (entry.projectId || isShortWeekGoalOrDeadline(entry)) &&
+          !isPausedCommonTask(entry) && !isWaitingClientTask(entry)
+        ), false),
         personal: sortTasksByOrder(personal.filter((x) => x.date === iso && !isPausedCommonTask(x) && !isWaitingClientTask(x)), false),
         external: sortByTime(filtered.external.filter((x) => x.date === iso), (x) => x.time, (x) => x.title),
         internal: sortByTime(filtered.internal.filter((x) => x.date === iso), (x) => x.time, (x) => x.title),
@@ -9434,6 +9599,7 @@ export default function CommonViewPage() {
                       <div className="single-day-print-task-content">
                         <div>
                           {chunkIndex * 6 + cellIndex + 1}.{" "}
+                          <MeetingBlockBadge show={Boolean(item.isMeetingBlock)} />
                           {item.isPaused && <TaskPauseBadge reportLabel={item.pauseLabel} />}
                           {row.id === "waitingConfirmation" ? renderWfcIndicator(item, true) : null}
                           {renderWfcText(
@@ -9462,10 +9628,13 @@ export default function CommonViewPage() {
         })
       })
 
+  const otherTasksRow: SwimlaneRow = { id: "important", label: "Detyra të tjera", count: 0, headerClass: "", badgeClass: "", items: [] }
+  const shortProjectRow: SwimlaneRow = { ...otherTasksRow, id: "shortProject", label: "PRJK" }
   const weekTableRows = tableDataByDay
-    ? orderCommonRowsForPrint(swimlaneRows).flatMap<{ row: SwimlaneRow; dayEntries: Record<string, CommonWeekTableEntry[]> }>((row) => {
-      if (shortWeek && (!isFastTaskRowId(row.id) || row.id === "personalPX")) return []
-      const shortRowWithDerivedCount = shortWeek && (row.id === "paused" || row.id === "waitingClient")
+    ? orderCommonRowsForPrint(shortWeek ? [...swimlaneRows, shortProjectRow, otherTasksRow] : swimlaneRows).flatMap<{ row: SwimlaneRow; dayEntries: Record<string, CommonWeekTableEntry[]> }>((row) => {
+      const shortExtraTaskRow = row.id === "important" || row.id === "shortProject"
+      if (shortWeek && (row.id === "paused" || (!isFastTaskRowId(row.id) && !shortExtraTaskRow))) return []
+      const shortRowWithDerivedCount = shortWeek && (row.id === "waitingClient" || shortExtraTaskRow)
       if (!shortRowWithDerivedCount && !showCard(row.id, row.items.length)) return []
       if (!shortWeek && collapsedWeekRows.has(row.id)) return [{ row, dayEntries: {} }]
       const includeOneH = typeFilters.size === 0 || typeFilters.has("oneH")
@@ -9494,11 +9663,13 @@ export default function CommonViewPage() {
           dayEntries[iso] = mergePrintTaskEntries(row.id, slotEntries, true)
         }
         else if (row.id === "r1") dayEntries[iso] = includeR1 ? mergePrintTaskEntries(row.id, dayData?.r1 || [], true) : []
+        else if (shortExtraTaskRow) {
+          const tasks = (dayData?.important || []).filter((entry) => Boolean(entry.projectId) === (row.id === "shortProject"))
+          dayEntries[iso] = mergePrintTaskEntries(row.id, tasks, true)
+        }
         else if (isPersonalRowId(row.id)) {
-          dayEntries[iso] = mergePrintTaskEntries(
-            row.id,
-            personalTasksForRow(dayData?.personal || [], row.id), true
-          )
+          const tasks = personalTasksForRow(dayData?.personal || [], row.id)
+          dayEntries[iso] = mergePrintTaskEntries(row.id, shortWeek && row.id === "personalPX" ? tasks.filter(isShortWeekGoalOrDeadline) : tasks, true)
         }
         else if (row.id === "external") dayEntries[iso] = dayData?.external || []
         else if (row.id === "internal") dayEntries[iso] = dayData?.internal || []
@@ -9512,6 +9683,54 @@ export default function CommonViewPage() {
       return [{ row, dayEntries }]
     })
     : []
+
+  const audit = shortWeek && allDaysSelected && dataLoaded && shortTaskAudit?.week === weekISOs[0] ? shortTaskAudit : null
+  const missingShortTasks = new Map<string, { task: ShortTaskCandidate; badges: Set<string>; dates: Map<string, string> }>()
+  if (audit) {
+    const taskDay = (id: string, day: string) => `${id}:${day}`
+    const visible = new Set<string>()
+    for (const { dayEntries } of weekTableRows) {
+      for (const [day, entries] of Object.entries(dayEntries)) {
+        for (const entry of entries) {
+          const ids = "groupedTaskIds" in entry ? entry.groupedTaskIds : undefined
+          for (const id of ids ?? ("taskId" in entry && entry.taskId ? [entry.taskId] : [])) {
+            visible.add(taskDay(id, day))
+          }
+        }
+      }
+    }
+    const indexTasks = (data: typeof filtered | typeof commonData) => {
+      const entries = new Map<string, FastTaskEntry>()
+      for (const item of [...data.blocked, ...data.oneH, ...data.personal, ...data.r1, ...data.waitingConfirmation, ...data.important]) {
+        if (item.taskId) entries.set(taskDay(item.taskId, item.date), item)
+      }
+      return entries
+    }
+    const raw = indexTasks(commonData)
+    const afterFilters = indexTasks(filtered)
+    for (const candidate of audit.candidates) {
+      const key = taskDay(candidate.task_id, candidate.date)
+      if (visible.has(key)) continue
+      const source = raw.get(key)
+      if (candidate.is_paused || (source && isPausedCommonTask(source))) continue
+      const markers = splitTaskMarkers(candidate.marker)
+      const isWeeklyGoal = markers.includes("CLIENT_URGENT")
+      if (!(candidate.eight_am || candidate.deadline || isWeeklyGoal)) continue
+      const reason = source && (!afterFilters.has(key) || typeFilters.size > 0)
+        ? "Fshehur nga filtrat ose disponueshmëria"
+        : "Përjashtuar nga rregullat e rreshtave Short"
+      let missing = missingShortTasks.get(candidate.task_id)
+      if (!missing) {
+        missing = { task: candidate, badges: new Set(), dates: new Map() }
+        missingShortTasks.set(candidate.task_id, missing)
+      }
+      missing.dates.set(candidate.date, reason)
+      if (candidate.eight_am) missing.badges.add("08:00")
+      if (candidate.deadline) missing.badges.add("DL")
+      if (isWeeklyGoal) missing.badges.add("!!!")
+    }
+  }
+  const showMissingShortTasks = shortTaskAuditOpen && missingShortTasks.size > 0
 
   return (
     <div
@@ -9694,6 +9913,7 @@ export default function CommonViewPage() {
         }
 
         .no-print { display: inline-flex; }
+        @media screen { .short-task-audit.no-print { display: block; } }
         .print-scale-hint {
           font-size: 11px;
           color: #475569;
@@ -9733,6 +9953,12 @@ export default function CommonViewPage() {
           }
           .no-print { display: none !important; }
           .hide-in-print { display: none !important; }
+          .task-group-print-symbol {
+            color: #dc2626 !important;
+            font-weight: 900;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
           .swimlane-delete,
           .swimlane-review-btn { display: none !important; }
           .week-table-delete { display: none !important; }
@@ -10342,6 +10568,66 @@ export default function CommonViewPage() {
           background: #ffffff;
           border-bottom: 1px solid #e2e8f0;
           box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+        }
+        .short-week-task-legend {
+          display: grid;
+          gap: 4px;
+          padding: 5px 8px 0;
+          font-size: 11px;
+          font-weight: 600;
+          line-height: 1.3;
+          letter-spacing: normal;
+          text-transform: none;
+        }
+        .short-week-legend-row,
+        .short-week-legend-row > ul {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          flex-wrap: wrap;
+          gap: 4px 6px;
+        }
+        .short-week-legend-row > ul {
+          margin: 0;
+          padding: 0;
+          list-style: none;
+        }
+        .short-week-legend-row li {
+          padding: 2px 8px;
+          border: 1px solid color-mix(in srgb, var(--short-legend-accent) 42%, var(--short-legend-bg));
+          border-radius: 999px;
+          background: var(--short-legend-bg);
+          color: var(--short-legend-text);
+        }
+        .short-legend-always {
+          --short-legend-bg: var(--blocked-bg);
+          --short-legend-accent: var(--blocked-accent);
+          --short-legend-text: #9f1239;
+        }
+        .short-legend-markers {
+          --short-legend-bg: var(--oneh-bg);
+          --short-legend-accent: var(--oneh-accent);
+          --short-legend-text: #075985;
+        }
+        .short-week-marker-badges {
+          display: inline-flex;
+          align-items: center;
+          gap: 3px;
+          vertical-align: middle;
+        }
+        .short-week-marker-badges > span {
+          margin: 0;
+          height: auto;
+          padding: 1px 4px;
+          font-size: inherit;
+          line-height: 1.1;
+        }
+        .short-week-card-marker {
+          border: 1px solid #93c5fd;
+          border-radius: 4px;
+          background: #eff6ff;
+          color: #dc2626;
+          font-weight: 900;
         }
         .meeting-panel {
           margin: 16px 24px 0;
@@ -12580,6 +12866,12 @@ export default function CommonViewPage() {
             page-break-after: avoid;
             margin-bottom: 6px;
           }
+          .print-header .short-week-task-legend {
+            grid-column: 1 / -1;
+            font-size: 9px;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
           .week-table {
             page-break-inside: auto;
             table-layout: fixed;
@@ -12599,6 +12891,9 @@ export default function CommonViewPage() {
           }
           .common-view-week-short .week-table tbody tr {
             break-inside: auto;
+          }
+          .week-table-row.short-personal-px {
+            display: none !important;
           }
           .week-table th,
           .week-table td {
@@ -12873,7 +13168,15 @@ export default function CommonViewPage() {
         }
         .week-table-entry.personal-ga-task.repeat-task-muted,
         .week-table-view.neutral-all-days .week-table-entry.personal-ga-task.repeat-task-muted {
-          color: #9ca3af !important;
+          color: #4c3a61 !important;
+        }
+        .week-table-entry.personal-ga-task.repeat-task-muted :is(
+          .week-table-avatar, .period-indicator, .time-indicator
+        ) {
+          color: #4c3a61;
+        }
+        .week-table-entry.personal-ga-task:not(.repeat-task-muted) .week-table-personal-task-title {
+          font-weight: 600;
         }
 
         /* Modern Toolbar */
@@ -13587,11 +13890,11 @@ export default function CommonViewPage() {
               className="btn-outline no-print"
               type="button"
               onClick={handleExportExcel}
-              disabled={exportingExcel}
+              disabled={exportingExcel || !productLabelsReady}
             >
               {exportingExcel ? "Exporting..." : "Export Excel"}
             </button>
-            <button className="btn-primary no-print" type="button" onClick={() => void handlePrint()} disabled={printingToday}>
+            <button className="btn-primary no-print" type="button" onClick={() => void handlePrint()} disabled={printingToday || (allDaysSelected && !productLabelsReady)}>
               {printingToday ? "Preparing print..." : "Print"}
             </button>
             <button
@@ -15730,7 +16033,10 @@ export default function CommonViewPage() {
                           <>
                             <div className="external-meeting-card-header">
                               <div className="external-meeting-card-copy">
-                                <div className="external-meeting-title">{meeting.title || "External meeting"}</div>
+                                <div className="external-meeting-title">
+                                  <MeetingBlockBadge show={hasOutlookBlockCategory(meeting.calendar_categories)} />
+                                  {meeting.title || "External meeting"}
+                                </div>
                                 {meeting.calendar_imported ? (
                                   <div className="external-meeting-meta">
                                     <span>{meeting.calendar_sync_status === "cancelled" ? "Cancelled in Outlook" : "Microsoft Calendar"}</span>
@@ -15881,6 +16187,7 @@ export default function CommonViewPage() {
 
       <MeetingDetailsDialog
         meeting={activeMeetingDetails}
+        isMeetingBlock={activeMeetingDetails ? isListedMeetingBlock(activeMeetingDetails, externalMeetings) : false}
         users={users}
         canEdit={activeMeetingDetails ? canManageMeetingParticipants(activeMeetingDetails) : false}
         saving={savingMeetingDetails}
@@ -16543,6 +16850,7 @@ export default function CommonViewPage() {
                               <div className="external-meeting-card-copy">
                                 <div className="external-meeting-title">
                                   {relation ? <span className="meeting-relation-badge" style={{ marginRight: "6px" }} title={`${relation === "PARA" ? "Para" : "Pas"} takimit extern`}>{relation}</span> : null}
+                                  <MeetingBlockBadge show={isListedMeetingBlock(meeting, externalMeetings)} />
                                   {meeting.title || "Internal meeting"}
                                 </div>
                                 <div className="external-meeting-meta">
@@ -16633,7 +16941,50 @@ export default function CommonViewPage() {
       ) : null}
 
       <div className="view-container" aria-busy={!dataLoaded}>
-        <div className="common-view-title">PERMBLEDHJA - COMMON VIEW{shortWeek ? " SHORT" : ""}</div>
+        {shortWeek && allDaysSelected ? (
+          <section aria-label="Kontrolli i detyrave Short" className="short-task-audit no-print mb-2">
+            <div className="flex justify-end" aria-live="polite">
+              <button
+                type="button"
+                aria-expanded={showMissingShortTasks}
+                aria-controls="short-task-audit-results"
+                disabled={missingShortTasks.size === 0}
+                onClick={() => setShortTaskAuditOpen(open => !open)}
+                className={`rounded-md border px-3 py-1 text-xs font-semibold ${
+                  missingShortTasks.size
+                    ? "cursor-pointer border-amber-500/50 text-amber-700 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-950"
+                    : "border-border text-muted-foreground"
+                }`}
+              >
+                {!dataLoaded ? "Duke kontrolluar detyrat…" : !audit ? "Kontrolli i detyrave nuk është i disponueshëm"
+                  : missingShortTasks.size ? `${missingShortTasks.size} ${missingShortTasks.size === 1 ? "detyrë" : "detyra"} pa dalë${audit.incomplete ? " · kontroll i pjesshëm" : ""}`
+                  : audit.incomplete ? "Kontrolli i detyrave është i pjesshëm"
+                  : "✓ Të gjitha detyrat e kontrolluara kanë dalë"}
+                {missingShortTasks.size > 0 && <span aria-hidden="true" className="ml-2">{showMissingShortTasks ? "▴" : "▾"}</span>}
+              </button>
+            </div>
+            <ul id="short-task-audit-results" hidden={!showMissingShortTasks} className="mt-2 max-h-60 divide-y overflow-y-auto rounded-md border bg-background text-sm">
+              {showMissingShortTasks && [...missingShortTasks.values()].sort((a, b) => a.task.title.localeCompare(b.task.title, "sq")).map(({ task, badges, dates }) => (
+                <li key={task.task_id} className="grid gap-1 px-3 py-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:gap-3">
+                  <div className="min-w-0">
+                    <Link href={`/tasks/${task.task_id}`} className="font-medium underline underline-offset-2 [overflow-wrap:anywhere]">{getPlainMarkedText(task.title)}</Link>
+                    <span className="ml-2 text-xs text-muted-foreground">{task.person}</span>
+                    <span className="ml-2 font-semibold text-amber-700 dark:text-amber-300">{[...badges].join(" · ")}</span>
+                  </div>
+                  <ul className="text-xs text-muted-foreground">
+                    {[...dates].sort(([a], [b]) => a.localeCompare(b)).map(([day, reason]) => (
+                      <li key={day}>{formatDateHuman(day)} · {reason}</li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+        <div className="common-view-title">
+          PERMBLEDHJA - COMMON VIEW{shortWeek ? " SHORT" : ""}
+          {shortWeek && allDaysSelected ? <ShortWeekTaskLegend /> : null}
+        </div>
         {!dataLoaded ? (
           <div className="common-view-loading no-print" role="status" aria-live="polite">
             <span className="common-view-loading-spinner" aria-hidden="true" />
@@ -16649,6 +17000,7 @@ export default function CommonViewPage() {
               <div className="print-datetime">
                 {formatDateTimeDMY(printedAt)}
               </div>
+              {shortWeek ? <ShortWeekTaskLegend /> : null}
             </div>
             <table className="week-table" data-task-pause-cards>
               <thead>
@@ -16718,7 +17070,7 @@ export default function CommonViewPage() {
                       if (rowId === "r1") return "r1"
                       if (rowId === "problem") return "problem"
                       if (rowId === "feedback") return "feedback"
-                      if (rowId === "priority") return "priority"
+                      if (rowId === "priority" || rowId === "shortProject") return "priority"
                       if (rowId === "diamond") return "diamond"
                       return ""
                     }
@@ -16729,8 +17081,10 @@ export default function CommonViewPage() {
                       if (entries.length === 0) return null
                       const renderWeekTaskMarkers = (entry: FastTaskEntry) => {
                         const source = tableDataByDay?.[iso]
-                        const originals = row.id === "paused" || row.id === "waitingConfirmation"
-                          ? source?.[row.id] || []
+                        const originals = row.id === "important" || row.id === "shortProject"
+                          ? (source?.important || []).filter((task) => Boolean(task.projectId) === (row.id === "shortProject"))
+                          : row.id === "paused" || row.id === "waitingConfirmation"
+                            ? source?.[row.id] || []
                           : [
                               ...(source?.blocked || []), ...(source?.oneH || []),
                               ...(source?.r1 || []), ...(source?.personal || []), ...(source?.waitingClient || []),
@@ -16828,7 +17182,7 @@ export default function CommonViewPage() {
                                   ×
                                 </button>
                               ) : null}
-                              {isAdmin && e.isAllUsers ? (
+                              {isAdmin && e.isAllUsers && !e.isPxHoliday ? (
                                 <button
                                   type="button"
                                   className="week-table-delete week-table-delete-red"
@@ -16891,6 +17245,7 @@ export default function CommonViewPage() {
                                       {renderWfcText(commonPrintTaskTitle(e))}
                                     </span>
                                     {e.mira_dictation_source && <span className="text-xs text-muted-foreground">{miraDictationLabel(e.mira_dictation_source)}</span>}
+                                    {renderTaskProducts(e, iso)}
                                   </span>
                                 </span>
                               </div>
@@ -16931,7 +17286,7 @@ export default function CommonViewPage() {
                             ) : null}
                           </div>
                         ))
-                      } else if (isOneHSlotRowId(row.id) || row.id === "r1" || row.id === "waitingClient" || row.id === "waitingConfirmation" || row.id === "paused") {
+                      } else if (isOneHSlotRowId(row.id) || row.id === "r1" || row.id === "waitingClient" || row.id === "waitingConfirmation" || row.id === "paused" || row.id === "important" || row.id === "shortProject") {
                         const tasks = entries as FastTaskEntry[]
                         const renderTask = (e: FastTaskEntry, idx: number) => (
                           <div
@@ -16963,6 +17318,7 @@ export default function CommonViewPage() {
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
                                     <span>{renderWfcText(commonPrintTitleLine(e.title))}</span>
+                                    {renderTaskProducts(e, iso)}
                                   </span>
                                 </span>
                               </div>
@@ -17010,7 +17366,8 @@ export default function CommonViewPage() {
                                   {renderCommonTaskStatusIndicator(e, true)}
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
-                                    <span>{renderWfcText(commonPrintTitleLine(e.title))}</span>
+                                    <span className="week-table-personal-task-title">{renderWfcText(commonPrintTitleLine(e.title))}</span>
+                                    {renderTaskProducts(e, iso)}
                                   </span>
                                 </span>
                               </div>
@@ -17062,6 +17419,7 @@ export default function CommonViewPage() {
                               </span>
                               <span className="week-table-meeting-title">
                                 <span className="week-table-line-number">{idx + 1}.</span>{" "}
+                                <MeetingBlockBadge show={hasOutlookBlockCategory(e.calendarCategories)} />
                                 {commonPrintTitleLine(e.title)}
                               </span>
                             </div>
@@ -17113,6 +17471,7 @@ export default function CommonViewPage() {
                                     {internalMeetingRelation(e)}
                                   </span>
                                 ) : null}
+                                <MeetingBlockBadge show={internalMeetingLegendTone(e) === "outlook-block"} />
                                 {commonPrintTitleLine(e.title)}
                               </span>
                             </div>
@@ -17309,7 +17668,7 @@ export default function CommonViewPage() {
                     }
                     
                     return (
-                      <tr key={row.id} className={`week-table-row ${weekRowClass}`}>
+                      <tr key={row.id} className={`week-table-row ${weekRowClass}${shortWeek && row.id === "personalPX" ? " short-personal-px" : ""}`}>
                         <td className="week-table-number">{rowIndex + 1}</td>
                         <td className="week-table-label">
                           {renderWeekRowToggle(row)}
@@ -17775,6 +18134,7 @@ export default function CommonViewPage() {
                                       </span>
                                     ) : null}
                                     <div className="swimlane-title">
+                                      {renderTaskProducts(cell, cell.entryDate || "")}
                                       {cell.mira_dictation_source && <span className="block text-xs text-muted-foreground">{miraDictationLabel(cell.mira_dictation_source)}</span>}
                                       {cell.isPaused && (
                                         <div className={hidePauseDetails ? "contents swimlane-pause-badge-collapsed" : "contents"}>
@@ -17790,6 +18150,7 @@ export default function CommonViewPage() {
                                         />
                                       ) : null}
                                       <span className="swimlane-print-title">
+                                        <MeetingBlockBadge show={Boolean(cell.isMeetingBlock)} />
                                         {cell.meetingRelation ? <span className="meeting-relation-badge" title={`${cell.meetingRelation === "PARA" ? "Para" : "Pas"} takimit extern`}>{cell.meetingRelation}</span> : null}
                                         {commonPrintTitleLine(
                                           `${cell.title}${cell.meetingTimeLabel ? ` ${cell.meetingTimeLabel}` : ""}`,
@@ -17803,6 +18164,7 @@ export default function CommonViewPage() {
                                         ].filter(Boolean).join(" ")}
                                       >
                                         {cell.meetingRelation ? <span className="meeting-relation-badge" title={`${cell.meetingRelation === "PARA" ? "Para" : "Pas"} takimit extern`}>{cell.meetingRelation}</span> : null}
+                                        <MeetingBlockBadge show={Boolean(cell.isMeetingBlock)} />
                                         {isTitleRowOpen
                                           ? highlightWfcReactNode(renderMarkedNoteContent(stripInitialsPrefix(cell.title), cell.title))
                                           : renderCommonMarkedTitleLine(cell.title, !hidePauseDetails)}
@@ -17936,12 +18298,13 @@ export default function CommonViewPage() {
                   <option value="late">Vonese</option>
                   <option value="absent">Mungese</option>
                   <option value="leave">Pushim Vjetor</option>
+                  <option value="pxHoliday">Festë PX</option>
                   <option value="externalHoliday">Feste Externe</option>
                   <option value="problem">Problem</option>
                   <option value="feedback">Ankese/Kerkese/Propozim</option>
             </select>
           </div>
-                  {formType !== "externalHoliday" && (
+                  {!formIsHoliday && (
                   <div className="form-row">
                     <label htmlFor="cv-person">Person</label>
                     <select
@@ -17967,14 +18330,14 @@ export default function CommonViewPage() {
                   </div>
                   )}
 
-                  {(formType === "feedback" || formType === "problem" || formType === "externalHoliday") && (
+                  {(formType === "feedback" || formType === "problem" || formIsHoliday) && (
                     <div className="form-row span-2">
-                      <label htmlFor="cv-title">{formType === "externalHoliday" ? "Holiday name" : "Title"}</label>
+                      <label htmlFor="cv-title">{formIsHoliday ? "Holiday name" : "Title"}</label>
                       <input
                         id="cv-title"
                         className="input"
                         type="text"
-                        placeholder={formType === "externalHoliday" ? "e.g. Christmas, New Year" : "e.g. Issue: server access"}
+                        placeholder={formIsHoliday ? "e.g. Christmas, New Year" : "e.g. Issue: server access"}
                         value={formTitle}
                         onChange={(e) => setFormTitle(e.target.value)}
                         required
@@ -18114,8 +18477,7 @@ export default function CommonViewPage() {
                     </div>
                   )}
 
-                  {formType === "leave" && (
-                    <>
+                  {(formType === "leave" || formType === "pxHoliday") && (
                       <div className="form-row">
                         <label htmlFor="cv-enddate">Until (optional) (DD/MM/YYYY)</label>
                         <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
@@ -18128,6 +18490,7 @@ export default function CommonViewPage() {
                             onChange={(e) => {
                               const value = e.target.value
                               setFormEndDateDisplay(value)
+                              setFormError("")
                               const isoDate = fromDDMMYYYY(value)
                               if (isoDate) {
                                 setFormEndDate(isoDate)
@@ -18141,8 +18504,10 @@ export default function CommonViewPage() {
                           <input
                             type="date"
                             value={formEndDate || ""}
+                            min={formType === "pxHoliday" ? formDate : undefined}
                             onChange={(e) => {
                               const value = e.target.value
+                              setFormError("")
                               if (value) {
                                 setFormEndDate(value)
                                 setFormEndDateDisplay(toDDMMYYYY(value))
@@ -18185,6 +18550,9 @@ export default function CommonViewPage() {
                           </svg>
                         </div>
                       </div>
+                  )}
+
+                  {formType === "leave" && (
                       <div className="form-row span-2 leave-inline attendance-time-fields">
                         <label className="checkbox leave-checkbox">
                           <input
@@ -18221,7 +18589,6 @@ export default function CommonViewPage() {
                           </div>
                         )}
                       </div>
-                    </>
                   )}
 
                   <div className="form-row span-2">

@@ -30,6 +30,22 @@ class ProductionEnvironmentTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "DATABASE_URL"):
             module.production_values({}, {"GITHUB_SHA": "a" * 40}, Path("production"))
 
+    def test_chatgpt_callback_is_added_to_the_assistant_without_replacing_existing_callbacks(self):
+        existing = {
+            "DATABASE_URL": "existing",
+            "JWT_SECRET": "existing",
+            "OAUTH_ALLOWED_REDIRECT_URIS": "https://claude.com/api/mcp/auth_callback",
+            "MCP_KNOWLEDGE_ALLOWED_REDIRECT_URIS": "https://example.test/knowledge-callback",
+        }
+        actions = {"GITHUB_SHA": "a" * 40}
+        result = module.production_values(existing, actions, Path("production"))
+        self.assertEqual(result["OAUTH_ALLOWED_REDIRECT_URIS"].split(","), [
+            "https://claude.com/api/mcp/auth_callback",
+            "https://chatgpt.com/connector_platform_oauth_redirect",
+        ])
+        self.assertEqual(result["MCP_KNOWLEDGE_ALLOWED_REDIRECT_URIS"], existing["MCP_KNOWLEDGE_ALLOWED_REDIRECT_URIS"])
+        self.assertEqual(module.production_values(result, actions, Path("production")), result)
+
 
 if __name__ == "__main__":
     unittest.main()

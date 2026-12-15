@@ -24,7 +24,7 @@ from app.models.enums import CommonApprovalStatus, CommonCategory, UserRole
 from app.models.project import Project
 from app.models.task import Task
 from app.models.user import User
-from app.services.common_leave import parse_common_view_annual_leave
+from app.services.common_leave import LEAVE_CATEGORIES, parse_common_view_annual_leave
 from app.services.daily_report_logic import ko_rule_applies_for_task, parse_ko_user_id
 from app.services.task_pause import pause_on_day
 
@@ -1029,7 +1029,7 @@ async def build_weekly_planning_audit(
 
     leave_entries = (await db.execute(
         select(CommonEntry).where(
-            CommonEntry.category == CommonCategory.annual_leave,
+            CommonEntry.category.in_(LEAVE_CATEGORIES),
             CommonEntry.approval_status == CommonApprovalStatus.approved,
         )
     )).scalars().all()

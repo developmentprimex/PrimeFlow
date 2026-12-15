@@ -4,6 +4,10 @@ import re
 from datetime import date
 
 from app.models.common_entry import CommonEntry
+from app.models.enums import CommonCategory
+
+
+LEAVE_CATEGORIES = (CommonCategory.annual_leave, CommonCategory.px_holiday)
 
 
 def parse_common_view_entry_day(entry: CommonEntry) -> date:
@@ -34,6 +38,9 @@ def parse_common_view_annual_leave(
     """PrimeFlow Common View's canonical annual-leave interpretation."""
     note = entry.description or ""
     base_date = entry.entry_date or entry.created_at.date()
+    if getattr(entry, "category", None) == CommonCategory.px_holiday:
+        label = f"Festë PX · {entry.title}"
+        return base_date, base_date, True, None, None, f"{label} — {note}" if note else label, True
     start_date = base_date
     end_date = base_date
     full_day = True

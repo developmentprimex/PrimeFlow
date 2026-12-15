@@ -20,6 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.access import ensure_department_access
 from app.services.department_order import DEPARTMENT_ORDER, canonical_department_code, department_sort_key
 from app.services.task_pause import pause_label_on_day
+from app.services.task_product_counts import planner_product_counts
+from app.models.task_daily_progress import TaskDailyProgress
 from app.services.ga_identity import is_ga_username
 from app.api.deps import get_current_user
 from app.config import settings
@@ -33,7 +35,7 @@ from app.models.meeting import Meeting, MeetingParticipant
 from app.models.meeting_occurrence_status import MeetingOccurrenceStatus
 from app.models.project import Project
 from app.services.project_classification import has_mst_identity, is_vs_or_vl_project
-from app.services.common_leave import parse_common_view_annual_leave
+from app.services.common_leave import LEAVE_CATEGORIES, parse_common_view_annual_leave
 from app.models.system_task_template import SystemTaskTemplate
 from app.models.system_task_template_alignment_user import SystemTaskTemplateAlignmentUser
 from app.models.task import Task
@@ -56,7 +58,7 @@ router = APIRouter()
 FEEDBACK_DAILY_MARKER = "[EVERYDAY]"
 
 
-KNOWN_INCLUDES = {"users", "departments", "entries", "meetings", "system_tasks", "tasks", "short_tasks"}
+KNOWN_INCLUDES = {"users", "departments", "entries", "meetings", "system_tasks", "tasks", "short_tasks", "short_products"}
 DEFAULT_INCLUDES = ["users", "departments", "entries", "meetings", "system_tasks", "tasks"]
 SHORT_WEEK_TASK_MARKERS = {"FLAG", "F", "CLIENT_URGENT"}
 BUCKETS = [
@@ -80,7 +82,7 @@ BUCKETS = [
 
 DEFAULT_MAX_ITEMS_PER_BUCKET = int(os.getenv("COMMON_VIEW_MAX_ITEMS_PER_BUCKET", "1000"))
 SERVER_CACHE_TTL_SECONDS = int(os.getenv("COMMON_VIEW_CACHE_TTL_SECONDS", "15"))
-COMMON_VIEW_CACHE_VERSION = "26"
+COMMON_VIEW_CACHE_VERSION = "31"
 
 _cache: dict[str, tuple[float, str, dict[str, Any]]] = {}
 
@@ -146,6 +148,7 @@ class CommonViewResponse(BaseModel):
     meetings: list[dict[str, Any]] | None = None
     system_tasks: list[dict[str, Any]] | None = None
     tasks: list[dict[str, Any]] | None = None
+    short_task_candidates: list[dict[str, Any]] | None = None
 
 
 def _week_start_for(value: date | None) -> date:
@@ -402,6 +405,10 @@ async def _compute_etag(
         fingerprint_fields.append(
             ("system_tasks_created", _max_timestamp_scalar(SystemTaskTemplate.created_at), False)
         )
+    if "short_products" in requested:
+        fingerprint_fields.append(("product_progress", _max_timestamp_scalar(
+            TaskDailyProgress.updated_at, [TaskDailyProgress.day_date.between(week_start, week_end)]
+        ), False))
     if "tasks" in requested:
         task_filters = [
             Task.is_active.is_(True),
@@ -597,6 +604,7 @@ async def _build_common_view(
     max_items = max_items_per_bucket or DEFAULT_MAX_ITEMS_PER_BUCKET
 
     items = {bucket: [] for bucket in BUCKETS}
+    short_task_candidates = [] if include_short_tasks else None
     included: list[str] = []
     missing: list[str] = []
 
@@ -633,14 +641,14 @@ async def _build_common_view(
         effective_date = func.coalesce(CommonEntry.entry_date, func.date(CommonEntry.created_at))
         date_filter = and_(effective_date >= week_start_date, effective_date <= week_end)
         non_annual_stmt = select(CommonEntry).where(
-            CommonEntry.category != CommonCategory.annual_leave,
+            CommonEntry.category.not_in(LEAVE_CATEGORIES),
             or_(date_filter, _daily_feedback_filter()),
         )
         non_annual_entries = (await db.execute(non_annual_stmt)).scalars().all()
 
         two_years_ago = datetime.now().date() - timedelta(days=730)
         annual_stmt = select(CommonEntry).where(
-            CommonEntry.category == CommonCategory.annual_leave,
+            CommonEntry.category.in_(LEAVE_CATEGORIES),
             or_(
                 CommonEntry.entry_date.is_(None),
                 CommonEntry.entry_date >= two_years_ago,
@@ -661,7 +669,8 @@ async def _build_common_view(
                 user_for_entry = users_map.get(e.assigned_to_user_id)
             if user_for_entry is None:
                 user_for_entry = users_map.get(e.created_by_user_id)
-            if department_id and user_for_entry and user_for_entry.department_id != department_id:
+            global_holiday = e.category in (CommonCategory.px_holiday, CommonCategory.external_holiday)
+            if department_id and not global_holiday and user_for_entry and user_for_entry.department_id != department_id:
                 continue
             person_name = (
                 user_for_entry.full_name
@@ -733,13 +742,14 @@ async def _build_common_view(
                         else None,
                     }
                 )
-            elif e.category == CommonCategory.annual_leave:
+            elif e.category in LEAVE_CATEGORIES:
                 start_date, end_date, full_day, start_time, end_time, note, is_all_users = _parse_annual_leave(e)
+                px_holiday = e.category == CommonCategory.px_holiday
                 items["leave"].append(
                     {
                         "id": f"entry:{e.id}",
-                        "entryId": str(e.id),
-                        "person": person_name or "Unknown",
+                        "entryId": None if e.calendar_event_id else str(e.id),
+                        "person": "ALL" if px_holiday else person_name or "Unknown",
                         "startDate": start_date.isoformat(),
                         "endDate": end_date.isoformat(),
                         "fullDay": full_day,
@@ -747,7 +757,8 @@ async def _build_common_view(
                         "to": end_time,
                         "note": note,
                         "isAllUsers": is_all_users,
-                        "userId": str(e.assigned_to_user_id or e.created_by_user_id),
+                        "isPxHoliday": px_holiday,
+                        "userId": None if px_holiday else str(e.assigned_to_user_id or e.created_by_user_id),
                     }
                 )
             elif e.category == CommonCategory.blocks:
@@ -776,7 +787,7 @@ async def _build_common_view(
                 items["externalHoliday"].append(
                     {
                         "id": f"entry:{e.id}",
-                        "entryId": str(e.id),
+                        "entryId": None if e.calendar_event_id else str(e.id),
                         "title": e.title,
                         "date": entry_date.isoformat(),
                         "note": e.description or None,
@@ -939,6 +950,10 @@ async def _build_common_view(
                 "confirmation_owner": confirmation_owner,
                 "is_system_task": is_system_task,
             }
+            if t.project_id:
+                total, completed = planner_product_counts(t.daily_products, t.internal_notes)
+                if total is not None:
+                    confirmation_fields.update(total_products=total, completed_products=completed)
             dept_id = None
             if assignees:
                 dept_id = assignees[0].department_id
@@ -965,6 +980,16 @@ async def _build_common_view(
                 marker_by_ga = own_marker.get("marker_by_ga", False) if own_marker is not None else active_one_h_marker_by_ga(t, task_date, slot_effective_now)
                 marker_comment = visible_one_h_marker_comment(t, own_marker.get("marker_comment")) if own_marker is not None else active_one_h_marker_comment(t)
                 slot = own_slot["value"] if own_slot is not None else one_h_slots_by_task_date.get((t.id, one_h_slot_date), t.one_h_report_slot)
+                has_short_marker = include_short_tasks and not SHORT_WEEK_TASK_MARKERS.isdisjoint((marker or "").split(","))
+                if short_task_candidates is not None and not is_done and (t.start_date or t.due_date or getattr(t, "planned_for", None)):
+                    eight_am = title_has_eight_am_indicator(display_title, is_system_task=is_system_task)
+                    if has_short_marker or eight_am or t.is_deadline_important:
+                        short_task_candidates.append({
+                            "task_id": str(t.id), "title": display_title, "date": task_date.isoformat(),
+                            "person": owner_label, "marker": marker, "eight_am": eight_am,
+                            "deadline": bool(t.is_deadline_important),
+                            "is_paused": bool(pause_label) or task_status.upper() == "PAUSED",
+                        })
                 if t.is_bllok:
                     items["blocked"].append(
                         {
@@ -1088,7 +1113,6 @@ async def _build_common_view(
                             **confirmation_fields,
                         }
                     )
-                has_short_marker = include_short_tasks and not SHORT_WEEK_TASK_MARKERS.isdisjoint((marker or "").split(","))
                 if not has_task_row and (
                     has_short_marker
                     or (include_regular_task and (
@@ -1100,6 +1124,7 @@ async def _build_common_view(
                         {
                             "id": f"task:{t.id}:{task_date.isoformat()}",
                             "task_id": str(t.id),
+                            "project_id": str(t.project_id) if t.project_id else None,
                             "title": display_title,
                             "task_title": t.title,
                             "person": owner_label,
@@ -1291,6 +1316,18 @@ async def _build_common_view(
             for item in items[bucket]:
                 item["weekly_planner_sort"] = weekly_planner_sort(item)
 
+        if include_short_tasks and "short_products" in requested:
+            from app.api.routers.planners import short_product_metrics
+
+            project_ids = {str(t.id) for t in tasks if t.project_id}
+            rows = [(item, uuid.UUID(item["task_id"]), uuid.UUID(item["user_id"]))
+                    for bucket in items.values() for item in bucket
+                    if item.get("task_id") in project_ids and item.get("user_id")]
+            metrics = await short_product_metrics(db, week_start_date, {(task, owner) for _, task, owner in rows})
+            for item, task, owner in rows:
+                if values := metrics.get((task, owner, date.fromisoformat(item["date"]))):
+                    item["planner_products"] = values
+            included.append("short_products")
         included.append("tasks")
         if include_short_tasks:
             included.append("short_tasks")
@@ -1542,6 +1579,7 @@ async def _build_common_view(
         meetings=None,
         system_tasks=None,
         tasks=None,
+        short_task_candidates=short_task_candidates,
     )
 
     payload_dict = payload.dict()

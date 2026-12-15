@@ -33,6 +33,7 @@ import { weeklyPlanStatusBgClass } from "@/lib/weekly-plan-status"
 import { getPlainMarkedText, renderMarkedNoteContent } from "@/lib/note-markup"
 import { buildRepeatedTaskFirstDateMap, isRepeatedTaskInstance } from "@/lib/repeated-task-visibility"
 import { internalMeetingLegendTone, isManualInternalMeeting, meetingLegendTone } from "@/lib/meeting-tone"
+import { MeetingBlockBadge } from "@/components/meeting-block-badge"
 import { Plus, Pencil, Trash2 } from "lucide-react"
 import { EmbeddedPrintReportGenerator } from "../tomorrow-print-report/page"
 import type {
@@ -2154,7 +2155,9 @@ function GaTimeMeetingCard({ kind, meeting }: TimeTableMeeting) {
       </span>
       <span className="ga-time-meeting-title">
         <span className="ga-time-meeting-title-text">
-          <strong>{kind === "internal" ? "TAK INT:" : "TAK EXT:"}</strong> {meeting.title}
+          <strong>{kind === "internal" ? "TAK INT:" : "TAK EXT:"}</strong>{" "}
+          <MeetingBlockBadge show={tone === "outlook-block"} />
+          {meeting.title}
           {kind === "internal" && meeting.allParticipants ? " (ALL)" : null}
         </span>
       </span>

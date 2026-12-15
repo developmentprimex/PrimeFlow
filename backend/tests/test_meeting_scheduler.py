@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic import ValidationError
+from app.api.routers.meeting_scheduler import calendar_items
 
 from app.integrations.microsoft import SCOPES, microsoft_account_email
 from app.schemas.meeting_scheduler import MeetingScheduleRequestCreate, MeetingSchedulingStandardCreate
@@ -60,6 +61,24 @@ def _base_payload(**overrides):
     }
     values.update(overrides)
     return values
+
+
+def test_calendar_linked_meeting_inherits_block_category_outside_date_range() -> None:
+    start = datetime(2026, 12, 14, tzinfo=timezone.utc)
+    external_id = uuid.uuid4()
+    internal = Meeting(
+        id=uuid.uuid4(), title="Preparation", meeting_type="internal",
+        starts_at=start + timedelta(hours=14), ends_at=start + timedelta(hours=15),
+        recurrence_type="none", pre_external_meeting_id=external_id,
+    )
+    db = _ValidationDb([[internal], [], [(external_id, ["TAKIM BLLOK"])], []])
+
+    items = asyncio.run(calendar_items(
+        start=start, end=start + timedelta(days=1), department_id=None,
+        db=db, user=SimpleNamespace(role="ADMIN"),
+    ))
+
+    assert [(item.title, item.calendar_categories) for item in items] == [("Preparation", ["TAKIM BLLOK"])]
 
 
 def test_external_validation_does_not_require_client_email() -> None:

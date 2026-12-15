@@ -13,6 +13,7 @@ from app.models.common_entry import CommonEntry
 from app.models.enums import CommonCategory
 from app.models.user import User
 from app.services.common_leave import (
+    LEAVE_CATEGORIES,
     is_common_view_full_day_absence,
     parse_common_view_annual_leave,
     parse_common_view_entry_day,
@@ -164,7 +165,7 @@ async def load_active_users_and_common_leave(
         await db.execute(
             select(CommonEntry).where(
                 CommonEntry.category.in_({
-                    CommonCategory.annual_leave,
+                    *LEAVE_CATEGORIES,
                     CommonCategory.absences,
                     CommonCategory.delays,
                 })
@@ -173,7 +174,7 @@ async def load_active_users_and_common_leave(
     ).scalars().all())
     leave_entries = [
         entry for entry in entries
-        if getattr(entry, "category", CommonCategory.annual_leave) == CommonCategory.annual_leave
+        if getattr(entry, "category", CommonCategory.annual_leave) in LEAVE_CATEGORIES
     ]
     coverage = build_common_leave_coverage(
         leave_entries,

@@ -9,6 +9,7 @@ import { DiscordDeliveryDetails, DiscordDeliveryStaffAnswer, type DiscordDeliver
 import { Badge } from "@/components/ui/badge"
 import { Label } from "@/components/ui/label"
 import { TaskPauseBadge } from "@/components/task-pause-field"
+import { MeetingBlockBadge } from "@/components/meeting-block-badge"
 import { Textarea } from "@/components/ui/textarea"
 
 export const MANUAL_POINTS = {
@@ -65,6 +66,7 @@ export type UnheldMeetingRow = {
   title: string; time: string; participants?: string; department?: string
   origin?: "CAL" | "MANUAL" | ""; fill?: string; highlighted?: boolean
   meeting_relation?: "PARA" | "PAS" | null
+  is_block_meeting?: boolean
   status: string; status_label: string
 }
 
@@ -250,7 +252,12 @@ function UnheldMeetings({ rows, reportDay, answers, disabled, onAnswerChange }: 
               <td className={`${cell} ${row.highlighted ? "border-l-[3px] border-l-blue-600" : ""}`}>{index + 1}</td>
               <td className={cell}>{row.time}</td>
               <td className={`${cell} bg-red-100 text-center font-bold text-red-800`} aria-label="Anuluar">✕</td>
-              <td className={`${cell} ${row.highlighted ? "text-blue-700 font-semibold" : ""}`}>{row.meeting_relation ? <span className="mr-1.5 inline-flex rounded-full border border-slate-700 bg-white px-1.5 py-0.5 text-[9px] font-bold leading-none text-slate-950" title={row.meeting_relation === "PARA" ? "Para takimit extern" : "Pas takimit extern"}>{row.meeting_relation}</span> : null}{row.origin ? <strong className={`mr-1.5 inline-flex rounded-full px-1.5 py-0.5 text-[9px] font-bold leading-none ${row.origin === "CAL" ? "bg-teal-600 text-white" : "border border-[#D6B44C] bg-[#FFF4CC] text-amber-900"}`}>{row.origin}</strong> : null}{row.title}</td>
+              <td className={`${cell} ${row.highlighted ? "text-blue-700 font-semibold" : ""}`}>
+                {row.meeting_relation ? <span className="mr-1.5 inline-flex rounded-full border border-slate-700 bg-white px-1.5 py-0.5 text-[9px] font-bold leading-none text-slate-950" title={row.meeting_relation === "PARA" ? "Para takimit extern" : "Pas takimit extern"}>{row.meeting_relation}</span> : null}
+                {row.origin ? <strong className={`mr-1.5 inline-flex rounded-full px-1.5 py-0.5 text-[9px] font-bold leading-none ${row.origin === "CAL" ? "bg-teal-600 text-white" : "border border-[#D6B44C] bg-[#FFF4CC] text-amber-900"}`}>{row.origin}</strong> : null}
+                <MeetingBlockBadge show={Boolean(row.is_block_meeting)} />
+                {row.title}
+              </td>
               <td className={`${cell} ${row.highlighted ? "border-r-[3px] border-r-blue-600" : ""}`}><Textarea aria-label={`Kur planifikohen? ${row.title}`} value={answers[key] || ""} disabled={disabled} maxLength={10000} rows={1} autoResize className="min-h-9 min-w-0 bg-white/80 py-1.5" placeholder="Shëno datën/orën e planifikuar." onChange={(event) => onAnswerChange(key, event.target.value)} /></td>
             </tr>
           })}</tbody>

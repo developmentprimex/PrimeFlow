@@ -2018,7 +2018,8 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
     if short_week is not None:
         from app.services.weekly_planner_short_plan import require_draft
 
-        await require_draft(db, short_week)
+        await require_draft(db, short_week, department_ids=[payload.department_id],
+            user_ids=[*(payload.assignees or []), *([payload.assigned_to] if payload.assigned_to else [])])
     # ensures_manager_or_admin(user) - Removed to allow all department members to create tasks
     payload.title = _normalize_email_task_title(payload.title)
     _validate_eight_am_one_h_slot(payload.title, payload.one_h_report_slot)

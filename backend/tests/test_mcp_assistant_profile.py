@@ -8,6 +8,7 @@ import os
 import sys
 import unittest
 from unittest.mock import AsyncMock, patch
+from uuid import UUID
 
 
 def load_assistant_server():
@@ -76,6 +77,25 @@ class AssistantProfileTests(unittest.IsolatedAsyncioTestCase):
             })
             await self.server.ga_iphone_note_mark("note-id", "SEEN")
             request.assert_awaited_with("POST", "/api/ga/iphone-notes/mark", json={"id": "note-id", "status": "SEEN"})
+
+    async def test_private_mira_tools_use_the_callers_api_and_keep_versions(self) -> None:
+        meeting_id = UUID("11111111-1111-1111-1111-111111111111")
+        tools = {tool.name: tool for tool in await self.server.mcp.list_tools()}
+        self.assertTrue(tools["find_mira_meetings"].annotations.readOnlyHint)
+        self.assertTrue(tools["read_mira_meeting"].annotations.readOnlyHint)
+        self.assertFalse(tools["save_mira_private_edit"].annotations.readOnlyHint)
+        with patch.object(self.server, "_request", new_callable=AsyncMock) as request:
+            await self.server.find_mira_meetings("ZHVILLIM", "2026-12-14")
+            request.assert_awaited_with("GET", "/api/mira/private-meetings", params={
+                "query": "ZHVILLIM", "day": "2026-12-14", "limit": 20, "offset": 0,
+            })
+            await self.server.read_mira_meeting(meeting_id, "transcript", offset=25)
+            path = f"/api/mira/private-meetings/{meeting_id}/transcript"
+            request.assert_awaited_with("GET", path, params={"limit": 25, "offset": 25})
+            await self.server.save_mira_private_edit(meeting_id, "transcript", "segment-id", "Correction", 2)
+            request.assert_awaited_with("PUT", path, json={
+                "item_id": "segment-id", "text": "Correction", "expected_version": 2,
+            })
 
     async def test_tasks_today_keeps_attributed_comments_in_person_groups(self) -> None:
         task_id = "11111111-1111-1111-1111-111111111111"

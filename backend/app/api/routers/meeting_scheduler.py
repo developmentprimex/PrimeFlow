@@ -39,6 +39,7 @@ from app.schemas.meeting_scheduler import (
     MeetingSchedulingStandardCreate,
     MeetingSchedulingStandardOut,
 )
+from app.services.meeting_palette import meeting_report_tone
 from app.services.meeting_scheduler import meeting_occurrence_window, microsoft_schedule_conflicts, validate_meeting_schedule
 from app.services.microsoft_calendar_sync import get_shared_calendar_token
 from app.services.notifications import add_notification, publish_notification
@@ -592,6 +593,19 @@ async def calendar_items(
     meetings = list((await db.execute(meeting_stmt)).scalars().all())
     recurring = (await db.execute(recurring_stmt)).scalars().all()
     meetings_by_id = {meeting.id: meeting for meeting in [*meetings, *recurring]}
+    linked_external_ids = {
+        linked_id for meeting in meetings_by_id.values()
+        if (linked_id := meeting.paired_external_meeting_id or meeting.pre_external_meeting_id)
+        and linked_id not in meetings_by_id
+    }
+    categories_by_meeting = {meeting.id: meeting.calendar_categories for meeting in meetings_by_id.values()}
+    if linked_external_ids:
+        linked_stmt = select(Meeting.id, Meeting.calendar_categories).where(Meeting.id.in_(linked_external_ids))
+        if department_id is not None:
+            linked_stmt = linked_stmt.where(Meeting.department_id == department_id)
+        elif _role_value(user) == "STAFF":
+            linked_stmt = linked_stmt.where(Meeting.department_id == user.department_id)
+        categories_by_meeting.update(dict((await db.execute(linked_stmt)).all()))
     requests = (await db.execute(request_stmt)).scalars().all()
     result: list[MeetingScheduleCalendarItem] = []
     day_cursor = start
@@ -600,13 +614,19 @@ async def calendar_items(
             window = meeting_occurrence_window(meeting, day_cursor)
             if window is None or window[0] < start or window[0] >= end:
                 continue
+            categories = meeting.calendar_categories or []
+            linked_categories = categories_by_meeting.get(
+                meeting.paired_external_meeting_id or meeting.pre_external_meeting_id
+            )
+            if linked_categories and meeting_report_tone({"calendar_categories": linked_categories}) == "meeting-block":
+                categories = linked_categories
             result.append(
                 MeetingScheduleCalendarItem(
                     id=f"{meeting.id}:{window[0].date().isoformat()}", source="meeting", title=meeting.title,
                     meeting_type=meeting.meeting_type, starts_at=window[0], ends_at=window[1], status="CREATED",
                     participant_ids=[], teams_url=meeting.meeting_url,
                     microsoft_event_id=meeting.microsoft_event_id,
-                    calendar_categories=meeting.calendar_categories or [],
+                    calendar_categories=categories,
                 )
             )
         day_cursor += timedelta(days=1)

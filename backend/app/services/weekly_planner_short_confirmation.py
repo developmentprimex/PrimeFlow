@@ -5,12 +5,13 @@ import html
 import re
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import exists, or_, select
 
 from app.models.enums import GaNoteStatus
 from app.models.ga_note import GaNote
 from app.models.plan_note import PlanNote
 from app.models.task import Task
+from app.models.task_assignee import TaskAssignee
 from app.models.user import User
 from app.models.weekly_planner_short import WeeklyPlannerShortSelection as Selection
 from app.schemas.task import TaskCreate
@@ -28,8 +29,9 @@ def week_pause_periods(periods, week_start: date, planned_days: set[date]):
     retained = [period for period in periods or [] if period.get("short_week") != week_key]
     if not planned_days:
         return retained
+    first_planned_day = min(planned_days)
     days = [week_start + timedelta(days=index) for index in range(5)]
-    paused = [day for day in days if day > min(planned_days) and day not in planned_days
+    paused = [day for day in days if day > first_planned_day and day not in planned_days
               and not pause_on_day(retained, day)]
     for _, consecutive in groupby(enumerate(paused), key=lambda pair: pair[1].toordinal() - pair[0]):
         dates = [day for _, day in consecutive]
@@ -120,46 +122,66 @@ async def save_ranges(db, week_start, kind, reference, ranges, *, restricted=Fal
     row.placement = placement.model_dump(mode="json")
 
 
-async def apply_confirmed_week(db, week_start, user):
+async def apply_confirmed_week(db, week_start, user, department_id, cards, confirmed_departments):
     notifications = []
     week_slots = plan.workweek_slots(week_start)
     scheduled = defaultdict(set)
     created_ids = set()
+    selected_task_ids = set()
     leave = await plan.leave_slots_for_week(db, week_start)
 
     def interval_for(card, entry):
         # Nobody is scheduled on a PV/FEST half-day; Short shows the same adjusted interval.
         return plan.avoid_leave(plan.entry_range(card, entry, week_start), leave.get(entry.user_id, set()), week_start)
 
-    for card in await plan.cards_for_week(db, week_start):
+    for card in cards:
+        if not card.is_note:
+            for entry in card.assignments:
+                if (entry.department_id != department_id and str(entry.department_id) in confirmed_departments
+                        and entry.status != "DONE" and (interval := interval_for(card, entry)) is not None):
+                    scheduled[entry.task_id].update((slot.day, slot.period) for slot in week_slots if interval.includes(slot))
+        selected = [entry for entry in card.assignments if entry.department_id == department_id]
+        if not selected:
+            continue
         if card.is_note:
-            ranges = {entry.user_id: interval for entry in card.assignments
+            ranges = {entry.user_id: interval for entry in selected
                       if entry.user_id is not None and (interval := interval_for(card, entry)) is not None}
             slots = [slot for slot in week_slots if any(interval.includes(slot) for interval in ranges.values())]
-            if not ranges or not slots:
+            if len(ranges) != len(selected) or not slots:
                 raise HTTPException(409, "Cakto përgjegjësit dhe intervalin e shënimit para konfirmimit.")
             owners, new_task_ids = await convert_note(db, card, user, slots, ranges, notifications)
             created_ids.update(new_task_ids)
             converted = defaultdict(dict)
+            remaining = [entry.user_id for entry in card.assignments if entry.user_id not in ranges]
             for owner, interval in ranges.items():
                 task = owners[owner]
-                converted[plan.task_reference(task)][plan.assignment_key(task.id, owner)] = interval
+                reference = ("task", task.id) if remaining else plan.task_reference(task)
+                converted[reference][plan.assignment_key(task.id, owner)] = interval
+                selected_task_ids.add(task.id)
                 scheduled[task.id].update((slot.day, slot.period) for slot in week_slots if interval.includes(slot))
-            if card.kind == "px_note":
-                row = await db.get(Selection, (week_start, card.kind, card.reference_id))
-                if row:
+            row = await db.get(Selection, (week_start, card.kind, card.reference_id))
+            if remaining:
+                placement = card.placement or plan.Placement()
+                placement.note_assignee_ids = [owner for owner in remaining if owner is not None]
+                for owner in ranges:
+                    placement.overrides.pop(plan.assignment_key(card.reference_id, owner), None)
+                if row is None:
+                    row = Selection(week_start=week_start, kind=card.kind, reference_id=card.reference_id)
+                    db.add(row)
+                row.placement = placement.model_dump(mode="json")
+            elif row is not None:
+                if card.kind == "px_note":
                     await db.delete(row)
-            elif card.placement:
-                row = await db.get(Selection, (week_start, card.kind, card.reference_id))
-                if row:
+                else:
                     row.placement = plan.Placement().model_dump(mode="json")
             for (kind, reference), overrides in converted.items():
                 await save_ranges(db, week_start, kind, reference, overrides, restricted=True)
         else:
             ranges = {}
-            for entry in card.assignments:
+            for entry in selected:
                 if entry.status == "DONE":
                     continue
+                selected_task_ids.add(entry.task_id)
                 interval = interval_for(card, entry)
                 if interval is None:
                     continue
@@ -168,11 +190,25 @@ async def apply_confirmed_week(db, week_start, user):
             if ranges:
                 await save_ranges(db, week_start, card.kind, card.reference_id, ranges, restricted=card.placement is None)
 
+    scoped_users = select(User.id).where(User.department_id == department_id)
+    scoped_tasks = select(TaskAssignee.task_id).where(TaskAssignee.user_id.in_(scoped_users))
+    has_assignees = exists(select(TaskAssignee.task_id).where(TaskAssignee.task_id == Task.id))
+    in_department = or_(
+        Task.id.in_(scoped_tasks),
+        ~has_assignees & Task.assigned_to.in_(scoped_users),
+        ~has_assignees & Task.assigned_to.is_(None) & (Task.department_id == department_id),
+    )
     task_rows = (await db.scalars(select(Task).where(or_(
-        Task.id.in_(scheduled), Task.pause_periods.contains([{"short_week": week_start.isoformat()}]),
+        Task.id.in_(selected_task_ids),
+        Task.pause_periods.contains([{"short_week": week_start.isoformat()}]) & in_department,
     )).order_by(Task.id).with_for_update().execution_options(populate_existing=True))).all()
+    task_departments = defaultdict(set)
+    for task_id, dept in await db.execute(select(TaskAssignee.task_id, User.department_id)
+            .join(User, User.id == TaskAssignee.user_id)
+            .where(TaskAssignee.task_id.in_([task.id for task in task_rows]), User.department_id.is_not(None))):
+        task_departments[task_id].add(str(dept))
     for task in task_rows:
-        if task.status == "DONE":
+        if task.status == "DONE" or task_departments[task.id] - confirmed_departments:
             continue
         dates = scheduled.get(task.id, set())
         previous_start = task.start_date
@@ -191,5 +227,6 @@ async def apply_confirmed_week(db, week_start, user):
         if before_pauses != task.pause_periods:
             add_audit_log(db=db, actor_user_id=user.id, entity_type="task", entity_id=task.id,
                           action="weekly_short_confirmed", before={"pause_periods": before_pauses},
-                          after={"week": week_start.isoformat(), "pause_periods": task.pause_periods})
+                          after={"week": week_start.isoformat(), "department_id": str(department_id),
+                                 "pause_periods": task.pause_periods})
     return notifications

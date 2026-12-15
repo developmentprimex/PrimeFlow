@@ -11,7 +11,7 @@ import { dmy, isoDate, type MeetingOverviewRow } from "@/lib/meeting-notes"
 import { meetingOverviewDateTime, sortMeetingOverviewRows } from "@/lib/meeting-overview-columns"
 import { recordingJson } from "@/lib/recording-outbox"
 import type { MeetingRecording } from "@/lib/recording-types"
-import { RecordingSessionFields, useRecordingSession } from "./session-fields"
+import { RecordingSessionFields, confirmRecordingLink, linkExpectation, useRecordingSession } from "./session-fields"
 
 const meetingTypeLabel = {
   EXTERNAL: "Ekstern",
@@ -38,9 +38,9 @@ export function RecordingMeetingLink({ recording, onLinked }: {
   const [showOtherDates, setShowOtherDates] = React.useState(false)
   const [clientFilter, setClientFilter] = React.useState("")
   const [listError, setListError] = React.useState("")
-  const session = useRecordingSession(open ? meetingId : "", day)
   const [saving, setSaving] = React.useState(false)
   const recordingDate = isoDate(new Date(recording.recording_started_at))
+  const session = useRecordingSession(open ? meetingId : "", day, recordingDate)
   React.useEffect(() => {
     if (!open) return
     let active = true
@@ -54,7 +54,7 @@ export function RecordingMeetingLink({ recording, onLinked }: {
   const labelCounts = new Map<string, number>()
   const options = sortMeetingOverviewRows(meetings ?? [], recordingDate).map(({ row }) => {
     const isCurrent = row.meeting.id === recording.meeting_id
-    const date = isCurrent ? recording.occurrence_date : row.recording_day?.date ?? row.next_session ?? row.last_session
+    const date = isCurrent ? recording.occurrence_date : row.recording_day?.date ?? row.last_session
     const dateTime = meetingOverviewDateTime(row, date)
     const status = row.recording_day?.date === date ? row.recording_day?.status : null
     const statusLabel = status === "held" ? "Mbajtur" : status === "canceled" ? "Anuluar" : status === "planned" ? "Planifikuar"
@@ -80,16 +80,17 @@ export function RecordingMeetingLink({ recording, onLinked }: {
 
   function selectMeeting(id: string) {
     setMeetingId(id)
-    setDay((id === recording.meeting_id ? recording.occurrence_date : options.find(item => item.id === id)?.date) || "")
+    setDay((id === recording.meeting_id ? recording.occurrence_date : options.find(item => item.id === id && item.sameDay)?.date) || "")
   }
 
   const link = async () => {
     if (!meetingId) return
+    if (!session.detail || !session.ready || !confirmRecordingLink(recording, session.detail, session.day)) return
     setSaving(true)
     try {
       onLinked(await recordingJson(await apiFetch(`/meeting-recordings/${recording.id}`, {
         method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
-          meeting_id: meetingId, ...session.registration,
+          meeting_id: meetingId, ...linkExpectation(recording), ...session.registration,
         }),
       })))
       toast.success("Regjistrimi u lidh me takimin.")

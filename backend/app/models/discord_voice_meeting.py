@@ -73,6 +73,19 @@ class DiscordVoiceSegment(Base):
     __table_args__ = (UniqueConstraint('session_id', 'sequence', name='uq_voice_segment_sequence'),)
 
 
+class MiraPrivateMeetingEdit(Base):
+    __tablename__ = "mira_private_meeting_edits"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    meeting_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("discord_voice_meetings.id", ondelete="CASCADE"), primary_key=True, index=True,
+    )
+    section: Mapped[str] = mapped_column(String(12), primary_key=True)
+    item_id: Mapped[str] = mapped_column(String(50), primary_key=True)
+    content: Mapped[str | None] = mapped_column(Text)
+    version: Mapped[int] = mapped_column(Integer)
+
+
 class MiraMeetingTaskComments(Base):
     __tablename__ = 'mira_meeting_task_comments'
 

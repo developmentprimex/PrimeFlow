@@ -1183,7 +1183,7 @@ def workload_signals(people: list[dict]) -> list[dict]:
             reasons_over.append("more than 3 tasks in one slot")
         if person["absence"] and person["planned_tasks"]:
             reasons_over.append("absent or on leave but has planned tasks")
-        if person["free_slots"] == 0 and person["meetings_total"] >= 2:
+        if person["occupied_slots"] == len(ONE_H_SLOTS) and person["meetings_total"] >= 2:
             reasons_over.append("every 1H slot occupied and 2+ meetings")
         if not person["absence"] and person["planned_tasks"] == 0 and person["meetings_total"] == 0:
             reasons_under.append("no planned tasks and no meetings")
@@ -1280,6 +1280,11 @@ async def build_tomorrow_planning(run: M3Run) -> dict:
 
     meetings = await _meetings_on(run, planning)
     absences = [_common_item_row(item) for bucket in ("absent", "leave") for item in on_planning(bucket)]
+    absences.extend(
+        {**_common_item_row(item), "date": planning.isoformat(), "is_px_holiday": True}
+        for item in items.get("leave") or []
+        if isinstance(item, dict) and item.get("isPxHoliday") and item.get("startDate") == planning.isoformat()
+    )
     absences = [row for row in absences if _common_item_in_scope(run, base, row)]
     blocked = [_common_item_row(item) for item in on_planning("blocked")]
     blocked = [row for row in blocked if _common_item_in_scope(run, base, row)]
@@ -1337,6 +1342,8 @@ def _common_item_row(item: dict) -> dict:
 
 
 def _common_item_in_scope(run: M3Run, base: dict | None, row: dict) -> bool:
+    if row.get("is_px_holiday"):
+        return True
     if run.scope.user_id is None and run.scope.department_id is None:
         return True
     if base is not None and row.get("task_id"):
@@ -1371,6 +1378,7 @@ def _people_workload(run, base, groups, meetings, absences, blocked, deadlines, 
         users = [user for user in users if user.id == run.scope.user_id]
     if run.scope.department_id is not None:
         users = [user for user in users if user.department_id == run.scope.department_id]
+    team_holiday = any(row.get("is_px_holiday") for row in absences)
     people = []
     for user in sorted(users, key=lambda item: (item.full_name or "").casefold()):
         uid, name = str(user.id), user.full_name or user.username or str(user.id)
@@ -1389,12 +1397,12 @@ def _people_workload(run, base, groups, meetings, absences, blocked, deadlines, 
             "planned_tasks": len(my_tasks), "planned_task_ids": [row["task_id"] for row in my_tasks],
             "tasks_per_slot": {slot: slots.get(slot, 0) for slot in ONE_H_SLOTS},
             "occupied_slots": sum(1 for slot in ONE_H_SLOTS if slots.get(slot)),
-            "free_slots": sum(1 for slot in ONE_H_SLOTS if not slots.get(slot)),
+            "free_slots": 0 if team_holiday else sum(1 for slot in ONE_H_SLOTS if not slots.get(slot)),
             "max_tasks_in_one_slot": max(slots.values(), default=0),
             "meetings_internal": sum(1 for m in my_meetings if m["meeting_type"] != "external"),
             "meetings_external": sum(1 for m in my_meetings if m["meeting_type"] == "external"),
             "meetings_total": len(my_meetings),
-            "absence": [row for row in absences if mine(row)],
+            "absence": [row for row in absences if row.get("is_px_holiday") or mine(row)],
             "blocked_items": sum(1 for row in blocked if mine(row)),
             "deadlines": sum(1 for row in deadlines if mine(row)),
             "tasks_at_0800": sum(1 for row in eight_am if mine(row)),

@@ -22,6 +22,7 @@ class Meeting(Base):
     note_page_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("meeting_note_pages.id", name="fk_meetings_note_page", ondelete="SET NULL"), index=True,
     )
+    note_page_manually_set: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     platform: Mapped[str | None] = mapped_column(String(100))
     starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

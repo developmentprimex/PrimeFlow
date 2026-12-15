@@ -418,6 +418,25 @@ async def test_holiday_on_planning_date_and_absence_with_tasks_warn(monkeypatch)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("px_holiday", [False, True])
+async def test_planning_distinguishes_px_closure_from_external_holiday(px_holiday):
+    world = World()
+    items = {"externalHoliday": [{"id": "de", "title": "DE Holiday", "date": PLANNING.isoformat()}]}
+    if px_holiday:
+        items["leave"] = [{
+            "id": "px", "startDate": PLANNING.isoformat(), "isPxHoliday": True,
+            "isAllUsers": True, "fullDay": True, "note": "Festë PX",
+        }]
+    world.common_view = common_view(items)
+    payload, _ = await build(world, svc.build_tomorrow_planning)
+    assert payload["external_holidays_common_view"][0]["title"] == "DE Holiday"
+    people = payload["workload"]["people"]
+    assert len(people) == 3
+    assert all(bool(person["absence"]) == px_holiday for person in people)
+    assert all(person["free_slots"] == (0 if px_holiday else len(svc.ONE_H_SLOTS)) for person in people)
+
+
+@pytest.mark.asyncio
 async def test_deadline_on_skipped_weekend_is_reported_not_moved():
     world = World()
     weekend = world.add(make_task("DV: SATURDAY DEADLINE", world.ana, start=date(2026, 12, 11), due=date(2026, 12, 12)))

@@ -528,6 +528,10 @@ export function createHost({emit,voice,makeDecoder,makeEncoder=createOpusEncoder
     watchdogTimer=setTimer(watchResponse,250);
     connectRealtime(m.model,m.client_secret);
     gateway=gatewayFactory({token:m.token,WebSocketImpl,
+      onReady:()=>{
+        if(joined&&connection&&!connection.rejoin())fail('voice_disconnected');
+      },
+      onDiagnostic:details=>emit({type:'log',...details}),
       onDispatch:(type,data)=>{
         if(closed||!data)return;
         if(type==='GUILD_CREATE'&&data.id===guildId)join();

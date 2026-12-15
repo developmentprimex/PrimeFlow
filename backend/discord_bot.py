@@ -199,6 +199,7 @@ class PrimeFlowBot(discord.Client):
         log.info("Discord bot connected; slash commands registered")
 
     async def on_ready(self):
+        await self.meeting_capture.gateway_reconnected('ready')
         self.publish_ready_status()
         await self.verify_release()
 
@@ -248,6 +249,7 @@ class PrimeFlowBot(discord.Client):
         return sent
 
     async def on_resumed(self):
+        await self.meeting_capture.gateway_reconnected('resumed')
         self.publish_ready_status()
         await self.verify_release()
 
@@ -1171,6 +1173,8 @@ class PrimeFlowBot(discord.Client):
             event = json.loads(payload)
         except (TypeError, ValueError):
             return
+        if isinstance(event, dict) and event.get('op') in (7, 9):
+            self.meeting_capture.log_gateway_signal(event)
         if (isinstance(event, dict) and event.get("op") == 0
                 and event.get("t") in ("VOICE_STATE_UPDATE", "VOICE_SERVER_UPDATE")
                 and isinstance(event.get("d"), dict)):
@@ -1179,7 +1183,7 @@ class PrimeFlowBot(discord.Client):
     async def on_disconnect(self):
         self.clear_ready_status()
         if settings.DISCORD_MEETING_NOTES_ENABLED:
-            await self.meeting_capture.interrupt("gateway_disconnected")
+            await self.meeting_capture.gateway_disconnected()
 
     @tasks.loop(seconds=30)
     async def deploy_notices(self):
@@ -1204,6 +1208,8 @@ class PrimeFlowBot(discord.Client):
     @tasks.loop(seconds=10)
     async def voice_meeting_schedule(self):
         # Mira joins the 1H channel before each slot and leaves once everyone has gone.
+        if self.meeting_capture.gateway_reconnecting:
+            return
         try:
             await self.meeting_capture.tick(datetime.now(ZoneInfo(settings.APP_TIMEZONE)))
         except Exception as exc:

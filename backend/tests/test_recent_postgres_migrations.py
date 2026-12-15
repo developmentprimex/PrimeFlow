@@ -11,6 +11,99 @@ from tests.test_migration_graph import migration_scripts
 
 class RecentPostgresMigrationTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv("MIGRATION_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
+    def test_weekly_meetings_share_pages_and_keep_manual_choices(self):
+        url = sa.make_url(os.environ["MIGRATION_TEST_DATABASE_URL"])
+        if url.host not in {"127.0.0.1", "localhost"} or url.database != "primeflow_migration_test":
+            self.fail("Use a disposable local primeflow_migration_test database.")
+        engine = sa.create_engine(url)
+        self.addCleanup(engine.dispose)
+        with engine.connect() as connection:
+            connection.exec_driver_sql("""
+                CREATE FUNCTION pg_temp.fixture_uuid(number integer) RETURNS uuid LANGUAGE sql AS $$
+                    SELECT lpad(number::text, 32, '0')::uuid;
+                $$
+            """)
+            connection.exec_driver_sql("CREATE TABLE meeting_clients (id uuid PRIMARY KEY, name text, name_key text)")
+            connection.exec_driver_sql("""
+                CREATE TABLE meeting_note_pages (
+                    id uuid PRIMARY KEY, client_id uuid REFERENCES meeting_clients, title text)
+            """)
+            connection.exec_driver_sql("""
+                CREATE TABLE meetings (
+                    id integer PRIMARY KEY, title text NOT NULL, meeting_type text NOT NULL,
+                    recurrence_type text, department_id uuid NOT NULL, paired_external_meeting_id uuid,
+                    pre_external_meeting_id uuid, client_id uuid REFERENCES meeting_clients, client_name text,
+                    note_page_id uuid REFERENCES meeting_note_pages)
+            """)
+            connection.exec_driver_sql("""
+                INSERT INTO meeting_clients VALUES
+                    (pg_temp.fixture_uuid(1), 'VS', 'vs'),
+                    (pg_temp.fixture_uuid(2), 'Other', 'other')
+            """)
+            connection.exec_driver_sql("""
+                INSERT INTO meeting_note_pages VALUES
+                    (pg_temp.fixture_uuid(1), pg_temp.fixture_uuid(1), 'VS_WEEKLY MEETING_13:30'),
+                    (pg_temp.fixture_uuid(2), pg_temp.fixture_uuid(1), 'Manual page')
+            """)
+            connection.exec_driver_sql("""
+                INSERT INTO meetings
+                    (id, title, meeting_type, recurrence_type, department_id, client_id, note_page_id)
+                VALUES
+                    (1, 'VS_WEEKLY MEETING_13:30', 'external', NULL, pg_temp.fixture_uuid(1),
+                     pg_temp.fixture_uuid(1), pg_temp.fixture_uuid(1)),
+                    (2, ' vs weekly meeting 13:30 ', 'external', NULL, pg_temp.fixture_uuid(1), NULL, NULL),
+                    (3, 'VS_WEEKLY MEETING_13:30', 'external', NULL, pg_temp.fixture_uuid(1),
+                     pg_temp.fixture_uuid(1), pg_temp.fixture_uuid(2)),
+                    (4, 'VS_WEEKLY MEETING_13:30', 'external', NULL, pg_temp.fixture_uuid(1),
+                     pg_temp.fixture_uuid(2), NULL),
+                    (5, 'Production Review', 'internal', 'weekly', pg_temp.fixture_uuid(1), NULL, NULL),
+                    (6, 'Production_review', 'internal', 'weekly', pg_temp.fixture_uuid(1), NULL, NULL),
+                    (7, 'Production Review', 'internal', 'weekly', pg_temp.fixture_uuid(2), NULL, NULL),
+                    (8, 'Production Review', 'internal', NULL, pg_temp.fixture_uuid(1), NULL, NULL)
+            """)
+            connection.exec_driver_sql("""
+                INSERT INTO meetings (id, title, meeting_type, recurrence_type, department_id, paired_external_meeting_id)
+                VALUES (9, 'VS_WEEKLY MEETING_13:30', 'internal', 'weekly', pg_temp.fixture_uuid(1), pg_temp.fixture_uuid(1))
+            """)
+
+            def saved_meeting(meeting_id):
+                return connection.execute(sa.text("""
+                    SELECT client_id, client_name, note_page_id FROM meetings WHERE id = :id
+                """), {"id": meeting_id}).one()
+
+            migration = migration_scripts().get_revision("0247_weekly_meeting_note_pages").module
+            with patch.object(migration, "op", Operations(MigrationContext.configure(connection))):
+                migration.upgrade()
+                vs_page = connection.exec_driver_sql("SELECT pg_temp.fixture_uuid(1)").scalar_one()
+                manual_page = connection.exec_driver_sql("SELECT pg_temp.fixture_uuid(2)").scalar_one()
+                self.assertEqual(saved_meeting(2), (vs_page, "VS", vs_page))
+                self.assertEqual(saved_meeting(3).note_page_id, manual_page)
+                self.assertIsNotNone(saved_meeting(4).note_page_id)
+                self.assertNotEqual(saved_meeting(4).note_page_id, vs_page)
+                department_page = saved_meeting(5).note_page_id
+                self.assertIsNotNone(department_page)
+                self.assertEqual(saved_meeting(6).note_page_id, department_page)
+                self.assertNotEqual(saved_meeting(7).note_page_id, department_page)
+                self.assertIsNone(saved_meeting(8).note_page_id)
+                self.assertIsNone(saved_meeting(9).note_page_id)
+
+                connection.exec_driver_sql("""
+                    INSERT INTO meetings (id, title, meeting_type, department_id)
+                    VALUES (10, 'VS Weekly Meeting 13:30', 'external', pg_temp.fixture_uuid(1))
+                """)
+                self.assertEqual(saved_meeting(10).note_page_id, vs_page)
+                connection.exec_driver_sql("UPDATE meetings SET note_page_id = pg_temp.fixture_uuid(2) WHERE id = 10")
+                self.assertEqual(saved_meeting(10).note_page_id, manual_page)
+                connection.exec_driver_sql("UPDATE meetings SET note_page_id = NULL WHERE id = 10")
+                connection.exec_driver_sql("UPDATE meetings SET title = upper(title) WHERE id = 10")
+                self.assertIsNone(saved_meeting(10).note_page_id)
+
+                connection.exec_driver_sql("UPDATE meetings SET recurrence_type = 'weekly' WHERE id = 8")
+                self.assertEqual(saved_meeting(8).note_page_id, department_page)
+                migration.downgrade()
+                self.assertEqual(saved_meeting(2).note_page_id, vs_page)
+
+    @unittest.skipUnless(os.getenv("MIGRATION_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
     def test_short_recovery_restores_only_untouched_starts_from_the_confirmation(self):
         url = sa.make_url(os.environ["MIGRATION_TEST_DATABASE_URL"])
         if url.host not in {"127.0.0.1", "localhost"} or url.database != "primeflow_migration_test":

@@ -172,6 +172,7 @@ class CommonCategory(str, enum.Enum):
     blocks = "Blocks"
     external_tasks = "External Tasks"
     external_holiday = "External Holiday"
+    px_holiday = "PX Holiday"
     problems = "Problems"
     complaints = "Complaints"
     requests = "Requests"

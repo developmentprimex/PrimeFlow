@@ -13,5 +13,6 @@ class MicrosoftEvent(BaseModel):
     location: str | None = None
     categories: list[str] = Field(default_factory=list)
     is_all_day: bool = False
+    is_cancelled: bool = False
     organizer: str | None = None
     body_preview: str | None = None

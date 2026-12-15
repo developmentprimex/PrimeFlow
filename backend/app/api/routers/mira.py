@@ -10,11 +10,13 @@ from app.api.deps import get_current_user, require_manager_or_admin
 from app.db import get_db
 from app.models.mira_host import MiraKnowledgeItem
 from app.models.discord_voice_meeting import MiraMeetingTaskComments
+from app.models.user import User
 from app.services import mira_host as host
 from app.services import discord_voice_meetings as notetaker
 from app.services import mira_meeting_catalog as catalog
 from app.services.mira_note_groups import grouped_notes
 from app.services import mira_task_comments
+from app.services import mira_private_meetings as private_meetings
 
 router = APIRouter()
 Category = Literal["STRUKTURA", "RREGULLORE", "DEFINIME", "PROCESE", "TJETER"]
@@ -57,6 +59,18 @@ class MeetingTitlePatch(BaseModel):
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 
+class PrivateMeetingEdit(BaseModel):
+    item_id: str = Field(min_length=1, max_length=50)
+    text: str | None = Field(max_length=200_000)
+    expected_version: int = Field(ge=0, lt=2_147_483_647)
+
+
+def require_private_mira_editor(user: User = Depends(get_current_user)) -> User:
+    if user.username != "diellza.veliu":
+        raise HTTPException(403, "Qasja te versionet private të Mira-s është vetëm për Diellza Veliun.")
+    return user
+
+
 class MeetingTaskCommentSave(BaseModel):
     task_id: uuid.UUID
     reason: str | None = None
@@ -89,6 +103,34 @@ async def meeting_catalog(limit: int = Query(default=30, ge=1, le=100), offset: 
 async def catalog_meeting(source: Literal["discord", "host", "desktop"], meeting_id: uuid.UUID,
         db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     return await catalog.meeting_detail(db, user, source, meeting_id)
+
+
+@router.get("/private-meetings")
+async def private_meeting_search(
+    query: str = Query(default="", max_length=200), day: date | None = None,
+    limit: int = Query(default=20, ge=1, le=50), offset: int = Query(default=0, ge=0),
+    db: AsyncSession = Depends(get_db), user: User = Depends(require_private_mira_editor),
+):
+    return await private_meetings.find_meetings(db, query.strip(), day, limit, offset)
+
+
+@router.get("/private-meetings/{meeting_id}/{section}")
+async def read_private_meeting(
+    meeting_id: uuid.UUID, section: private_meetings.Section,
+    limit: int = Query(default=25, ge=1, le=50), offset: int = Query(default=0, ge=0),
+    db: AsyncSession = Depends(get_db), user: User = Depends(require_private_mira_editor),
+):
+    return await private_meetings.read_section(db, user, meeting_id, section, limit, offset)
+
+
+@router.put("/private-meetings/{meeting_id}/{section}")
+async def save_private_meeting(
+    meeting_id: uuid.UUID, section: private_meetings.Section, payload: PrivateMeetingEdit,
+    db: AsyncSession = Depends(get_db), user: User = Depends(require_private_mira_editor),
+):
+    return await private_meetings.save_edit(
+        db, user, meeting_id, section, payload.item_id, payload.text, payload.expected_version,
+    )
 
 
 @router.get('/meeting-catalog/discord/{meeting_id}/task-comments')

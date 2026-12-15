@@ -13,6 +13,7 @@ os.environ.setdefault("JWT_SECRET", "test-secret")
 
 from app.models.meeting import Meeting, MeetingParticipant
 from app.services.microsoft_calendar_sync import (
+    CALENDAR_SYNC_LOCK,
     calendar_follow_up_start,
     calendar_preparation_start,
     ensure_calendar_internal_pair,
@@ -49,7 +50,9 @@ class _FakeDb:
             if getattr(value, "id", None) is None:
                 value.id = uuid.uuid4()
 
-    async def execute(self, _statement: object) -> _ListResult:
+    async def execute(self, statement: object) -> _ListResult:
+        if statement is CALENDAR_SYNC_LOCK:
+            return _ListResult([])
         return _ListResult(self.execute_results.pop(0))
 
     async def delete(self, value: object) -> None:

@@ -142,7 +142,7 @@ export class RecordingUploader {
       }
     }
   }
-  private async register(registration: RecordingRegistration) {
+  private async register(registration: RecordingRegistration): Promise<void> {
     let response: Response
     try {
       response = await this.apiFetch(`/meeting-recordings/${this.id}/session`, {
@@ -154,6 +154,10 @@ export class RecordingUploader {
     }
     if (isRetryable(response) || response.status === 405) {
       throw new RetryableRecordingUploadError("Regjistrimi ruhet lokalisht. Serveri nuk e ka konfirmuar ende sesionin.")
+    }
+    // A meeting can be canceled while an offline capture waits to upload.
+    if (response.status === 422 && registration.meeting_id) {
+      return this.register({ ...registration, meeting_id: null, occurrence_date: undefined, note_page_id: undefined })
     }
     const session = await recordingJson(response)
     if (session.id !== this.id) throw new Error("Konfirmimi i sesionit nuk përputhet. Fragmentet mbeten në shfletues.")
@@ -185,6 +189,6 @@ export class RecordingUploader {
     const result = await recordingJson(response)
     if (result.status !== "READY") throw new Error("Serveri nuk konfirmoi ruajtjen.")
     await this.outbox.remove(this.id)
-    return result
+    return { ...result, needsMeetingLink: Boolean(initial.registration?.meeting_id && !result.meeting_id) }
   }
 }

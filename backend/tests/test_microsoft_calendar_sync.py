@@ -1,9 +1,13 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
+from app.models.enums import CommonCategory
 from app.services.microsoft_calendar_sync import (
+    calendar_holiday_category,
+    calendar_holiday_days,
     choose_department_id,
     graph_attendee_emails,
     graph_event_categories,
@@ -16,6 +20,24 @@ from app.services.microsoft_calendar_sync import (
     microsoft_calendar_sync_window,
     parse_graph_datetime,
 )
+
+
+def test_calendar_holidays_use_exact_categories_and_exclude_the_end_date() -> None:
+    assert calendar_holiday_category([" px HOLIDAY "]) == CommonCategory.px_holiday
+    assert calendar_holiday_category(["DE HOLIDAY"]) == CommonCategory.external_holiday
+    assert calendar_holiday_category(["Possible PX HOLIDAY"]) is None
+    holiday = {
+        "isAllDay": True,
+        "start": {"dateTime": "2026-12-24T00:00:00Z"},
+        "end": {"dateTime": "2026-12-26T00:00:00Z"},
+    }
+    assert calendar_holiday_days(holiday, ZoneInfo("Europe/Budapest")) == (
+        date(2026, 12, 24), date(2026, 12, 25),
+    )
+    for category in ("PX HOLIDAY", "DE HOLIDAY"):
+        assert not is_common_view_visible_meeting(SimpleNamespace(
+            title="Holiday", calendar_imported=True, calendar_categories=[category],
+        ))
 
 
 def test_parse_graph_datetime_normalizes_to_utc() -> None:

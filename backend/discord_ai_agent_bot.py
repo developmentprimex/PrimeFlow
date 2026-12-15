@@ -128,6 +128,8 @@ class AIAgentBot(discord.Client):
     @tasks.loop(seconds=15)
     async def watch_capture(self):
         try:
+            if self.meeting_capture.gateway_reconnecting:
+                return
             await self.meeting_capture.tick(datetime.now(ZoneInfo(settings.APP_TIMEZONE)))
             self.publish_status()
             await self.meeting_capture.panel.tick()
@@ -144,7 +146,11 @@ class AIAgentBot(discord.Client):
             event = json.loads(payload)
         except (TypeError, ValueError):
             return
-        if isinstance(event, dict) and event.get('op') == 0 and event.get('t') in ('VOICE_STATE_UPDATE', 'VOICE_SERVER_UPDATE') and isinstance(event.get('d'), dict):
+        if not isinstance(event, dict):
+            return
+        if event.get('op') in (7, 9):
+            self.meeting_capture.log_gateway_signal(event)
+        if event.get('op') == 0 and event.get('t') in ('VOICE_STATE_UPDATE', 'VOICE_SERVER_UPDATE') and isinstance(event.get('d'), dict):
             await self.meeting_capture.gateway(event)
 
     async def on_interaction(self, interaction):
@@ -216,12 +222,14 @@ class AIAgentBot(discord.Client):
                 log.warning('Could not update the topic for the configured Mira control channel')
 
     async def on_ready(self):
+        await self.meeting_capture.gateway_reconnected('ready')
         await self.meeting_capture.cleanup_idle_voice()
         self.publish_status()
         await self.verify_release()
         await self.refresh_display_name()
 
     async def on_resumed(self):
+        await self.meeting_capture.gateway_reconnected('resumed')
         await self.meeting_capture.cleanup_idle_voice()
         self.publish_status()
         await self.verify_release()
@@ -241,7 +249,7 @@ class AIAgentBot(discord.Client):
 
     async def on_disconnect(self):
         self.clear_status()
-        await self.meeting_capture.interrupt('gateway_disconnected')
+        await self.meeting_capture.gateway_disconnected()
 
     async def close(self):
         self.clear_status()

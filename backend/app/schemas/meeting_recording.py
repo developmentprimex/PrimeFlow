@@ -40,6 +40,8 @@ class LocalRecordingCreate(RecordingCreate):
 
 
 class RecordingUpdate(BaseModel):
+    expected_meeting_id: UUID | None = None
+    expected_occurrence_date: date | None = None
     title: str | None = Field(default=None, min_length=1, max_length=200)
     project_id: UUID | None = None
     # Takimet: link an existing recording to its meeting (sent only when changed).

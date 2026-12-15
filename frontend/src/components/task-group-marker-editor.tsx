@@ -5,7 +5,8 @@ import { toast } from "sonner"
 import { useAuth } from "@/lib/auth"
 import type { Task } from "@/lib/types"
 import { TASK_MARKER_UPDATED_EVENT } from "@/lib/task-marker-updates"
-import { taskMarkerLabel } from "@/lib/task-markers"
+import { splitTaskMarkers, taskMarkerLabel } from "@/lib/task-markers"
+import { personInitials } from "@/lib/person-initials"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { TaskMarkerSelect } from "@/components/task-marker-select"
@@ -32,6 +33,13 @@ export function TaskGroupMarkerEditor({ targets }: { targets: Target[] }) {
   const unique = Array.from(new Map(targets.map(target => [target.taskId, target])).values())
   const same = unique.every(target => (target.marker || "") === (unique[0]?.marker || ""))
   const summary = unique.map(target => `${target.person}: ${taskMarkerLabel(target.marker, target.markerByGa) || "—"}`).join(" · ")
+  const printGroups = new Map<string, Target[]>()
+  for (const target of unique) {
+    const key = splitTaskMarkers(target.marker).sort().join(",")
+    const group = printGroups.get(key)
+    if (group) group.push(target)
+    else printGroups.set(key, [target])
+  }
 
   const saveAll = async () => {
     if (saving || !changed) return
@@ -59,7 +67,17 @@ export function TaskGroupMarkerEditor({ targets }: { targets: Target[] }) {
 
   return <span data-task-marker-group={unique.map(target => target.taskId).join(",")}
     onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
-    <span className="hidden print:inline">{unique.map(target => `${target.person}: ${taskMarkerLabel(target.marker, target.markerByGa) || "—"}`).join("; ")}</span>
+    <span className="hidden print:inline">
+      {Array.from(printGroups, ([key, group], index) => {
+        const names = new Set(group.flatMap(target => target.person.split(" / ")))
+        const initials = Array.from(names, personInitials).join("/")
+        const label = taskMarkerLabel(group[0]?.marker, group.every(target => target.markerByGa))
+        return <React.Fragment key={key}>
+          {index > 0 ? "; " : null}
+          {label ? <span className="task-group-print-symbol">{label}</span> : "—"}{": "}{initials}
+        </React.Fragment>
+      })}
+    </span>
     <Button type="button" variant="outline" aria-label="Simbolet e grupit" aria-haspopup="dialog"
       title={`${summary}\nNdrysho simbolet për të gjithë ose sipas personit`}
       className={`h-6 min-w-[50px] px-1.5 py-0 text-[10px] font-black print:hidden ${same ? "border-blue-300 bg-blue-50 text-red-600" : "border-slate-300 bg-slate-50 text-slate-600"}`}

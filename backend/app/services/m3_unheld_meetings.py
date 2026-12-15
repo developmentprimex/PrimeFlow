@@ -12,7 +12,7 @@ from app.models.meeting_occurrence_status import MeetingOccurrenceStatus
 from app.services.meetings_report import (
     _clean_task_title, _linked_external_meeting, _local_time, _meeting_occurs_on_date, _meeting_origin_label,
 )
-from app.services.meeting_palette import meeting_report_color
+from app.services.meeting_palette import MEETING_TONE_COLORS, meeting_block_title, meeting_report_tone
 from app.services.microsoft_calendar_sync import is_common_view_visible_meeting
 
 MEETING_TITLE = "4. TAK INT/EXT TË ANULUARA"
@@ -35,20 +35,27 @@ def is_meeting_comment_key(key: str) -> bool:
 
 def meeting_appearance(meeting, external_by_id: dict) -> dict:
     linked = _linked_external_meeting(meeting, external_by_id)
-    color = meeting_report_color(linked, meeting_type="external") if linked else meeting_report_color(meeting)
+    tone = meeting_report_tone(linked or meeting)
     relation = None
     if meeting.meeting_type == "internal":
         if getattr(meeting, "pre_external_meeting_id", None):
             relation = "PARA"
         elif getattr(meeting, "paired_external_meeting_id", None):
             relation = "PAS"
-    return {"meeting_relation": relation, "origin": _meeting_origin_label(meeting, linked_external=linked), "fill": color,
+    return {"meeting_relation": relation, "origin": _meeting_origin_label(meeting, linked_external=linked),
+            "fill": MEETING_TONE_COLORS[tone], "is_block_meeting": tone == "meeting-block",
             "highlighted": str(meeting.recurrence_type or "").lower() not in {"daily", "weekly"}}
 
 
 async def add_saved_meeting_appearance(db: AsyncSession, data: dict) -> dict:
     """Fill missing presentation fields without changing the saved report or comments."""
     rows = data.get("unheld_meetings") or []
+    if any("is_block_meeting" not in row and row.get("fill") == MEETING_TONE_COLORS["meeting-block"] for row in rows):
+        rows = [
+            {"is_block_meeting": row.get("fill") == MEETING_TONE_COLORS["meeting-block"], **row}
+            for row in rows
+        ]
+        data = {**data, "unheld_meetings": rows}
     missing = [row for row in rows if "meeting_relation" not in row or not row.get("fill")
                or any(key not in row or row[key] is None for key in ("origin", "highlighted"))]
     ids = set()
@@ -122,7 +129,10 @@ def meeting_groups(report: dict) -> list[tuple[str, list[dict]]]:
 
 def meeting_values(row: dict, index: int) -> list[str]:
     relation = f"[{row['meeting_relation']}] " if row.get("meeting_relation") in {"PARA", "PAS"} else ""
-    title = relation + (f"[{row['origin']}] " if row.get("origin") else "") + str(row.get("title") or "-")
+    title = str(row.get("title") or "-")
+    if row.get("is_block_meeting", row.get("fill") == MEETING_TONE_COLORS["meeting-block"]):
+        title = meeting_block_title(title, "meeting-block")
+    title = relation + (f"[{row['origin']}] " if row.get("origin") else "") + title
     return [str(index), str(row.get("time") or "-"), "✕", title, str(row.get("planning_comment") or "-")]
 
 

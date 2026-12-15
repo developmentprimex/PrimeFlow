@@ -1,3 +1,7 @@
+export function isTaskNewForWeek(createdAt?: string | null, weekStart?: string | null) {
+  return Boolean(createdAt && weekStart && Date.parse(createdAt) >= Date.parse(`${weekStart}T00:00:00`))
+}
+
 export function weeklyPlannerStatusClasses(status?: string | null) {
   switch ((status || "TODO").toUpperCase()) {
     case "PAUSED": return "border-[#64748B] bg-[#CBD5E1] text-[#1E293B]"

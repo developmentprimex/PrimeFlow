@@ -3,7 +3,8 @@ from __future__ import annotations
 import asyncio
 import re
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, Response
 from fastapi.responses import FileResponse
@@ -103,20 +104,20 @@ async def create_recording_session(payload: RecordingCreate, db: AsyncSession, u
         Recording.created_by == user.id, Recording.status.in_(["CREATED", "RECORDING", "UPLOADING", "FINALIZING"])))
     if count >= settings.MEETING_RECORDINGS_MAX_OPEN_SESSIONS:
         raise HTTPException(409, "Recover or abandon an unfinished recording first")
+    now = datetime.now(timezone.utc)
+    started_at = min(payload.recording_started_at, now) if isinstance(payload, LocalRecordingCreate) else now
     if payload.meeting_id:
         # Shared meetings may be linked by every authenticated active user.
         stmt = select(Meeting).where(Meeting.id == payload.meeting_id)
-        if payload.occurrence_date is not None or "note_page_id" in payload.model_fields_set:
-            stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update()
         meeting = (await db.execute(stmt)).scalar_one_or_none()
         if meeting is None:
             raise HTTPException(404, "Meeting not found")
-        await set_recording_session_page(db, meeting, payload.occurrence_date, payload.note_page_id,
+        day = payload.occurrence_date or started_at.astimezone(ZoneInfo(settings.APP_TIMEZONE)).date()
+        await set_recording_session_page(db, meeting, day, payload.note_page_id,
                                          explicit_page="note_page_id" in payload.model_fields_set)
     elif payload.occurrence_date or payload.note_page_id:
         raise HTTPException(422, "Choose a meeting before selecting its date or notes page.")
-    now = datetime.now(timezone.utc)
-    started_at = min(payload.recording_started_at, now) if isinstance(payload, LocalRecordingCreate) else now
     session_id = recording_id or uuid.uuid4()
     await validate_project(db, payload.project_id)
     row = Recording(id=session_id, created_by=user.id, recording_started_at=started_at,
@@ -166,11 +167,19 @@ async def recording_link_output(result):
 @router.get("", response_model=list[RecordingOut])
 async def list_recordings(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
                           db: AsyncSession = Depends(get_db), user=Depends(get_current_user),
-                          unlinked_only: bool = False):
+                          unlinked_only: bool = False, linked_only: bool = False,
+                          recording_day: date | None = None, other_days: bool = False):
     stmt = recordings_with_links(user)
-    if unlinked_only:
-        stmt = stmt.where(Recording.meeting_id.is_(None))
-    rows = (await db.execute(stmt.order_by(Recording.created_at.desc(), Recording.id).offset(offset).limit(limit))).all()
+    sort_time = Recording.created_at
+    if unlinked_only or linked_only:
+        stmt = stmt.where(Recording.meeting_id.is_(None) if unlinked_only else Recording.meeting_id.is_not(None))
+        sort_time = Recording.recording_started_at
+    if recording_day:
+        zone = ZoneInfo(settings.APP_TIMEZONE)
+        start = datetime.combine(recording_day, datetime.min.time(), tzinfo=zone)
+        matches = and_(Recording.recording_started_at >= start, Recording.recording_started_at < start + timedelta(days=1))
+        stmt = stmt.where(~matches if other_days else matches)
+    rows = (await db.execute(stmt.order_by(sort_time.desc(), Recording.id).offset(offset).limit(limit))).all()
     return [await recording_link_output(row) for row in rows]
 
 
@@ -190,6 +199,10 @@ async def update_recording(recording_id: uuid.UUID, payload: RecordingUpdate,
         Recording.id == recording_id, Recording.deleted_at.is_(None)).with_for_update())).scalar_one_or_none()
     if row is None:
         raise HTTPException(404, "Recording not found")
+    if "expected_meeting_id" in payload.model_fields_set:
+        previous_day = recording_session_date(row) if row.meeting_id else None
+        if (row.meeting_id, previous_day) != (payload.expected_meeting_id, payload.expected_occurrence_date):
+            raise HTTPException(409, "Lidhja ka ndryshuar. Rifresko listën dhe provo përsëri.")
     if only_if_unlinked and row.meeting_id is not None:
         if row.meeting_id == payload.meeting_id and recording_session_date(row) == payload.occurrence_date:
             return await get_recording(recording_id, db, user)
@@ -213,6 +226,7 @@ async def update_recording(recording_id: uuid.UUID, payload: RecordingUpdate,
         day = (payload.occurrence_date if "occurrence_date" in payload.model_fields_set
                else getattr(row, "occurrence_date", None) if row.meeting_id == meeting_id else None)
         if meeting:
+            day = day or row.recording_started_at.astimezone(ZoneInfo(settings.APP_TIMEZONE)).date()
             await set_recording_session_page(db, meeting, day, payload.note_page_id, explicit_page=explicit_page)
         elif day or payload.note_page_id:
             raise HTTPException(422, "Choose a meeting before selecting its date or notes page.")

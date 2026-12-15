@@ -28,7 +28,7 @@ export function SharedNoteOrigin({ page, note, users, english }: {
   const history = page.history[note.id] ?? []
   return <div className="space-y-1 text-xs text-slate-700">
     <Link className="font-medium underline" href={meetingSessionLink(note.meeting_id, note.occurrence_date, note.id)}>
-      {title} · {dmy(note.occurrence_date)}
+      {title || dmy(note.occurrence_date)}
     </Link>
     {!!history.length && <details>
       <summary className="cursor-pointer">{english ? "History" : "Historiku"} ({history.length})</summary>

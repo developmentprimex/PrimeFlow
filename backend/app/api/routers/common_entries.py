@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import and_, or_, select, func
@@ -28,6 +28,7 @@ from app.schemas.common_entry import (
     CommonEntryReject,
 )
 from app.services.audit import add_audit_log
+from app.services.common_leave import parse_common_view_annual_leave
 from app.services.notifications import add_notification, publish_notification
 
 
@@ -122,6 +123,7 @@ def _to_out(e: CommonEntry) -> CommonEntryOut:
         rejected_at=e.rejected_at,
         rejection_reason=e.rejection_reason,
         generated_task_id=e.generated_task_id,
+        calendar_synced=bool(e.calendar_event_id),
         created_at=e.created_at,
         updated_at=e.updated_at,
     )
@@ -232,7 +234,30 @@ async def list_leave_blocks(
             )
         )
 
+    if type == "PV_FEST":
+        blocks.extend(await load_px_holiday_blocks(db, start, end, users_in_department))
     return blocks
+
+
+async def load_px_holiday_blocks(db, start: date, end: date, user_ids) -> list[CommonLeaveBlockOut]:
+    entries = (await db.scalars(select(CommonEntry).where(
+        CommonEntry.category == CommonCategory.px_holiday,
+        CommonEntry.entry_date.between(start, end),
+    ).order_by(CommonEntry.entry_date, CommonEntry.title, CommonEntry.id))).all()
+    if not entries:
+        return []
+    if user_ids is None:
+        user_ids = (await db.scalars(
+            select(User.id).where(User.work_staff_filter(), User.is_active.is_(True))
+        )).all()
+    return [
+        CommonLeaveBlockOut(
+            entry_id=entry.id, user_id=user_id, start_date=entry.entry_date,
+            end_date=entry.entry_date, full_day=True, note=parse_common_view_annual_leave(entry)[5],
+        )
+        for entry in entries
+        for user_id in user_ids
+    ]
 
 
 @router.post("", response_model=CommonEntryOut)
@@ -243,33 +268,60 @@ async def create_entry(
 ) -> CommonEntryOut:
     # Validate assigned user if provided
     assigned_to_user_id = payload.assigned_to_user_id
+    is_px_holiday = payload.category == CommonCategory.px_holiday
+    entry_dates = [payload.entry_date]
+    if is_px_holiday:
+        if payload.entry_date is None or assigned_to_user_id is not None:
+            raise HTTPException(status_code=422, detail="Festë PX requires a date and applies to all staff")
+        if len(payload.title.strip()) < 2:
+            raise HTTPException(status_code=422, detail="Enter a holiday name")
+        end_date = payload.end_date or payload.entry_date
+        if end_date < payload.entry_date:
+            raise HTTPException(status_code=422, detail="Until must be on or after Date")
+        entry_dates = [
+            payload.entry_date + timedelta(days=offset)
+            for offset in range((end_date - payload.entry_date).days + 1)
+        ]
+    elif payload.end_date is not None:
+        raise HTTPException(status_code=422, detail="Until is only supported for Festë PX")
     if assigned_to_user_id is not None:
         assigned_user = (await db.execute(select(User).where(User.work_staff_filter()).where(User.id == assigned_to_user_id))).scalar_one_or_none()
         if assigned_user is None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Assigned user not found")
     
-    entry = CommonEntry(
-        category=payload.category,
-        title=payload.title,
-        description=payload.description,
-        entry_date=payload.entry_date,
-        created_by_user_id=user.id,
-        assigned_to_user_id=assigned_to_user_id,
-        approval_status=CommonApprovalStatus.pending,
-    )
-    db.add(entry)
+    approval_status = CommonApprovalStatus.approved if is_px_holiday else CommonApprovalStatus.pending
+    entries = [
+        CommonEntry(
+            category=payload.category,
+            title=payload.title,
+            description=payload.description,
+            entry_date=entry_date,
+            created_by_user_id=user.id,
+            assigned_to_user_id=assigned_to_user_id,
+            approval_status=approval_status,
+        )
+        for entry_date in entry_dates
+    ]
+    db.add_all(entries)
     await db.flush()
 
-    add_audit_log(
-        db=db,
-        actor_user_id=user.id,
-        entity_type="common_entry",
-        entity_id=entry.id,
-        action="created",
-        after={"category": entry.category.value, "title": entry.title, "assigned_to_user_id": str(assigned_to_user_id) if assigned_to_user_id else None},
-    )
+    for entry in entries:
+        add_audit_log(
+            db=db,
+            actor_user_id=user.id,
+            entity_type="common_entry",
+            entity_id=entry.id,
+            action="created",
+            after={
+                "category": entry.category.value,
+                "title": entry.title,
+                "assigned_to_user_id": str(assigned_to_user_id) if assigned_to_user_id else None,
+                "entry_date": entry.entry_date.isoformat() if entry.entry_date else None,
+            },
+        )
 
     # Send notification to assigned user if entry is created for someone else
+    entry = entries[0]
     created_notifications: list[Notification] = []
     if assigned_to_user_id is not None and assigned_to_user_id != user.id:
         created_notifications.append(
@@ -309,6 +361,9 @@ async def assign_entry(
     entry = (await db.execute(select(CommonEntry).where(CommonEntry.id == entry_id))).scalar_one_or_none()
     if entry is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Entry not found")
+
+    if entry.calendar_event_id or entry.category == CommonCategory.px_holiday:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A global holiday cannot be assigned")
 
     before = {"assigned_to_user_id": str(entry.assigned_to_user_id) if entry.assigned_to_user_id else None}
     entry.assigned_to_user_id = payload.assigned_to_user_id
@@ -505,6 +560,9 @@ async def delete_entry(
     entry = (await db.execute(select(CommonEntry).where(CommonEntry.id == entry_id))).scalar_one_or_none()
     if entry is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Entry not found")
+
+    if entry.calendar_event_id:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Change this holiday in Microsoft Teams")
 
     add_audit_log(
         db=db,

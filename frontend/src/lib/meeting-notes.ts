@@ -18,6 +18,7 @@ export type MeetingNoteChange = {
 }
 export type MeetingNotePageDetail = MeetingNotePage & {
   meetings: { id: string; title: string; kind: MeetingKind }[]
+  linked_sessions?: { meeting_id: string; title: string; date: string }[]
   notes: MeetingNote[]
   history: Record<string, MeetingNoteChange[]>
 }
@@ -74,7 +75,7 @@ export type MeetingDetail = {
   meeting: Meeting
   kind: MeetingKind
   project: { id: string; title: string | null } | null
-  related_external_meeting: { id: string; title: string } | null
+  related_external_meeting: { id: string; title: string; calendar_categories?: string[] } | null
   can_edit_meeting: boolean
   can_control_tak_int: boolean
   can_review_bz?: boolean
@@ -173,6 +174,6 @@ export async function readError(response: Response, fallback: string): Promise<s
 /** Column titles: EXT meetings show the client-facing English headers. */
 export function noteColumns(kind: MeetingKind) {
   return kind === "EXTERNAL"
-    ? { nr: "NO.", source: "SOURCE", note: "QUESTION / CASE", answer: "ANSWER", owner: "OWNER", due: "DEADLINE", status: "STATUS" }
-    : { nr: "NR", source: "BURIMI", note: "SHËNIMI / PYETJA", answer: "PËRSHKRIMI / PËRGJIGJA", owner: "KUSH", due: "AFATI", status: "STATUSI" }
+    ? { nr: "NO.", source: "SOURCE", date: "DATE", note: "QUESTION / CASE", answer: "ANSWER", owner: "OWNER", due: "DEADLINE", status: "STATUS" }
+    : { nr: "NR", source: "BURIMI", date: "DATA", note: "SHËNIMI / PYETJA", answer: "PËRSHKRIMI / PËRGJIGJA", owner: "KUSH", due: "AFATI", status: "STATUSI" }
 }

@@ -24,7 +24,7 @@ COMMAND = re.compile(
     r"(?<!\w)(?:(?P<note>mir[ëe]?a[\s,:.]*sh[ëe]n[oaëe])|(?P<task>mira[\s,:.]+detyr[ëe]?)"
     rf"|(?P<plan_note>mir[ëe]?a[\s,:.]+{PLAN_START_WORD})"
     r"|(?P<end_note>f[uo]nd[\s,:.]+sh[ëe]nim[ie])"
-    r"|(?P<end_task>fund[\s,:.]+detyr(?:[ëe]s?|a)))(?!\w)",
+    r"|(?P<end_task>f[uo]nd[\s,:.]+detyr(?:[ëe]s?|a)))(?!\w)",
     re.IGNORECASE,
 )
 START_PREFIX = re.compile(r"(?<!\w)mir[ëe]?a[\s,:.]*$", re.IGNORECASE)
@@ -34,6 +34,10 @@ TITLE_END = re.compile(
 )
 PLAN_TITLE_END = re.compile(
     rf"{TITLE_END.pattern}|\bfond[\s,:.]*titull(?:i[tn]?|[eë])?\b",
+    re.IGNORECASE,
+)
+TASK_TITLE_END = re.compile(
+    rf"{TITLE_END.pattern}|\bfont[\s,:.]*titull(?:it?|[eë])?\b",
     re.IGNORECASE,
 )
 PLAN_START_WITHOUT_NAME = re.compile(rf"^{PLAN_START_WORD}\s*[.,:]", re.IGNORECASE)
@@ -117,7 +121,7 @@ def task_fields(body):
     if not match:
         return None
     initials = re.sub(r"[.\s]", "", match["initials"]).upper()
-    content = _format_titled_content(match["title"])
+    content = _format_titled_content(match["title"], TASK_TITLE_END)
     if content is None:
         content = " ".join(match["title"].split()).strip(" .,:;–—-")
     title = content.partition("\n")[0]

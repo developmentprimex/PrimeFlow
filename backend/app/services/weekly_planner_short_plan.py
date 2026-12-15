@@ -13,7 +13,8 @@ from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.exc import DBAPIError
 
 from app.config import settings
-from app.models.enums import GaNoteStatus
+from app.models.enums import GaNoteStatus, ProjectPhaseStatus
+from app.models.task_daily_progress import TaskDailyProgress
 from app.models.ga_note import GaNote
 from app.models.plan_note import PlanNote
 from app.models.project import Project
@@ -24,6 +25,7 @@ from app.models.weekly_planner_short import WeeklyPlannerShortSelection as Selec
 from app.models.weekly_planner_short import WeeklyPlannerShortWeek
 from app.schemas.planner import WeeklyTableShortAssignment
 from app.services.task_pause import pause_until_on_day
+from app.services.task_product_counts import planner_product_counts, product_origin_id
 from app.services.task_marker import active_one_h_marker
 from app.services.task_title_rules import title_has_eight_am_indicator
 
@@ -64,11 +66,18 @@ class SlotRange(Slot):
 
 class Assignment(BaseModel):
     user_id: UUID | None
+    department_id: UUID | None = None
     name: str | None
     task_id: UUID
     due_date: datetime | None
     status: str
+    total_products: int | None = None
+    completed_products: int | None = None
+    products_by_day: dict[date, tuple[int, int]] | None = None
+    planner_products: dict[date, dict[str, int | str | None]] = Field(default_factory=dict)
     title: str | None = None
+    created_at: datetime | None = None
+    is_system: bool = False
     urgent: bool = False
     one_h_marker: str | None = None
     one_h_marker_by_ga: bool = False
@@ -117,15 +126,22 @@ def leave_periods(full_day: bool, start_time: str | None, end_time: str | None) 
 
 
 async def leave_slots_for_week(db, week_start: date) -> LeaveSlots:
-    """PV/FEST (annual leave) half-days per person, as /common-entries/blocks shows them."""
+    """PV/FEST half-days per person, as /common-entries/blocks shows them."""
     from app.api.routers.common_entries import _parse_annual_leave
     from app.models.common_entry import CommonEntry
     from app.models.enums import CommonCategory
+    from app.models.user import User
+    from app.services.common_leave import LEAVE_CATEGORIES
 
     week_end = week_start + timedelta(days=4)
     result: LeaveSlots = defaultdict(set)
-    entries = (await db.scalars(select(CommonEntry).where(CommonEntry.category == CommonCategory.annual_leave))).all()
+    entries = (await db.scalars(select(CommonEntry).where(CommonEntry.category.in_(LEAVE_CATEGORIES)))).all()
+    holidays = set()
     for entry in entries:
+        if getattr(entry, "category", None) == CommonCategory.px_holiday:
+            if week_start <= entry.entry_date <= week_end:
+                holidays.add(entry.entry_date)
+            continue
         owner = entry.assigned_to_user_id or entry.created_by_user_id
         start, end, full_day, start_time, end_time, _ = _parse_annual_leave(entry)
         if owner is None or end < week_start or start > week_end:
@@ -133,6 +149,10 @@ async def leave_slots_for_week(db, week_start: date) -> LeaveSlots:
         for slot in workweek_slots(week_start):
             if start <= slot.day <= end and slot.period in leave_periods(full_day, start_time, end_time):
                 result[owner].add((slot.day, slot.period))
+    if holidays:
+        users = (await db.scalars(select(User.id).where(User.work_staff_filter(), User.is_active.is_(True)))).all()
+        for user_id in users:
+            result[user_id].update((day, period) for day in holidays for period in ("am", "pm"))
     return result
 
 
@@ -347,14 +367,21 @@ async def lock_week(db, week_start):
     return await db.get(WeeklyPlannerShortWeek, week_start, with_for_update=True, populate_existing=True)
 
 
-async def require_draft(db, week_start):
+async def require_draft(db, week_start, *, department_ids=(), user_ids=()):
     week = await lock_week(db, week_start)
-    if week.confirmed_at is not None:
-        raise HTTPException(409, "Java është e konfirmuar. Rihape në Weekly Planner Short për ta ndryshuar.")
+    departments = set(department_ids)
+    if user_ids and week.department_confirmations:
+        departments.update(await db.scalars(select(User.department_id).where(User.id.in_(user_ids))))
+    if any(str(department) in (week.department_confirmations or {}) for department in departments):
+        raise HTTPException(409, "Plani i departamentit është i konfirmuar. Rihape në Weekly Planner Short për ta ndryshuar.")
 
 
-async def add_selection(db, week_start, kind, reference_id, *, default_monday=False):
-    await require_draft(db, week_start)
+async def add_selection(db, week_start, kind, reference_id, *, default_monday=False, check_departments=True):
+    if check_departments:
+        cards = await load_cards(db, [(kind, reference_id)])
+        await require_draft(db, week_start, department_ids={
+            entry.department_id for card in cards for entry in card.assignments
+        })
     values = dict(week_start=week_start, kind=kind, reference_id=reference_id)
     if default_monday:
         values["placement"] = Placement(default_monday=True).model_dump(mode="json")
@@ -447,9 +474,9 @@ async def saved_assignments_by_user_day(
         Selection.week_start == week_start, Selection.kind.in_(("task", "px_jav")),
         Selection.placement["overrides"].is_not(None),
     )
-    query = query.join(WeeklyPlannerShortWeek, WeeklyPlannerShortWeek.week_start == Selection.week_start).where(
-        WeeklyPlannerShortWeek.confirmed_at.is_not(None),
-    )
+    week = await db.get(WeeklyPlannerShortWeek, week_start)
+    if not week or not week.department_confirmations:
+        return {}
     rows = await db.execute(query)
     placements = {}
     for kind, reference, payload in rows:
@@ -460,7 +487,7 @@ async def saved_assignments_by_user_day(
     for card in await load_cards(db, list(placements)):
         placement = placements[card.kind, card.reference_id]
         for entry in card.assignments:
-            if entry.user_id is None or entry.user_id not in user_ids:
+            if entry.user_id not in user_ids or str(entry.department_id) not in week.department_confirmations:
                 continue
             key = assignment_key(entry.task_id, entry.user_id)
             if not (interval := placement.overrides.get(key)):
@@ -492,8 +519,9 @@ async def candidates(db, query, selected):
     return await load_cards(db, [(row.kind, row.key) for row in rows])
 
 
-async def confirmation_problem(db, week_start):
-    assignments = [(card, entry) for card in await cards_for_week(db, week_start) for entry in card.assignments]
+async def confirmation_problem(db, week_start, department_id, cards):
+    assignments = [(card, entry) for card in cards for entry in card.assignments
+                   if entry.department_id == department_id]
     if not assignments:
         return "Shto të paktën një detyrë para konfirmimit."
     owner_ids = {entry.user_id for _, entry in assignments if entry.user_id is not None}
@@ -527,15 +555,34 @@ async def load_cards(db, references, placements=None, *, week_start=None):
     today = datetime.now(zone).date()
     owners = defaultdict(list)
     task_ids = [task.id for task, _ in task_rows]
+    daily_counts = defaultdict(dict)
+    if task_ids and week_start:
+        progress = TaskDailyProgress
+        for task_id, day, total, done in await db.execute(
+            select(progress.task_id, progress.day_date, progress.total_value, progress.completed_value)
+            .where(progress.task_id.in_(task_ids), progress.total_value > 0,
+                   progress.day_date.between(week_start, week_start + timedelta(days=4)))
+        ):
+            daily_counts[task_id][day] = (total, done)
+    origins = {task.id: origin for task, _ in task_rows
+               if task.phase == ProjectPhaseStatus.CONTROL.value and task.daily_products is None
+               and (origin := product_origin_id(task.internal_notes))}
+    origin_totals = {}
+    if origins:
+        for origin_id, daily, notes in await db.execute(
+            select(Task.id, Task.daily_products, Task.internal_notes)
+            .where(Task.work_staff_filter(), Task.id.in_(set(origins.values())))
+        ):
+            origin_totals[origin_id] = planner_product_counts(daily, notes)[0]
     if task_ids:
         fallback = select(Task.id.label("task_id"), Task.assigned_to.label("user_id")).where(
             Task.id.in_(task_ids), Task.assigned_to.is_not(None),
             ~exists(select(TaskAssignee.task_id).where(TaskAssignee.task_id == Task.id)))
         explicit = select(TaskAssignee.task_id, TaskAssignee.user_id).where(TaskAssignee.task_id.in_(task_ids))
         links = explicit.union_all(fallback).subquery()
-        for task_id, user_id, name in await db.execute(select(links.c.task_id, User.id, User.full_name)
+        for task_id, user_id, name, department_id in await db.execute(select(links.c.task_id, User.id, User.full_name, User.department_id)
                 .join(User, User.id == links.c.user_id).where(User.work_staff_filter()).order_by(User.full_name, User.id)):
-            owners[task_id].append((user_id, name))
+            owners[task_id].append((user_id, name, department_id))
     for task, project_title in task_rows:
         reference = task_reference(task)
         groups[reference].append((task, project_title))
@@ -565,12 +612,12 @@ async def load_cards(db, references, placements=None, *, week_start=None):
             })
         user_ids = {user_id for selected_ids in planned_owners.values() for user_id in selected_ids}
         if user_ids:
-            note_owners = dict((await db.execute(
-                select(User.id, User.full_name).where(
+            note_owners = {row.id: (row.full_name, row.department_id) for row in await db.execute(
+                select(User.id, User.full_name, User.department_id).where(
                     User.id.in_(user_ids), User.work_staff_filter(), User.is_active.is_(True),
                     User.weekly_planner_hidden.is_(False), User.department_id.is_not(None),
                 )
-            )).all())
+            )}
     converted = {}
     if ids["px_note"]:
         for note_id, task_id in await db.execute(select(Task.ga_note_origin_id, Task.id).where(
@@ -588,7 +635,7 @@ async def load_cards(db, references, placements=None, *, week_start=None):
                 note_type = ((note.planning_brief or {}).get("lloji_det") if kind == "px_jav"
                              else placements[ref].note_task_type)
                 assignments = [
-                    Assignment(user_id=user_id, name=note_owners[user_id], task_id=note.id,
+                    Assignment(user_id=user_id, name=note_owners[user_id][0], department_id=note_owners[user_id][1], task_id=note.id,
                                due_date=note.due_date, status="TODO",
                                urgent=kind == "px_jav" and has_urgent_marker(note.one_h_marker),
                                one_h_marker=marker, one_h_marker_by_ga=bool(marker and note.one_h_marker_by_ga),
@@ -598,7 +645,7 @@ async def load_cards(db, references, placements=None, *, week_start=None):
                 cards.append(ShortTask(
                     kind=kind, reference_id=note.id, task_id=note.id, title=note.content,
                     project_id=note.project_id, project_title=project_title, department_id=note.department_id,
-                    assignments=assignments or [Assignment(user_id=None, name=None, task_id=note.id, due_date=note.due_date,
+                    assignments=assignments or [Assignment(user_id=None, name=None, department_id=note.department_id, task_id=note.id, due_date=note.due_date,
                         status="TODO", one_h_marker=marker, one_h_marker_by_ga=bool(marker and note.one_h_marker_by_ga),
                         one_h_marker_comment=note.one_h_marker_comment)],
                     is_bllok=note_type == "BLLOK", is_r1=note_type == "R1", is_1h_report=note_type == "1H",
@@ -617,14 +664,20 @@ async def load_cards(db, references, placements=None, *, week_start=None):
                 if start_day == task.due_date.astimezone(zone).date():
                     single_day = start_day
             marker = active_one_h_marker(task)
-            assignments += [Assignment(user_id=user_id, name=name, task_id=task.id, title=task.title,
+            total, completed = planner_product_counts(task.daily_products, task.internal_notes)
+            if total is None:
+                total = origin_totals.get(origins.get(task.id))
+            assignments += [Assignment(user_id=user_id, name=name, department_id=department_id, task_id=task.id, title=task.title,
                                        due_date=task.due_date, status=status,
+                                       total_products=total, completed_products=completed,
+                                       products_by_day=daily_counts.get(task.id),
+                                       created_at=task.created_at, is_system=task.system_template_origin_id is not None,
                                        urgent=has_urgent_marker(task.one_h_marker), eight_am=title_has_eight_am_indicator(task.title),
                                        one_h_marker=marker, one_h_marker_by_ga=bool(marker and task.one_h_marker_by_ga),
                                        one_h_marker_comment=task.one_h_marker_comment,
                                        is_deadline_important=task.is_deadline_important, deadline_slot=due_slot,
                                        single_day=single_day)
-                            for user_id, name in owners[task.id] or [(None, None)]]
+                            for user_id, name, department_id in owners[task.id] or [(None, None, task.department_id)]]
         cards.append(ShortTask(kind=kind, reference_id=reference_id, task_id=first.id, title=first.title,
             project_id=first.project_id, project_title=project_title, department_id=first.department_id, assignments=assignments,
             is_bllok=first.is_bllok, is_r1=first.is_r1, is_1h_report=first.is_1h_report,

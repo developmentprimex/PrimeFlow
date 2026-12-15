@@ -261,6 +261,7 @@ LATE:
             hour: int,
             *,
             calendar_imported: bool = False,
+            calendar_categories: list[str] | None = None,
             paired_external_meeting_id: str | None = None,
         ):
             return SimpleNamespace(
@@ -272,7 +273,7 @@ LATE:
                 recurrence_type="none",
                 recurrence_days_of_week=None,
                 recurrence_days_of_month=None,
-                calendar_categories=[],
+                calendar_categories=calendar_categories or [],
                 calendar_imported=calendar_imported,
                 microsoft_event_id=title if calendar_imported else None,
                 calendar_sync_status="active",
@@ -281,7 +282,7 @@ LATE:
             )
 
         meetings = [
-            meeting("Visible external", "external", 9),
+            meeting("Visible external", "external", 9, calendar_imported=True, calendar_categories=["TAKIM BLLOK"]),
             meeting("Visible internal", "internal", 10),
             meeting("Linked internal", "internal", 10, paired_external_meeting_id="Visible external"),
             meeting("DV PV 24.08-28.08.2026", "external", 11, calendar_imported=True),
@@ -297,7 +298,7 @@ LATE:
 
         rendered = await render_ga_time_table_html(db, date(2026, 8, 24))
 
-        self.assertIn("TAK EXT: Visible external", rendered)
+        self.assertIn("TAK EXT: [BLLOK] Visible external", rendered)
         self.assertIn("TAK INT: Visible internal", rendered)
         self.assertNotIn("TAK INT: Linked internal", rendered)
         self.assertNotIn("DV PV 24.08-28.08.2026", rendered)

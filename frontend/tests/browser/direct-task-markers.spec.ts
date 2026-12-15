@@ -624,9 +624,149 @@ test("Common View shows clean weekly titles and shades only paused cards in scre
   expect(excelText).not.toMatch(/completed step|\[\[\/?done\]\]/)
 })
 
+test("Short displays TT weekly, daily and completed quantities and keeps daily counts without a weekly row", async ({ page }) => {
+  await fixture(page)
+  const week = "2026-12-14"
+  const counts = [[10, 2, 2], [10, 1, 1], [79, 17, 17]]
+  const cards = [...counts, [0, 6, 3], []].map(([weekly, total, done], i) => ({
+    kind: "task", task_id: `tt-${i}`, reference_id: `tt-${i}`, title: `Task ${i}`,
+    project_id: "tt", project_title: "TT - Catalog", department_id: department.id,
+    assignments: [{
+      user_id: owners[0].id, name: owners[0].full_name, task_id: `tt-${i}`, status: "DONE",
+      products_by_day: total ? { [week]: [total, done] } : null,
+      planner_products: weekly ? { [week]: {
+        department_name: "Project Content Manager", weekly_planned_products: weekly,
+        day_total_products: total, day_done_products: done,
+      } } : {},
+      deadline_slot: { day: week, period: "am" },
+    }],
+  }))
+  await page.route(`**/api/weekly-planner-short/${week}`, route =>
+    route.fulfill({ json: { questions: [], comments: [], points: [], department_confirmations: {} } }))
+  await page.route(`**/api/weekly-planner-short/${week}/plan`, route => route.fulfill({ json: cards }))
+  await page.route("**/api/planners/weekly-table?*", route => route.fulfill({ json: { departments: [{
+    department_name: "Development", days: [],
+  }] } }))
+  await page.goto(`/weekly-planner-short?tab=plan&week=${week}`)
+  for (const label of ["10/2/2 pcs", "10/1/1 pcs", "79/17/17 pcs", "6/3 pcs"]) {
+    await expect(page.getByText(label, { exact: true })).toBeVisible()
+  }
+  await expect(page.getByText(/ pcs$/)).toHaveCount(4)
+})
+
+test("Weekly Planner Short shows daily project quantities per owner and falls back to task quantities", async ({ page }) => {
+  await fixture(page)
+  await page.route("**/api/tasks?*", route => route.fulfill({ json: [
+    { id: taskIds[1], daily_products: 2, internal_notes: "completed_products=2" },
+  ] }))
+  const week = "2026-12-14"
+  const task_id = taskIds[0]
+  await page.route(`**/api/weekly-planner-short/${week}`, route =>
+    route.fulfill({ json: { questions: [], comments: [], points: [], department_confirmations: {} } }))
+  await page.route(`**/api/weekly-planner-short/${week}/plan`, route => route.fulfill({ json: [{
+    kind: "task", reference_id: task_id, task_id, title: "Product check",
+    project_id: "project", project_title: "Catalog", department_id: department.id,
+    assignments: owners.map(owner => ({
+      user_id: owner.id, name: owner.full_name, task_id, status: "TODO", due_date: null,
+      total_products: 24, completed_products: 0, deadline_slot: { day: week, period: "am" },
+    })),
+  }, {
+    kind: "task", reference_id: taskIds[1], task_id: taskIds[1], title: "NEVADA",
+    project_id: "project", project_title: "TT - Catalog", department_id: department.id,
+    assignments: [{ user_id: owners[0].id, task_id: taskIds[1], status: "DONE",
+      deadline_slot: { day: week, period: "am" } }],
+  }] }))
+  await page.route("**/api/planners/weekly-table?*", route => route.fulfill({ json: { departments: [{
+    department_name: department.name, days: [{ date: week, users: [{
+      user_id: owners[0].id, pm_projects: [],
+      am_projects: [{ tasks: [{ task_id, total_products: 12, completed_products: 5 }] }],
+    }] }],
+  }] } }))
+  await page.goto(`/weekly-planner-short?tab=plan&week=${week}`)
+  await expect(page.getByText("12/5 pcs", { exact: true })).toBeVisible()
+  await expect(page.getByText("24/0 pcs", { exact: true })).toBeVisible()
+  await expect(page.getByText("2/2 pcs", { exact: true })).toBeVisible()
+})
+
+test("Weekly Planner Short shades later days per owner in the table and outputs", async ({ page }) => {
+  await fixture(page)
+  const week = "2026-12-14"
+  const tuesday = "2026-12-15"
+  const task_id = taskIds[0]
+  const title = "Repeated catalog check"
+  await page.route(`**/api/weekly-planner-short/${week}`, route =>
+    route.fulfill({ json: { questions: [], comments: [], points: [], department_confirmations: {} } }))
+  await page.route(`**/api/weekly-planner-short/${week}/plan`, route => route.fulfill({ json: [{
+    kind: "task", reference_id: task_id, task_id, title,
+    project_id: "project", project_title: "Catalog", department_id: department.id,
+    assignments: owners.map((owner, index) => ({
+      user_id: owner.id, name: owner.full_name, task_id, status: "TODO", due_date: null,
+      deadline_slot: index ? { day: tuesday, period: "am" } : {
+        day: week, period: "am", through: { day: tuesday, period: "am" },
+      },
+    })),
+  }] }))
+  await page.route(`**/api/weekly-planner-short/${week}/plan.xlsx`, route => route.fulfill({ body: "fixture" }))
+  await page.goto(`/weekly-planner-short?tab=plan&week=${week}`)
+  const tasks = page.getByRole("link", { name: title, exact: true })
+  await expect(tasks).toHaveCount(4)
+  for (const [index, opacity] of ["1", "1", "0.7", "1"].entries()) {
+    await expect(tasks.nth(index)).toHaveCSS("opacity", opacity)
+  }
+
+  await page.evaluate(() => {
+    window.open = () => {
+      const frame = document.createElement("iframe")
+      frame.title = "Short print fixture"
+      document.body.append(frame)
+      frame.contentWindow!.focus = () => undefined
+      frame.contentWindow!.print = () => undefined
+      return frame.contentWindow
+    }
+    const drawText = CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
+      if (text.includes("Repeated catalog check")) {
+        document.body.dataset.shortPngTaskColors = [document.body.dataset.shortPngTaskColors, this.fillStyle].filter(Boolean).join(",")
+      }
+      drawText.call(this, text, x, y, maxWidth)
+    }
+  })
+  await page.getByRole("button", { name: "Print", exact: true }).click()
+  const printed = page.frameLocator('iframe[title="Short print fixture"]').locator("td p").filter({ hasText: title })
+  await expect(printed).toHaveCount(4)
+  for (const [index, color] of ["rgb(0, 0, 0)", "rgb(0, 0, 0)", "rgb(82, 82, 91)", "rgb(0, 0, 0)"].entries()) {
+    await expect(printed.nth(index)).toHaveCSS("color", color)
+  }
+
+  const [excel] = await Promise.all([
+    page.waitForRequest(`**/api/weekly-planner-short/${week}/plan.xlsx`),
+    page.getByRole("button", { name: "Export Excel", exact: true }).click(),
+  ])
+  const rows = excel.postDataJSON().sections[0].rows as { cells: { text: string; text_color?: string }[][] }[]
+  const exported = rows.flatMap(row => row.cells.flat()).filter(item => item.text.includes(title))
+  expect(exported.map(item => item.text_color)).toEqual([undefined, undefined, "52525B", undefined])
+
+  await page.getByRole("combobox", { name: "Departamenti" }).click()
+  await page.getByRole("option", { name: department.name, exact: true }).click()
+  await page.getByRole("button", { name: "PNG", exact: true }).click()
+  await expect(page.locator("body")).toHaveAttribute("data-short-png-task-colors", "#111827,#111827,#52525b,#111827")
+})
+
 test("Common View Short filters both workweeks and the weekly print", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await fixture(page)
+  await page.route("**/api/planners/weekly-table?*", route => {
+    const week = new URL(route.request().url()).searchParams.get("week_start")!
+    const day = new Date(`${week}T12:00:00Z`)
+    day.setUTCDate(day.getUTCDate() + 1)
+    return route.fulfill({ json: { departments: [{
+      department_name: "Development",
+      days: [{ date: day.toISOString().slice(0, 10), users: [{
+        user_id: owners[0].id, pm_projects: [],
+        am_projects: [{ tasks: [{ task_id: "physical-project", total_products: 20, completed_products: 12 }] }],
+      }] }],
+    }] } })
+  })
   let includeShortConfirmations = true
   await page.route(/\/api\/common-view\?/, (route) => {
     const url = new URL(route.request().url())
@@ -644,29 +784,47 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
         priority: [], bz: [], internal: [],
         external: [task(0, "External meeting", { time: "10:00" })],
         oneH: [
+          task(2, "Paused flagged task", { one_h_marker: "CLIENT_URGENT", is_paused: true }),
           task(0, "Urgent review", { oneHMarker: "M3,CLIENT_URGENT" }),
           task(2, "08:00 inventory"),
-          task(2, "GA review", { task_id: "ga-review", one_h_marker: "FLAG", one_h_marker_by_ga: true }),
+          task(2, "GA review", { task_id: "ga-review", one_h_marker: "FLAG,CLIENT_URGENT", one_h_marker_by_ga: true }),
           task(0, "Ordinary review", { oneHMarker: "DOUBLE_EXCLAM" }),
         ],
         r1: [
           task(1, "Deadline review", { is_deadline_important: true }),
           task(1, "Flagged R1", { one_h_marker: "F,M3" }),
         ],
-        blocked: [task(3, "Blocked review"), task(3, "Flagged BLL", { one_h_marker: "F" })],
+        blocked: [task(3, "Blocked review"), task(3, "GA-only block task", { one_h_marker: "FLAG" })],
         personal: [
           task(4, "GA: Personal review"),
+          task(0, "GA: Repeated GA review", { task_id: "repeated-personal-ga" }),
+          task(2, "GA: Repeated GA review", { task_id: "repeated-personal-ga" }),
+          task(4, "GA: GA-only personal task", { one_h_marker: "FLAG" }),
           task(4, "KA: Other review"),
-          task(4, "KA: Flagged personal", { one_h_marker: "FLAG" }),
+          task(4, "KA: Flagged personal", { one_h_marker: "FLAG,CLIENT_URGENT" }),
           task(4, "DV: Personal PX task", { one_h_marker: "FLAG" }),
+          task(4, "DV: PX weekly goal", { one_h_marker: "CLIENT_URGENT" }),
         ],
         important: included.includes("short_tasks") ? [
-          task(0, "Flagged project task", { one_h_marker: "FLAG" }),
+          task(0, "Flagged project task", { one_h_marker: "FLAG", project_id: "project" }),
+          task(1, "GA weekly project goal", {
+            one_h_marker: "FLAG,CLIENT_URGENT", project_id: "project",
+            planner_products: included.includes("short_products") ? {
+              department_name: "Project Content Manager", project_title: "TT - Catalog",
+              weekly_planned_products: 79, day_total_products: 17, day_done_products: 17,
+            } : undefined,
+          }),
+          task(1, "Physical project task", {
+            task_id: "physical-project", user_id: owners[0].id, one_h_marker: "F,CLIENT_URGENT",
+            project_id: "project", total_products: 20, completed_products: 10,
+          }),
+          task(1, "F-only project task", { one_h_marker: "F", project_id: "project" }),
+          task(2, "08:00 Project review", { project_id: "project" }),
+          task(3, "Unmarked project task", { project_id: "project" }),
           task(1, "Urgent general task", { one_h_marker: "CLIENT_URGENT" }),
-          task(2, "Paused flagged task", { one_h_marker: "F", is_paused: true }),
-          task(3, "Flagged task waiting for client", { one_h_marker: "FLAG", status: "WAITING_CLIENT" }),
+          task(3, "Flagged task waiting for client", { one_h_marker: "FLAG,CLIENT_URGENT", status: "WAITING_CLIENT" }),
           ...(includeShortConfirmations ? [
-            task(4, "Flagged approval", { one_h_marker: "F", status: "WAITING_CONFIRMATION" }),
+            task(4, "Flagged approval", { one_h_marker: "FLAG,CLIENT_URGENT", status: "WAITING_CONFIRMATION" }),
           ] : []),
         ] : [],
         waitingConfirmation: [
@@ -675,7 +833,7 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
             task(1, "Deadline approval", { isDeadlineImportant: true }),
             task(2, "08:00 approval workflow"),
             task(3, "Urgent approval", { oneHMarker: "M3,CLIENT_URGENT" }),
-            task(4, "Flagged approval", { task_id: "flagged-approval", one_h_marker: "F" }),
+            task(4, "Flagged approval", { task_id: "flagged-approval", one_h_marker: "FLAG,CLIENT_URGENT" }),
           ] : []),
         ].map(entry => ({ ...entry, status: "WAITING_CONFIRMATION" })),
       },
@@ -697,17 +855,23 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
   const matching = ["Urgent review", "Deadline review", "08:00 inventory", "Blocked review", "Personal review"]
   const markedTasks = [
     ["1H", "GA review"],
-    ["R1=1H", "Flagged R1"],
-    ["BLL", "Flagged BLL"],
     ["P: KA", "Flagged personal"],
-    ["PAUZË", "Paused flagged task"],
     ["WFE", "Flagged task waiting for client"],
+    ["DETYRA TË TJERA", "Urgent general task"],
+    ["PRJK", "GA weekly project goal"],
+    ["PRJK", "Physical project task"],
+    ["PRJK", "08:00 Project review"],
   ]
   const rowWithLabel = (label: string) => table.locator(".week-table-row").filter({
     has: page.locator(".week-table-label").getByText(label, { exact: true }),
   })
+  const repeatedGA = rowWithLabel("P: GA").locator(".repeat-task-muted").filter({ hasText: "Repeated GA review" })
+  const firstGA = rowWithLabel("P: GA").locator(".week-table-entry:not(.repeat-task-muted)").filter({ hasText: "Repeated GA review" })
   const excluded = ["Ordinary review", "Other review", "External meeting"]
-  const hiddenInShort = ["Personal PX task", "Flagged project task", "Urgent general task"]
+  const hiddenInShort = [
+    "Personal PX task", "Unmarked project task", "Paused flagged task", "Flagged project task",
+    "F-only project task", "Flagged R1", "GA-only block task", "GA-only personal task",
+  ]
   for (const week of ["This Week", "Next Week"]) {
     const short = page.getByRole("button", { name: `${week} Short`, exact: true })
     await short.click()
@@ -717,13 +881,20 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
       await expect(table.locator(`tbody tr td:nth-child(${day + 3})`).getByText(title)).toBeVisible()
     }
     for (const title of [...excluded, ...hiddenInShort]) await expect(table.getByText(title)).toHaveCount(0)
-    await expect(rowWithLabel("P: PX")).toHaveCount(0)
-    await expect(rowWithLabel("DETYRA TË TJERA")).toHaveCount(0)
+    await expect(rowWithLabel("P: PX").getByText("PX weekly goal")).toBeVisible()
+    await expect(firstGA).toHaveCSS("background-color", "rgb(216, 180, 254)")
+    await expect(repeatedGA).toHaveCSS("background-color", "rgb(216, 180, 254)")
+    await expect(repeatedGA).toHaveCSS("color", "rgb(76, 58, 97)")
+    await expect(firstGA.getByText("GA: Repeated GA review")).toHaveCSS("font-weight", "600")
+    await expect(repeatedGA.getByText("GA: Repeated GA review")).not.toHaveCSS("font-weight", "600")
+    await expect(rowWithLabel("PRJK").getByText("20/12 pcs")).toBeVisible()
+    await expect(rowWithLabel("PRJK").getByText("79/17/17 pcs")).toBeVisible()
+    await expect(rowWithLabel("PAUZË")).toHaveCount(0)
     for (const title of matchingApprovals) await expect(confirmation.getByText(title, { exact: true })).toBeVisible()
     for (const [label, title] of markedTasks) await expect(rowWithLabel(label).getByText(title)).toBeVisible()
     await expect(table.getByText("Flagged approval", { exact: true })).toHaveCount(1)
-    await expect(table.locator('[data-task-marker-symbol="FLAG"]')).toHaveText("(GA)")
-    await expect(confirmation.locator('[data-task-marker-symbol="F"]')).toBeVisible()
+    await expect(rowWithLabel("1H").locator('[data-task-marker-symbol="FLAG"]')).toHaveText("(GA)")
+    await expect(confirmation.locator('[data-task-marker-symbol="FLAG"]')).toBeVisible()
     await expect(excludedApproval).toHaveCount(0)
   }
 
@@ -732,8 +903,16 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
   await expect(table.getByText("Urgent review")).toBeVisible()
   await expect(table.getByText("Ordinary review")).toHaveCount(0)
   for (const title of hiddenInShort) await expect(table.getByText(title)).toHaveCount(0)
-  await expect(rowWithLabel("P: PX")).toHaveCount(0)
-  await expect(rowWithLabel("DETYRA TË TJERA")).toHaveCount(0)
+  await expect(rowWithLabel("P: PX")).toBeHidden()
+  await expect(repeatedGA).toBeVisible()
+  await expect(repeatedGA).toHaveCSS("background-color", "rgb(216, 180, 254)")
+  await expect(repeatedGA).toHaveCSS("color", "rgb(76, 58, 97)")
+  await expect(firstGA.getByText("GA: Repeated GA review")).toHaveCSS("font-weight", "600")
+  await expect(repeatedGA.getByText("GA: Repeated GA review")).not.toHaveCSS("font-weight", "600")
+  await expect(rowWithLabel("PRJK").getByText("20/12 pcs")).toBeVisible()
+  await expect(rowWithLabel("PRJK").getByText("79/17/17 pcs")).toBeVisible()
+  await expect(table.locator(".print-header .short-week-task-legend")).not.toContainText("P: PX")
+  await expect(rowWithLabel("PAUZË")).toHaveCount(0)
   for (const title of matchingApprovals) await expect(confirmation.getByText(title, { exact: true })).toBeVisible()
   for (const [label, title] of markedTasks) await expect(rowWithLabel(label).getByText(title)).toBeVisible()
   await expect(table.locator('[data-task-marker-print="ga-review"]')).toBeVisible()
@@ -741,9 +920,19 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
   await expect(excludedApproval).toHaveCount(0)
   await page.emulateMedia({ media: "screen" })
 
+  await page.route("**/api/exports/common-view.xlsx", route => route.fulfill({ status: 200, body: "" }))
+  const shortExportRequest = page.waitForRequest("**/api/exports/common-view.xlsx")
+  await page.getByRole("button", { name: "Export Excel", exact: true }).click()
+  const shortExportRows = (await shortExportRequest).postDataJSON().rows as string[][]
+  expect(shortExportRows.some(row => row[1] === "PAUZË")).toBe(false)
+  expect(shortExportRows.find(row => row[1] === "PRJK")?.join("\n")).toContain("20/12 pcs")
+  expect(shortExportRows.find(row => row[1] === "PRJK")?.join("\n")).toContain("79/17/17 pcs")
+  expect(shortExportRows.flat().join("\n")).not.toContain("Paused flagged task")
+
   await page.getByRole("button", { name: "Next Week", exact: true }).click()
   for (const title of excluded) await expect(table.getByText(title)).toBeVisible()
   await expect(rowWithLabel("P: PX").getByText("Personal PX task")).toBeVisible()
+  await expect(rowWithLabel("PAUZË").getByText("Paused flagged task")).toBeVisible()
   await expect(excludedApproval).toBeVisible()
   await expect(rowWithLabel("DETYRA TË TJERA")).toHaveCount(0)
 
@@ -795,6 +984,71 @@ test("Common View Short prints one sheet when it fits and two when it overflows"
   await expect(table.getByText("Weekly review task 20 with")).toBeVisible()
   const longPdf = await page.pdf({ path: testInfo.outputPath("long-week.pdf"), preferCSSPageSize: true })
   expect(longPdf.toString("latin1").match(/\/Type\s*\/Page\b/g)).toHaveLength(2)
+})
+
+test("Common View Short opens the missing-task list on demand and counts grouped copies as visible", async ({ page }) => {
+  await fixture(page)
+  let firstWeek: string | undefined
+  await page.route(/\/api\/common-view\?/, route => {
+    const query = new URL(route.request().url()).searchParams
+    const week = query.get("week_start")!
+    const included = query.get("include")!.split(",")
+    firstWeek ??= week
+    const task = (task_id: string, title: string, one_h_marker: string, userIndex = 0) => ({
+      task_id, title, date: week, one_h_marker, status: "TODO", person: owners[userIndex].full_name,
+      user_id: owners[userIndex].id,
+    })
+    const grouped = [task("shown-1", "Grouped task", "F,CLIENT_URGENT"), task("shown-2", "Grouped task", "F,CLIENT_URGENT", 1)]
+    const hidden = { ...task("missing", "08:00 General task excluded by Short", ""), project_id: null }
+    const paused = { ...task("paused", "Paused candidate", "CLIENT_URGENT"), is_paused: true }
+    const excluded = [
+      paused,
+      task("physical", "Physical candidate", "F"),
+      task("ga-only", "GA-only candidate", "FLAG"),
+    ]
+    const candidates = (week === firstWeek ? [...grouped, hidden] : grouped).map(entry => ({
+      ...entry, marker: entry.one_h_marker, eight_am: entry.task_id === hidden.task_id, deadline: false,
+    }))
+    const empty = Object.fromEntries([
+      "late", "absent", "leave", "externalHoliday", "waitingConfirmation", "blocked", "r1", "personal",
+      "external", "internal", "bz", "problems", "feedback", "priority",
+    ].map(key => [key, []]))
+    return route.fulfill({ json: {
+      week_start: week, included, requested: included, missing: [], users: owners, departments: [department],
+      short_task_candidates: included.includes("short_tasks")
+        ? [...candidates, ...excluded.map(entry => ({
+          ...entry, marker: entry.one_h_marker, eight_am: false, deadline: false,
+        }))]
+        : null,
+      items: { ...empty, oneH: grouped, important: week === firstWeek ? [hidden] : [] },
+    } })
+  })
+
+  await page.goto("/common")
+  await page.getByRole("button", { name: "This Week Short", exact: true }).click()
+  const audit = page.getByRole("region", { name: "Kontrolli i detyrave Short" })
+  const toggle = audit.getByRole("button", { name: "1 detyrë pa dalë" })
+  const missingTask = audit.getByRole("link", { name: "08:00 General task excluded by Short" })
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  await expect(audit).toHaveCSS("display", "block")
+  await expect(missingTask).toBeHidden()
+  await toggle.click()
+  await expect(toggle).toHaveAttribute("aria-expanded", "true")
+  await expect(missingTask).toHaveAttribute("href", "/tasks/missing")
+  await expect(audit.getByText("Përjashtuar nga rregullat e rreshtave Short", { exact: false })).toBeVisible()
+  await expect(audit.getByText("Grouped task")).toHaveCount(0)
+  await expect(audit.getByText("Paused candidate")).toHaveCount(0)
+  await toggle.click()
+  await expect(missingTask).toBeHidden()
+  await toggle.click()
+  await page.emulateMedia({ media: "print" })
+  await expect(audit).toBeHidden()
+  await page.emulateMedia({ media: "screen" })
+  await page.getByRole("button", { name: "Next Week Short", exact: true }).click()
+  await expect(audit.getByRole("button", { name: /Të gjitha detyrat e kontrolluara kanë dalë/ })).toBeDisabled()
+  await page.getByRole("button", { name: "This Week Short", exact: true }).click()
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  await expect(missingTask).toBeHidden()
 })
 
 test("Common View Short groups 1H by period and sorts each user's tasks by priority", async ({ page }) => {

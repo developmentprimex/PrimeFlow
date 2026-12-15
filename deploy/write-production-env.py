@@ -19,12 +19,20 @@ MCP_KNOWLEDGE_ALLOWED_EMAILS MS_TODO_ENABLED GA_DISCORD_MENTIONS_BOT_TOKEN
 M3_CONTROL_ALLOWED_EMAILS M3_CONTROL_GERMANY_STATE
 """.split()
 
+CLAUDE_OAUTH_CALLBACK = "https://claude.ai/api/mcp/auth_callback"
+CHATGPT_OAUTH_CALLBACK = "https://chatgpt.com/connector_platform_oauth_redirect"
+
 
 def production_values(existing, actions, root):
     values = {key: value for key, value in existing.items() if value is not None}
     for key in ACTION_SETTINGS:
         if actions.get(key):
             values[key] = actions[key]
+    configured_callbacks = values.get("OAUTH_ALLOWED_REDIRECT_URIS", CLAUDE_OAUTH_CALLBACK)
+    callbacks = [uri.strip() for uri in configured_callbacks.split(",") if uri.strip()]
+    if CHATGPT_OAUTH_CALLBACK not in callbacks:
+        callbacks.append(CHATGPT_OAUTH_CALLBACK)
+    values["OAUTH_ALLOWED_REDIRECT_URIS"] = ",".join(callbacks)
     for source, target in (("PRIMEFLOW_MCP_EMAIL", "PRIMEFLOW_EMAIL"),
                            ("PRIMEFLOW_MCP_PASSWORD", "PRIMEFLOW_PASSWORD")):
         if actions.get(source):
