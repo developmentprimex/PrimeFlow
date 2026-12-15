@@ -2997,6 +2997,11 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   e barazimit në të dyja tabelat e Mira BZ, në temën e çelur dhe të errët.
   BZ ME (Takim), Raportimi 1H dhe dërgesat e GA përdorin
   rrjedhat e tyre ekzistuese.
+- ASISTENTI DV në Claude lexon raportet e ruajtura BZ me mjetet
+  `list_mira_bz_reports` dhe `read_mira_bz_report`, me OAuth të PrimeFlow,
+  lejen M3 dhe rolin menaxher ose administrator. Kontrollo KO1/KO2 të llogarisë
+  së lidhur, raportin automatik, datën e takimit dhe lidhjet me PrimeFlow.
+  Qasja e versioneve private të Diellzës përdor lejen e vet.
 - Raporti automatik i ndryshimeve BZ përdor `MIRA_BZ_AUTOMATIC_ENABLED` në API,
   worker dhe botin kryesor Discord. Regjistruesi ruan gjendjen para seancës,
   worker-i krahason detyrat e lidhura me transkriptin dhe ruan konfirmimet sipas

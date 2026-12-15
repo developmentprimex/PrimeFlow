@@ -1,15 +1,16 @@
 """Mira view in PrimeFlow: 1H meeting history, Mira's notes, knowledge and host settings."""
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from typing import Annotated, Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, StringConstraints
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, require_manager_or_admin
+from app.api.routers.m3_control import require_m3_controller
 from app.db import get_db
 from app.models.mira_host import MiraKnowledgeItem
-from app.models.discord_voice_meeting import MiraMeetingTaskComments
+from app.models.discord_voice_meeting import DiscordVoiceMeeting, MiraMeetingTaskComments
 from app.models.user import User
 from app.services import mira_host as host
 from app.services import discord_voice_meetings as notetaker
@@ -18,8 +19,11 @@ from app.services.mira_note_groups import grouped_notes
 from app.services import mira_task_comments
 from app.services import mira_bz_report
 from app.services import mira_bz_followup
-from app.models.mira_bz_followup import MiraBzRun
+from app.models.mira_bz_followup import MiraBzChecks, MiraBzRun
 from app.services import mira_private_meetings as private_meetings
+from app.services.discord_voice_note_format import meeting_url
+from app.services.mira_development_name import meeting_title
+from app.services.primeflow_report import report_timezone
 
 router = APIRouter()
 Category = Literal["STRUKTURA", "RREGULLORE", "DEFINIME", "PROCESE", "TJETER"]
@@ -173,6 +177,48 @@ async def saved_meeting_bz_report(meeting_id: uuid.UUID, db: AsyncSession = Depe
 async def meeting_bz_checks(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_db),
         user=Depends(require_manager_or_admin)):
     return await mira_bz_report.saved_checks(db, meeting_id, user)
+
+
+def require_dv_bz_reader(user: User = Depends(require_m3_controller)) -> User:
+    if not mira_task_comments.manager(user):
+        raise HTTPException(403, "Qasja te Raporti BZ kërkon leje menaxheri në PrimeFlow.")
+    return user
+
+
+@router.get("/bz-assistant/meetings")
+async def bz_assistant_meetings(
+    day: date, limit: int = Query(default=30, ge=1, le=50), offset: int = Query(default=0, ge=0),
+    db: AsyncSession = Depends(get_db), user: User = Depends(require_dv_bz_reader),
+):
+    meeting = DiscordVoiceMeeting
+    started = func.coalesce(meeting.started_at, meeting.created_at)
+    tz = report_timezone()
+    start = datetime.combine(day, time.min, tz)
+    end = datetime.combine(day + timedelta(days=1), time.min, tz)
+    saved = or_(
+        select(MiraBzChecks.meeting_id).where(
+            MiraBzChecks.meeting_id == meeting.id, MiraBzChecks.user_id == user.id,
+            func.jsonb_typeof(MiraBzChecks.ko1) == "object").exists(),
+        select(MiraBzRun.meeting_id).where(
+            MiraBzRun.meeting_id == meeting.id, func.jsonb_typeof(MiraBzRun.report) == "object").exists(),
+    ).label("has_report")
+    rows = (await db.execute(select(meeting, saved).where(
+        mira_task_comments.supported_meetings(), mira_task_comments.meeting_access(user),
+        meeting.status.in_(mira_task_comments.FINISHED), started >= start, started < end,
+    ).order_by(started.desc(), meeting.id).offset(offset).limit(limit + 1))).all()
+    return {"items": [{
+        "id": str(row.id),
+        "title": row.mira_title or (meeting_title(row.title) if row.recorder == "ai_agent" else row.title),
+        "started_at": (row.started_at or row.created_at).astimezone(tz).isoformat(),
+        "has_report": has_report, "url": meeting_url(row.id, "bz"),
+    } for row, has_report in rows[:limit]], "next_offset": offset + limit if len(rows) > limit else None}
+
+
+@router.get("/bz-assistant/meetings/{meeting_id}")
+async def bz_assistant_report(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_db),
+                              user: User = Depends(require_dv_bz_reader)):
+    checks = await mira_bz_report.saved_checks(db, meeting_id, user)
+    return {**checks, "url": meeting_url(meeting_id, "bz"), "transcript_url": meeting_url(meeting_id, "transcript")}
 
 
 @router.get('/meeting-catalog/discord/{meeting_id}/bz-agenda')
