@@ -193,7 +193,7 @@ async def accept_meeting_bz_proposal(meeting_id: uuid.UUID, payload: MeetingBzPr
                                                payload.segment_id, payload.proposal, user)
 
 
-def require_dv_bz_reader(user: User = Depends(require_m3_controller)) -> User:
+def require_dv_bz_access(user: User = Depends(require_m3_controller)) -> User:
     if not mira_task_comments.manager(user):
         raise HTTPException(403, "Qasja te Raporti BZ kërkon leje menaxheri në PrimeFlow.")
     return user
@@ -202,7 +202,7 @@ def require_dv_bz_reader(user: User = Depends(require_m3_controller)) -> User:
 @router.get("/bz-assistant/meetings")
 async def bz_assistant_meetings(
     day: date, limit: int = Query(default=30, ge=1, le=50), offset: int = Query(default=0, ge=0),
-    db: AsyncSession = Depends(get_db), user: User = Depends(require_dv_bz_reader),
+    db: AsyncSession = Depends(get_db), user: User = Depends(require_dv_bz_access),
 ):
     meeting = DiscordVoiceMeeting
     started = func.coalesce(meeting.started_at, meeting.created_at)
@@ -230,9 +230,17 @@ async def bz_assistant_meetings(
 
 @router.get("/bz-assistant/meetings/{meeting_id}")
 async def bz_assistant_report(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_db),
-                              user: User = Depends(require_dv_bz_reader)):
+                              user: User = Depends(require_dv_bz_access)):
     checks = await mira_bz_report.saved_checks(db, meeting_id, user)
     return {**checks, "url": meeting_url(meeting_id, "bz"), "transcript_url": meeting_url(meeting_id, "transcript")}
+
+
+@router.post("/bz-assistant/meetings/{meeting_id}/generate")
+async def bz_assistant_generate(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_db),
+                                user: User = Depends(require_dv_bz_access)):
+    # Use the same persistence and locking as Generate in PrimeFlow.
+    await mira_bz_report.save_check(db, meeting_id, user, None)
+    return await bz_assistant_report(meeting_id, db, user)
 
 
 @router.get('/meeting-catalog/discord/{meeting_id}/bz-agenda')

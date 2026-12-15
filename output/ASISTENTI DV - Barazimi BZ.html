@@ -1302,23 +1302,65 @@ E.run.onclick=run;
     }
     if (!report.points?.length) add(root,'p','Nuk u identifikuan pika operative.');
   }
-  async function open(meeting) {
+  function hasReport(data) {
+    return Boolean(data?.ko1 || data?.ko2 || data?.automatic);
+  }
+  function showReport(data) {
+    renderCheck(out,'KO1',data.ko1,data);
+    renderCheck(out,'KO2',data.ko2,data);
+    if (!data.ko1 && !data.ko2) renderCheck(out,'Barazimi automatik',data.automatic,data);
+  }
+  function addGenerateButton(meeting, version, marker) {
+    const actions = add(out,'p');
+    const generate = add(actions,'button','Gjenero raportin BZ');
+    generate.className = 'primary';
+    generate.onclick = async () => {
+      generate.disabled = true;
+      msg.textContent = 'Mira po gjeneron dhe po ruan KO1…';
+      try {
+        let data;
+        try {
+          data = await call('generate_mira_bz_report',{meeting_id:meeting.id});
+        } catch(error) {
+          // A gateway timeout can occur while PrimeFlow is still saving the report.
+          if (!/timeout|timed out|unreachable|\b50[234]\b|\b524\b/i.test(String(error))) throw error;
+          for (let attempt = 0; attempt < 12 && version === reportVersion; attempt++) {
+            await new Promise(resolve => setTimeout(resolve,5000));
+            if (version !== reportVersion) return;
+            data = await call('read_mira_bz_report',{meeting_id:meeting.id}).catch(() => null);
+            if (hasReport(data)) break;
+          }
+          if (!hasReport(data)) throw error;
+        }
+        if (!hasReport(data)) throw new Error('PrimeFlow nuk ktheu një raport të ruajtur.');
+        marker.textContent = marker.textContent.replace('Pa raport','Raporti gati');
+        if (version !== reportVersion) return;
+        actions.remove();
+        showReport(data);
+        msg.textContent = 'Raporti BZ u ruajt.';
+      } catch(error) {
+        if (version !== reportVersion) return;
+        msg.textContent = /\b403\b/.test(String(error)) ? message(error)
+          : 'Raporti nuk u hap pas gjenerimit. Mund ta provosh përsëri.';
+        generate.disabled = false;
+      }
+    };
+  }
+  async function open(meeting, marker) {
     const version = ++reportVersion;
     out.replaceChildren();
     add(out,'h2',meeting.title);
     link(out,meeting.url,'Hap Raportin BZ në PrimeFlow');
-    if (!meeting.has_report) {
-      add(out,'p','Ky takim ende nuk ka raport BZ të ruajtur për këtë llogari.');
-      return;
-    }
     msg.textContent = 'Po lexoj raportin BZ…';
     try {
       const data = await call('read_mira_bz_report',{meeting_id:meeting.id});
       if (version !== reportVersion) return;
-      renderCheck(out,'KO1',data.ko1,data);
-      renderCheck(out,'KO2',data.ko2,data);
-      if (!data.ko1 && !data.ko2) renderCheck(out,'Barazimi automatik',data.automatic,data);
-      if (!data.ko1 && !data.ko2 && !data.automatic) add(out,'p','Ky takim ende nuk ka raport BZ të ruajtur.');
+      if (hasReport(data)) {
+        marker.textContent = marker.textContent.replace('Pa raport','Raporti gati');
+        showReport(data);
+      } else {
+        addGenerateButton(meeting,version,marker);
+      }
       msg.textContent = '';
     } catch(error) { if (version === reportVersion) msg.textContent = message(error); }
   }
@@ -1331,8 +1373,8 @@ E.run.onclick=run;
         const button = add(list,'button');
         button.className = 'hcard';
         add(button,'b',meeting.title);
-        add(button,'small',new Intl.DateTimeFormat('sq-AL',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Budapest'}).format(new Date(meeting.started_at)) + (meeting.has_report ? ' · Raporti gati' : ' · Pa raport'));
-        button.onclick = () => open(meeting);
+        const marker = add(button,'small',new Intl.DateTimeFormat('sq-AL',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Budapest'}).format(new Date(meeting.started_at)) + (meeting.has_report ? ' · Raporti gati' : ' · Pa raport'));
+        button.onclick = () => open(meeting,marker);
       }
       if (data.next_offset != null) {
         const more = add(list,'button','Shfaq më shumë');

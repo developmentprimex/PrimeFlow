@@ -3009,6 +3009,9 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   `list_mira_bz_reports` dhe `read_mira_bz_report`, me OAuth të PrimeFlow,
   lejen M3 dhe rolin menaxher ose administrator. Kontrollo KO1/KO2 të llogarisë
   së lidhur, raportin automatik, datën e takimit dhe lidhjet me PrimeFlow.
+  Për një takim pa raport, kontrollo `generate_mira_bz_report` nga karta në
+  Claude dhe rihap të njëjtin KO1 në Mira me llogarinë e lidhur. Përdoret e
+  njëjta ruajtje e KO1 si në PrimeFlow, përfshirë kërkesat e përsëritura.
   Qasja e versioneve private të Diellzës përdor lejen e vet.
 - Raporti automatik i ndryshimeve BZ përdor `MIRA_BZ_AUTOMATIC_ENABLED` në API,
   worker dhe botin kryesor Discord. Regjistruesi ruan gjendjen para seancës,

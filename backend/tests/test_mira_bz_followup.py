@@ -28,6 +28,21 @@ from tests import test_discord_voice_model
 
 
 class MeetingBzMatchingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_assistant_generation_returns_the_saved_checks_for_the_same_user(self):
+        from app.api.routers import mira
+
+        meeting_id = uuid4()
+        db, user = AsyncMock(), SimpleNamespace(id=uuid4(), role=UserRole.MANAGER)
+        report = {"points": []}
+        saved = {"ko1": report, "ko2": None, "automatic": None}
+        with (patch.object(bz.reports, "save_check", AsyncMock(return_value=report)) as generate,
+              patch.object(bz.reports, "saved_checks", AsyncMock(return_value=saved)) as read):
+            result = await mira.bz_assistant_generate(meeting_id, db, user)
+        generate.assert_awaited_once_with(db, meeting_id, user, None)
+        read.assert_awaited_once_with(db, meeting_id, user)
+        self.assertEqual(result["ko1"], report)
+        self.assertIn("view=transcript", result["transcript_url"])
+
     async def test_report_passes_slot_and_accepts_a_task_from_another_slot(self):
         reports = bz.reports
         meeting_id, local_task, other_task = uuid4(), uuid4(), uuid4()

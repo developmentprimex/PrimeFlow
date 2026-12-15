@@ -11,6 +11,7 @@ import httpx
 M3_TOOLS = {"get_m3_snapshot", "get_m3_validation", "get_tomorrow_planning", "get_meeting_reconciliation",
             "get_m3_control_summary"}
 BZ_TOOLS = {"list_mira_bz_reports", "read_mira_bz_report"}
+BZ_GENERATE = "generate_mira_bz_report"
 
 
 def load_server(profile: str):
@@ -59,6 +60,17 @@ class M3ControlAssistantTools(unittest.IsolatedAsyncioTestCase):
             request.reset_mock()
             await self.server.read_mira_bz_report(meeting_id)
             request.assert_awaited_once_with("GET", f"/api/mira/bz-assistant/meetings/{meeting_id}")
+
+    async def test_bz_generation_uses_the_assistant_write_route(self) -> None:
+        meeting_id = UUID("6f1c5cf6-2f4e-4a62-9d2b-7d7a9e1b7c11")
+        tools = {tool.name: tool for tool in await self.server.mcp.list_tools()}
+        self.assertFalse(tools[BZ_GENERATE].annotations.readOnlyHint)
+        self.assertTrue(tools[BZ_GENERATE].annotations.idempotentHint)
+        self.assertIn(BZ_GENERATE, self.server.ASSISTANT_WRITE_TOOLS)
+        with patch.object(self.server, "_request", new_callable=AsyncMock) as request:
+            await self.server.generate_mira_bz_report(meeting_id)
+            request.assert_awaited_once_with("POST", f"/api/mira/bz-assistant/meetings/{meeting_id}/generate",
+                                            timeout=195, retry_transient=False)
 
     async def test_requests_use_the_read_only_api(self) -> None:
         department = "6f1c5cf6-2f4e-4a62-9d2b-7d7a9e1b7c11"
@@ -109,3 +121,4 @@ class M3ControlFullProfile(unittest.IsolatedAsyncioTestCase):
         finally:
             sys.modules.pop("mcp_server", None)
         self.assertFalse((M3_TOOLS | BZ_TOOLS) & names)
+        self.assertNotIn(BZ_GENERATE, names)
