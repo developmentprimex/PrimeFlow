@@ -162,4 +162,11 @@ async def process_voice_meetings():
                     await mira_task_comments.prepare_finished_meeting(db, sid)
             except Exception as exc:
                 log.warning('MIRA_DIAGNOSTIC meeting=%s stage=task_comments error=%s', sid, type(exc).__name__)
+    if settings.MIRA_BZ_AUTOMATIC_ENABLED:
+        from app.services import mira_bz_followup
+
+        try:
+            await mira_bz_followup.process()
+        except Exception as exc:
+            log.warning('MIRA_DIAGNOSTIC stage=bz_followup error=%s', type(exc).__name__)
     return stats

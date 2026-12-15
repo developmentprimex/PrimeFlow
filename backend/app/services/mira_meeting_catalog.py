@@ -280,6 +280,8 @@ async def linked_ga_report(db, voice):
 
 
 async def discord_detail(db, meeting_id):
+    from app.services.mira_task_comments import FINISHED, is_one_h
+
     detail = await discord_voice_meetings.meeting_record(db, meeting_id)
     voice = await db.get(Voice, meeting_id)
     hosts = (await db.scalars(select(Host).where(Host.voice_meeting_id == meeting_id)
@@ -311,6 +313,8 @@ async def discord_detail(db, meeting_id):
             and await voice_for_slot(db, *slot) == meeting_id):
         host_ids.append(str(discord_one_h.slot_id(*slot)))
     return {**detail, "source": "discord", "recorder": voice.recorder, "title": voice.mira_title or detail["title"],
+            "bz_available": voice.status in FINISHED and (voice.recorder == "ai_agent" or is_one_h(voice)),
+            "bz_agenda_available": is_one_h(voice) and voice.status != "FAILED",
             "has_custom_title": bool(voice.mira_title), "status": voice.status, "notes": notes, "host_ids": host_ids,
             "ga_report": await linked_ga_report(db, voice),
             "created_tasks": await created_tasks(db, hosts, dictation)}

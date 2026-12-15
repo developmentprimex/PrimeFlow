@@ -16,6 +16,9 @@ from app.services import discord_voice_meetings as notetaker
 from app.services import mira_meeting_catalog as catalog
 from app.services.mira_note_groups import grouped_notes
 from app.services import mira_task_comments
+from app.services import mira_bz_report
+from app.services import mira_bz_followup
+from app.models.mira_bz_followup import MiraBzRun
 from app.services import mira_private_meetings as private_meetings
 
 router = APIRouter()
@@ -76,6 +79,17 @@ class MeetingTaskCommentSave(BaseModel):
     reason: str | None = None
     comment: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)] | None = None
     continuation: Literal['', 'PO', 'JO'] | None = None
+
+
+class MeetingBzRequest(BaseModel):
+    previous: list[mira_bz_report.Point] | None = Field(default=None, max_length=250)
+
+
+class MeetingBzConfirmation(BaseModel):
+    source: uuid.UUID
+    task: uuid.UUID
+    fingerprint: str = Field(min_length=64, max_length=64)
+    status: Literal["confirmed", "clarify"]
 
 
 def knowledge_row(row: MiraKnowledgeItem) -> dict:
@@ -139,6 +153,37 @@ async def meeting_task_comments(meeting_id: uuid.UUID, db: AsyncSession = Depend
     meeting = await mira_task_comments.get_meeting(db, meeting_id, user)
     record = await db.get(MiraMeetingTaskComments, meeting_id)
     return await mira_task_comments.present(db, meeting, record, user)
+
+
+@router.post('/meeting-catalog/discord/{meeting_id}/bz-report')
+async def meeting_bz_report(meeting_id: uuid.UUID, payload: MeetingBzRequest,
+        db: AsyncSession = Depends(get_db), user=Depends(require_manager_or_admin)):
+    return await mira_bz_report.report(db, meeting_id, user, payload.previous)
+
+
+@router.get('/meeting-catalog/discord/{meeting_id}/bz-report')
+async def saved_meeting_bz_report(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_db),
+        user=Depends(require_manager_or_admin)):
+    await mira_task_comments.get_meeting(db, meeting_id, user)
+    run = await db.get(MiraBzRun, meeting_id)
+    return run.report if run else None
+
+
+@router.get('/meeting-catalog/discord/{meeting_id}/bz-agenda')
+async def bz_agenda(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    return await mira_bz_followup.agenda(db, meeting_id, user)
+
+
+@router.get('/bz-agenda/live')
+async def live_bz_agenda(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    return {"meeting_id": await mira_bz_followup.live_meeting(db)}
+
+
+@router.post('/meeting-catalog/discord/{meeting_id}/bz-agenda')
+async def confirm_bz_agenda(meeting_id: uuid.UUID, payload: MeetingBzConfirmation,
+        db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    return await mira_bz_followup.confirm(db, meeting_id, user, payload.source, payload.task,
+                                          payload.fingerprint, payload.status)
 
 
 @router.get('/task-comments')

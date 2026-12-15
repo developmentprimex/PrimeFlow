@@ -235,10 +235,12 @@ class Settings(BaseSettings):
     DISCORD_1H_VOICE_CHANNEL_ID: str | None = "1493866120338477119"
     # Mira joins the 1H channel on weekdays at these local times and saves the
     # notes to PX Notes as this organizer. Empty disables automatic joining.
-    DISCORD_1H_AUTO_JOIN_TIMES: str = "07:59,09:58,10:58,11:48,13:15,14:18,15:58"
+    DISCORD_1H_AUTO_JOIN_TIMES: str = "07:59,08:10,09:58,10:58,11:48,13:15,14:18,15:58"
     DISCORD_1H_AUTO_OWNER_DISCORD_ID: str | None = "1493239399150915696"
     DISCORD_MESSAGE_CONTENT_ENABLED: bool = False
     DISCORD_AI_MODEL: str = "gpt-5.4-mini"
+    MIRA_BZ_MODEL: str = "gpt-6.2-sol"
+    MIRA_BZ_AUTOMATIC_ENABLED: bool = False
     DISCORD_MEETING_TRANSCRIBE_MODEL: str = "gpt-transcribe"
     # Mira's living memory register of meetings; off keeps notes exactly as before.
     MIRA_MEMORY_ENABLED: bool = False

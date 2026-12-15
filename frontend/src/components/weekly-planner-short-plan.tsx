@@ -490,7 +490,7 @@ function shortTaskOutput(entry: PlacedTask, products?: string, print?: { week: s
   const heading = shortTaskHeading(task)
   return {
     text: [print ? `${print.number}. ${heading}` : heading, details.join(" · ")].filter(Boolean).join("\n"),
-    text_color: entry.repeated ? "52525B" : undefined,
+    text_color: entry.repeated ? "9CA3AF" : undefined,
     fill: task.is_note ? "E0F2FE"
       : print && status === "PAUSED" ? outputStatusFills.PAUSED
       : deadlineImportant && status !== "DONE" ? "FECACA"
@@ -536,7 +536,7 @@ function ShortCard({ entry, products, busy, onRemove, showOwner = false,
     : weeklyPlannerStatusClasses(status)
   return (
     <li className={cn("relative min-w-0 rounded border px-1.5 py-0.5 text-xs", color, moveTarget && "cursor-grab",
-      entry.repeated && "[&_.short-task-text]:opacity-70")}
+      entry.repeated && "[&_.short-task-text]:text-[#9ca3af]! [&_span]:text-[#9ca3af]!")}
       draggable={Boolean(moveTarget) && !busy}
       onDragStart={(event) => {
         if (!moveTarget || busy) { event.preventDefault(); return }
