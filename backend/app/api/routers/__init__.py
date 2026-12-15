@@ -7,6 +7,7 @@ from app.api.routers.discord_m2_postponements import router as discord_m2_postpo
 from app.api.routers.discord_m3 import router as discord_m3_router
 from app.api.routers.mira_memory import router as mira_memory_router
 
+from app.api.routers.annual_leave_requests import router as annual_leave_requests_router
 from app.api.routers.auth import router as auth_router
 from app.api.routers.checklist_items import router as checklist_items_router
 from app.api.routers.checklists import router as checklists_router
@@ -132,6 +133,7 @@ api_router.include_router(users_router, prefix="/users", tags=["users"])
 api_router.include_router(boards_router, prefix="/boards", tags=["boards"])
 api_router.include_router(task_statuses_router, prefix="/task-statuses", tags=["task-statuses"])
 api_router.include_router(common_entries_router, prefix="/common-entries", tags=["common-entries"])
+api_router.include_router(annual_leave_requests_router, prefix="/annual-leave-requests", tags=["annual-leave-requests"])
 api_router.include_router(common_view_router, prefix="/common-view", tags=["common-view"])
 api_router.include_router(exports_router, prefix="/exports", tags=["exports"])
 api_router.include_router(external_platform_links_router, prefix="/external-platform-links", tags=["external-platform-links"])

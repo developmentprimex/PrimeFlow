@@ -1,0 +1,34 @@
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime, time
+
+from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Identity, String, Time, Uuid, func
+from sqlalchemy.dialects.postgresql import ENUM
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db import Base
+from app.models.enums import CommonApprovalStatus
+
+
+class AnnualLeaveRequest(Base):
+    __tablename__ = "annual_leave_requests"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(), primary_key=True, default=uuid.uuid4)
+    number: Mapped[int] = mapped_column(BigInteger, Identity(), unique=True)
+    requester_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    reviewer_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    department_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("departments.id"))
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date] = mapped_column(Date)
+    start_time: Mapped[time | None] = mapped_column(Time)
+    end_time: Mapped[time | None] = mapped_column(Time)
+    return_date: Mapped[date | None] = mapped_column(Date)
+    note: Mapped[str | None] = mapped_column(String(1000))
+    status: Mapped[CommonApprovalStatus] = mapped_column(
+        ENUM(CommonApprovalStatus, name="common_approval_status", create_type=False),
+        server_default=CommonApprovalStatus.pending.value,
+    )
+    decision_note: Mapped[str | None] = mapped_column(String(1000))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
