@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useAuth } from "@/lib/auth"
 import { json, transcriptTime } from "@/lib/mira"
+import { getPlainMarkedText } from "@/lib/note-markup"
 
 const labels = {
   matched: "Barazohet",
@@ -56,34 +57,52 @@ type AutomaticReport = Report & {
   changes: { task_id: string; title: string; kind: "new" | "updated"; fields: Record<string, ChangedField> }[]
 }
 
+type SavedChecks = { ko1: Report | null; ko2: Report | null; automatic: AutomaticReport | null }
+
 function formatValue(value: Value, assignees: Record<string, string>) {
-  return (Array.isArray(value) ? value.map(id => assignees[id] || id).join(", ") : value) || "—"
+  return (Array.isArray(value) ? value.map(id => assignees[id] || id).join(", ") : getPlainMarkedText(value ?? "")) || "—"
+}
+
+function taskHeading(value: string | null) {
+  return getPlainMarkedText(value ?? "").split(/\r?\n/).find(line => line.trim())?.trim() || "Detyra"
 }
 
 export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: string; transcriptUrl: string }) {
   const { apiFetch } = useAuth()
-  const [first, setFirst] = useState<Report | null>(null)
-  const [automatic, setAutomatic] = useState<AutomaticReport | null>(null)
-  const [second, setSecond] = useState<Report | null>(null)
+  const [saved, setSaved] = useState<SavedChecks | null>(null)
+  const [showComparison, setShowComparison] = useState(false)
+  const [loadError, setLoadError] = useState("")
+  const [reload, setReload] = useState(0)
   const [chosen, setChosen] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const path = `/mira/meeting-catalog/discord/${meetingId}/bz-report`
+  const automatic = saved?.automatic ?? null
+  const first = saved?.ko1 ?? (showComparison ? automatic : null)
+  const second = saved?.ko2 ?? null
 
   useEffect(() => {
+    if (busy) return
     const controller = new AbortController()
     async function refresh() {
       try {
-        const report = await json<AutomaticReport | null>(await apiFetch(path, { cache: "no-store", signal: controller.signal }))
-        if (!controller.signal.aborted) setAutomatic(report)
-      } catch {
-        // The on-demand report is still available if the saved check is unavailable.
+        const checks = await json<SavedChecks>(await apiFetch(`${path}/checks`, { cache: "no-store", signal: controller.signal }))
+        if (!controller.signal.aborted) {
+          setSaved(checks)
+          setLoadError("")
+        }
+      } catch (failure) {
+        if (!controller.signal.aborted) setLoadError(failure instanceof Error ? failure.message : "Raporti i ruajtur nuk u ngarkua.")
       }
     }
     void refresh()
     const poll = window.setInterval(() => void refresh(), 60_000)
     return () => { controller.abort(); window.clearInterval(poll) }
-  }, [apiFetch, path])
+  }, [apiFetch, path, busy, reload])
+
+  function selectedTask(point: Point, index: number) {
+    return chosen[index] ?? second?.points[index]?.task_id ?? point.task_id
+  }
 
   async function generate(previous: Report | null) {
     setError("")
@@ -96,17 +115,15 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
           body: JSON.stringify({
             previous: previous?.points.map((point, index) => ({
               segment: point.segment, text: point.text, owner: point.owner, due: point.due,
-              task_id: chosen[index] || point.task_id, search: point.search, proposed_title: point.proposed_title,
+              task_id: selectedTask(point, index) || null, search: point.search, proposed_title: point.proposed_title,
             })) ?? null,
           }),
         },
       ))
-      if (previous) setSecond(result)
-      else {
-        setFirst(result)
-        setSecond(null)
-        setChosen({})
-      }
+      setSaved(current => current && (previous
+        ? { ...current, ko1: previous, ko2: result }
+        : { ...current, ko1: result }))
+      setChosen({})
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Raporti BZ nuk u gjenerua.")
     } finally {
@@ -121,13 +138,13 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
       <h3 className="font-semibold">Ndryshimet pas takimit</h3>
       <p className="text-muted-foreground">Gjendja para takimit · {new Date(automatic.captured_at).toLocaleString("sq-AL")}</p>
       <p className="text-muted-foreground">Kontrolluar më · {new Date(automatic.generated_at).toLocaleString("sq-AL")}</p>
-      {automatic.changes.length ? <Table containerClassName="rounded-md border">
-        <TableHeader><TableRow><TableHead>Detyra</TableHead><TableHead>Fusha</TableHead>
+      {automatic.changes.length ? <Table containerClassName="rounded-md border" className="min-w-[42rem] table-fixed [&_td]:align-top [&_td]:[overflow-wrap:anywhere]">
+        <TableHeader><TableRow><TableHead className="w-1/5">Detyra</TableHead><TableHead className="w-1/6">Fusha</TableHead>
           <TableHead>Para takimit</TableHead><TableHead>Gjendja aktuale</TableHead></TableRow></TableHeader>
         <TableBody>{automatic.changes.flatMap(change => Object.entries(change.fields).map(([field, values]) =>
           <TableRow key={`${change.task_id}:${field}`}>
-            <TableCell className="whitespace-normal"><Link href={`/tasks/${change.task_id}`} target="_blank" rel="noopener" className="underline">
-              {change.title}</Link>{change.kind === "new" && <p>Detyrë e re</p>}</TableCell>
+            <TableCell className="whitespace-normal"><Link href={`/tasks/${change.task_id}`} target="_blank" rel="noopener" className="line-clamp-3 underline">
+              {taskHeading(change.title)}</Link>{change.kind === "new" && <p>Detyrë e re</p>}</TableCell>
             <TableCell>{fields[field] ?? field}
               {automatic.points.filter(point => point.task_id === change.task_id && point.field === field)
                 .map(point => <Link key={point.segment_id} className="ml-2 underline"
@@ -151,18 +168,21 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
           </li>)}
         </ul>
       </div>}
-      {automatic.points.length > 0 && <Button size="sm" variant="outline" disabled={busy} onClick={() => {
-        setFirst(automatic)
-        setSecond(null)
-        setChosen({})
-      }}>Hap krahasimin me transkriptin</Button>}
+      {!first && automatic.points.length > 0 && <Button size="sm" variant="outline"
+        onClick={() => setShowComparison(true)}>Hap krahasimin me transkriptin</Button>}
     </section>}
     <div className="flex flex-wrap items-center gap-2">
-      <Button size="sm" disabled={busy} onClick={() => void generate(null)}>Gjenero raportin BZ</Button>
-      {first && <Button size="sm" variant="outline" disabled={busy || !first.points.some((point, index) => point.task_id || chosen[index])}
+      {saved && !saved.ko1 && !automatic &&
+        <Button size="sm" disabled={busy} onClick={() => void generate(null)}>Gjenero raportin BZ</Button>}
+      {first && <Button size="sm" variant="outline" disabled={busy || !first.points.some(selectedTask)}
         onClick={() => void generate(first)}>Rikontrollo detyrat (KO2)</Button>}
       {busy && <span role="status">Mira po krahason takimin me detyrat…</span>}
     </div>
+    {!saved && !loadError && <p role="status">Po ngarkohet raporti BZ…</p>}
+    {loadError && <div className="flex flex-wrap items-center gap-2">
+      <p role="alert">{loadError}</p>
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => setReload(value => value + 1)}>Provo përsëri</Button>
+    </div>}
     {error && <p role="alert">{error}</p>}
     {first && current && <>
       {current.partial && <p>Raporti bazohet në transkriptin e pjesshëm.</p>}
@@ -174,11 +194,11 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
       </section>}
       <section className="space-y-2">
         <h3 className="font-semibold">Vendimet dhe barazimi me detyrat në PrimeFlow</h3>
-        {current.points.length ? <Table containerClassName="rounded-md border">
+        {current.points.length ? <Table containerClassName="rounded-md border" className="min-w-[44rem] table-fixed [&_td]:align-top [&_td]:whitespace-normal [&_td]:[overflow-wrap:anywhere]">
           <TableHeader><TableRow>
-            <TableHead>Pika e diskutuar</TableHead><TableHead>Detyra</TableHead>
-            <TableHead>Çfarë figuron në detyrë</TableHead><TableHead>KO1</TableHead>
-            {second && <TableHead>KO2</TableHead>}
+            <TableHead className="w-[30%]">Pika e diskutuar</TableHead><TableHead className="w-[24%]">Detyra</TableHead>
+            <TableHead className="whitespace-normal">Çfarë figuron në detyrë</TableHead><TableHead className="w-28">KO1</TableHead>
+            {second && <TableHead className="w-28">KO2</TableHead>}
           </TableRow></TableHeader>
           <TableBody>{current.points.map((point, index) => <TableRow key={index}>
             <TableCell className="whitespace-normal">
@@ -189,25 +209,24 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
               </p>
             </TableCell>
             <TableCell className="whitespace-normal">
-              {point.task_id && point.task_title ? <Link href={`/tasks/${point.task_id}`} target="_blank" rel="noopener" className="underline">
-                {point.task_title}
+              {point.task_id && point.task_title ? <Link href={`/tasks/${point.task_id}`} target="_blank" rel="noopener" className="line-clamp-3 underline">
+                {taskHeading(point.task_title)}
               </Link> : <span>{point.search || "Për identifikim"}</span>}
               {first.points[index].candidates.length > 0 && <div className="mt-1">
                 <select aria-label={`Zgjidh detyrën për pikën ${index + 1}`} className="max-w-full rounded border bg-background p-1"
-                  disabled={busy} value={chosen[index] || ""} onChange={event => {
+                  disabled={busy} value={selectedTask(first.points[index], index) || ""} onChange={event => {
                     const id = event.target.value
                     setChosen(value => ({ ...value, [index]: id }))
-                    setSecond(null)
                   }}>
                   <option value="">Zgjidh detyrën</option>
                   {first.points[index].candidates.map(task => <option key={task.id} value={task.id}>
-                    {[task.title, task.assignee, task.project].filter(Boolean).join(" · ")}
+                    {[taskHeading(task.title), task.assignee, task.project].filter(Boolean).join(" · ")}
                   </option>)}
                 </select>
               </div>}
             </TableCell>
             <TableCell className="whitespace-normal">
-              {point.field && point.evidence ? <><strong>{fields[point.field]}</strong><p>{point.evidence}</p></> : "—"}
+              {point.field && point.evidence ? <><strong>{fields[point.field]}</strong><p>{getPlainMarkedText(point.evidence)}</p></> : "—"}
             </TableCell>
             <TableCell>{labels[first.points[index].status]}</TableCell>
             {second && <TableCell>{labels[point.status]}</TableCell>}
@@ -218,7 +237,9 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
         <h3 className="font-semibold">Shënime për shtim ose korrigjim</h3>
         {current.points.some(point => point.proposal) ? <ul className="list-disc space-y-1 pl-5">
           {current.points.filter(point => point.proposal).map((point, index) => <li key={index}>
-            <strong>{point.task_title}</strong> · {point.proposal}
+            {point.task_id && <Link href={`/tasks/${point.task_id}`} target="_blank" rel="noopener"
+              className="line-clamp-2 font-semibold underline [overflow-wrap:anywhere]">{taskHeading(point.task_title)}</Link>}
+            <p>{point.proposal}</p>
           </li>)}
         </ul> : <p>Nuk ka shënime të propozuara.</p>}
       </section>

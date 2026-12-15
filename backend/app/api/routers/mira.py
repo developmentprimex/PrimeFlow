@@ -158,7 +158,7 @@ async def meeting_task_comments(meeting_id: uuid.UUID, db: AsyncSession = Depend
 @router.post('/meeting-catalog/discord/{meeting_id}/bz-report')
 async def meeting_bz_report(meeting_id: uuid.UUID, payload: MeetingBzRequest,
         db: AsyncSession = Depends(get_db), user=Depends(require_manager_or_admin)):
-    return await mira_bz_report.report(db, meeting_id, user, payload.previous)
+    return await mira_bz_report.save_check(db, meeting_id, user, payload.previous)
 
 
 @router.get('/meeting-catalog/discord/{meeting_id}/bz-report')
@@ -167,6 +167,12 @@ async def saved_meeting_bz_report(meeting_id: uuid.UUID, db: AsyncSession = Depe
     await mira_task_comments.get_meeting(db, meeting_id, user)
     run = await db.get(MiraBzRun, meeting_id)
     return run.report if run else None
+
+
+@router.get('/meeting-catalog/discord/{meeting_id}/bz-report/checks')
+async def meeting_bz_checks(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_db),
+        user=Depends(require_manager_or_admin)):
+    return await mira_bz_report.saved_checks(db, meeting_id, user)
 
 
 @router.get('/meeting-catalog/discord/{meeting_id}/bz-agenda')

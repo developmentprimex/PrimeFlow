@@ -7,11 +7,13 @@ from uuid import UUID
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 
 from app.config import settings
 from app.models.checklist import Checklist
 from app.models.checklist_item import ChecklistItem
 from app.models.discord_voice_meeting import DiscordVoiceSegment
+from app.models.mira_bz_followup import MiraBzChecks, MiraBzRun
 from app.models.task import Task
 from app.models.task_assignee import TaskAssignee
 from app.models.task_user_comment import TaskUserComment
@@ -168,7 +170,7 @@ def point_result(point, segment, task, candidates, comparison):
     return result
 
 
-async def report(db, meeting_id, user, previous):
+async def report(db, meeting_id, user, previous, *, keep_transaction=False):
     meeting = await comments.get_meeting(db, meeting_id, user)
     segments = (await db.execute(select(DiscordVoiceSegment.id, DiscordVoiceSegment.sequence, DiscordVoiceSegment.speaker_name,
         DiscordVoiceSegment.start_ms, DiscordVoiceSegment.transcript).where(
@@ -186,7 +188,8 @@ async def report(db, meeting_id, user, previous):
     if previous is None:
         cards = [comments.candidate_card(task) for task in await comments.candidates(db, meeting, user)]
         summary = meeting.quick_summary
-        await db.commit()
+        if not keep_transaction:
+            await db.commit()
         extracted = await generate(Extraction, EXTRACT, {
             "meeting": title, "meeting_at": meeting_at, "summary": summary,
             "transcript": transcript, "candidates": cards,
@@ -208,7 +211,8 @@ async def report(db, meeting_id, user, previous):
         for term in searches:
             unresolved[term] = [comments.candidate_card(row) for row in
                                 await comments.candidates(db, meeting, user, search=term)]
-    await db.commit()
+    if not keep_transaction:
+        await db.commit()
     comparisons = [
         {"index": index, "point": point.text, "owner": point.owner, "due": point.due,
          "task": snapshots[point.task_id]}
@@ -228,3 +232,37 @@ async def report(db, meeting_id, user, previous):
                                     matches, checked.get(index)))
     return {"model": settings.MIRA_BZ_MODEL, "partial": partial, "points": results,
             "info": [] if previous is not None else [row.model_dump() for row in extracted.info]}
+
+
+async def saved_checks(db, meeting_id, user):
+    await comments.get_meeting(db, meeting_id, user)
+    checks = await db.get(MiraBzChecks, (meeting_id, user.id))
+    run = await db.get(MiraBzRun, meeting_id)
+    return {"ko1": checks.ko1 if checks else None, "ko2": checks.ko2 if checks else None,
+            "automatic": run.report if run else None}
+
+
+async def save_check(db, meeting_id, user, previous):
+    await comments.get_meeting(db, meeting_id, user)
+    await db.execute(insert(MiraBzChecks).values(meeting_id=meeting_id, user_id=user.id).on_conflict_do_nothing())
+    checks = await db.get(MiraBzChecks, (meeting_id, user.id), with_for_update=True)
+    run = await db.get(MiraBzRun, meeting_id)
+    first = checks.ko1 or (run.report if run else None)
+    if previous is None and first is not None:
+        return first
+    if previous is None:
+        checks.ko1 = result = await report(db, meeting_id, user, None, keep_transaction=True)
+    else:
+        if first is None or len(previous) != len(first["points"]):
+            raise HTTPException(409, "Hap kontrollin e parë të ruajtur përpara KO2.")
+        points = []
+        for saved, selection in zip(first["points"], previous):
+            point = Point.model_validate({key: saved[key] for key in Point.model_fields})
+            allowed = {point.task_id, *(UUID(candidate["id"]) for candidate in saved["candidates"])}
+            if selection.segment != point.segment or selection.text != point.text or selection.task_id not in allowed:
+                raise HTTPException(409, "Pikat nuk përputhen me kontrollin e parë të ruajtur. Rifresko raportin.")
+            points.append(point.model_copy(update={"task_id": selection.task_id}))
+        checks.ko2 = result = await report(db, meeting_id, user, points, keep_transaction=True)
+        checks.ko1 = first
+    await db.commit()
+    return result

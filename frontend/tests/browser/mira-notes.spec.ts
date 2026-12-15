@@ -146,18 +146,55 @@ test("switching Development meeting tabs keeps one task comments panel", async (
   await page.route(path, route => route.fulfill({ json: {
     ...meeting, source: "discord", recorder: "ai_agent", transcript: [segment], notes: [], host_ids: [],
   } }))
-  await page.route(`${path}/task-comments`, route => route.fulfill({ json: { analyzed: true, proposals: [] } }))
+  await page.route(`${path}/task-comments`, route => route.fulfill({ json: { analyzed: true, proposals: [{
+    id: "comment-1", comment: "Kontrollo pikën e takimit.", reference: "", evidence: segment.text,
+    speaker: segment.speaker, start_ms: segment.start_ms, segment_id: segment.id, candidates: [],
+  }] } }))
 
   await page.goto(`/mira?tab=takimet&meeting=${meetingId}&source=discord&view=quick`)
   const navigation = page.getByRole("navigation", { name: "Pamjet e takimit" })
+  const proposal = page.getByText("Kontrollo pikën e takimit.")
+  const expand = page.getByRole("button", { name: "Shfaq komentet" })
+  await expect(expand).toHaveAttribute("aria-expanded", "false")
+  await expect(proposal).toBeHidden()
+  await expand.click()
+  await expect(proposal).toBeVisible()
   for (const name of ["Shënimet dhe transkripti", "Përmbledhja", "Pikat e takimit", "Shënimet dhe transkripti", "Përmbledhja"]) {
     const tab = navigation.getByRole("link", { name, exact: true })
     await tab.click()
     await expect(tab).toHaveAttribute("aria-current", "page")
     await expect(page.getByRole("heading", { name: "Komente për detyrat" })).toHaveCount(1)
-    await expect(page.getByText("Nuk u gjetën përditësime konkrete për detyrat.")).toHaveCount(1)
+    await expect(proposal).toBeVisible()
   }
+  await page.getByRole("button", { name: "Mbyll komentet" }).click()
+  await expect(proposal).toBeHidden()
   await expect(page.getByRole("tab", { name: "Raportet e Ganës" })).toBeVisible()
+})
+
+test("a generated BZ report reopens without another generation request", async ({ page }) => {
+  await shell(page, { role: "ADMIN" })
+  const path = `**/api/mira/meeting-catalog/discord/${meetingId}`
+  await page.route(path, route => route.fulfill({ json: {
+    ...meeting, source: "discord", recorder: "primary", bz_available: true, notes: [], host_ids: [],
+    transcript: [{ id: "speech", start_ms: 5000, end_ms: 8500, speaker: "Arta", text: "Kontrollo afatin." }],
+  } }))
+  const result = { model: "gpt-6.2-sol", partial: false, info: [{ label: "Takimi", result: "1H" }], points: [] }
+  let generated = 0
+  await page.route(`${path}/bz-report/checks`, route => route.fulfill({ json: {
+    ko1: generated ? result : null, ko2: null, automatic: null,
+  } }))
+  await page.route(`${path}/bz-report`, route => {
+    generated++
+    return route.fulfill({ json: result })
+  })
+  await page.goto(`/mira?tab=takimet&meeting=${meetingId}&source=discord&view=bz`)
+  const generate = page.getByRole("button", { name: "Gjenero raportin BZ" })
+  await generate.click()
+  await expect(page.getByRole("heading", { name: "Rezultati final" })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole("heading", { name: "Rezultati final" })).toBeVisible()
+  await expect(generate).toHaveCount(0)
+  expect(generated).toBe(1)
 })
 
 test("a meeting opens its own report in the Mira GA archive", async ({ page }) => {

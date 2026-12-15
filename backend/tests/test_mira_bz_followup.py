@@ -1,5 +1,6 @@
 """Exercise durable BZ changes and acknowledgement against PostgreSQL."""
 
+import asyncio
 import os
 import unittest
 from datetime import timedelta
@@ -14,7 +15,7 @@ from app.models.checklist import Checklist
 from app.models.checklist_item import ChecklistItem
 from app.models.discord_voice_meeting import DiscordVoiceMeeting as Meeting
 from app.models.enums import UserRole
-from app.models.mira_bz_followup import MiraBzFollowUp, MiraBzRun
+from app.models.mira_bz_followup import MiraBzChecks, MiraBzFollowUp, MiraBzRun
 from app.models.notification import Notification
 from app.models.task import Task
 from app.models.task_assignee import TaskAssignee
@@ -28,6 +29,40 @@ from tests import test_discord_voice_model
 class AutomaticMeetingBzTests(unittest.IsolatedAsyncioTestCase):
     asyncSetUp = test_discord_voice_model.PostgresMeetingTests.asyncSetUp
     asyncTearDown = test_discord_voice_model.PostgresMeetingTests.asyncTearDown
+
+    async def test_manual_checks_are_reused_and_restored(self):
+        async with self.engine.begin() as connection:
+            await connection.run_sync(lambda conn: Base.metadata.create_all(conn, tables=[
+                MiraBzChecks.__table__, MiraBzRun.__table__,
+            ]))
+        meeting_id, task_id = uuid4(), uuid4()
+        async with self.sessions() as db:
+            user = await db.get(User, self.uid)
+            user.role = UserRole.ADMIN
+            db.add(Meeting(id=meeting_id, link_id=self.lid, user_id=self.uid, guild_id="123", recorder="primary",
+                           voice_channel_id="55", private_channel_id="44", request_id="auto1h-bz-checks",
+                           instance_id=uuid4(), capture_token_hash="test", title="1H", status="READY"))
+            await db.commit()
+
+        point = bz.reports.Point(segment=1, text="Kontrollo afatin", owner=None, due=None,
+                                 task_id=task_id, search=None, proposed_title=None)
+        first = {"points": [{**point.model_dump(mode="json"), "candidates": [], "status": "missing"}]}
+        second = {"points": [{**first["points"][0], "status": "matched"}]}
+        compare = AsyncMock(side_effect=[first, second])
+
+        async def generate_first():
+            async with self.sessions() as db:
+                return await bz.reports.save_check(db, meeting_id, user, None)
+
+        with patch.object(bz.reports, "report", compare):
+            self.assertEqual(await asyncio.gather(generate_first(), generate_first()), [first, first])
+            async with self.sessions() as db:
+                await bz.reports.save_check(db, meeting_id, user, [point])
+            async with self.sessions() as db:
+                self.assertEqual(await bz.reports.saved_checks(db, meeting_id, user),
+                                 {"ko1": first, "ko2": second, "automatic": None})
+            self.assertEqual(await generate_first(), first)
+        self.assertEqual(compare.await_count, 2)
 
     async def test_records_before_after_and_carries_unconfirmed_revision(self):
         tables = (Task, TaskAssignee, Checklist, ChecklistItem, TaskUserComment, Notification, MiraBzRun, MiraBzFollowUp)

@@ -22,6 +22,15 @@ class MiraBzRun(Base):
     attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
+class MiraBzChecks(Base):
+    __tablename__ = "mira_bz_checks"
+
+    meeting_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("discord_voice_meetings.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    ko1: Mapped[dict | None] = mapped_column(JSONB)
+    ko2: Mapped[dict | None] = mapped_column(JSONB)
+
+
 class MiraBzFollowUp(Base):
     __tablename__ = "mira_bz_followups"
 

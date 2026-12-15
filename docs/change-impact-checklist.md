@@ -2984,7 +2984,9 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
 - Raporti BZ te Mira → Takimet përdor segmentet e ruajtura të 1H ose ZHVILLIM
   dhe fushat e detyrave në PrimeFlow. Kontrollo qasjen, hapjen e segmentit dhe
   të Task Details, zgjedhjen kur ka disa detyra të ngjashme dhe rileximin KO2
-  pas një redaktimi. BZ ME (Takim), Raportimi 1H dhe dërgesat e GA përdorin
+  pas një redaktimi. Kontrollet manuale KO1 dhe KO2 ruhen sipas takimit dhe
+  llogarisë. Kontrollo rihapjen, rifreskimin dhe gjenerimin nga dy skeda.
+  BZ ME (Takim), Raportimi 1H dhe dërgesat e GA përdorin
   rrjedhat e tyre ekzistuese.
 - Raporti automatik i ndryshimeve BZ përdor `MIRA_BZ_AUTOMATIC_ENABLED` në API,
   worker dhe botin kryesor Discord. Regjistruesi ruan gjendjen para seancës,
