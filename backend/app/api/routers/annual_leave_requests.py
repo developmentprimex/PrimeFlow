@@ -12,8 +12,9 @@ from sqlalchemy.orm import aliased
 from app.api.deps import get_current_user
 from app.db import get_db
 from app.models.annual_leave_request import AnnualLeaveRequest
+from app.models.common_entry import CommonEntry
 from app.models.department import Department
-from app.models.enums import CommonApprovalStatus, NotificationType
+from app.models.enums import CommonApprovalStatus, CommonCategory, NotificationType
 from app.models.notification import Notification
 from app.models.user import User
 from app.schemas.annual_leave_request import AnnualLeaveCreate, AnnualLeaveDecision, AnnualLeaveInbox, AnnualLeaveOut
@@ -96,6 +97,52 @@ async def _commit_and_notify(db: AsyncSession, notification: Notification) -> No
         await publish_notification(user_id=notification.user_id, notification=notification)
     except Exception:
         logger.exception("Could not deliver the annual leave notification in real time")
+
+
+async def _record_common_leave(
+    db: AsyncSession, request: AnnualLeaveRequest, requester_name: str,
+) -> CommonEntry:
+    if request.start_date == request.end_date:
+        period = f"Date: {request.start_date}"
+    else:
+        period = f"Date range: {request.start_date} to {request.end_date}"
+    hours = "(Full day)"
+    if request.start_time is not None and request.end_time is not None:
+        hours = f"({request.start_time:%H:%M} - {request.end_time:%H:%M})"
+    description = f"{period} {hours}"
+
+    # Common View can already contain the same period from manual entry.
+    entry = await db.scalar(
+        select(CommonEntry).where(
+            CommonEntry.category == CommonCategory.annual_leave,
+            CommonEntry.entry_date == request.start_date,
+            func.coalesce(CommonEntry.assigned_to_user_id, CommonEntry.created_by_user_id) == request.requester_user_id,
+            CommonEntry.approval_status != CommonApprovalStatus.rejected,
+            or_(
+                CommonEntry.description == description,
+                CommonEntry.description.endswith(f"\n\n{description}", autoescape=True),
+            ),
+        ).order_by(
+            (CommonEntry.approval_status == CommonApprovalStatus.approved).desc(),
+            CommonEntry.created_at,
+        ).limit(1).with_for_update()
+    )
+    if entry is None:
+        entry = CommonEntry(
+            category=CommonCategory.annual_leave,
+            title=requester_name,
+            description=description,
+            entry_date=request.start_date,
+            created_by_user_id=request.reviewer_user_id,
+            assigned_to_user_id=request.requester_user_id,
+        )
+        db.add(entry)
+    if entry.approval_status != CommonApprovalStatus.approved:
+        entry.approval_status = CommonApprovalStatus.approved
+        entry.approved_by_user_id = request.reviewer_user_id
+        entry.approved_at = request.decided_at
+    await db.flush()
+    return entry
 
 
 @router.get("", response_model=AnnualLeaveInbox)
@@ -198,9 +245,13 @@ async def decide_request(
     request.status = payload.status
     request.decision_note = payload.note or None
     request.decided_at = datetime.now(timezone.utc)
+    common_entry = None
+    if request.status == CommonApprovalStatus.approved:
+        common_entry = await _record_common_leave(db, request, requester_name)
     add_audit_log(
         db=db, actor_user_id=user.id, entity_type="annual_leave_request", entity_id=request.id,
         action=payload.status.value,
+        after={"common_entry_id": str(common_entry.id)} if common_entry else None,
     )
     decision = "u miratua" if payload.status == CommonApprovalStatus.approved else "u refuzua"
     notification = add_notification(
