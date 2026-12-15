@@ -2989,6 +2989,9 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   Për 1H me slot të identifikuar, kontrollo që KO1 u jep përparësi detyrave
   të përgjegjësit nga ai slot dhe mund të lidhë edhe një detyrë më të
   përshtatshme nga një slot tjetër. Kandidatët lexohen me qasjen e raportit.
+  Në tabelat e barazimit dhe të shënimeve kontrollo titullin, përshkrimin,
+  statusin e detyrës dhe arsyen e mospërputhjes në KO1/KO2. Për kontrollet e
+  vjetra verifiko etiketën që tregon burimin aktual të përshkrimit dhe statusit.
   BZ ME (Takim), Raportimi 1H dhe dërgesat e GA përdorin
   rrjedhat e tyre ekzistuese.
 - Raporti automatik i ndryshimeve BZ përdor `MIRA_BZ_AUTOMATIC_ENABLED` në API,

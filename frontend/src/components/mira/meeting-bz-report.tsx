@@ -18,12 +18,17 @@ const labels = {
   unverified: "Pa verifikuar",
 }
 const fields: Record<string, string> = {
-  title: "Titulli", description: "Description", internal_notes: "Internal Notes",
+  title: "Titulli", description: "Përshkrimi", internal_notes: "Internal Notes",
   due_date: "Afati", checklist: "Checklista", comments: "Komentet",
   priority: "Prioriteti", status: "Statusi", assignees: "Përgjegjësit",
 }
+const taskStatuses: Record<string, string> = {
+  TODO: "To do", IN_PROGRESS: "In Progress", WAITING_CLIENT: "WFE", WAITING_CONFIRMATION: "WFC INT",
+  DONE: "Done", PAUSED: "Stopped",
+}
 
 type Candidate = { id: string; title: string; assignee: string | null; project: string | null }
+type TaskDetails = { description: string | null; status: string }
 type Point = {
   segment: number
   text: string
@@ -38,6 +43,7 @@ type Point = {
   status: keyof typeof labels
   field: string | null
   evidence: string | null
+  reason?: string | null
   proposal: string | null
   candidates: Candidate[]
 }
@@ -46,6 +52,7 @@ type Report = {
   partial: boolean
   info: { label: string; result: string }[]
   points: Point[]
+  task_details?: Record<string, TaskDetails>
 }
 
 type Value = string | string[] | null
@@ -58,7 +65,12 @@ type AutomaticReport = Report & {
   changes: { task_id: string; title: string; kind: "new" | "updated"; fields: Record<string, ChangedField> }[]
 }
 
-type SavedChecks = { ko1: Report | null; ko2: Report | null; automatic: AutomaticReport | null }
+type SavedChecks = {
+  ko1: Report | null
+  ko2: Report | null
+  automatic: AutomaticReport | null
+  current_task_details?: Record<string, TaskDetails>
+}
 
 function formatValue(value: Value, assignees: Record<string, string>) {
   return (Array.isArray(value) ? value.map(id => assignees[id] || id).join(", ") : getPlainMarkedText(value ?? "")) || "—"
@@ -66,6 +78,37 @@ function formatValue(value: Value, assignees: Record<string, string>) {
 
 function taskHeading(value: string | null) {
   return getPlainMarkedText(value ?? "").split(/\r?\n/).find(line => line.trim())?.trim() || "Detyra"
+}
+
+function taskStatusLabel(details?: TaskDetails) {
+  return details ? taskStatuses[details.status] ?? details.status : "—"
+}
+
+function TaskDescription({ details }: { details?: TaskDetails }) {
+  if (!details) return "—"
+  const description = getPlainMarkedText(details.description ?? "").trim()
+  if (!description) return "Pa përshkrim"
+  if (description.length <= 180) return <p className="whitespace-pre-wrap">{description}</p>
+  return <details className="group">
+    <summary className="cursor-pointer underline">
+      <span className="group-open:hidden">{description.slice(0, 180).trimEnd()}…</span>
+      <span className="hidden group-open:inline">Mbyll përshkrimin</span>
+    </summary>
+    <p className="mt-1 whitespace-pre-wrap">{description}</p>
+  </details>
+}
+
+function BzComparison({ point }: { point: Point }) {
+  return <div className="space-y-1">
+    <p className="font-medium">{labels[point.status]}</p>
+    {point.reason && <p>{point.reason}</p>}
+    {point.field && point.evidence && <p className="text-muted-foreground">
+      {fields[point.field] ?? point.field} · {getPlainMarkedText(point.evidence)}
+    </p>}
+    {!point.reason && point.proposal && point.status !== "matched" && <p className="text-muted-foreground">
+      Plotësimi i propozuar · {point.proposal}
+    </p>}
+  </div>
 }
 
 export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: string; transcriptUrl: string }) {
@@ -133,6 +176,11 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
   }
 
   const current = second ?? first
+  function taskDetails(taskId: string | null) {
+    if (!taskId) return undefined
+    return (current?.task_details ?? saved?.current_task_details)?.[taskId]
+  }
+  const usesCurrentDetails = current && !current.task_details && Object.keys(saved?.current_task_details ?? {}).length > 0
   const proposalsByTask = new Map<string, Point[]>()
   for (const point of current?.points ?? []) {
     if (!point.task_id || !point.proposal) continue
@@ -201,11 +249,14 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
       </section>}
       <section className="space-y-2">
         <h3 className="font-semibold">Vendimet dhe barazimi me detyrat në PrimeFlow</h3>
-        {current.points.length ? <Table containerClassName="rounded-md border" className="min-w-[44rem] table-fixed [&_td]:align-top [&_td]:whitespace-normal [&_td]:[overflow-wrap:anywhere]">
+        {usesCurrentDetails && <p className="text-muted-foreground">
+          Përshkrimi dhe statusi i detyrës pasqyrojnë gjendjen aktuale në PrimeFlow. Barazimi është nga kontrolli i ruajtur.
+        </p>}
+        {current.points.length ? <Table containerClassName="rounded-md border" className="min-w-[52rem] table-fixed [&_td]:align-top [&_td]:whitespace-normal [&_td]:[overflow-wrap:anywhere]">
           <TableHeader><TableRow>
-            <TableHead className="w-[30%]">Pika e diskutuar</TableHead><TableHead className="w-[24%]">Detyra</TableHead>
-            <TableHead className="whitespace-normal">Çfarë figuron në detyrë</TableHead><TableHead className="w-28">KO1</TableHead>
-            {second && <TableHead className="w-28">KO2</TableHead>}
+            <TableHead className="w-[25%]">Pika e diskutuar</TableHead><TableHead className="w-[20%]">Titulli</TableHead>
+            <TableHead className="w-[22%]">Përshkrimi</TableHead>
+            <TableHead className="w-24">Statusi</TableHead><TableHead>Barazimi</TableHead>
           </TableRow></TableHeader>
           <TableBody>{current.points.map((point, index) => <TableRow key={index}>
             <TableCell className="whitespace-normal">
@@ -218,7 +269,7 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
             <TableCell className="whitespace-normal">
               {point.task_id && point.task_title ? <Link href={`/tasks/${point.task_id}`} target="_blank" rel="noopener" className="line-clamp-3 underline">
                 {taskHeading(point.task_title)}
-              </Link> : <span>{point.search || "Për identifikim"}</span>}
+              </Link> : <span>{point.search ? `Kërkimi · ${point.search}` : "Për identifikim"}</span>}
               {first.points[index].candidates.length > 0 && <div className="mt-1">
                 <select aria-label={`Zgjidh detyrën për pikën ${index + 1}`} className="max-w-full rounded border bg-background p-1"
                   disabled={busy} value={selectedTask(first.points[index], index) || ""} onChange={event => {
@@ -232,30 +283,45 @@ export function MeetingBzReport({ meetingId, transcriptUrl }: { meetingId: strin
                 </select>
               </div>}
             </TableCell>
-            <TableCell className="whitespace-normal">
-              {point.field && point.evidence ? <><strong>{fields[point.field]}</strong><p>{getPlainMarkedText(point.evidence)}</p></> : "—"}
+            <TableCell><TaskDescription details={taskDetails(point.task_id)} /></TableCell>
+            <TableCell>{taskStatusLabel(taskDetails(point.task_id))}</TableCell>
+            <TableCell className="space-y-2">
+              <div>
+                <p className="text-xs text-muted-foreground">KO1</p>
+                {second && first.points[index].task_id !== point.task_id && first.points[index].task_title &&
+                  <p className="text-muted-foreground">Detyra në KO1 · {taskHeading(first.points[index].task_title)}</p>}
+                <BzComparison point={first.points[index]} />
+              </div>
+              {second && <div>
+                <p className="text-xs text-muted-foreground">KO2</p>
+                <BzComparison point={point} />
+              </div>}
             </TableCell>
-            <TableCell>{labels[first.points[index].status]}</TableCell>
-            {second && <TableCell>{labels[point.status]}</TableCell>}
           </TableRow>)}</TableBody>
         </Table> : <p>Nuk u identifikuan pika operative.</p>}
       </section>
       <section className="space-y-1">
         <h3 className="font-semibold">Shënime për shtim ose korrigjim</h3>
-        {proposalsByTask.size > 0 ? <ul className="space-y-3">
-          {Array.from(proposalsByTask, ([taskId, points]) => <li key={taskId}>
-            <Link href={`/tasks/${taskId}`} target="_blank" rel="noopener"
-              className="line-clamp-2 font-semibold underline [overflow-wrap:anywhere]">{taskHeading(points[0].task_title)}</Link>
-            <ul className="list-disc space-y-1 pl-5">
+        {proposalsByTask.size > 0 ? <Table containerClassName="rounded-md border" className="min-w-[44rem] table-fixed [&_td]:align-top [&_td]:whitespace-normal [&_td]:[overflow-wrap:anywhere]">
+          <TableHeader><TableRow>
+            <TableHead className="w-[24%]">Titulli</TableHead><TableHead className="w-[27%]">Përshkrimi</TableHead>
+            <TableHead className="w-24">Statusi</TableHead><TableHead>Barazimi</TableHead>
+          </TableRow></TableHeader>
+          <TableBody>{Array.from(proposalsByTask, ([taskId, points]) => <TableRow key={taskId}>
+            <TableCell><Link href={`/tasks/${taskId}`} target="_blank" rel="noopener"
+              className="line-clamp-3 underline">{taskHeading(points[0].task_title)}</Link></TableCell>
+            <TableCell><TaskDescription details={taskDetails(taskId)} /></TableCell>
+            <TableCell>{taskStatusLabel(taskDetails(taskId))}</TableCell>
+            <TableCell><ul className="space-y-2 divide-y">
               {points.map((point, index) => <li key={`${point.segment_id}-${index}`}>
-                {point.proposal}{" "}
-                <Link className="text-muted-foreground underline" href={`${transcriptUrl}#segment-${point.segment_id}`}>
-                  {transcriptTime(point.start_ms)}
-                </Link>
+                <p><strong>{labels[point.status]}</strong> · <Link className="underline" href={`${transcriptUrl}#segment-${point.segment_id}`}>
+                  {transcriptTime(point.start_ms)}</Link></p>
+                {point.reason && <p>{point.reason}</p>}
+                <p className="text-muted-foreground">Plotësimi i propozuar · {point.proposal}</p>
               </li>)}
-            </ul>
-          </li>)}
-        </ul> : <p>Nuk ka shënime të propozuara.</p>}
+            </ul></TableCell>
+          </TableRow>)}</TableBody>
+        </Table> : <p>Nuk ka shënime të propozuara.</p>}
       </section>
       <section className="space-y-1">
         <h3 className="font-semibold">Detyra të reja për verifikim</h3>

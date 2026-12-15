@@ -46,7 +46,7 @@ class MeetingBzMatchingTests(unittest.IsolatedAsyncioTestCase):
             reports.Point(**base, text="Të sqarohet kërkesa.", task_id=None, search=None),
         ]
         cards = [{"id": str(local_task), "slot": "10:00"}, {"id": str(other_task), "slot": "11:00"}]
-        snapshots = {other_task: {"title": "VL DR"}}
+        snapshots = {other_task: {"title": "VL DR", "description": "Publikimi në Amazon", "status": "IN_PROGRESS"}}
         with (patch.object(reports.comments, "get_meeting", AsyncMock(return_value=meeting)),
               patch.object(reports, "extraction_cards", AsyncMock(return_value=cards)) as get_cards,
               patch.object(reports.comments, "candidates", AsyncMock(return_value=[])) as search,
@@ -54,7 +54,8 @@ class MeetingBzMatchingTests(unittest.IsolatedAsyncioTestCase):
               patch.object(reports, "generate", AsyncMock(side_effect=[
                   reports.Extraction(info=[], points=points),
                   reports.Comparisons(items=[reports.Comparison(
-                      index=0, status="matched", field="title", evidence="VL DR", proposal=None)]),
+                      index=0, status="partial", field="title", evidence="VL DR",
+                      reason="Nuk figuron hapi i radhës.", proposal=None)]),
               ])) as generate):
             result = await reports.report(db, meeting_id, None, None)
 
@@ -62,7 +63,31 @@ class MeetingBzMatchingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(generate.await_args_list[0].args[2]["meeting_slot"], "10:00")
         search.assert_awaited_once_with(db, meeting, None, search="Lista PX", preferred_slot="10:00")
         self.assertEqual(result["points"][0]["task_id"], str(other_task))
-        self.assertEqual([point["status"] for point in result["points"]], ["matched", "unlinked", "clarify"])
+        self.assertEqual([point["status"] for point in result["points"]], ["partial", "unlinked", "clarify"])
+        self.assertEqual(result["points"][0]["reason"], "Nuk figuron hapi i radhës.")
+        self.assertEqual(result["task_details"][str(other_task)],
+                         {"description": "Publikimi në Amazon", "status": "IN_PROGRESS"})
+
+    async def test_saved_report_returns_current_fields_for_legacy_points_without_replacing_them(self):
+        reports = bz.reports
+        meeting_id, task_id = uuid4(), uuid4()
+        meeting = SimpleNamespace(recorder="primary", request_id="auto1h-202612150958")
+        user = SimpleNamespace(id=uuid4(), role=UserRole.ADMIN)
+        legacy = {"points": [{"task_id": str(task_id)}]}
+        current = {"points": legacy["points"], "task_details": {
+            str(task_id): {"description": "Përshkrimi i kontrolluar", "status": "TODO"},
+        }}
+        db = AsyncMock()
+        db.get.side_effect = [SimpleNamespace(ko1=legacy, ko2=current), None]
+        db.execute.return_value = [SimpleNamespace(id=task_id, description="Përshkrimi aktual", status="DONE")]
+
+        with patch.object(reports.comments, "get_meeting", AsyncMock(return_value=meeting)):
+            result = await reports.saved_checks(db, meeting_id, user)
+
+        self.assertEqual(result["current_task_details"][str(task_id)],
+                         {"description": "Përshkrimi aktual", "status": "DONE"})
+        self.assertNotIn("task_details", legacy)
+        self.assertEqual(result["ko2"]["task_details"][str(task_id)]["status"], "TODO")
 
 
 @unittest.skipUnless(os.environ.get("VOICE_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
@@ -73,7 +98,7 @@ class AutomaticMeetingBzTests(unittest.IsolatedAsyncioTestCase):
     async def test_manual_checks_are_reused_and_restored(self):
         async with self.engine.begin() as connection:
             await connection.run_sync(lambda conn: Base.metadata.create_all(conn, tables=[
-                MiraBzChecks.__table__, MiraBzRun.__table__,
+                Task.__table__, MiraBzChecks.__table__, MiraBzRun.__table__,
             ]))
         meeting_id, task_id = uuid4(), uuid4()
         async with self.sessions() as db:
@@ -82,6 +107,8 @@ class AutomaticMeetingBzTests(unittest.IsolatedAsyncioTestCase):
             db.add(Meeting(id=meeting_id, link_id=self.lid, user_id=self.uid, guild_id="123", recorder="primary",
                            voice_channel_id="55", private_channel_id="44", request_id="auto1h-bz-checks",
                            instance_id=uuid4(), capture_token_hash="test", title="1H", status="READY"))
+            db.add(Task(id=task_id, title="Detyra BZ", description="Përshkrimi aktual",
+                        status="IN_PROGRESS", assigned_to=self.uid, created_by=self.uid))
             await db.commit()
 
         point = bz.reports.Point(segment=1, text="Kontrollo afatin", owner=None, due=None,
@@ -100,7 +127,9 @@ class AutomaticMeetingBzTests(unittest.IsolatedAsyncioTestCase):
                 await bz.reports.save_check(db, meeting_id, user, [point])
             async with self.sessions() as db:
                 self.assertEqual(await bz.reports.saved_checks(db, meeting_id, user),
-                                 {"ko1": first, "ko2": second, "automatic": None})
+                                 {"ko1": first, "ko2": second, "automatic": None, "current_task_details": {
+                                     str(task_id): {"description": "Përshkrimi aktual", "status": "IN_PROGRESS"},
+                                 }})
             self.assertEqual(await generate_first(), first)
         self.assertEqual(compare.await_count, 2)
 

@@ -48,7 +48,10 @@ detyrës së lidhur. Kthe saktësisht një rresht për çdo index që merr.
 Statusi: matched kur dokumentohet plotësisht, partial kur mungon një detaj,
 missing kur pika nuk figuron, changed kur ndryshon udhëzimin ekzistues,
 clarify kur kërkesa është e paqartë. Për matched, partial dhe changed jep fushën
-dhe një citim të saktë, të shkurtër prej saj. Propozo në shqip vetëm tekstin
+dhe një citim të saktë, të shkurtër prej saj. Te reason shpjego shkurt në shqip
+çfarë mungon, ndryshon ose duhet sqaruar. Nëse figuron plotësisht, përdor reason null.
+Kur përputhet pjesërisht, trego dallimin konkret midis takimit dhe asaj që figuron.
+Propozo në shqip vetëm tekstin
 konkret që duhet shtuar ose korrigjuar, pa përsëritur çfarë figuron tashmë.
 Kur pika figuron plotësisht ose kërkon sqarim, përdor proposal null.
 Dokumentimi i pikës dhe realizimi i punës janë kontrolle të veçanta.
@@ -83,8 +86,9 @@ class Extraction(ReportData):
 class Comparison(ReportData):
     index: int
     status: Literal["matched", "partial", "missing", "changed", "clarify"]
-    field: Literal["title", "description", "internal_notes", "checklist", "comments", "due_date"] | None
+    field: Literal["title", "description", "status", "internal_notes", "checklist", "comments", "due_date"] | None
     evidence: str | None
+    reason: str | None
     proposal: str | None
 
 
@@ -166,6 +170,7 @@ def point_result(point, segment, task, candidates, comparison):
         "status": "unverified",
         "field": None,
         "evidence": None,
+        "reason": None,
         "proposal": None,
         "candidates": candidates,
     }
@@ -176,7 +181,9 @@ def point_result(point, segment, task, candidates, comparison):
         checked = comparison.field and evidence and evidence in task[comparison.field]
         if checked or comparison.status in ("missing", "clarify"):
             result.update(status=comparison.status, field=comparison.field if checked else None,
-                          evidence=evidence if checked else None, proposal=comparison.proposal)
+                          evidence=evidence if checked else None,
+                          reason=comparison.reason if comparison.status != "matched" else None,
+                          proposal=comparison.proposal)
     return result
 
 
@@ -260,15 +267,26 @@ async def report(db, meeting_id, user, previous, *, keep_transaction=False):
         results.append(point_result(point, by_sequence[point.segment], snapshots.get(point.task_id),
                                     matches, checked.get(index)))
     return {"model": settings.MIRA_BZ_MODEL, "partial": partial, "points": results,
+            "task_details": {str(task_id): {"description": task["description"], "status": task["status"]}
+                             for task_id, task in snapshots.items()},
             "info": [] if previous is not None else [row.model_dump() for row in extracted.info]}
 
 
 async def saved_checks(db, meeting_id, user):
-    await comments.get_meeting(db, meeting_id, user)
+    meeting = await comments.get_meeting(db, meeting_id, user)
     checks = await db.get(MiraBzChecks, (meeting_id, user.id))
     run = await db.get(MiraBzRun, meeting_id)
-    return {"ko1": checks.ko1 if checks else None, "ko2": checks.ko2 if checks else None,
-            "automatic": run.report if run else None}
+    result = {"ko1": checks.ko1 if checks else None, "ko2": checks.ko2 if checks else None,
+              "automatic": run.report if run else None}
+    legacy_ids = {UUID(point["task_id"]) for report in result.values()
+                  if report is not None and "task_details" not in report
+                  for point in report["points"] if point.get("task_id")}
+    if legacy_ids:
+        rows = await db.execute(select(Task.id, Task.description, Task.status)
+            .where(Task.id.in_(legacy_ids), comments.task_scope(meeting, user)))
+        result["current_task_details"] = {str(row.id): {"description": row.description, "status": row.status}
+                                          for row in rows}
+    return result
 
 
 async def save_check(db, meeting_id, user, previous):
