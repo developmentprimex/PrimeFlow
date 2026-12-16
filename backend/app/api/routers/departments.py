@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Path as PathParam, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
@@ -23,6 +23,8 @@ from app.models.department import Department
 from app.models.development_m2_email_review import DevelopmentM2EmailReview
 from app.models.enums import UserRole
 from app.schemas.department import DepartmentOut, DepartmentRealizationModeUpdate
+from app.schemas.ga_discord_mentions import DISCORD_MESSAGE_ID_PATTERN
+from app.services.development_discord_notes import discuss_development_post
 from app.services.department_order import department_sort_key
 from app.services.audit import add_audit_log
 from app.services.development_m1 import build_development_m1
@@ -37,6 +39,17 @@ from app.services.report_reorganization_reasons import load_reorganization_reaso
 
 
 router = APIRouter()
+
+
+@router.put("/development/discord-notes/{message_id}/discussed", status_code=204)
+async def mark_discord_note_discussed(
+    message_id: str = PathParam(pattern=DISCORD_MESSAGE_ID_PATTERN),
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+) -> Response:
+    ensure_reports_access(user)
+    await discuss_development_post(db, user, message_id)
+    return Response(status_code=204)
 
 
 @router.get("/development/m1")

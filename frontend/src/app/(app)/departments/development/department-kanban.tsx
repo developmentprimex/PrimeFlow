@@ -11367,6 +11367,7 @@ export default function DepartmentKanban() {
                                   <DevelopmentMeetingAnswer section={answer} canUpdateMeetingStatus={internalSlot !== "M2"}
                                     pending={checklistReport.loading || checklistReport.failed} savingNote={checklistReport.savingNote}
                                     updateNote={checklistReport.updateNote} savingMeeting={checklistReport.savingMeeting}
+                                    discussDiscordPost={checklistReport.discussDiscordPost} reactingId={checklistReport.reactingId}
                                     updateMeetingStatus={checklistReport.updateMeetingStatus} resolveNote={checklistReport.resolveNote} />
                                 </details>
                               ) : (

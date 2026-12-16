@@ -1,0 +1,131 @@
+import { useRef, useState } from "react"
+import { toast } from "sonner"
+
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { useAuth } from "@/lib/auth"
+
+export type Balance = { as_of: string; days: number; used: number; remaining: number }
+export type Employee = { id: string; name: string; username: string | null; balance: Balance | null }
+type Preview = {
+  file: File
+  as_of: string
+  rows: { row: number; name: string; days: number; user_id: string | null }[]
+}
+
+const format = (value: number) => Number(value).toFixed(2).replace(".", ",")
+const date = (value: string) => value.split("-").reverse().join(".")
+const label = (person: Employee) => person.name + (person.username ? " · " + person.username : "")
+
+export function PersonalBalance({ balance }: { balance: Balance | null }) {
+  return (
+    <div className="mb-4 space-y-1 rounded-lg bg-muted p-3 text-sm tabular-nums">
+      {balance ? <>
+        <p className="font-semibold">Pushim i mbetur · {format(balance.remaining)} ditë</p>
+        <p>Bilanci më {date(balance.as_of)} · {format(balance.days)} ditë</p>
+        <p>PV të miratuara pas kësaj date · {format(balance.used)} ditë, përfshirë datat e ardhshme.</p>
+      </> : "Bilanci i pushimit ende nuk është importuar për llogarinë tënde."}
+    </div>
+  )
+}
+
+export function StaffBalances({ staff, reload }: { staff: Employee[]; reload: () => Promise<void> }) {
+  const { apiFetch } = useAuth()
+  const input = useRef<HTMLInputElement>(null)
+  const [preview, setPreview] = useState<Preview | null>(null)
+  const [busy, setBusy] = useState(false)
+  const chosen = preview?.rows.filter(row => row.user_id) ?? []
+  const duplicate = new Set(chosen.map(row => row.user_id)).size !== chosen.length
+  const unresolved = preview?.rows.some(row => row.user_id === null)
+
+  async function upload(file: File, save = false) {
+    setBusy(true)
+    try {
+      const form = new FormData()
+      form.append("file", file)
+      if (save) form.append("assignments", JSON.stringify(Object.fromEntries(chosen.map(r => [r.row, r.user_id]))))
+      const response = await apiFetch("/annual-leave-requests/balances/import", { method: "POST", body: form })
+      const result = await response.json()
+      if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Kontrollo skedarin Excel.")
+      if (!save) {
+        setPreview({ ...result, file })
+        return
+      }
+      setPreview(null)
+      toast.success("Bilance të importuara · " + result.count)
+      await reload()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Importi dështoi.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader className="flex flex-wrap items-center justify-between gap-3">
+        <CardTitle>Pushimi vjetor i stafit</CardTitle>
+        <input hidden ref={input} type="file" accept=".xlsx" onChange={event => {
+          const file = event.target.files?.[0]
+          event.target.value = ""
+          if (file) void upload(file)
+        }} />
+        {!preview && <Button variant="outline" disabled={busy} onClick={() => input.current?.click()}>
+          {busy ? "Duke lexuar…" : "Importo Excel"}
+        </Button>}
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        {preview ? <>
+          <p>Raporti i datës {date(preview.as_of)} · Verifiko llogaritë. Vetëm bilancet e zgjedhura do të zëvendësohen.</p>
+          <div className="overflow-auto">
+            <table className="w-full text-left [&_td]:py-2 [&_tr]:border-b">
+              <thead><tr><th>Emri në Excel</th><th>Ditë</th><th>Llogaria në sistem</th></tr></thead>
+              <tbody>{preview.rows.map(row => (
+                <tr key={row.row}>
+                  <td>{row.name}</td><td className="pr-4 tabular-nums">{format(row.days)}</td>
+                  <td><Select disabled={busy} value={row.user_id ?? ""} onValueChange={value => {
+                    setPreview({ ...preview, rows: preview.rows.map(r => r.row === row.row
+                      ? { ...r, user_id: value === "skip" ? "" : value } : r) })
+                  }}>
+                    <SelectTrigger aria-label={row.name} className="w-full">
+                      <SelectValue placeholder={row.user_id === "" ? "Kalo këtë rresht" : "Zgjidh llogarinë"} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="skip">Kalo këtë rresht</SelectItem>
+                      {staff.map(p => <SelectItem key={p.id} value={p.id}>{label(p)}</SelectItem>)}
+                    </SelectContent>
+                  </Select></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+          {duplicate && <p role="alert">Një llogari është zgjedhur disa herë.</p>}
+          {unresolved && <p>Zgjidh një llogari për secilin emër ose kalo rreshtin.</p>}
+          <div className="flex gap-2">
+            <Button disabled={busy || duplicate || unresolved || !chosen.length} onClick={() => void upload(preview.file, true)}>
+              {busy ? "Duke ruajtur…" : "Importo (" + chosen.length + ")"}
+            </Button>
+            <Button variant="outline" disabled={busy} onClick={() => setPreview(null)}>Anulo</Button>
+          </div>
+        </> : <>
+          <p className="text-muted-foreground">PV pas raportit përfshin edhe pushimet e ardhshme të miratuara. Një ditë pune llogaritet me 8 orë, pa fundjavat dhe festat PX.</p>
+          <div className="overflow-auto">
+            <table className="w-full whitespace-nowrap text-right tabular-nums [&_td]:py-2 [&_th]:pb-2 [&_tr]:border-b [&_th]:pl-4">
+              <thead><tr><th className="text-left">Punonjësi</th><th>Data e raportit</th><th>Ditë në Excel</th><th>PV pas raportit</th><th>Ditë të mbetura</th></tr></thead>
+              <tbody>{staff.map(({ id, balance, ...person }) => (
+                <tr key={id}>
+                  <td className="text-left">{person.name} <span className="text-muted-foreground">{person.username}</span></td>
+                  {balance ? <>
+                    <td>{date(balance.as_of)}</td><td>{format(balance.days)}</td><td>{format(balance.used)}</td>
+                    <td className="font-semibold">{format(balance.remaining)}</td>
+                  </> : <td colSpan={4} className="text-muted-foreground">Pa bilanc</td>}
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </>}
+      </CardContent>
+    </Card>
+  )
+}

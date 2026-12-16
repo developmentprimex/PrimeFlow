@@ -1,17 +1,21 @@
-"""Read the Development text channel for the three daily meeting checklists."""
+"""Read and react in the Development text channel for the three daily meeting checklists."""
 
 import asyncio
 import logging
 import re
+from contextlib import asynccontextmanager
 from datetime import date, datetime, time
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
+from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.config import settings
 from app.models.discord_assistant import DiscordLink
+from app.services.ga_discord_actions import request_discord
 from app.services.ga_discord_mentions import normalize_emoji
+from app.services.primeflow_report import report_timezone
 
 DISCORD_API = "https://discord.com/api/v10"
 CHANNEL_NAME = "zhvillim-text"
@@ -33,7 +37,7 @@ def _discussed(message):
     return False
 
 
-def _can_read_channel(guild, channel, member_id, member):
+def _can_read_channel(guild, channel, member_id, member, *, react=False):
     if guild["owner_id"] == member_id:
         return True
     roles = set(member["roles"])
@@ -52,7 +56,8 @@ def _can_read_channel(guild, channel, member_id, member):
                 allow |= int(overwrite["allow"])
                 deny |= int(overwrite["deny"])
         permissions = (permissions & ~deny) | allow
-    return permissions & READ_PERMISSIONS == READ_PERMISSIONS
+    required = READ_PERMISSIONS | (1 << 6 if react else 0)  # ADD_REACTIONS
+    return permissions & required == required
 
 
 async def _get(client, path, **kwargs):
@@ -133,21 +138,19 @@ async def _read_messages(client, guild_id, channel_id, start, end):
     return rows, unreadable
 
 
-async def load_development_discord_notes(db, user, slot, now):
+@asynccontextmanager
+async def _development_channel(db, user, *, react=False):
     guild_id = settings.DISCORD_GUILD_ID
     token = settings.DISCORD_BOT_TOKEN or settings.GA_DISCORD_MENTIONS_BOT_TOKEN
     if not (guild_id and guild_id.isdecimal() and token):
-        return {"rows": [], "message": "Lidhja me Discord nuk është konfiguruar në këtë server."}
+        raise HTTPException(424, "Lidhja me Discord nuk është konfiguruar në këtë server.")
     discord_id = await db.scalar(select(DiscordLink.discord_user_id).where(
         DiscordLink.user_id == user.id,
         DiscordLink.guild_id == guild_id,
         DiscordLink.enabled.is_(True),
     ))
     if not discord_id or not discord_id.isdecimal():
-        return {"rows": [], "message": "Lidh llogarinë Discord për të parë shënimet e kanalit."}
-    start, end = datetime.combine(DISCUSSION_START, time.min, now.tzinfo), now
-    if end <= start:
-        return {"rows": [], "message": f"Pikat e diskutimit fillojnë nga {start:%d.%m.%Y}."}
+        raise HTTPException(403, "Lidh llogarinë Discord për të parë shënimet e kanalit.")
     try:
         async with asyncio.timeout(12), httpx.AsyncClient(
             base_url=DISCORD_API, timeout=6, headers={"Authorization": f"Bot {token}"},
@@ -160,20 +163,46 @@ async def load_development_discord_notes(db, user, slot, now):
             )
             matches = [channel for channel in channels if channel.get("name") == CHANNEL_NAME and channel.get("type") == 0]
             if len(matches) != 1 or guild["id"] != guild_id:
-                return {"rows": [], "message": "Kanali #zhvillim-text nuk u identifikua në Discord."}
+                raise HTTPException(403, "Kanali #zhvillim-text nuk u identifikua në Discord.")
             channel = matches[0]
             channel_id = str(int(channel["id"]))
             if not _can_read_channel(guild, channel, discord_id, member):
-                return {"rows": [], "message": "Llogaria jote në Discord nuk ka leje leximi në këtë kanal."}
+                raise HTTPException(403, "Llogaria jote në Discord nuk ka leje leximi në këtë kanal.")
             bot_id = str(int(bot_user["id"]))
             bot_member = await _get(client, f"/guilds/{guild_id}/members/{bot_id}")
             if not _can_read_channel(guild, channel, bot_id, bot_member):
-                return {"rows": [], "message": "Boti i PrimeFlow nuk ka leje leximi në #zhvillim-text."}
-            rows, unreadable = await _read_messages(client, guild_id, channel_id, start, end)
+                raise HTTPException(424, "Boti i PrimeFlow nuk ka leje leximi në #zhvillim-text.")
+            if react and not _can_read_channel(guild, channel, discord_id, member, react=True):
+                raise HTTPException(403, "Nuk ke leje për reagime në #zhvillim-text.")
+            yield client, guild_id, channel_id
     except (httpx.HTTPError, TimeoutError, KeyError, TypeError, ValueError) as error:
-        logger.warning("Development Discord notes unavailable: %s", type(error).__name__)
-        return {"rows": [], "message": "Shënimet nga #zhvillim-text nuk mund të lexoheshin."}
-    interval = f"Pikat e hapura nga {start:%d.%m.%Y} · Reago me 👍 në Discord kur pika të diskutohet."
+        logger.warning("Development Discord unavailable: %s", type(error).__name__)
+        raise HTTPException(502, "Nuk u konfirmua lidhja me #zhvillim-text. Provo sërish.") from None
+
+
+async def discuss_development_post(db, user, message_id):
+    async with _development_channel(db, user, react=True) as (client, _, channel_id):
+        path = f"/channels/{channel_id}/messages/{message_id}"
+        message = (await request_discord(client, "GET", path)).json()
+        if message.get("id") != message_id or message.get("channel_id") != channel_id:
+            raise HTTPException(404, "Mesazhi nuk u gjet në #zhvillim-text.")
+        posted = datetime.fromisoformat(message["timestamp"]).astimezone(report_timezone())
+        if posted.date() < DISCUSSION_START:
+            raise HTTPException(404, "Mesazhi nuk i përket pikave të diskutimit.")
+        if not _discussed(message):
+            await request_discord(client, "PUT", f"{path}/reactions/{quote('👍')}/@me")
+
+
+async def load_development_discord_notes(db, user, slot, now):
+    start, end = datetime.combine(DISCUSSION_START, time.min, now.tzinfo), now
+    if end <= start:
+        return {"rows": [], "message": f"Pikat e diskutimit fillojnë nga {start:%d.%m.%Y}."}
+    try:
+        async with _development_channel(db, user) as (client, guild_id, channel_id):
+            rows, unreadable = await _read_messages(client, guild_id, channel_id, start, end)
+    except HTTPException as error:
+        return {"rows": [], "message": error.detail}
+    interval = f"Pikat e hapura nga {start:%d.%m.%Y} · Reago me 👍 këtu ose në Discord kur pika të diskutohet."
     empty = "Nuk ka pika të hapura."
     message = None if rows else empty
     if unreadable:

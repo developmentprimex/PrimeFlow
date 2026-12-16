@@ -6,8 +6,65 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
 from app.services import development_discord_notes as service
+
+
+@pytest.mark.parametrize("case, status", [
+    ("new", 204), ("already", 204), ("old", 404), ("other_channel", 404),
+    ("no_permission", 403), ("bot_denied", 424), ("rate_limit", 429), ("unlinked", 403),
+])
+def test_primeflow_discussion_reaction(monkeypatch, case, status):
+    from app.api.routers.departments import mark_discord_note_discussed
+    from app.models.enums import UserRole
+
+    monkeypatch.setattr(service.settings, "DISCORD_GUILD_ID", "1")
+    monkeypatch.setattr(service.settings, "DISCORD_BOT_TOKEN", "test-token")
+    db = SimpleNamespace(scalar=AsyncMock(return_value=None if case == "unlinked" else "4"))
+    message = {"id": "3", "channel_id": "7" if case == "other_channel" else "2",
+               "timestamp": "2026-12-15T22:59:00+00:00" if case == "old" else "2026-12-15T23:00:00+00:00",
+               "content": "Pikë e hapur", "author": {"username": "Autori"}}
+    if case == "already":
+        message["reactions"] = [{"emoji": {"name": "👍🏽"}, "count": 1}]
+    responses = {
+        "/guilds/1": {"id": "1", "owner_id": "99", "roles": [
+            {"id": "1", "permissions": str(service.READ_PERMISSIONS | 64)}]},
+        "/guilds/1/channels": [{"id": "2", "name": "zhvillim-text", "type": 0,
+            "permission_overwrites": [{"type": 1, "id": "4", "deny": "64", "allow": "0"}]
+            if case == "no_permission" else []}],
+        "/guilds/1/members/4": {"roles": []}, "/guilds/1/members/5": {"roles": []},
+        "/users/@me": {"id": "5"}, "/channels/2/messages/3": message,
+        "/channels/2/messages": [message],
+    }
+    writes = []
+
+    def respond(request):
+        assert request.headers["Authorization"] == "Bot test-token"
+        if request.method == "GET":
+            return httpx.Response(200, json=responses[request.url.path.removeprefix("/api/v10")])
+        writes.append((request.method, request.url.path))
+        if case in ("bot_denied", "rate_limit"):
+            return httpx.Response(403 if case == "bot_denied" else 429)
+        message["reactions"] = [{"emoji": {"name": "👍"}, "count": 1}]
+        return httpx.Response(204)
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(service.httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(respond), **kw))
+    user = SimpleNamespace(id="user", role=UserRole.STAFF)
+    if status == 204:
+        assert asyncio.run(mark_discord_note_discussed("3", db, user)).status_code == 204
+        for slot in ("M1", "M2", "M3"):
+            result = asyncio.run(service.load_development_discord_notes(
+                db, user, slot, datetime(2026, 12, 17, 9, tzinfo=ZoneInfo("Europe/Tirane"))))
+            assert result["rows"] == [] and result["message"] == "Nuk ka pika të hapura."
+    else:
+        with pytest.raises(HTTPException) as caught:
+            asyncio.run(mark_discord_note_discussed("3", db, user))
+        assert caught.value.status_code == status
+        assert not service._discussed(message)
+    expected = [("PUT", "/api/v10/channels/2/messages/3/reactions/👍/@me")]
+    assert writes == (expected if case in ("new", "bot_denied", "rate_limit") else [])
 
 
 @pytest.mark.parametrize(("emoji", "count", "expected"), [

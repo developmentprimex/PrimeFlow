@@ -68,7 +68,23 @@ class AnnualLeaveOut(AnnualLeavePeriod):
     created_at: datetime
 
 
+class LeaveBalance(BaseModel):
+    as_of: date
+    days: float
+    used: float
+    remaining: float
+
+
+class StaffBalance(BaseModel):
+    id: uuid.UUID
+    name: str
+    username: str | None
+    balance: LeaveBalance | None
+
+
 class AnnualLeaveInbox(BaseModel):
+    balance: LeaveBalance | None
+    staff: list[StaffBalance] | None
     reviewer_name: str | None
     submission_block: str | None
     can_review: bool
