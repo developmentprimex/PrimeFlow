@@ -34,11 +34,12 @@ def test_email_note_title_keeps_the_mira_addition_and_can_keep_per_task_com():
     from app.api.routers.ga_notes import _title_for_note_task
 
     addition = "[[added]]Mira BZ · Shto afatin.[[/added]]"
-    content = f"EM INFO PX: 08:00 POROSIA\n{addition}\nPërshkrimi i emailit"
+    meeting_point = "[[added]]Nga Takimet · External review · 16.12.2025 · First point[[/added]]"
+    content = f"EM INFO PX: 08:00 POROSIA\n{addition}\n{meeting_point}\nPërshkrimi i emailit"
     title = _title_for_note_task(SimpleNamespace(), content)
-    assert title == f"EM INFO PX: 08:00 POROSIA\n{addition}"
+    assert title == f"EM INFO PX: 08:00 POROSIA\n{addition}\n{meeting_point}"
     assert preserve_title_comment_block("Titulli\nCOM: Koment personal", title) == (
-        f"EM INFO PX: 08:00 POROSIA\nCOM: Koment personal\n{addition}"
+        f"EM INFO PX: 08:00 POROSIA\nCOM: Koment personal\n{addition}\n{meeting_point}"
     )
 
 

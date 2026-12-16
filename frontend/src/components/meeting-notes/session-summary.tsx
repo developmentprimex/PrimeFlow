@@ -3,7 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import { useAuth } from "@/lib/auth"
-import { clock, dmy, readError, type MeetingNote, type NoteSessionContext } from "@/lib/meeting-notes"
+import { clock, readError, type MeetingNote, type NoteSessionContext } from "@/lib/meeting-notes"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { TranscriptSummaryDialog, type TranscriptRequest } from "./transcript-summary-dialog"
@@ -18,6 +18,7 @@ type Finding = {
 }
 
 type SummaryResult = { notes: { id: string; content: string; findings: Finding[] }[]; topics: Finding[] }
+type RecordingHref = (recordingId: string, seconds?: number) => string
 
 type Summary = {
   status: "NONE" | "WAIT_TRANSCRIPT" | "QUEUED" | "GENERATING" | "READY" | "STALE" | "FAILED"
@@ -32,20 +33,6 @@ type Summary = {
   result_version?: string | null
 }
 
-const statusLabel: Record<Finding["status"], string> = {
-  MENTIONED: "Mentioned",
-  DISCUSSED: "Discussed",
-  PARTIAL: "Partially answered",
-  ANSWERED: "Answered",
-  DEFERRED: "Deferred",
-}
-const statusSq: Record<Finding["status"], string> = {
-  MENTIONED: "Përmendur",
-  DISCUSSED: "Diskutuar",
-  PARTIAL: "Përgjigje e pjesshme",
-  ANSWERED: "Përgjigjur",
-  DEFERRED: "Shtyrë",
-}
 
 export function useSessionSummary(meetingId: string, day: string | null, revision: string) {
   const { apiFetch } = useAuth()
@@ -108,50 +95,52 @@ export function useSessionSummary(meetingId: string, day: string | null, revisio
   return { data, error, polling, busy: pendingPath === path, generate }
 }
 
-function FindingsList({ findings, compact = false, shqip = false }: { findings: Finding[]; compact?: boolean; shqip?: boolean }) {
-  const labels = shqip ? statusSq : statusLabel
-  return <ul className="space-y-2">
-    {findings.map((item, index) => {
-      const sources = item.evidence.filter((evidence, index, all) => all.findIndex(source =>
-        source.recording_id === evidence.recording_id && source.seconds === evidence.seconds) === index)
-      return <li key={index} className="space-y-1">
-        <p className="font-medium">{item.topic} <span className="font-normal text-muted-foreground">· {labels[item.status]}</span></p>
-        {item.discussion && (!compact || (!item.answer && !item.remaining)) && <p>{item.discussion}</p>}
-        {item.answer && <p>{item.answer}</p>}
-        {item.remaining && <p><strong>{shqip ? "Pikë e hapur" : "Open"}</strong> · {item.remaining}</p>}
-        <div className="flex flex-wrap gap-3">
-          {sources.map((evidence, evidenceIndex) => <Link key={evidenceIndex}
-            href={`/meeting-recordings/${evidence.recording_id}?t=${evidence.seconds}`}
-            title={evidence.quote} className="text-violet-800 underline dark:text-violet-300">
-            ▶ {clock(evidence.seconds)}{sources.length > 1 ? ` · ${shqip ? "Burimi" : "Source"} ${evidenceIndex + 1}` : ""}
-          </Link>)}
-        </div>
-      </li>
-    })}
-  </ul>
+type SummaryPoint = { text: string; source?: Finding["evidence"][number] }
+
+function summaryPoints(findings: Finding[], textFor: (finding: Finding) => string | null, seen: Set<string>) {
+  const points: SummaryPoint[] = []
+  for (const finding of findings) {
+    const text = textFor(finding)?.trim()
+    if (!text) continue
+    const key = text.toLowerCase().replace(/\s+/g, " ").replace(/[.!?]+$/, "")
+    if (seen.has(key)) continue
+    seen.add(key)
+    points.push({ text, source: finding.evidence[0] })
+  }
+  return points
 }
 
-function SummaryHighlights({ title, items, field, shqip }: {
-  title: string
-  items: Finding[]
-  field: "answer" | "remaining"
-  shqip: boolean
+function SummaryPoints({ title, points, shqip, recordingHref }: {
+  title?: string; points: SummaryPoint[]; shqip: boolean; recordingHref: RecordingHref
 }) {
-  if (!items.length) return null
-  return <div className="space-y-1">
-    <h3 className="font-semibold">{title}</h3>
-    <ul className="list-disc space-y-1 pl-5">{items.slice(0, 3).map((item, index) =>
-      <li key={index}>{item[field]}</li>)}</ul>
-    {items.length > 3 && <p className="text-xs text-muted-foreground">+{items.length - 3} {shqip ? "te detajet më poshtë" : "in the details below"}</p>}
+  if (!points.length) return null
+  return <div className="min-w-0 space-y-1">
+    {title && <h3 className="font-semibold">{title}</h3>}
+    <ul className="list-disc space-y-1 pl-5">
+      {points.map(({ text, source }) => {
+        const time = source && clock(source.seconds)
+        return <li key={text}>
+          {text}
+          {source && <>{" "}<Link href={recordingHref(source.recording_id, source.seconds)}
+            aria-label={`${shqip ? "Hap regjistrimin në" : "Open recording at"} ${time}`}
+            className="group relative inline-flex min-h-5 min-w-5 items-center justify-center rounded text-xs text-violet-800 hover:bg-violet-100 focus-visible:ring-2 focus-visible:ring-ring dark:text-violet-300 dark:hover:bg-violet-950">
+            <span aria-hidden="true">▶</span>
+            <span aria-hidden="true" className="pointer-events-none invisible absolute bottom-full left-0 z-10 whitespace-nowrap rounded border bg-popover px-1.5 py-0.5 text-popover-foreground shadow-sm group-hover:visible group-focus-visible:visible">
+              {time}
+            </span>
+          </Link></>}
+        </li>
+      })}
+    </ul>
   </div>
 }
 
-export function SessionSummaryPanel({ summary, meetingId, day, notes, visibleNotes, children }: {
+export function SessionSummaryPanel({ summary, meetingId, day, notes, recordingHref, children }: {
   summary: ReturnType<typeof useSessionSummary>
   meetingId: string
   day: string
   notes: MeetingNote[]
-  visibleNotes: MeetingNote[]
+  recordingHref: RecordingHref
   children?: React.ReactNode
 }) {
   const { data, error, busy, polling, generate } = summary
@@ -185,20 +174,14 @@ export function SessionSummaryPanel({ summary, meetingId, day, notes, visibleNot
   }, [apiFetch, attempt, day, localized, meetingId, shqip, version])
 
   const savedResult = shqip && !translationError ? localized : data?.result
-  const labels = shqip ? statusSq : statusLabel
-  const byId = new Map(notes.map(note => [note.id, note]))
-  const result = savedResult && {
-    ...savedResult,
-    notes: savedResult.notes.filter(note => {
-      const origin = byId.get(note.id)
-      return note.findings.length > 0 && origin?.meeting_id === meetingId && origin.occurrence_date === day
-    }),
-  }
-  const visible = new Set(visibleNotes.map(note => note.id))
-  const findings = result ? [...result.topics, ...result.notes.flatMap(note => note.findings)] : []
-  const answers = findings.filter(item => item.status === "ANSWERED" && item.answer && !item.remaining)
-  const open = findings.filter(item => item.remaining)
-  const questionCount = result?.notes.length ?? 0
+  const sessionNoteIds = new Set(notes.filter(note => note.meeting_id === meetingId && note.occurrence_date === day).map(note => note.id))
+  const findings = savedResult
+    ? [...savedResult.topics, ...savedResult.notes.filter(note => sessionNoteIds.has(note.id)).flatMap(note => note.findings)]
+    : []
+  const seen = new Set<string>()
+  const open = summaryPoints(findings, item => item.remaining, seen)
+  const answers = summaryPoints(findings, item => item.status === "ANSWERED" && !item.remaining ? item.answer : null, seen)
+  const discussion = open.length || answers.length ? [] : summaryPoints(findings, item => item.answer || item.discussion || item.topic, seen)
   const title = shqip ? "Përmbledhja e seancës" : "Session Summary"
   const readyMedia = data?.recordings.filter(recording => recording.media_status === "READY") ?? []
   const generateLabel = data?.status === "WAIT_TRANSCRIPT" ? (shqip ? "Duke transkriptuar…" : "Transcribing…")
@@ -211,9 +194,7 @@ export function SessionSummaryPanel({ summary, meetingId, day, notes, visibleNot
   return <section lang={shqip ? "sq" : "en"} aria-labelledby="meeting-session-summary-heading"
     className="space-y-3 rounded-md border p-3 text-sm">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 id="meeting-session-summary-heading" className="font-semibold">
-        {title}{children && " / BZ ME"} <span className="font-normal text-muted-foreground">· {dmy(day)}</span>
-      </h2>
+      <h2 id="meeting-session-summary-heading" className="font-semibold">{title}</h2>
       <div className="flex flex-wrap items-center gap-2">
         <div role="group" aria-label={shqip ? "Gjuha e përmbledhjes" : "Summary language"} className="flex gap-1">
           <Button type="button" size="sm" variant={shqip ? "default" : "outline"} className="h-7 px-2 text-xs"
@@ -232,9 +213,6 @@ export function SessionSummaryPanel({ summary, meetingId, day, notes, visibleNot
     </div>
     {error && <p role="alert" className="text-destructive">{error}</p>}
     {!data && !error && <p role="status">{shqip ? "Duke ngarkuar përmbledhjen…" : "Loading summary…"}</p>}
-    {data?.status === "QUEUED" && <p role="status" className="text-muted-foreground">
-      {shqip ? "Në pritje të përpunimit." : "Waiting for the background worker."}
-    </p>}
     {data?.status === "WAIT_TRANSCRIPT" && <p role="status" className="text-muted-foreground">
       {shqip ? "Përmbledhja nis automatikisht kur të përfundojë transkriptimi." : "The summary will start automatically after transcription."}
     </p>}
@@ -254,7 +232,7 @@ export function SessionSummaryPanel({ summary, meetingId, day, notes, visibleNot
       {shqip ? "Lidh një regjistrim me këtë seancë për të përgatitur përmbledhjen." : "Link a recording to this session to generate its summary."}
     </p>}
     {data?.recordings.filter(recording => recording.media_status === "READY" && recording.analysis_status !== "READY")
-      .map(recording => <p key={recording.id}><Link href={`/meeting-recordings/${recording.id}`} className="underline">
+      .map(recording => <p key={recording.id}><Link href={recordingHref(recording.id)} className="underline">
         {recording.title} · {shqip ? "Hap regjistrimin për transkriptimin ose ecurinë" : "Open recording to transcribe or check progress"}
       </Link></p>)}
     {data?.partial && data.has_transcript && <p role="status" className="text-muted-foreground">
@@ -265,37 +243,13 @@ export function SessionSummaryPanel({ summary, meetingId, day, notes, visibleNot
       {translationError} Po shfaqet versioni anglisht. <Button type="button" variant="outline" size="sm" className="h-7 px-2"
         onClick={() => { setTranslation(undefined); setAttempt((value) => value + 1) }}>Riprovo</Button>
     </p> : <p role="status">Duke përgatitur përmbledhjen në shqip…</p>)}
-    {result && <>
-      {(answers.length > 0 || open.length > 0) && <div className="grid gap-3 md:grid-cols-2">
-        <SummaryHighlights title={shqip ? "Përgjigjet kryesore" : "Key answers"} items={answers} field="answer" shqip={shqip} />
-        <SummaryHighlights title={shqip ? "Pikat e hapura" : "Open points"} items={open} field="remaining" shqip={shqip} />
+    {savedResult && <>
+      {(answers.length > 0 || open.length > 0) && <div className="grid max-w-5xl gap-3 md:grid-flow-col md:auto-cols-fr">
+        <SummaryPoints title={shqip ? "Pikat e hapura" : "Open points"} points={open} shqip={shqip} recordingHref={recordingHref} />
+        <SummaryPoints title={shqip ? "Përgjigjet kryesore" : "Key answers"} points={answers} shqip={shqip} recordingHref={recordingHref} />
       </div>}
-      {(questionCount > 0 || result.topics.length > 0) && <details className="space-y-2">
-        <summary className="cursor-pointer font-medium underline">
-          {questionCount
-            ? shqip ? (questionCount === 1 ? "Shiko pyetjen e diskutuar" : `Shiko ${questionCount} pyetjet e diskutuara`)
-              : `View ${questionCount} discussed ${questionCount === 1 ? "question" : "questions"}`
-            : (shqip ? "Shiko detajet e diskutimit" : "View discussion details")}
-        </summary>
-        {result.topics.length > 0 && <div className="space-y-2">
-          <h3 className="font-semibold">{shqip ? "Temat dhe vendimet e tjera" : "Other topics and decisions"}</h3>
-          <FindingsList findings={result.topics} shqip={shqip} />
-        </div>}
-        {result.notes.map(note => <details key={note.id} className="rounded border px-3 py-2">
-          <summary className="cursor-pointer">
-            <span className="font-medium">{note.content.trim().split("\n")[0].replace(/^\s*[-*]\s+/, "").replaceAll("**", "").slice(0, 150)}</span>
-            <span className="text-muted-foreground"> · {[...new Set(note.findings.map(item => labels[item.status]))].join(", ")}</span>
-          </summary>
-          <div className="mt-2"><FindingsList findings={note.findings} shqip={shqip} /></div>
-          {byId.get(note.id)?.answer?.trim() && <p className="mt-2 whitespace-pre-wrap">
-            <strong>{shqip ? "Përgjigjja manuale" : "Manual answer"}</strong> · {byId.get(note.id)?.answer}
-          </p>}
-          {visible.has(note.id) && <Link href={`#note-${note.id}`} className="mt-2 inline-block underline">
-            {shqip ? "Hap shënimin" : "Go to note"}
-          </Link>}
-        </details>)}
-      </details>}
-      {!result.notes.length && !result.topics.length && <p>
+      <SummaryPoints points={discussion} shqip={shqip} recordingHref={recordingHref} />
+      {!open.length && !answers.length && !discussion.length && <p>
         {shqip ? "S’ka gjetje të verifikueshme në transkriptin e disponueshëm." : "No verifiable findings in the available transcript."}
       </p>}
     </>}
@@ -303,10 +257,11 @@ export function SessionSummaryPanel({ summary, meetingId, day, notes, visibleNot
   </section>
 }
 
-export function TranscriptAnswer({ note, findings, context, onChanged, onConflict }: {
+export function TranscriptAnswer({ note, findings, context, recordingHref, onChanged, onConflict }: {
   note: MeetingNote
   findings: Finding[]
   context?: NoteSessionContext
+  recordingHref: RecordingHref
   onChanged: (note: MeetingNote) => void
   onConflict: () => void
 }) {
@@ -341,27 +296,25 @@ export function TranscriptAnswer({ note, findings, context, onChanged, onConflic
       setError(failure instanceof Error ? failure.message : "The answer could not be saved.")
     } finally { setSaving(false) }
   }
-  return <details className="mt-2 border-t pt-2 text-sm">
-    <summary className="cursor-pointer font-medium">From transcript</summary>
-    <div className="mt-2 space-y-2">
-      <FindingsList findings={findings} compact />
-      {proposal && <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" size="sm" disabled={saving} onClick={() => prepare(Boolean(original))}>
-          {original ? "Add to Answer" : "Use in Answer"}
-        </Button>
-        {original && <Button type="button" variant="outline" size="sm" disabled={saving} onClick={() => prepare(false)}>Review replacement</Button>}
-      </div>}
-      {draft && <div className="space-y-2">
-        <Textarea aria-label="Review answer" maxLength={10000} value={draft.text} disabled={saving}
-          onChange={event => setDraft({ ...draft, text: event.target.value })} />
-        {conflict && <p role="alert">The manual answer changed. Review the current text before preparing a new draft.</p>}
-        <div className="flex gap-2">
-          <Button size="sm" disabled={saving || Boolean(conflict) || !draft.text.trim() || draft.text.length > 10000}
-            onClick={() => void save()}>Save Answer</Button>
-          <Button size="sm" variant="ghost" disabled={saving} onClick={() => { setDraft(undefined); setError("") }}>Cancel</Button>
-        </div>
-      </div>}
-      {error && <p role="alert" className="text-destructive">{error}</p>}
-    </div>
-  </details>
+  const points = summaryPoints(findings, item => item.answer || item.remaining || item.discussion || item.topic, new Set())
+  return <div className="mt-2 space-y-2 border-t pt-2 text-sm">
+    <SummaryPoints title="From transcript" points={points} shqip={false} recordingHref={recordingHref} />
+    {proposal && <div className="flex flex-wrap gap-2">
+      <Button type="button" variant="outline" size="sm" disabled={saving} onClick={() => prepare(Boolean(original))}>
+        {original ? "Add to Answer" : "Use in Answer"}
+      </Button>
+      {original && <Button type="button" variant="outline" size="sm" disabled={saving} onClick={() => prepare(false)}>Review replacement</Button>}
+    </div>}
+    {draft && <div className="space-y-2">
+      <Textarea aria-label="Review answer" maxLength={10000} value={draft.text} disabled={saving}
+        onChange={event => setDraft({ ...draft, text: event.target.value })} />
+      {conflict && <p role="alert">The manual answer changed. Review the current text before preparing a new draft.</p>}
+      <div className="flex gap-2">
+        <Button size="sm" disabled={saving || Boolean(conflict) || !draft.text.trim() || draft.text.length > 10000}
+          onClick={() => void save()}>Save Answer</Button>
+        <Button size="sm" variant="ghost" disabled={saving} onClick={() => { setDraft(undefined); setError("") }}>Cancel</Button>
+      </div>
+    </div>}
+    {error && <p role="alert" className="text-destructive">{error}</p>}
+  </div>
 }

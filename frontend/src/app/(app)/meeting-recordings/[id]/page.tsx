@@ -3,7 +3,7 @@
 import * as React from "react"
 import { RecordingMeetingLink } from "@/components/meeting-recordings/recording-meeting-link"
 import Link from "next/link"
-import { useParams } from "next/navigation"
+import { useParams, useSearchParams } from "next/navigation"
 import { ArrowLeft, Eye, EyeOff, ImagePlus, ListTodo, Save } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -15,6 +15,21 @@ import { RecordingAnalysisPanel } from "@/components/meeting-recordings/analysis
 import { recordingJson } from "@/lib/recording-outbox"
 import { saveRecordingFile } from "@/lib/recording-save"
 import { RECORDING_STATUS, isAudioRecording, recordingKindLabel, recordingSize, recordingTime, type MeetingRecording } from "@/lib/recording-types"
+
+function RecordingBackLink() {
+  const params = useSearchParams()
+  const meetingId = params.get("fromMeeting")
+  const date = params.get("fromSession")
+  const fromMeeting = meetingId && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(meetingId)
+  const session = new URLSearchParams()
+  if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) session.set("date", date)
+  if (params.get("notes") === "session") session.set("notes", "session")
+  const query = session.toString()
+  const href = fromMeeting ? `/meetings/${meetingId}${query ? `?${query}` : ""}#meeting-new-note` : "/meeting-recordings"
+  return <Button asChild variant="outline" size="sm" className="gap-2">
+    <Link href={href}><ArrowLeft className="size-4" aria-hidden="true" />{fromMeeting ? "Kthehu te pikat" : "Regjistrimet e takimeve"}</Link>
+  </Button>
+}
 
 export default function RecordingDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -95,9 +110,7 @@ export default function RecordingDetailPage() {
   }, [id, apiFetch, recoveredHere])
   return <div className="w-full min-w-0 space-y-4">
     <div className="flex items-center">
-      <Button asChild variant="outline" size="sm" className="gap-2">
-        <Link href="/meeting-recordings"><ArrowLeft className="size-4" aria-hidden="true" />Regjistrimet e takimeve</Link>
-      </Button>
+      <React.Suspense><RecordingBackLink /></React.Suspense>
     </div>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {!row && !error && <p role="status">Duke ngarkuar…</p>}

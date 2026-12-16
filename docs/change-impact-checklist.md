@@ -2339,12 +2339,25 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   vazhdon edhe pas mbylljes së faqes. Kontrollo autorizimin, datën e
   regjistrimit, riprovimin me gjuhën fillestare dhe rrjedhën te Regjistrimet,
   BZ ME dhe emaili i Asistentit GA.
-- Përmbledhja merr pyetjet sipas ID-së së takimit dhe datës së seancës. Në
-  Shqip dhe English shfaqen pyetjet me dëshmi në transkript dhe temat e
-  tjera të diskutuara në atë seancë. Kontrollo një faqe të përbashkët me
-  pika të hapura nga seanca të vjetra dhe ripërgatitjen e përmbledhjeve që
-  i përfshinin ato. BZ ME dhe emaili i Asistentit GA lexojnë përmbledhjen e seancës.
-  M3 Control MCP lexon rezultatin e ruajtur të seancës.
+- Përmbledhja e seancës shfaq pika të hapura dhe përgjigje kryesore si lista
+  të shkurtra në Shqip dhe English. Kur këto mungojnë, shfaq pikat e diskutuara.
+  Ikona e citimit në përmbledhje dhe në kolonën Answer hap audion dhe tregon
+  kohën me maus ose me fokus të tastierës. Kolona Answer shfaq një
+  pikë për gjetje nga transkripti dhe lejon rishikimin para ruajtjes së
+  përgjigjes. Kontrollo filtrimin sipas ID-së
+  së takimit dhe datës kur faqja ndahet nga disa seanca. BZ ME ruan kontrollin e
+  vet, ndërsa Asistenti GA dhe M3 Control MCP lexojnë përmbledhjen e ruajtur.
+- Në detajin e takimit, përzgjedhja e pikave është në kolonën e fundit.
+  Veprimet e përzgjedhjes shfaqen poshtë djathtas dhe mbeten të dukshme
+  gjatë lëvizjes në tabelë.
+  Për TAK EXT me qasje te BZ ME, sugjerimet për detyrë ekzistuese mbledhin
+  detyrat e hapura të të gjithë përgjegjësve të pikave. Projekti dhe data e
+  seancës përcaktojnë renditjen. Kërkimi sipas titullit ose ID-së kërkon te
+  detyrat aktive. Pikat e lidhura shtohen me etiketën “Nga Takimet” nën COM
+  dhe pasqyrohen te shpërndarja e BZ ME. Kontrollo riprovimin, ndryshimin
+  paralel të titullit, dërgimin në PX Notes, kopjet e PX Notes/PX JAV dhe
+  pamjet që lexojnë titullin, përfshirë Task Details, Common View, Department
+  Views, My View, Finance, 1H SHTYPI Today/Tomorrow dhe M1/M2/M3.
 - Kolonat **Klienti** dhe **Faqja e shënimeve** te Takimet ruajnë zgjedhjen
   direkt nga dropdown-i dhe hapin formularin për klient ose faqe të re.
   Përdorin të njëjtat API si
@@ -2385,9 +2398,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   klientët dhe përmbajtja e shkruar nuk përkthehen. Sidebar, Meeting Scheduler,
   Regjistrimet dhe teksti i dërgimit në PX janë ndërfaqe më vete, pa ndryshim
   gjuhe nga ky rregull; nuk ndryshojnë API-të, taskat, raportet ose eksportet.
-- Detajet e takimit kanë krye kompakte me datat e plota të seancave direkt
-  poshtë emrit të takimit dhe vetëm dropdown-in e klientit pranë titullit,
-  pa etiketë/buton ruajtjeje.
+- Detajet e takimit grupojnë pranë titullit klientin, zgjedhjen e faqes së
+  përbashkët dhe veprimet për krijimin dhe hapjen e saj. Datat e plota të
+  seancave janë në rreshtin poshtë këtij grupi.
   Në hapjen e një takimi EXTERNAL, `collapseForPage` në `SidebarProvider`
   mbyll sidebar-in vetëm për atë faqe. Sidebar dhe Topbar lexojnë të njëjtën
   gjendje; përdoruesi mund ta rihapë manualisht. Preferenca në localStorage
@@ -2398,29 +2411,33 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   pasi shkruhet emri. Gjatë ruajtjes fusha çaktivizohet; dështimi i zgjedhjes
   rikthen vlerën e ruajtur. `MeetingClientPicker.onCommit` është opsional:
   Meeting Scheduler ruan sjelljen ekzistuese të ruajtjes gjatë krijimit të takimit.
-  Regjistrimi është në të njëjtin rresht pas filtrave dhe opsionit për shënimet
-  e mbyllura; në ekran të ngushtë mbështillet. Kur nuk ka regjistrim në seancë, lidhja
-  paraqitet si buton kryesor “Nis regjistrimin” / “Start recording”, me mikrofon.
-  Hap të njëjtën faqe Regjistrimet me `meeting_id`; lidhjet e regjistrimeve
-  ekzistuese dhe Historia e klientit nuk e përdorin këtë buton.
+  Shiriti poshtë titullit bashkon datën e seancës, shigjetat për seancën e
+  mëparshme dhe të radhës, historikun e regjistrimeve dhe nisjen e regjistrimit.
+  Zgjedhja e datës përfshin seancat e takimit dhe ato të lidhura nga faqja e
+  përbashkët. Menuja “Regjistrimet” hap regjistrimet e takimit aktual, me
+  seancën e zgjedhur në fillim dhe datat e tjera nga më e reja te më e vjetra.
+  Regjistrimet e hapura nga menuja, shënimet ose citimet kthehen te pikat e
+  seancës nga e cila u hapën, edhe kur regjistrimi i përket një date tjetër.
+  “Nis regjistrimin” hap Regjistrimet me `meeting_id` dhe datën aktive.
+  Kontrollo lidhjet e regjistrimeve dhe menunë në ekran të ngushtë.
   Seksioni “Meeting details” / “Detajet e takimit” dhe opsioni për të shënuar
   si trajnim janë hequr nga kjo faqe. Kjo nuk ndryshon `is_training` të takimeve
   ekzistuese, API-në përkatëse ose krijimin si trajnim te Meeting Scheduler.
-  Data shfaqet te përzgjedhja e seancës. Numërimet e
-  statuseve gjenden poshtë tabelës, pranë legjendës. Në seancë legjenda tregon
+  Numërimet e statuseve gjenden poshtë tabelës, pranë legjendës. Në seancë legjenda tregon
   vetëm burimin manual/regjistrim (`withStatuses={false}`); statuset shfaqen
   vetëm te numërimet me ngjyra, pa përsëritje dhe pa shtyrje në skajin e djathtë.
   Lista dhe Historia e klientit ruajnë legjendën ekzistuese. Kjo paraqitje vlen për
   interne dhe eksterne; Historia e klientit ndan vetëm etiketat/tabelën, jo
   këtë krye. Formulari i klientit ruan hapësirë për krijimin e klientit të ri
   dhe gabimet pa lartësi fikse.
-  Formulari i shënimit të ri është direkt poshtë filtrave të burimit dhe sipër
-  tabelës, si fushë më e madhe me disa rreshta, sfond të bardhë, pa etiketë të
+  Formulari i shënimit të ri është sipër tabelës, si fushë me disa rreshta,
+  sfond të bardhë, pa etiketë të
   dukshme “Shënim i ri”; emri i qasshëm ruhet për lexuesit e ekranit.
   Kjo fushë krijimi është vetëm te seanca e takimit, jo te Historia e klientit.
-  Opsioni “Shfaq edhe të mbyllurat” është buton toggle pranë filtrave të burimit
-  në të njëjtin grup, pa rreshtim në skajin e djathtë të faqes. Gjendja aktive
-  theksohet me variantin kryesor dhe `aria-pressed`; filtrimi mbetet i njëjtë.
+  Tabela e seancës shfaq shënime manuale dhe nga regjistrimi. Për takimet me
+  faqe të përbashkët, historiku i plotë hapet nga ajo faqe dhe lidhjet e seancave
+  hapin pikat e trajtuara në datën përkatëse. Takimet pa faqe të përbashkët kanë
+  opsionin “Shfaq edhe të mbyllurat” në shiritin e regjistrimit.
 - Në të njëjtën tabelë, KUSH ndryshohet me përzgjedhje personi dhe AFATI shkruhet
   manualisht (`DDMMYYYY` ose `DD.MM.YYYY`), me Ruaj/Anulo dhe validim date.
   API-ja merr datën ISO; bosh e heq afatin. PATCH ndryshon vetëm `assignee_user_id` ose `due_date`

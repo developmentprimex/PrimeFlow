@@ -83,6 +83,56 @@ class AnalysisApiTests(unittest.TestCase):
         from app.jobs.recording_analysis import process_recording_analyses
         return asyncio.run(process_recording_analyses())
 
+    def test_meeting_points_suggest_both_owners_and_link_once_below_com(self):
+        from app.models.meeting import Meeting
+        from app.models.meeting_note import MeetingNote
+        from app.models.task import Task
+
+        day = date(2025, 12, 16)
+        owner, participant = (uuid.UUID(self.fixture[key]["id"]) for key in ("owner", "participant"))
+        title = "Follow up\nCOM: Keep this comment\nExisting detail"
+
+        async def setup():
+            async with self.session() as db:
+                base = await db.get(Meeting, uuid.UUID(self.fixture["meeting_id"]))
+                meeting = Meeting(title="External review", department_id=base.department_id, created_by=owner,
+                                  meeting_type="external", starts_at=datetime(2025, 12, 16, 9, tzinfo=timezone.utc))
+                tasks = [Task(title=text, department_id=base.department_id, assigned_to=user_id, created_by=owner)
+                         for text, user_id in ((title, owner), ("Other owner task", participant))]
+                db.add_all([meeting, *tasks])
+                await db.flush()
+                notes = [MeetingNote(meeting_id=meeting.id, occurrence_date=day, content=text,
+                                     created_by=owner, assignee_user_id=user_id)
+                         for text, user_id in (("First point", owner), ("Second point", participant))]
+                db.add_all(notes)
+                await db.commit()
+                return meeting.id, tasks[0].id, tasks[1].id, {str(note.id): note.updated_at.isoformat() for note in notes}
+
+        meeting_id, target, second, versions = asyncio.run(setup())
+        path = f"/api/meeting-notes/meetings/{meeting_id}"
+        selected = {"note_ids": list(versions)}
+        response = self.client.post(f"{path}/task-candidates?session={day}", headers=self.auth(), json=selected)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue({str(target), str(second)}.issubset({row["id"] for row in response.json()}))
+        response = self.client.post(f"{path}/task-candidates?session={day}", headers=self.auth(),
+                                    json={**selected, "query": str(target)})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([row["id"] for row in response.json()], [str(target)])
+        payload = {**selected, "task_id": str(target), "expected_title": title, "note_versions": versions}
+        for _ in range(2):
+            response = self.client.post(f"{path}/link-task?session={day}", headers=self.auth(), json=payload)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual([point["task_id"] for point in response.json()["points"]], [str(target)] * 2)
+
+        async def saved_title():
+            async with self.session() as db:
+                return (await db.get(Task, target)).title
+
+        lines = asyncio.run(saved_title()).splitlines()
+        self.assertEqual(lines[:2], ["Follow up", "COM: Keep this comment"])
+        self.assertEqual(lines[-1], "Existing detail")
+        self.assertEqual(sum(line.startswith("[[added]]Nga Takimet") for line in lines), 2)
+
     def test_external_session_summary_cites_recordings_and_guards_manual_answers(self):
         from app.jobs import meeting_session_summary as worker
         from app.models.meeting import Meeting

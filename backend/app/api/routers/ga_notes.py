@@ -90,7 +90,7 @@ _ga_note_default_task_description = ga_note_default_task_description
 
 
 def _title_for_note_task(note: GaNote, content: str) -> str:
-    from app.services.task_marker_comment_title import insert_below_title_comments, mira_bz_title_lines
+    from app.services.task_marker_comment_title import attributed_title_lines, insert_below_title_comments
 
     title = email_title_from_content(content)
     if not title:
@@ -98,7 +98,7 @@ def _title_for_note_task(note: GaNote, content: str) -> str:
         title = preview["title"] if preview else None
     if title is None:
         return _ga_note_task_title(content)
-    additions = mira_bz_title_lines(content)
+    additions = attributed_title_lines(content)
     return insert_below_title_comments(title, "\n".join(additions)) if additions else title
 
 

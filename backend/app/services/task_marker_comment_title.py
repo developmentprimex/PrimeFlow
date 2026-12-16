@@ -74,9 +74,10 @@ def insert_below_title_comments(title: str, text: str) -> str:
     return prefix + addition + newline + suffix
 
 
-def mira_bz_title_lines(content: str) -> list[str]:
+def attributed_title_lines(content: str) -> list[str]:
     return [line.strip() for line in content.splitlines()
-            if line.lstrip().startswith("[[added]]Mira BZ · ") and line.rstrip().endswith("[[/added]]")]
+            if line.lstrip().startswith(("[[added]]Mira BZ · ", "[[added]]Nga Takimet · "))
+            and line.rstrip().endswith("[[/added]]")]
 
 
 def preserve_title_comment_block(previous: str, content: str) -> str:

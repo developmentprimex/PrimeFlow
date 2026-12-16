@@ -8,16 +8,17 @@ import * as React from "react"
 import Link from "next/link"
 import { recordingKindLabel } from "@/lib/recording-types"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
-import { ImagePlus, Mic } from "lucide-react"
+import { ChevronDown, ChevronLeft, ChevronRight, ImagePlus, Mic } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/lib/auth"
 import {
-  clock, dmy, isNoteDone, readError, shortDm, STATUS_STYLE,
+  clock, dmy, isNoteDone, readError, STATUS_STYLE,
   type MeetingDetail, type MeetingNote, type MeetingNotePage, type MeetingNotePageDetail, type MeetingNoteTaskStatus,
 } from "@/lib/meeting-notes"
 import { MeetingNoteSession, NotesTable } from "@/components/meeting-notes/notes-table"
 import { SessionSummaryPanel, TranscriptAnswer, useSessionSummary } from "@/components/meeting-notes/session-summary"
 import { BzReviewPanel } from "@/components/meeting-notes/bz-review"
+import { LinkPointsDialog } from "@/components/meeting-notes/link-points-dialog"
 import { NoteTaskActions, useMeetingNoteTasks } from "@/components/meeting-notes/note-task-actions"
 import { noteWasDiscussed, SharedNoteOrigin } from "@/components/meeting-notes/shared-page"
 import { MeetingClientPicker, type MeetingClientSelection } from "@/components/meeting-notes/client-picker"
@@ -27,11 +28,10 @@ import { PendingThumb } from "@/components/meeting-notes/attachment-thumb"
 import { StatusLegend } from "@/components/meeting-notes/status-legend"
 import { useUsersMap } from "@/components/meeting-notes/use-lookups"
 import { Button } from "@/components/ui/button"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { useSidebar } from "@/components/sidebar-context"
-
-type SourceFilter = "all" | "manual" | "recording"
 
 export default function MeetingPage() {
   return <React.Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Duke ngarkuar…</p>}><MeetingDetailPage /></React.Suspense>
@@ -62,9 +62,9 @@ function MeetingDetailPage() {
   const [savingPage, setSavingPage] = React.useState(false)
   const [error, setError] = React.useState("")
   const [loadedNotesScope, setLoadedNotesScope] = React.useState("")
-  const [source, setSource] = React.useState<SourceFilter>("all")
-  const [showDone, setShowDone] = React.useState(false)
+  const [showClosedNotes, setShowClosedNotes] = React.useState(false)
   const [selected, setSelected] = React.useState<Set<string>>(new Set())
+  const [linkSelection, setLinkSelection] = React.useState<{ scope: string; notes: MeetingNote[] } | null>(null)
   const [text, setText] = React.useState("")
   const [isQuestion, setIsQuestion] = React.useState(false)
   const [files, setFiles] = React.useState<File[]>([])
@@ -90,6 +90,13 @@ function MeetingDetailPage() {
   const notesScope = `${id}:${pageId ?? ""}:${session ?? ""}`
   const loadingNotes = loadedNotesScope !== notesScope
   const noteContext = pageId && session ? { page_id: pageId, meeting_id: id, occurrence_date: session } : undefined
+  const recordingHref = (recordingId: string, seconds?: number) => {
+    const params = new URLSearchParams({ fromMeeting: id })
+    if (session) params.set("fromSession", session)
+    if (sessionOnly) params.set("notes", "session")
+    if (seconds !== undefined) params.set("t", String(seconds))
+    return `/meeting-recordings/${recordingId}?${params}`
+  }
 
   const loadDetail = React.useCallback(async () => {
     const response = await apiFetch(`/meeting-notes/meetings/${id}`, { cache: "no-store" })
@@ -129,23 +136,23 @@ function MeetingDetailPage() {
   React.useEffect(() => {
     const anchor = window.location.hash.slice(1)
     if (anchor === "shared-notes-page" && detail) document.getElementById(anchor)?.scrollIntoView({ block: "nearest" })
-    if (!loadingNotes && anchor.startsWith("note-")) document.getElementById(anchor)?.scrollIntoView({ block: "nearest" })
+    if (!loadingNotes && (anchor === "meeting-new-note" || anchor.startsWith("note-"))) {
+      document.getElementById(anchor)?.scrollIntoView({ block: anchor === "meeting-new-note" ? "start" : "nearest" })
+    }
   }, [detail, loadingNotes])
 
-  const changeSession = (day: string) => {
+  const changeSession = (meetingId: string, day: string) => {
+    if (meetingId !== id) {
+      router.push(`/meetings/${meetingId}?date=${day}&notes=session`)
+      return
+    }
     const url = new URL(window.location.href)
     url.searchParams.set("date", day)
     if (pageId && detail && day < detail.today) url.searchParams.set("notes", "session")
+    else url.searchParams.delete("notes")
     url.hash = ""
     window.history.replaceState(null, "", url)
     setSelected(new Set())
-  }
-
-  const setSessionOnly = (enabled: boolean) => {
-    const url = new URL(window.location.href)
-    if (enabled) url.searchParams.set("notes", "session")
-    else url.searchParams.delete("notes")
-    window.history.replaceState(null, "", url)
   }
 
   const replaceNote = (note: MeetingNote) => setNotes((current) => current.map((item) => item.id === note.id ? note : item))
@@ -187,7 +194,7 @@ function MeetingDetailPage() {
   }
 
   const sendSelected = async (merge: boolean) => {
-    const ids = notes.filter((note) => selected.has(note.id)).map((note) => note.id)
+    const ids = pxSelection.map((note) => note.id)
     if (!ids.length) return
     setBulkBusy(true)
     try {
@@ -205,7 +212,7 @@ function MeetingDetailPage() {
   const closeSelected = async () => {
     setBulkBusy(true)
     try {
-      for (const noteId of selected) {
+      for (const { id: noteId } of selectedNotes) {
         const response = await apiFetch(`/meeting-notes/${noteId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ is_closed: true, session_context: noteContext }) })
         if (response.ok) replaceNote((await response.json()) as MeetingNote)
         else toast.error(await readError(response, t("Ndryshimi nuk u ruajt.")))
@@ -227,7 +234,9 @@ function MeetingDetailPage() {
         note_pages: page && !current.note_pages?.some((item) => item.id === page.id) ? [...(current.note_pages ?? []), page] : current.note_pages,
       }))
       setNewPageTitle(null)
-      setSessionOnly(false)
+      const url = new URL(window.location.href)
+      url.searchParams.delete("notes")
+      window.history.replaceState(null, "", url)
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)) }
     finally { setSavingPage(false) }
   }
@@ -267,18 +276,12 @@ function MeetingDetailPage() {
   if (!detail) return <p role="status" className="text-sm text-muted-foreground">{t("Duke ngarkuar…")}</p>
 
   const currentPage = sharedPage?.id === pageId ? sharedPage : null
-  const scoped = notes.filter((note) => {
-    if (!currentPage || !session) return showDone || !isNoteDone(note)
+  const visibleNotes = notes.filter((note) => {
+    if (!currentPage || !session) return (!pageId && showClosedNotes) || !isNoteDone(note)
     const discussed = noteWasDiscussed(currentPage, note, id, session)
     if (sessionOnly) return discussed
-    return showDone || discussed || (note.occurrence_date <= session && !isNoteDone(note))
+    return discussed || (note.occurrence_date <= session && !isNoteDone(note))
   })
-  const visibleNotes = scoped.filter((note) => {
-    if (source === "manual") return note.source === "MANUAL"
-    if (source === "recording") return note.source === "RECORDING"
-    return true
-  })
-  const recordingCount = scoped.filter((note) => note.source === "RECORDING").length
   const statusCounts = (["TODO", "IN_PROGRESS", "WAITING_CLIENT", "DONE"] as MeetingNoteTaskStatus[]).map((status) => ({
     status, count: notes.filter((note) => note.manual_status === status).length,
   }))
@@ -286,20 +289,30 @@ function MeetingDetailPage() {
   const savedClient = client ? { id: detail.meeting.client_id || null, name: client } : null
   const selectedClient = clientDraft === undefined ? savedClient : clientDraft
   const canceled = detail.sessions.filter((s) => s.status === "canceled")
-  const selectableCount = notes.filter((note) => selected.has(note.id)).length
-  const mixedSelection = new Set(notes.filter((note) => selected.has(note.id)).map((note) => note.meeting_id)).size > 1
+  const selectedNotes = visibleNotes.filter(note => selected.has(note.id))
+  const selectableCount = selectedNotes.length
+  const pxSelection = selectedNotes.filter(note => !note.ga_note_id)
+  const mixedSelection = new Set(pxSelection.map(note => note.meeting_id)).size > 1
   const pageTitle = detail.note_pages?.find((page) => page.id === pageId)?.title
-  const linkedSessions = loadingNotes ? [] : sharedPage?.linked_sessions ?? []
-  const linkedHref = (item: (typeof linkedSessions)[number]) => `/meetings/${item.meeting_id}?date=${item.date}&notes=session`
-  const previousSession = session ? linkedSessions.filter((item) => item.date < session).at(-1) : undefined
-  const nextSession = session ? linkedSessions.find((item) => item.date > session) : undefined
+  const sessionOptions = [
+    ...(dates.length ? dates : [detail.today]).map((date) => ({ meeting_id: id, title: detail.meeting.title, date })),
+    ...(loadingNotes ? [] : currentPage?.linked_sessions ?? []).filter((item) => item.meeting_id !== id),
+  ].sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title) || a.meeting_id.localeCompare(b.meeting_id))
+  const sessionIndex = sessionOptions.findIndex((item) => item.meeting_id === id && item.date === session)
+  const previousSession = sessionOptions[sessionIndex - 1]
+  const nextSession = sessionOptions[sessionIndex + 1]
+  const sessionDetails = new Map(detail.sessions.map((item) => [item.date, item]))
+  const recordings = [
+    ...(currentSession ? [currentSession] : []),
+    ...detail.sessions.filter((item) => item.date !== session).sort((a, b) => b.date.localeCompare(a.date)),
+  ].flatMap(({ date, recordings }) => recordings.map((recording) => ({ date, recording })))
 
   return <div className="min-w-0 w-full space-y-2">
     <div className="flex flex-wrap items-start justify-between gap-2">
-      <div className="space-y-2">
+      <div className="min-w-0 space-y-2">
         <Link href="/meetings" className="text-xs text-muted-foreground">{t("← Takimet")}</Link>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <h1 className="text-xl font-semibold leading-tight">
+        <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+          <h1 className="pb-1 text-xl font-semibold leading-tight">
             <MeetingBlockBadge show={hasOutlookBlockCategory(
               detail.meeting.meeting_type === "internal"
                 ? detail.related_external_meeting?.calendar_categories
@@ -307,34 +320,32 @@ function MeetingDetailPage() {
             )} />
             {detail.meeting.title}
           </h1>
-          <div aria-busy={savingClient} className="w-56 max-w-full [&_select]:h-8 [&_select]:text-xs [&_input]:h-8 [&_input]:text-xs">
-            <MeetingClientPicker english={english} id="meeting-client" value={selectedClient} onChange={changeClient} onCommit={(selection) => void saveClient(selection)} disabled={savingClient} />
+          <div className="flex min-w-0 flex-wrap items-end gap-2">
+            <div aria-busy={savingClient} className="w-56 max-w-full [&_select]:h-8 [&_select]:text-xs [&_input]:h-8 [&_input]:text-xs">
+              <MeetingClientPicker english={english} id="meeting-client" value={selectedClient} onChange={changeClient} onCommit={(selection) => void saveClient(selection)} disabled={savingClient} />
+            </div>
+            <section id="shared-notes-page" className="flex min-w-0 scroll-mt-6 flex-wrap items-end gap-2">
+              <label className="grid w-56 max-w-full gap-1 text-xs font-medium">
+                {english ? "Shared notes page" : "Faqja e përbashkët e shënimeve"}
+                <select className="h-8 w-full rounded-md border bg-background px-2 text-xs" value={detail.note_page_id ?? ""}
+                  disabled={savingPage || savingClient} onChange={(event) => void savePage({ page_id: event.target.value || null })}>
+                  <option value="">{english ? "No shared page" : "Pa faqe të përbashkët"}</option>
+                  {(detail.note_pages ?? []).map((page) => <option value={page.id} key={page.id}>{page.title}</option>)}
+                </select>
+              </label>
+              {newPageTitle === null ? <Button type="button" size="sm" variant="outline" disabled={savingPage || savingClient}
+                onClick={() => setNewPageTitle(detail.meeting.title)}>{english ? "Create page" : "Krijo faqe"}</Button>
+                : <form className="flex min-w-0 flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); void savePage({ title: newPageTitle.trim() }) }}>
+                  <Input aria-label={english ? "Page name" : "Emri i faqes"} maxLength={200} className="h-8 w-56 max-w-full" value={newPageTitle}
+                    onChange={(event) => setNewPageTitle(event.target.value)} disabled={savingPage || savingClient} />
+                  <Button size="sm" disabled={savingPage || savingClient || !newPageTitle.trim()}>{t("Ruaj")}</Button>
+                  <Button type="button" size="sm" variant="ghost" disabled={savingPage} onClick={() => setNewPageTitle(null)}>{t("Anulo")}</Button>
+                </form>}
+              {pageId && <Button asChild size="sm" variant="link"><Link href={`/meetings/pages/${pageId}`}>{english ? "Open shared page" : "Hap faqen e përbashkët"}</Link></Button>}
+              {english && sessionPageId !== undefined && sessionPageId !== detail.note_page_id &&
+                <span className="pb-2 text-xs text-muted-foreground">Session notes page · {pageTitle || "No shared page"}</span>}
+            </section>
           </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div role="tablist" aria-label={t("Seancat")} className="inline-flex flex-wrap gap-0.5 rounded-xl bg-muted p-[3px]">
-            {detail.sessions.map((s) => <button key={s.date} type="button" role="tab" aria-selected={session === s.date} onClick={() => changeSession(s.date)}
-              className={`h-[30px] rounded-[9px] px-3 text-sm font-semibold ${session === s.date ? "bg-white shadow-sm" : ""} ${s.status === "canceled" ? "text-neutral-400 line-through" : ""}`}
-              title={s.status === "canceled" ? t("Anuluar") : s.status === "planned" ? t("E planifikuar") : undefined}>
-              {dmy(s.date)}{s.is_today ? (english ? " · Today" : " · Sot") : ""}
-            </button>)}
-          </div>
-          {linkedSessions.length > 1 && session && <div className="flex flex-wrap items-center gap-2">
-            {previousSession && <Button asChild size="sm" variant="outline">
-              <Link href={linkedHref(previousSession)}>{english ? "Previous session" : "Seanca e mëparshme"} · {dmy(previousSession.date)}</Link>
-            </Button>}
-            <select aria-label={english ? "Linked sessions" : "Seancat e lidhura"}
-              className="h-8 rounded-md border bg-background px-2 text-xs" value={`/meetings/${id}?date=${session}&notes=session`}
-              onChange={(event) => router.push(event.target.value)}>
-              {linkedSessions.map((item) => <option key={linkedHref(item)} value={linkedHref(item)}>
-                {dmy(item.date)}{item.title !== detail.meeting.title ? ` · ${item.title}` : ""}
-              </option>)}
-            </select>
-            {nextSession && <Button asChild size="sm" variant="outline">
-              <Link href={linkedHref(nextSession)}>{english ? "Next session" : "Seanca e radhës"} · {dmy(nextSession.date)}</Link>
-            </Button>}
-          </div>}
-          {canceled.length > 0 && <span className="text-xs text-muted-foreground">{t("Seancat e anuluara: shënimet e hapura kalojnë vetë te seanca e radhës.")}</span>}
         </div>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -342,53 +353,64 @@ function MeetingDetailPage() {
       </div>
     </div>
 
-    <section id="shared-notes-page" className="flex scroll-mt-6 flex-wrap items-end gap-2 border-y py-2">
-      <label className="grid gap-1 text-xs font-medium">
-        {english ? "Shared notes page" : "Faqja e përbashkët e shënimeve"}
-        <select className="h-9 rounded-md border bg-background px-2 text-sm" value={detail.note_page_id ?? ""}
-          disabled={savingPage || savingClient} onChange={(event) => void savePage({ page_id: event.target.value || null })}>
-          <option value="">{english ? "No shared page" : "Pa faqe të përbashkët"}</option>
-          {(detail.note_pages ?? []).map((page) => <option value={page.id} key={page.id}>{page.title}</option>)}
-        </select>
-      </label>
-      {newPageTitle === null ? <Button type="button" size="sm" variant="outline" disabled={savingPage || savingClient}
-        onClick={() => setNewPageTitle(detail.meeting.title)}>{english ? "Create page" : "Krijo faqe"}</Button>
-        : <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); void savePage({ title: newPageTitle.trim() }) }}>
-          <Input aria-label={english ? "Page name" : "Emri i faqes"} maxLength={200} className="w-56" value={newPageTitle}
-            onChange={(event) => setNewPageTitle(event.target.value)} disabled={savingPage || savingClient} />
-          <Button size="sm" disabled={savingPage || savingClient || !newPageTitle.trim()}>{t("Ruaj")}</Button>
-          <Button type="button" size="sm" variant="ghost" disabled={savingPage} onClick={() => setNewPageTitle(null)}>{t("Anulo")}</Button>
-        </form>}
-      {pageId && <Button asChild size="sm" variant="link"><Link href={`/meetings/pages/${pageId}`}>{english ? "Open shared page" : "Hap faqen e përbashkët"}</Link></Button>}
-      {english && sessionPageId !== undefined && sessionPageId !== detail.note_page_id &&
-        <span className="pb-2 text-xs text-muted-foreground">Session notes page · {pageTitle || "No shared page"}</span>}
-    </section>
-
     {error && <p role="alert" className="text-sm text-destructive">{t(error)}</p>}
 
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <div className="inline-flex flex-wrap gap-1.5" aria-label={t("Burimi")}>
-        {([["all", t("Të gjitha"), scoped.length], ["manual", t("Manuale"), scoped.length - recordingCount], ["recording", t("Nga regjistrimi"), recordingCount]] as [SourceFilter, string, number][]).map(([key, label, n]) =>
-          <button key={key} type="button" onClick={() => setSource(key)} aria-pressed={source === key}
-            className={`h-8 rounded-full border px-3 text-[13px] font-medium ${source === key ? key === "recording" ? "border-violet-600 bg-violet-100 text-violet-800" : "border-neutral-900 bg-muted" : "bg-white"}`}>
-            {label} <span className="opacity-70">{n}</span>
-          </button>)}
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="flex min-w-0 items-center gap-1" role="group" aria-label={t("Seancat")}>
+        <Button type="button" size="icon-sm" variant="outline" disabled={!previousSession}
+          aria-label={english ? "Previous session" : "Seanca e mëparshme"}
+          onClick={() => changeSession(previousSession.meeting_id, previousSession.date)}>
+          <ChevronLeft aria-hidden="true" />
+        </Button>
+        <select aria-label={english ? "Session date" : "Data e seancës"}
+          className="h-8 min-w-0 max-w-56 rounded-md border bg-background px-2 text-xs font-medium"
+          value={sessionIndex} onChange={(event) => {
+            const item = sessionOptions[event.target.selectedIndex]
+            if (item) changeSession(item.meeting_id, item.date)
+          }}>
+          {sessionOptions.map((item, index) => {
+            const ownSession = item.meeting_id === id ? sessionDetails.get(item.date) : undefined
+            return <option key={`${item.meeting_id}:${item.date}`} value={index}>
+              {dmy(item.date)}{item.meeting_id !== id ? ` · ${item.title}` : ""}
+              {ownSession?.is_today ? (english ? " · Today" : " · Sot") : ""}
+              {ownSession?.status === "canceled" ? ` · ${t("Anuluar")}` : ""}
+            </option>
+          })}
+        </select>
+        <Button type="button" size="icon-sm" variant="outline" disabled={!nextSession}
+          aria-label={english ? "Next session" : "Seanca e radhës"}
+          onClick={() => changeSession(nextSession.meeting_id, nextSession.date)}>
+          <ChevronRight aria-hidden="true" />
+        </Button>
       </div>
-      {pageId && <Button type="button" size="sm" variant={sessionOnly ? "default" : "outline"} aria-pressed={sessionOnly}
-        className="h-8 rounded-full px-3 text-[13px]" onClick={() => { setSessionOnly(!sessionOnly); setSelected(new Set()) }}>
-        {english ? "This session" : "Kjo seancë"}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" size="sm" variant="outline">
+            {english ? "Recordings" : "Regjistrimet"} ({recordings.length}) <ChevronDown aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-72 max-w-(--radix-dropdown-menu-content-available-width)">
+          {recordings.length ? recordings.map(({ date, recording }) =>
+            <DropdownMenuItem key={recording.id} asChild>
+              <Link href={recordingHref(recording.id)} className="flex-col items-start gap-0.5">
+                <span className="w-full truncate font-medium">{recording.title}</span>
+                <span className="text-xs text-muted-foreground">
+                  {dmy(date)} · {recordingKindLabel(recording.mime_type, english)}
+                  {recording.duration_seconds !== null ? ` · ${clock(recording.duration_seconds)}` : ""}
+                </span>
+              </Link>
+            </DropdownMenuItem>)
+            : <DropdownMenuItem disabled>{english ? "No recordings yet" : "Ende pa regjistrime"}</DropdownMenuItem>}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {(english || !currentSession?.recordings.length) && <Button asChild size="sm" variant={currentSession?.recordings.length ? "outline" : "default"}>
+        <Link href={`/meeting-recordings?meeting_id=${id}${session ? `&date=${session}` : ""}`}><Mic aria-hidden="true" />{t("Nis regjistrimin")}</Link>
       </Button>}
-      <Button type="button" size="sm" variant={showDone && !sessionOnly ? "default" : "outline"} aria-pressed={showDone && !sessionOnly}
-        className="h-8 rounded-full px-3 text-[13px]" onClick={() => { setShowDone(sessionOnly || !showDone); setSessionOnly(false); if (pageId) setSelected(new Set()) }}>
-        {pageId ? (english ? "Full history" : "Gjithë historiku") : t("Shfaq edhe të mbyllurat")}
-      </Button>
-      <div className="flex flex-wrap items-center gap-3 sm:ml-4">
-        {currentSession?.recordings.map((rec) => <Link key={rec.id} href={`/meeting-recordings/${rec.id}`} className="inline-flex items-center gap-1.5 text-xs font-medium text-violet-800">
-          <Mic className="size-4" aria-hidden="true" /><span className="underline">{recordingKindLabel(rec.mime_type, english)} · {shortDm(session || "")} · {clock(rec.duration_seconds)}</span>
-        </Link>)}
-        {(english || !currentSession?.recordings.length) && <Button asChild size="sm" variant={currentSession?.recordings.length ? "outline" : "default"}
-          className="h-9 px-3 font-semibold"><Link href={`/meeting-recordings?meeting_id=${id}${session ? `&date=${session}` : ""}`}><Mic className="size-4" aria-hidden="true" />{t("Nis regjistrimin")}</Link></Button>}
-      </div>
+      {!pageId && <Button type="button" size="sm" variant={showClosedNotes ? "default" : "outline"} aria-pressed={showClosedNotes}
+        className="h-8 rounded-full px-3 text-[13px]" onClick={() => setShowClosedNotes((current) => !current)}>
+        {t("Shfaq edhe të mbyllurat")}
+      </Button>}
+      {canceled.length > 0 && <span className="text-xs text-muted-foreground">{t("Seancat e anuluara: shënimet e hapura kalojnë vetë te seanca e radhës.")}</span>}
     </div>
 
     <RelatedRecordingStatus meetingId={detail.meeting.id} english={english ?? false}
@@ -398,7 +420,7 @@ function MeetingDetailPage() {
       <TakIntRecording key={`${id}:${session}`} detail={detail} day={session} onLinkChanged={loadDetail} />
     )}
     {english && session && <SessionSummaryPanel summary={summary} meetingId={id}
-      day={session} notes={notes} visibleNotes={visibleNotes}>
+      day={session} notes={notes} recordingHref={recordingHref}>
       {detail.can_review_bz && <BzReviewPanel key={`${id}:${session}`} meetingId={id}
         day={session} initiallyOpen={searchParams.get("view") === "bz-me"} revision={bzRevision} onChanged={refreshBz} />}
     </SessionSummaryPanel>}
@@ -406,7 +428,7 @@ function MeetingDetailPage() {
     <form onSubmit={(e) => void addNote(e)} className="space-y-2">
       {pageTitle && session && <p className="text-xs text-muted-foreground">{pageTitle} · {english ? "New note for" : "Pikë e re për"} {detail.meeting.title} · {dmy(session)}</p>}
       <div className="flex flex-wrap items-end gap-2">
-        <Textarea id="meeting-new-note" aria-label={t("Shënim i ri")} rows={3} value={text} onChange={(e) => setText(e.target.value)} onPaste={onPaste} placeholder={t("Shkruaj pyetje ose shënim… (Ctrl+V për screenshot)")} className="min-h-24 min-w-0 flex-[1_1_360px] resize-y border-neutral-400 bg-white px-3 py-2.5 text-base placeholder:text-slate-500 md:text-base" />
+        <Textarea id="meeting-new-note" aria-label={t("Shënim i ri")} rows={3} value={text} onChange={(e) => setText(e.target.value)} onPaste={onPaste} placeholder={t("Shkruaj pyetje ose shënim… (Ctrl+V për screenshot)")} className="min-h-24 min-w-0 flex-[1_1_360px] scroll-mt-20 resize-y border-neutral-400 bg-white px-3 py-2.5 text-base placeholder:text-slate-500 md:text-base" />
         <Button type="button" variant="outline" className="h-10" onClick={() => fileInput.current?.click()}><ImagePlus aria-hidden="true" />Screenshot</Button>
         <input ref={fileInput} type="file" accept="image/*" multiple className="sr-only" onChange={(e) => { setFiles((current) => [...current, ...(e.target.files ? [...e.target.files] : [])]); e.target.value = "" }} />
         <Button type="button" variant={isQuestion ? "default" : "outline"} className="h-10" aria-pressed={isQuestion} onClick={() => setIsQuestion((v) => !v)}>{t("? Pyetje")}</Button>
@@ -418,22 +440,20 @@ function MeetingDetailPage() {
       </div>}
     </form>
 
-    {selectableCount > 0 && <div className="flex flex-wrap items-center gap-2 rounded-[10px] border bg-neutral-50 px-3 py-2">
-      <span className="mr-1.5 font-semibold">{selectableCount} {english ? "selected" : "të zgjedhura"}</span>
-      <Button size="sm" disabled={bulkBusy || selectableCount < 2 || mixedSelection}
-        title={mixedSelection ? (english ? "Select notes from the same meeting" : "Zgjidh shënime nga i njëjti takim") : selectableCount < 2 ? t("Zgjidh të paktën 2 shënime") : undefined}
-        onClick={() => void sendSelected(true)}>{t("Bashko në 1 shënim PX")}</Button>
-      <Button size="sm" variant="outline" disabled={bulkBusy} onClick={() => void sendSelected(false)}>{t("Dërgo në PX veç e veç")}</Button>
-      <Button size="sm" variant="outline" disabled={bulkBusy} onClick={() => void closeSelected()}>{t("Mbyll")}</Button>
-      <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setSelected(new Set())}>{t("Anulo")}</Button>
-    </div>}
+    {linkSelection?.scope === notesScope && session && <LinkPointsDialog meetingId={id} day={session} notes={linkSelection.notes}
+      english={english} onClose={() => setLinkSelection(null)} onLinked={() => {
+        setLinkSelection(null)
+        setSelected(new Set())
+        refreshBz()
+        toast.success(english ? "Points linked to the task." : "Pikat u lidhën me detyrën.")
+      }} />}
 
     {pageId && sessionOnly && session && session < detail.today && <p className="text-xs text-muted-foreground">
       {english ? "Items discussed in this session. Answer and status fields show their current values."
         : "Pikat e trajtuara në këtë seancë. Përgjigjet dhe statuset shfaqin vlerat aktuale."}
     </p>}
     {loadingNotes ? <p role="status" className="text-sm text-muted-foreground">{t("Duke ngarkuar…")}</p>
-      : visibleNotes.length ? <MeetingNoteSession.Provider value={noteContext}><NotesTable notes={visibleNotes} kind={detail.kind} users={users} selected={selected}
+      : visibleNotes.length ? <MeetingNoteSession.Provider value={noteContext}><NotesTable notes={visibleNotes} kind={detail.kind} users={users} selected={selected} recordingHref={recordingHref}
         renderTaskActions={detail.can_review_bz && session ? (note) => <NoteTaskActions key={`${session}:${note.id}`}
           note={note} users={users} review={noteTasks} /> : undefined}
         onToggleSelect={(noteId) => setSelected((current) => { const next = new Set(current); if (next.has(noteId)) next.delete(noteId); else next.add(noteId); return next })}
@@ -442,7 +462,7 @@ function MeetingDetailPage() {
         renderNoteContext={currentPage ? (note) => <SharedNoteOrigin page={currentPage} note={note} users={users} english={english} /> : undefined}
         renderAnswerDetails={english && summary.data?.result ? (note) => <TranscriptAnswer note={note}
           findings={summary.data?.result?.notes.find(item => item.id === note.id)?.findings ?? []}
-          context={noteContext} onChanged={(updated) => { replaceNote(updated); refreshHistory() }}
+          context={noteContext} recordingHref={recordingHref} onChanged={(updated) => { replaceNote(updated); refreshHistory() }}
           onConflict={() => { if (session) void loadNotes(session, pageId, true) }} /> : undefined}
       /></MeetingNoteSession.Provider>
       : <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">{t("Nuk ka shënime për këtë seancë ende.")}</p>}
@@ -452,5 +472,20 @@ function MeetingDetailPage() {
         {statusCounts.map(({ status, count }) => <span key={status} className={`border border-slate-600 px-1.5 py-0.5 text-xs font-bold ${status === "DONE" ? "bg-green-200 text-slate-900" : STATUS_STYLE[status].cell}`}>{english && status === "WAITING_CLIENT" ? "WAITING" : STATUS_STYLE[status].label} {count}</span>)}
       </div>
     </div>
+    {selectableCount > 0 && <div role="group" aria-label={english ? "Selected notes actions" : "Veprimet për pikat e zgjedhura"}
+      className="sticky bottom-3 z-40 ml-auto flex w-fit max-w-full flex-wrap items-center gap-2 rounded-lg border bg-background px-3 py-2 shadow-md">
+      <span role="status" className="mr-1.5 font-semibold">{selectableCount} {english ? "selected" : "të zgjedhura"}</span>
+      <Button size="sm" disabled={bulkBusy || pxSelection.length < 2 || pxSelection.length > 50 || mixedSelection}
+        title={mixedSelection ? (english ? "Select notes from the same meeting" : "Zgjidh shënime nga i njëjti takim") : pxSelection.length < 2 ? t("Zgjidh të paktën 2 shënime") : undefined}
+        onClick={() => void sendSelected(true)}>{t("Bashko në 1 shënim PX")}</Button>
+      <Button size="sm" variant="outline" disabled={bulkBusy || !pxSelection.length || pxSelection.length > 50} onClick={() => void sendSelected(false)}>{t("Dërgo në PX veç e veç")}</Button>
+      {detail.can_review_bz && session && <Button size="sm" variant="outline" disabled={bulkBusy || selectableCount > 50 || noteTasks.canEdit === false}
+        onClick={() => setLinkSelection({ scope: notesScope, notes: selectedNotes })}>
+        {english ? "Link to existing task" : "Lidh me detyrë ekzistuese"}
+      </Button>}
+      {selectableCount > 50 && <span className="text-sm text-muted-foreground">{english ? "Choose up to 50 notes per batch." : "Zgjidh deri në 50 shënime për çdo dërgim."}</span>}
+      <Button size="sm" variant="outline" disabled={bulkBusy} onClick={() => void closeSelected()}>{t("Mbyll")}</Button>
+      <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setSelected(new Set())}>{t("Anulo")}</Button>
+    </div>}
   </div>
 }

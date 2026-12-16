@@ -25,7 +25,7 @@ from app.services.audit import add_audit_log
 from app.services import mira_task_comments as comments, task_reporting_choices
 from app.services.note_markup import NOTE_MARK_TOKEN_RE
 from app.services.primeflow_report import report_timezone
-from app.services.task_marker_comment_title import insert_below_title_comments, mira_bz_title_lines
+from app.services.task_marker_comment_title import attributed_title_lines, insert_below_title_comments
 
 
 EXTRACT = """Ti je Mira. Përgatit një raport të thjeshtë në shqip për takimin.
@@ -355,7 +355,7 @@ async def accept_proposal(db, meeting_id, index, task_id, segment_id, proposal, 
     addition = f"[[added]]Mira BZ · {' '.join(text.split())}[[/added]]"
     if source is not None:
         content = source.content
-        if addition not in mira_bz_title_lines(content):
+        if addition not in attributed_title_lines(content):
             content = insert_below_title_comments(content, addition)
         if isinstance(source, GaNote):
             from app.api.routers.ga_notes import update_ga_note_in_session

@@ -18,10 +18,11 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, case, cast, Date, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
+from app.api.access import ensure_task_editor
 from app.api.routers.meeting_recordings import load_recording
 from app.api.routers.recording_analysis import AnalysisStart, queue_recording_analysis
 from app.config import settings
@@ -40,6 +41,8 @@ from app.models.primeflow_report_delivery_run import GA_MEETING_REPORT_TYPES, Pr
 from app.models.primeflow_report_snapshot import PrimeFlowReportSnapshot
 from app.models.recording_analysis import RecordingAction, RecordingAnalysis
 from app.models.task import Task
+from app.models.task_assignee import TaskAssignee
+from app.models.user import User
 from app.schemas.ga_note import GaNoteCreate
 from app.schemas.task import TaskCreate
 from app.schemas.meeting import MeetingClientIdentification, MeetingClientCreate, MeetingClientOut
@@ -136,6 +139,20 @@ class NotePageSelection(BaseModel):
 class SendToPxIn(BaseModel):
     note_ids: list[uuid.UUID] = Field(min_length=1, max_length=50)
     merge: bool = False
+
+
+class MeetingPointSelection(BaseModel):
+    note_ids: list[uuid.UUID] = Field(min_length=1, max_length=50)
+
+
+class MeetingTaskSearch(MeetingPointSelection):
+    query: str = Field(default="", max_length=200)
+
+
+class MeetingTaskLink(MeetingPointSelection):
+    task_id: uuid.UUID
+    expected_title: str
+    note_versions: dict[uuid.UUID, datetime]
 
 
 class TrainingIn(BaseModel):
@@ -954,6 +971,163 @@ async def _save_bz_point(db, meeting, day, user, review, points, body, now):
 async def get_bz_review(meeting_id: uuid.UUID, session: date, db: AsyncSession = Depends(get_db),
                         user=Depends(get_current_user)):
     meeting, review = await _bz_session(db, meeting_id, session, user)
+    return await _bz_output(db, meeting, session, review)
+
+
+async def _selected_session_notes(db, meeting_id, day, note_ids, *, lock=False):
+    ids = list(dict.fromkeys(note_ids))
+    session_ids = {note.id for note in await bz.session_notes(db, meeting_id, day)}
+    if not session_ids.issuperset(ids):
+        raise HTTPException(409, "Disa pika nuk janë më pjesë e kësaj seance. Rifresko faqen.")
+    stmt = select(MeetingNote).where(MeetingNote.id.in_(ids)).order_by(MeetingNote.id)
+    if lock:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    rows = {note.id: note for note in await db.scalars(stmt)}
+    if len(rows) != len(ids):
+        raise HTTPException(409, "Disa pika nuk janë më të disponueshme. Rifresko faqen.")
+    return [rows[note_id] for note_id in ids]
+
+
+def _active_meeting_task():
+    return and_(Task.is_active.is_(True), Task.work_staff_filter(), Task.meeting_system_task_kind.is_(None))
+
+
+@router.post("/meetings/{meeting_id}/task-candidates")
+async def meeting_task_candidates(meeting_id: uuid.UUID, session: date, payload: MeetingTaskSearch,
+                                  db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    meeting, _ = await _bz_session(db, meeting_id, session, user)
+    notes = await _selected_session_notes(db, meeting_id, session, payload.note_ids)
+    owners = {note.assignee_user_id for note in notes if note.assignee_user_id}
+    primary = User.__table__.alias("primary_owner")
+    task_day = cast(func.timezone(settings.APP_TIMEZONE, func.coalesce(Task.due_date, Task.start_date)), Date)
+    scope = Task.project_id == meeting.project_id if meeting.project_id else Task.department_id == meeting.department_id
+    proximity = func.coalesce(func.abs(task_day - session), 99999)
+    project_rank = case((scope, 0), else_=1)
+    stmt = (select(Task.id, Task.title, Task.status, primary.c.full_name.label("owner"), Project.title.label("project"),
+                   task_day.label("day"), project_rank.label("project_rank"), proximity.label("proximity"))
+            .outerjoin(primary, primary.c.id == Task.assigned_to).outerjoin(Project, Project.id == Task.project_id)
+            .where(_active_meeting_task()))
+    order = (project_rank, proximity, Task.title, Task.id)
+    query = payload.query.strip()
+    if query:
+        try:
+            task_id = uuid.UUID(query)
+        except ValueError:
+            task_id = None
+        if task_id:
+            rows = (await db.execute(stmt.where(Task.id == task_id))).all()
+        else:
+            matches = [Task.title.icontains(word, autoescape=True) for word in query.split()]
+            exact = case((func.lower(func.split_part(Task.title, "\n", 1)) == query.lower(), 0), else_=1)
+            rows = (await db.execute(stmt.where(*matches).order_by(exact, *order).limit(8))).all()
+    else:
+        stmt = stmt.where(Task.status != "DONE").order_by(*order).limit(5)
+        if owners:
+            suggested = {}
+            for owner in sorted(owners):
+                assigned = select(TaskAssignee.task_id).where(TaskAssignee.user_id == owner)
+                for row in await db.execute(stmt.where(or_(Task.assigned_to == owner, Task.id.in_(assigned)))):
+                    suggested[row.id] = row
+            rows = sorted(suggested.values(), key=lambda row: (row.project_rank, row.proximity, row.title, row.id))
+        else:
+            rows = (await db.execute(stmt.where(scope))).all()
+    assignees = defaultdict(list)
+    if rows:
+        for task_id, name in await db.execute(select(TaskAssignee.task_id, User.full_name).join(
+            User, User.id == TaskAssignee.user_id,
+        ).where(TaskAssignee.task_id.in_([row.id for row in rows])).order_by(User.full_name)):
+            if name:
+                assignees[task_id].append(name)
+    return [{"id": row.id, "title": row.title, "status": row.status, "project": row.project, "day": row.day,
+             "owners": list(dict.fromkeys(([row.owner] if row.owner else []) + assignees[row.id]))} for row in rows]
+
+
+@router.post("/meetings/{meeting_id}/link-task")
+async def link_meeting_points(meeting_id: uuid.UUID, session: date, payload: MeetingTaskLink,
+                              db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    from app.api.routers.tasks import update_task_in_session
+    from app.models.ga_note import GaNote
+    from app.models.plan_note import PlanNote
+    from app.schemas.task import TaskUpdate
+    from app.services.task_reporting_choices import lock_task_group
+    from app.services.task_marker_comment_title import insert_below_title_comments
+
+    meeting, review = await _bz_session(db, meeting_id, session, user, lock=True)
+    notes = await _selected_session_notes(db, meeting_id, session, payload.note_ids, lock=True)
+    events = review.events if review else []
+    decisions = await bz.session_decisions(db, meeting_id, session, events)
+
+    def already_attached(note):
+        decision = decisions.get(str(note.id), {})
+        return decision.get("task_id") == str(payload.task_id) and decision.get("attached") is True
+
+    pending = [note for note in notes if not already_attached(note)]
+    output = await _bz_output(db, meeting, session, review)
+    if not pending:
+        return output
+    if not output["can_edit"]:
+        raise HTTPException(409, "Kontrolli është mbyllur për redaktim.")
+    points = {point["id"]: point for point in output["points"]}
+    for note in pending:
+        linked_id = points.get(str(note.id), {}).get("task_id")
+        if linked_id and linked_id != str(payload.task_id):
+            raise HTTPException(409, "Një pikë është lidhur tashmë me një detyrë tjetër.")
+        if payload.note_versions.get(note.id) != note.updated_at:
+            raise HTTPException(409, "Pikat kanë ndryshuar. Rifresko faqen para lidhjes.")
+
+    task = await db.scalar(select(Task).where(Task.id == payload.task_id, _active_meeting_task()))
+    if task is None:
+        raise HTTPException(404, "Detyra nuk është më e disponueshme.")
+    ensure_task_editor(user, task)
+    source = None
+    if task.ga_note_origin_id or task.plan_note_origin_id:
+        model, source_id = (GaNote, task.ga_note_origin_id) if task.ga_note_origin_id else (PlanNote, task.plan_note_origin_id)
+        source = await db.get(model, source_id, with_for_update=True, populate_existing=True)
+        if source is None or (isinstance(source, GaNote) and source.knowledge_type in ("PROMPT", "DEFINITION", "REGULATION")):
+            raise HTTPException(409, "Shënimi burimor i kësaj detyre nuk mbështet shtimin e pikave.")
+        task = await db.get(Task, task.id, with_for_update=True, populate_existing=True)
+        if task is None or source_id not in (task.ga_note_origin_id, task.plan_note_origin_id):
+            raise HTTPException(409, "Detyra ka ndryshuar. Zgjidhe përsëri.")
+    else:
+        task, _ = await lock_task_group(db, task.id)
+        if task.ga_note_origin_id or task.plan_note_origin_id:
+            raise HTTPException(409, "Burimi i detyrës ka ndryshuar. Zgjidhe përsëri.")
+    if not task.is_active or task.title != payload.expected_title:
+        raise HTTPException(409, "Titulli i detyrës ka ndryshuar. Zgjidhe përsëri.")
+
+    label = " ".join(meeting.title.split()).replace("[[", "").replace("]]", "")
+    lines = []
+    for note in pending:
+        content = " ".join(note.content.split()).replace("[[", "").replace("]]", "")
+        lines.append(f"[[added]]Nga Takimet · {label} · {session:%d.%m.%Y} · {content}[[/added]]")
+    addition = "\n".join(lines)
+    if review is None:
+        review = MeetingBzReview(meeting_id=meeting_id, occurrence_date=session, events=[])
+        db.add(review)
+    now = datetime.now(_tz()).isoformat()
+    review.events = [*events, *(
+        {"version": version, "kind": "point", "point": str(note.id), "value": "task", "task_id": str(task.id),
+         "attached": True, "author_id": str(user.id), "author": user.full_name, "at": now}
+        for version, note in enumerate(pending, start=len(events) + 1)
+    )]
+    review.confirmed_at = review.report_at = None
+
+    if isinstance(source, GaNote):
+        from app.api.routers.ga_notes import update_ga_note_in_session
+        from app.schemas.ga_note import GaNoteUpdate
+
+        await update_ga_note_in_session(source.id, GaNoteUpdate(content=insert_below_title_comments(source.content, addition)),
+                                        db, user, preserve_task_comments=True)
+    elif isinstance(source, PlanNote):
+        from app.api.routers.plan_notes import update_plan_note_in_session
+        from app.schemas.plan_note import PlanNoteUpdate
+
+        await update_plan_note_in_session(source.id, PlanNoteUpdate(content=insert_below_title_comments(source.content, addition)),
+                                          db, user, preserve_task_comments=True)
+    else:
+        await update_task_in_session(task.id, TaskUpdate(
+            title=insert_below_title_comments(task.title, addition), expected_title=task.title,
+        ), db, user, return_dto=False)
     return await _bz_output(db, meeting, session, review)
 
 
