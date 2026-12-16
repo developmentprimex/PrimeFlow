@@ -10,7 +10,6 @@ const user = { id: owner, full_name: "Test owner", email: "owner@example.com", r
 const action = { id: actionId, segment_index: 0, title: "Dërgo raportin", description: "Përgatit raportin.", evidence: "Do ta dërgoj raportin.", assignee_text: null, deadline_text: null, suggested_assignee_id: null, suggested_due_date: null, created_task_id: null, confirmed_at: null }
 
 async function shell(page: Page, configured = true, canManage = true) {
-  const protocols: { language: string; status: string; error: string | null }[] = []
   let state: Record<string, unknown> = { configured, can_manage: canManage, can_start_analysis: true, timing_configured: true, timing: null, analysis: null, actions: [], segments: [] }
   let savedTask: Record<string, unknown> = { id: taskId, department_id: department, title: action.title, description: action.description, status: "TODO", priority: "NORMAL", assigned_to: null, assignees: [], created_at: new Date().toISOString(), updated_at: new Date().toISOString() }
   const writes: { url: string; body: Record<string, unknown> }[] = []
@@ -21,23 +20,6 @@ async function shell(page: Page, configured = true, canManage = true) {
   await page.route("http://127.0.0.1:8012/api/**", async route => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname
     if (path === "/api/auth/me") return route.fulfill({ json: user })
-    if (path.endsWith('/protocols')) {
-      if (request.method() === 'POST') {
-        const body = request.postDataJSON()
-        writes.push({ url: path, body })
-        const job = { language: body.language, status: 'READY', error: null }
-        const existing = protocols.findIndex(protocol => protocol.language === body.language)
-        if (existing >= 0) protocols[existing] = job
-        else protocols.push(job)
-        return route.fulfill({ status: 202, json: job })
-      }
-      return route.fulfill({ json: { protocols } })
-    }
-    if (/\/protocols\/(en|de)\/download$/.test(path)) return route.fulfill({
-      contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      headers: { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent('Takimi i parë_PROTOCOL_02.11.2026_TO.docx')}`, 'Access-Control-Expose-Headers': 'Content-Disposition' },
-      body: Buffer.from('PK-test-document'),
-    })
     if (path.endsWith('/citation-times')) {
       writes.push({ url: path, body: {} })
       state = { ...state, timing: { status: 'QUEUED' } }
@@ -166,37 +148,6 @@ test('citation timing requires a click and survives reload without reprocessing'
   expect(harness.writes).toHaveLength(1)
 })
 
-test('protocol downloads directly in the selected language and reuses saved results', async ({ page }) => {
-  const harness = await shell(page, true, false)
-  harness.ready()
-  await page.reload()
-  const panel = page.getByRole('region', { name: 'Protokolli i takimit', exact: true })
-  await panel.getByRole('button', { name: 'Deutsch (DE)', exact: true }).click()
-  await expect(panel.getByRole('button', { name: 'Deutsch (DE)', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  const downloaded = page.waitForEvent('download')
-  await panel.getByRole('button', { name: 'Gjenero dhe shkarko Word', exact: true }).click()
-  expect((await downloaded).suggestedFilename()).toBe('Takimi i parë_PROTOCOL_02.11.2026_TO.docx')
-  expect(harness.writes.filter(w => w.url.endsWith('/protocols')).map(w => w.body)).toEqual([{ language: 'de' }])
-  await expect(panel.locator('textarea,[contenteditable=true]')).toHaveCount(0)
-  await page.reload()
-  await panel.getByRole('button', { name: 'Deutsch (DE)', exact: true }).click()
-  const second = page.waitForEvent('download')
-  await panel.getByRole('button', { name: 'Shkarko Word', exact: true }).click()
-  await second
-  expect(harness.writes.filter(w => w.url.endsWith('/protocols'))).toHaveLength(1)
-  const regenerated = page.waitForEvent('download')
-  await panel.getByRole('button', { name: 'Rigjenero', exact: true }).click()
-  expect((await regenerated).suggestedFilename()).toBe('Takimi i parë_PROTOCOL_02.11.2026_TO.docx')
-  expect(harness.writes.filter(w => w.url.endsWith('/protocols')).map(w => w.body)).toEqual([
-    { language: 'de' }, { language: 'de', regenerate: true },
-  ])
-  await panel.getByRole('button', { name: 'English (EN)', exact: true }).click()
-  await expect(panel.getByRole('button', { name: 'Deutsch (DE)', exact: true })).toHaveAttribute('aria-pressed', 'false')
-  const english = page.waitForEvent('download')
-  await panel.getByRole('button', { name: 'Gjenero dhe shkarko Word', exact: true }).click()
-  expect((await english).suggestedFilename()).toBe('Takimi i parë_PROTOCOL_02.11.2026_TO.docx')
-})
-
 test("configuration and consent guard processing; proposals require review and persist after reload", async ({ page }) => {
   const harness = await shell(page)
   const start = page.getByRole("button", { name: "Transkripto dhe përmblidh" })
@@ -209,6 +160,7 @@ test("configuration and consent guard processing; proposals require review and p
   harness.ready()
   await page.reload()
   await expect(page.getByText("U diskutua raporti i takimit.")).toBeVisible()
+  await expect(page.getByRole("region", { name: "Protokolli i takimit", exact: true })).toHaveCount(0)
   await expect(page.getByRole("button", { name: "Edito detyrë", exact: true })).toHaveCount(0)
   const transcript = page.getByRole("region", { name: "Transkripti", exact: true })
   await expect(transcript).toHaveCount(0)

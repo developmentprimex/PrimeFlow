@@ -49,7 +49,7 @@ def prepare_database(*, full_schema=False):
             from app.db import Base
             exclude = {
                 "meeting_recordings", "meeting_recording_chunks", "recording_analyses",
-                "recording_transcripts", "recording_actions", "recording_protocols",
+                "recording_transcripts", "recording_actions",
                 "meeting_notes", "meeting_note_attachments", "meeting_note_changes",
                 "meeting_session_summaries",
             }
@@ -89,16 +89,6 @@ def prepare_database(*, full_schema=False):
             deletion.upgrade()
             deletion.downgrade()
             deletion.upgrade()
-    if full_schema:
-        protocol_path = Path(__file__).resolve().parents[1] / 'alembic/versions/0179_recording_protocols.py'
-        spec = importlib.util.spec_from_file_location('recording_protocol_migration', protocol_path)
-        protocol = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(protocol)
-        with engine.begin() as connection:
-            with Operations.context(MigrationContext.configure(connection)):
-                protocol.upgrade()
-                protocol.downgrade()
-                protocol.upgrade()
     project_path = Path(__file__).resolve().parents[1] / 'alembic/versions/0182_recording_project.py'
     spec = importlib.util.spec_from_file_location('recording_project_migration', project_path)
     project_migration = importlib.util.module_from_spec(spec)

@@ -1,5 +1,6 @@
 """Collect session inputs and verify transcript evidence for the summary."""
 
+import asyncio
 import hashlib
 import json
 from collections import defaultdict
@@ -12,6 +13,7 @@ from app.config import settings
 from app.models.meeting_note import MeetingNote, MeetingNotePage
 from app.models.meeting_recording import MeetingRecording
 from app.models.recording_analysis import RecordingAnalysis
+from app.services.discord_voice_openai import ProviderError
 from app.services.recording_session import recording_session_date_sql
 
 SUMMARY_VERSION = 2
@@ -137,10 +139,18 @@ def apply_summary_translation(result, translations):
     }
 
 
+async def _with_retries(call):
+    for delay in (3, 10, None):
+        try:
+            return await call()
+        except ProviderError as exc:
+            if not exc.transient or delay is None:
+                raise
+            await asyncio.sleep(delay)
+
+
 async def translate_summary(result):
-    from app.services.discord_voice_openai import ProviderError
     from app.services.recording_analysis_provider import request
-    from app.services.recording_protocol import with_retries
 
     translations = {}
     for batch in _windows(summary_texts(result), 10000):
@@ -157,7 +167,7 @@ async def translate_summary(result):
                                 "schema": SummaryTranslation.model_json_schema()}},
         }
         try:
-            response = await with_retries(lambda: request("responses", timeout=45, scope="general", json=payload))
+            response = await _with_retries(lambda: request("responses", timeout=45, scope="general", json=payload))
         except ProviderError as exc:
             if exc.status in (401, 403):
                 raise SummaryTranslationUnavailable(
@@ -220,7 +230,6 @@ def _windows(items, max_chars):
 
 async def generate_summary(source, transcripts, heartbeat):
     from app.services.recording_analysis_provider import normalize, request
-    from app.services.recording_protocol import with_retries
 
     segments = {}
     for row in transcripts:
@@ -244,7 +253,7 @@ async def generate_summary(source, transcripts, heartbeat):
             "text": {"format": {"type": "json_schema", "name": "session_findings", "strict": True,
                                 "schema": Findings.model_json_schema()}},
         }
-        response = await with_retries(lambda: request("responses", timeout=180, scope="general", json=payload))
+        response = await _with_retries(lambda: request("responses", timeout=180, scope="general", json=payload))
         if response.get("status") == "incomplete":
             raise ValueError("incomplete_session_summary")
         raw = "".join(part["text"] for entry in response.get("output", []) if entry.get("type") == "message"

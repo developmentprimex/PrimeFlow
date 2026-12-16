@@ -257,7 +257,6 @@ from app.models.discord_m2_postponement import DiscordM2Postponement
 from app.models.discord_agent_run import DiscordAgentRun
 from app.models.meeting_recording import MeetingRecording, MeetingRecordingChunk
 from app.models.recording_analysis import RecordingAnalysis, RecordingTranscript, RecordingAction
-from app.models.recording_protocol import RecordingProtocol
 from app.models.discord_voice_meeting import DiscordVoiceMeeting, DiscordVoiceSegment, MiraPrivateMeetingEdit
 from app.models.mira_memory import MiraMemoryItem, MiraMemoryEvent, MiraNotePlacement, MiraPromptVersion
 from app.models.mira_host import MiraHostSettings, Mira1HMeeting, Mira1HTurn, Mira1HMention, Mira1HEvent, MiraKnowledgeItem
