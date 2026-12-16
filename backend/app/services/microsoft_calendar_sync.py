@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
+from uuid import NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select, text, update
@@ -32,6 +34,7 @@ from app.services.meeting_cancellation import external_meeting_is_canceled
 
 
 _sync_lock = asyncio.Lock()
+logger = logging.getLogger(__name__)
 CALENDAR_SYNC_LOCK = text("SELECT pg_advisory_xact_lock(hashtext('primeflow:microsoft-calendar-sync'))")
 CALENDAR_PREPARATION_DELAY = timedelta(hours=2)
 CALENDAR_PREPARATION_INTERVAL = timedelta(minutes=15)
@@ -202,20 +205,14 @@ def calendar_holiday_days(event: dict[str, Any], tz) -> tuple[date, date] | None
     return first, last
 
 
-async def sync_calendar_holidays(
-    db: AsyncSession,
+def calendar_holiday_entries(
     events: list[dict[str, Any]],
     *,
-    start: datetime,
-    end: datetime,
+    first: date,
+    last: date,
+    tz: ZoneInfo,
     user_id: Any,
-) -> None:
-    tz = ZoneInfo(settings.APP_TIMEZONE)
-    local_start, local_end = start.astimezone(tz), end.astimezone(tz)
-    first = local_start.date()
-    last = (local_end - timedelta(microseconds=1)).date()
-    if last < first:
-        return
+) -> dict[tuple[str, date], dict]:
     expected: dict[tuple[str, date], dict] = {}
     for event in events:
         event_id = str(event.get("id") or "").strip()
@@ -239,6 +236,88 @@ async def sync_calendar_holidays(
                 "approval_status": CommonApprovalStatus.approved,
             }
             day += timedelta(days=1)
+    return expected
+
+
+@dataclass(frozen=True)
+class CommonViewCalendar:
+    first: date
+    last: date
+    sync_end: date
+    user_id: Any
+    events: list[dict[str, Any]]
+
+
+async def load_common_view_calendar(
+    db: AsyncSession, first: date, last: date,
+    *, include_leave: bool,
+) -> CommonViewCalendar | None:
+    """Read the requested week without running the automatic meeting import."""
+    if not settings.MS_REDIRECT_URI:
+        return None
+    tz = ZoneInfo(settings.APP_TIMEZONE)
+    sync_start, sync_end = microsoft_calendar_sync_window(datetime.now(timezone.utc))
+    sync_end_date = sync_end.astimezone(tz).date()
+    first = max(first, sync_start.astimezone(tz).date() if include_leave else sync_end_date)
+    if first > last:
+        return None
+    start = datetime.combine(first, time.min, tz)
+    end = datetime.combine(last + timedelta(days=1), time.min, tz)
+    try:
+        token = await get_shared_calendar_token(db, redirect_uri=settings.MS_REDIRECT_URI)
+        if token is None:
+            return None
+        async with asyncio.timeout(6):
+            events = await fetch_calendar_events(token.access_token, start, end)
+    except (httpx.HTTPError, TimeoutError) as exc:
+        logger.warning("Common View Outlook calendar lookup failed (%s)", type(exc).__name__)
+        return None
+    return CommonViewCalendar(first, last, sync_end_date, token.user_id, events)
+
+
+def merge_common_view_calendar_entries(
+    entries: list[CommonEntry], calendar: CommonViewCalendar | None,
+) -> list[CommonEntry]:
+    if calendar is None:
+        return entries
+    tz = ZoneInfo(settings.APP_TIMEZONE)
+    holidays = calendar_holiday_entries(
+        calendar.events, first=max(calendar.first, calendar.sync_end), last=calendar.last,
+        tz=tz, user_id=calendar.user_id,
+    )
+    merged = [
+        entry for entry in entries
+        if not (
+            entry.calendar_event_id
+            and entry.category in (CommonCategory.px_holiday, CommonCategory.external_holiday)
+            and entry.entry_date is not None
+            and max(calendar.first, calendar.sync_end) <= entry.entry_date <= calendar.last
+        )
+    ]
+    for (event_id, day), values in holidays.items():
+        timestamp = datetime.combine(day, time.min, tz)
+        merged.append(CommonEntry(
+            id=uuid5(NAMESPACE_URL, f"primeflow:outlook-holiday:{event_id}:{day}"),
+            created_at=timestamp, updated_at=timestamp, **values,
+        ))
+    return merged
+
+
+async def sync_calendar_holidays(
+    db: AsyncSession,
+    events: list[dict[str, Any]],
+    *,
+    start: datetime,
+    end: datetime,
+    user_id: Any,
+) -> None:
+    tz = ZoneInfo(settings.APP_TIMEZONE)
+    local_start, local_end = start.astimezone(tz), end.astimezone(tz)
+    first = local_start.date()
+    last = (local_end - timedelta(microseconds=1)).date()
+    if last < first:
+        return
+    expected = calendar_holiday_entries(events, first=first, last=last, tz=tz, user_id=user_id)
 
     if expected:
         statement = insert(CommonEntry).values(list(expected.values()))

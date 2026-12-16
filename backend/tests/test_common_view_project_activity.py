@@ -13,6 +13,7 @@ from app.models.project import Project
 from app.models.task import Task
 from app.models.task_assignee import TaskAssignee
 from app.models.user import User
+from app.services.microsoft_calendar_sync import CommonViewCalendar
 
 
 def result(rows):
@@ -23,6 +24,39 @@ def result(rows):
 
 
 class CommonViewProjectActivityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_selected_future_week_shows_outlook_leave_holidays_and_meetings(self):
+        day = date(2028, 1, 3)
+        owner = User(id=uuid.uuid4(), role=UserRole.ADMIN, full_name="Task Owner", is_active=True)
+        event = {
+            "start": {"dateTime": "2028-01-03T09:00:00Z"},
+            "end": {"dateTime": "2028-01-03T10:00:00Z"},
+        }
+        calendar = CommonViewCalendar(day, date(2028, 1, 9), date(2027, 1, 2), owner.id, [
+            {**event, "id": "px", "subject": "Company holiday", "categories": ["PX HOLIDAY"]},
+            {**event, "id": "de", "subject": "German holiday", "categories": ["DE HOLIDAY"]},
+            {**event, "id": "leave", "subject": "PV Julia"},
+            {**event, "id": "meeting", "subject": "Client meeting", "isOnlineMeeting": True},
+            {**event, "id": "cancelled", "subject": "Cancelled meeting", "isCancelled": True},
+        ])
+        db = AsyncMock()
+        db.execute.return_value = result([])
+        request = Request({"type": "http", "headers": [(b"cache-control", b"no-cache")]})
+        with patch.object(common_view, "_compute_etag", AsyncMock(return_value="db-etag")), \
+             patch.object(common_view, "load_common_view_calendar", AsyncMock(return_value=calendar)) as lookup:
+            response = Response()
+            payload = await common_view.get_common_view(
+                request, response, week_start=day, include="entries,meetings",
+                include_outlook_calendar=True, include_all_departments=True, db=db, user=owner,
+            )
+            lookup.assert_awaited_once_with(db, day, calendar.last, include_leave=True)
+
+        self.assertEqual([row["note"] for row in payload.items.leave], ["Festë PX · Company holiday", "PV Julia"])
+        self.assertFalse(payload.items.leave[-1]["fullDay"])
+        self.assertEqual([row["title"] for row in payload.items.externalHoliday], ["German holiday"])
+        self.assertEqual([row["title"] for row in payload.items.external], ["Client meeting"])
+        self.assertTrue(payload.items.external[0]["id"].startswith("outlook-meeting:"))
+        self.assertNotEqual(response.headers["ETag"], "db-etag")
+
     async def test_short_tasks_includes_marked_tasks_without_a_regular_task_row(self):
         stamp = datetime(2026, 10, 26, tzinfo=timezone.utc)
         owner = User(id=uuid.uuid4(), role=UserRole.ADMIN, full_name="Task Owner", is_active=True)
@@ -169,7 +203,7 @@ class CommonViewProjectActivityTests(unittest.IsolatedAsyncioTestCase):
         try:
             with engine.begin() as connection:
                 connection.exec_driver_sql('CREATE TABLE departments (id CHAR(32), code TEXT, name TEXT)')
-                connection.exec_driver_sql('CREATE TABLE users (id CHAR(32), department_id CHAR(32))')
+                connection.exec_driver_sql('CREATE TABLE users (id CHAR(32), department_id CHAR(32), email TEXT, username TEXT)')
                 connection.exec_driver_sql('CREATE TABLE task_assignees (task_id CHAR(32), user_id CHAR(32))')
                 connection.exec_driver_sql('CREATE TABLE projects (id CHAR(32), updated_at DATETIME, is_active BOOLEAN)')
                 connection.exec_driver_sql('CREATE TABLE tasks (id CHAR(32), project_id CHAR(32), is_active BOOLEAN, '
@@ -179,6 +213,7 @@ class CommonViewProjectActivityTests(unittest.IsolatedAsyncioTestCase):
                 connection.exec_driver_sql("INSERT INTO tasks VALUES (?, ?, 1, '2026-10-26', '2026-10-26', '2026-10-26', NULL, 'TESTING')",
                                            (uuid.uuid4().hex, pid))
                 connection.exec_driver_sql('ALTER TABLE tasks ADD COLUMN assigned_to CHAR(32)')
+                connection.exec_driver_sql('ALTER TABLE tasks ADD COLUMN department_id CHAR(32)')
                 db = AsyncMock()
 
                 async def execute(statement):

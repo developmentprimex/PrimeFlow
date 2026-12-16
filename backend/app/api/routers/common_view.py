@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import uuid
@@ -46,7 +47,19 @@ from app.services.calendar_meeting_time import calendar_meeting_time_range
 from app.services.one_h_slots import effective_slot_date
 from app.services.one_h_project_coverage import is_project_coverage_department, project_task_periods
 from app.services.meeting_occurrence import meeting_display_dates, meeting_occurs_on_date
-from app.services.microsoft_calendar_sync import is_common_view_visible_meeting
+from app.services.microsoft_calendar_sync import (
+    calendar_holiday_category,
+    calendar_holiday_days,
+    choose_department_id,
+    graph_attendee_emails,
+    graph_event_categories,
+    graph_platform,
+    is_annual_leave_event,
+    is_common_view_visible_meeting,
+    load_common_view_calendar,
+    merge_common_view_calendar_entries,
+    parse_graph_datetime,
+)
 from app.services.system_task_schedule import matches_template_date
 from app.services.task_title_rules import normalize_email_task_title, title_has_eight_am_indicator
 from app.services.task_marker import active_one_h_marker, active_one_h_marker_by_ga, active_one_h_marker_comment, visible_one_h_marker_comment
@@ -476,6 +489,7 @@ async def get_common_view(
     department_id: uuid.UUID | None = None,
     include_all_departments: bool = False,
     freeze_one_h_slots: bool = False,
+    include_outlook_calendar: bool = False,
     max_items_per_bucket: int | None = None,
     debug: int = 0,
     db: AsyncSession = Depends(get_db),
@@ -489,6 +503,7 @@ async def get_common_view(
     return await _build_common_view(
         db, week_start=week_start, include=include, department_id=department_id,
         include_all_departments=include_all_departments, freeze_one_h_slots=freeze_one_h_slots,
+        include_outlook_calendar=include_outlook_calendar,
         max_items_per_bucket=max_items_per_bucket, debug=debug, user=user, request=request, response=response,
     )
 
@@ -524,6 +539,7 @@ async def _build_common_view(
     freeze_one_h_slots: bool = False, max_items_per_bucket: int | None = None,
     debug: int = 0, user: User | None = None, request: Request | None = None,
     response: Response | None = None,
+    include_outlook_calendar: bool = False,
 ) -> CommonViewResponse | Response:
     if include_all_departments:
         department_id = None
@@ -542,6 +558,11 @@ async def _build_common_view(
 
     week_start_date = _week_start_for(week_start)
     week_end = week_start_date + timedelta(days=6)
+    outlook = None
+    if include_outlook_calendar and ("entries" in requested or "meetings" in requested):
+        outlook = await load_common_view_calendar(
+            db, week_start_date, week_end, include_leave="entries" in requested,
+        )
     slot_effective_now = (
         datetime.now(ZoneInfo(settings.APP_TIMEZONE))
         if ZoneInfo is not None
@@ -569,6 +590,11 @@ async def _build_common_view(
         one_h_slot_report_start=one_h_slot_report_start,
         one_h_slot_report_end=one_h_slot_report_end,
     )
+    if outlook is not None:
+        outlook_signature = json.dumps(outlook.events, sort_keys=True)
+        etag = hashlib.sha1(
+            f"{etag}|{outlook.first}|{outlook.sync_end}|{outlook_signature}".encode("utf-8")
+        ).hexdigest()
     request_cache_control = request.headers.get("cache-control", "").lower() if request is not None else "no-cache"
     bypass_cache = "no-cache" in request_cache_control or "no-store" in request_cache_control
     if_match = request.headers.get("if-none-match") if request is not None else None
@@ -580,7 +606,7 @@ async def _build_common_view(
         f"{department_id}|{include_all_departments}|{user.role if user is not None else 'internal-report'}|{freeze_one_h_slots}|"
         f"{user.id if user is not None and 'tasks' in requested else ''}|"
         f"{','.join(day.isoformat() for day in one_h_slot_report_dates)}|"
-        f"{one_h_slot_report_start}|{one_h_slot_report_end}"
+        f"{one_h_slot_report_start}|{one_h_slot_report_end}|{include_outlook_calendar}"
     )
     if SERVER_CACHE_TTL_SECONDS > 0 and not bypass_cache:
         cached = _cache.get(cache_key)
@@ -636,6 +662,26 @@ async def _build_common_view(
         if "departments" in requested:
             included.append("departments")
 
+    outlook_events = []
+    if outlook is not None:
+        users_by_email = {user.email.strip().casefold(): user for user in users_map.values() if user.email}
+        tz = ZoneInfo(settings.APP_TIMEZONE)
+        for event in outlook.events:
+            event_id = str(event.get("id") or "").strip()
+            if not event_id or event.get("isCancelled") or calendar_holiday_category(graph_event_categories(event)):
+                continue
+            days = calendar_holiday_days(event, tz)
+            if days is None:
+                continue
+            first_day, last_day = max(days[0], outlook.first), min(days[1], outlook.last)
+            if first_day > last_day:
+                continue
+            people = [
+                users_by_email[email] for email in graph_attendee_emails(event, settings.MS_ORGANIZER_EMAIL)
+                if email in users_by_email
+            ]
+            outlook_events.append((event, event_id, first_day, last_day, people))
+
     if "entries" in requested:
         ts = _time_start()
         effective_date = func.coalesce(CommonEntry.entry_date, func.date(CommonEntry.created_at))
@@ -661,7 +707,7 @@ async def _build_common_view(
             if end_date < week_start_date or start_date > week_end:
                 continue
             annual_overlapping.append(entry)
-        entries = non_annual_entries + annual_overlapping
+        entries = merge_common_view_calendar_entries(non_annual_entries + annual_overlapping, outlook)
 
         for e in entries:
             user_for_entry = None
@@ -818,6 +864,28 @@ async def _build_common_view(
                     }
                 )
 
+        for event, event_id, first_day, last_day, people in outlook_events:
+            if not is_annual_leave_event(event):
+                continue
+            person = people[0] if len(people) == 1 else None
+            if department_id and person and person.department_id != department_id:
+                continue
+            title = str(event.get("subject") or "PV").strip() or "PV"
+            start = parse_graph_datetime(event.get("start"))
+            end = parse_graph_datetime(event.get("end"))
+            timed = not event.get("isAllDay") and start and end and first_day == last_day
+            items["leave"].append({
+                "id": f"outlook-leave:{event_id}:{first_day}",
+                "person": (person.full_name or person.username) if person else "Outlook",
+                "startDate": first_day.isoformat(),
+                "endDate": last_day.isoformat(),
+                "fullDay": not timed,
+                "from": start.astimezone(tz).strftime("%H:%M") if timed else None,
+                "to": end.astimezone(tz).strftime("%H:%M") if timed else None,
+                "note": title,
+                "isAllUsers": False,
+                "userId": str(person.id) if person else None,
+            })
         included.append("entries")
         _time_end("entries", ts)
     if "tasks" in requested:
@@ -1337,7 +1405,11 @@ async def _build_common_view(
         ts = _time_start()
         meeting_stmt = select(Meeting)
         if department_id:
-            meeting_stmt = meeting_stmt.where(Meeting.department_id == department_id)
+            live_event_ids = [event_id for _, event_id, _, _, _ in outlook_events]
+            meeting_stmt = meeting_stmt.where(or_(
+                Meeting.department_id == department_id,
+                Meeting.microsoft_event_id.in_(live_event_ids),
+            ))
         meetings = (await db.execute(meeting_stmt.order_by(Meeting.starts_at, Meeting.created_at.desc()))).scalars().all()
         meetings_by_id = {meeting.id: meeting for meeting in meetings}
         occurrence_statuses = (
@@ -1373,8 +1445,14 @@ async def _build_common_view(
             for participant_users in participant_users_by_meeting.values():
                 participant_users.sort(key=lambda value: value[0].casefold())
         week_days = [week_start_date + timedelta(days=i) for i in range(7)]
+        outlook_meetings_by_event = {
+            meeting.microsoft_event_id: meeting for meeting in meetings if meeting.microsoft_event_id
+        }
+        live_meeting_start = max(outlook.first, outlook.sync_end) if outlook is not None else None
 
         for meeting in meetings:
+            if department_id and meeting.department_id != department_id:
+                continue
             if not is_common_view_visible_meeting(meeting):
                 continue
             is_calendar_meeting = bool(meeting.calendar_imported or meeting.microsoft_event_id)
@@ -1415,6 +1493,12 @@ async def _build_common_view(
             if meeting.recurrence_type and meeting.recurrence_type != "none":
                 time_label = calendar_meeting_time_range(meeting, _tirane_tz()) or _format_time(meeting.starts_at)
                 for day in week_days:
+                    if (
+                        live_meeting_start is not None and day >= live_meeting_start
+                        and meeting.meeting_type == "external" and meeting.calendar_imported
+                        and meeting.microsoft_event_id
+                    ):
+                        continue
                     if _meeting_occurs_on_date(meeting, day):
                         target = "external" if meeting.meeting_type == "external" else "internal"
                         items[target].append(
@@ -1445,6 +1529,11 @@ async def _build_common_view(
                 for day in _meeting_display_dates(meeting):
                     if not (week_start_date <= day <= week_end):
                         continue
+                    if (
+                        live_meeting_start is not None and day >= live_meeting_start
+                        and target == "external" and meeting.calendar_imported and meeting.microsoft_event_id
+                    ):
+                        continue
                     items[target].append(
                         {
                             "id": f"meeting:{meeting.id}:{day.isoformat()}",
@@ -1469,6 +1558,44 @@ async def _build_common_view(
                         }
                     )
 
+        if live_meeting_start is not None:
+            for event, event_id, first_day, last_day, people in outlook_events:
+                if last_day < live_meeting_start or is_annual_leave_event(event):
+                    continue
+                stored = outlook_meetings_by_event.get(event_id)
+                if stored and not stored.calendar_imported:
+                    continue
+                mapped_department = choose_department_id(people, list(departments_map.values()))
+                if department_id and mapped_department != department_id:
+                    continue
+                start = parse_graph_datetime(event.get("start"))
+                end = parse_graph_datetime(event.get("end"))
+                if start is None:
+                    continue
+                organizer = (event.get("organizer") or {}).get("emailAddress") or {}
+                labels = [name for user in people if (name := user.full_name or user.username)]
+                for day in week_days:
+                    if not max(first_day, live_meeting_start) <= day <= last_day:
+                        continue
+                    active = stored and is_common_view_visible_meeting(stored)
+                    item_id = f"meeting:{stored.id}:{day}" if active else f"outlook-meeting:{event_id}:{day}"
+                    items["external"].append({
+                        "id": item_id,
+                        "title": str(event.get("subject") or "External meeting")[:200],
+                        "date": day.isoformat(),
+                        "time": (
+                            "Full day" if event.get("isAllDay") else
+                            f"{_format_time(start)} - {_format_time(end)}" if end and end > start else _format_time(start)
+                        ),
+                        "platform": graph_platform(event),
+                        "owner": organizer.get("name") or "Outlook",
+                        "department": departments_map[mapped_department].name if mapped_department in departments_map else None,
+                        "assignees": labels,
+                        "assigneeUserIds": [str(user.id) for user in people],
+                        "calendarImported": True,
+                        "calendarCategories": graph_event_categories(event),
+                        "occurrenceStatus": status_by_occurrence.get((stored.id, day), "") if active else "",
+                    })
         included.append("meetings")
         _time_end("meetings", ts)
 

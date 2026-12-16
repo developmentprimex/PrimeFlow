@@ -1,10 +1,16 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+import asyncio
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+import httpx
+
 from app.models.enums import CommonCategory
+from app.services import microsoft_calendar_sync
 from app.services.microsoft_calendar_sync import (
     calendar_holiday_category,
     calendar_holiday_days,
@@ -38,6 +44,63 @@ def test_calendar_holidays_use_exact_categories_and_exclude_the_end_date() -> No
         assert not is_common_view_visible_meeting(SimpleNamespace(
             title="Holiday", calendar_imported=True, calendar_categories=[category],
         ))
+
+
+def test_common_view_reads_future_calendar_weeks_and_retains_stored_holidays_on_failure(monkeypatch):
+    first = date(2028, 1, 3)
+    last = date(2028, 1, 9)
+    tz = ZoneInfo("Europe/Budapest")
+    monkeypatch.setattr(microsoft_calendar_sync.settings, "APP_TIMEZONE", tz.key)
+    monkeypatch.setattr(microsoft_calendar_sync.settings, "MS_REDIRECT_URI", "https://example.test/callback")
+    sync_start = datetime(2026, 12, 14, tzinfo=tz)
+    sync_end = datetime(2027, 1, 2, tzinfo=tz)
+    monkeypatch.setattr(
+        microsoft_calendar_sync, "microsoft_calendar_sync_window", lambda now: (sync_start, sync_end),
+    )
+    monkeypatch.setattr(
+        microsoft_calendar_sync, "get_shared_calendar_token",
+        AsyncMock(return_value=SimpleNamespace(access_token="token", user_id=uuid4())),
+    )
+    px_event = {
+        "id": "px",
+        "subject": "PX NEW YEAR HOLIDAY",
+        "categories": ["PX HOLIDAY"],
+        "isAllDay": True,
+        "start": {"dateTime": "2028-01-02T23:00:00Z"},
+        "end": {"dateTime": "2028-01-04T23:00:00Z"},
+    }
+    fetch = AsyncMock(return_value=[
+        px_event,
+        {**px_event, "id": "cancelled", "isCancelled": True},
+        {**px_event, "id": "external", "categories": ["DE HOLIDAY"]},
+    ])
+    monkeypatch.setattr(microsoft_calendar_sync, "fetch_calendar_events", fetch)
+
+    db = object()
+    assert asyncio.run(microsoft_calendar_sync.load_common_view_calendar(
+        db, sync_start.date(), sync_end.date() - timedelta(days=1), include_leave=False,
+    )) is None
+    fetch.assert_not_awaited()
+    result = asyncio.run(microsoft_calendar_sync.load_common_view_calendar(db, first, last, include_leave=True))
+
+    fetch.assert_awaited_once_with("token", datetime(2028, 1, 3, tzinfo=tz), datetime(2028, 1, 10, tzinfo=tz))
+    assert result is not None
+    assert result.first == first
+    holidays = microsoft_calendar_sync.merge_common_view_calendar_entries([], result)
+    assert {(entry.category, entry.entry_date) for entry in holidays} == {
+        (category, day)
+        for category in (CommonCategory.px_holiday, CommonCategory.external_holiday)
+        for day in (first, date(2028, 1, 4))
+    }
+    stored = SimpleNamespace(calendar_event_id="px", category=CommonCategory.px_holiday, entry_date=first)
+    manual = SimpleNamespace(calendar_event_id=None, category=CommonCategory.px_holiday, entry_date=first)
+    merged = microsoft_calendar_sync.merge_common_view_calendar_entries([stored, manual], result)
+    assert merged[0] is manual
+    assert [entry.id for entry in merged[1:]] == [entry.id for entry in holidays]
+
+    fetch.side_effect = httpx.ConnectError("Outlook unavailable")
+    failed = asyncio.run(microsoft_calendar_sync.load_common_view_calendar(db, first, last, include_leave=True))
+    assert microsoft_calendar_sync.merge_common_view_calendar_entries([stored, manual], failed) == [stored, manual]
 
 
 def test_parse_graph_datetime_normalizes_to_utc() -> None:

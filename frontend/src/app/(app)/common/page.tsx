@@ -2084,7 +2084,9 @@ export default function CommonViewPage() {
 
       setCommonData((prev) => ({
         ...prev,
-        [meetingType]: meetingItems,
+        [meetingType]: meetingType === "external"
+          ? [...meetingItems, ...prev.external.filter((item) => item.id?.startsWith("outlook-meeting:"))]
+          : meetingItems,
       }))
     },
     [externalMeetings, mapMeetingToCommonItem, users]
@@ -2092,8 +2094,8 @@ export default function CommonViewPage() {
   const commonViewAggregateEnabled = COMMON_VIEW_AGGREGATE_ENABLED
   const commonViewIncludeStages = React.useMemo(
     () => [
-      ["users", "departments", "entries"],
-      ["meetings", "system_tasks", "tasks"],
+      ["users", "departments", "entries", "meetings"],
+      ["system_tasks", "tasks"],
     ],
     []
   )
@@ -3561,6 +3563,9 @@ export default function CommonViewPage() {
         ? [...includeList, "short_tasks", ...(shortWeek ? ["short_products"] : [])]
         : includeList).join(",")
       const freezeParam = freezeOneHSlots ? "&freeze_one_h_slots=true" : ""
+      const calendarParam = includeList.some((bucket) => bucket === "entries" || bucket === "meetings")
+        ? "&include_outlook_calendar=true"
+        : ""
       const cacheKey = [
         weekStartIso,
         includeKey,
@@ -3581,7 +3586,7 @@ export default function CommonViewPage() {
         ? `&department_id=${encodeURIComponent(commonDepartmentId)}`
         : "&include_all_departments=true"
       const res = await apiFetch(
-        `/common-view?week_start=${encodeURIComponent(weekStartIso)}&include=${encodeURIComponent(includeKey)}${deptParam}${freezeParam}`,
+        `/common-view?week_start=${encodeURIComponent(weekStartIso)}&include=${encodeURIComponent(includeKey)}${deptParam}${freezeParam}${calendarParam}`,
         { headers }
       )
       if (res?.status === 304 && cached) {
@@ -4590,6 +4595,9 @@ export default function CommonViewPage() {
         if (mounted) {
           setCommonData(allData)
         }
+        if (mounted && !commonViewAggregateEnabled) {
+          await fetchCommonViewStage(weekStartIso, ["entries", "meetings"])
+        }
 
         // Select today by default
         if (mounted && selectedDates.size === 0) {
@@ -4665,7 +4673,7 @@ export default function CommonViewPage() {
         return
       }
       await reloadMeetingLists()
-      if (!commonViewAggregateEnabled || !(await fetchCommonViewStage(toISODate(weekStart), ["entries"], true))) {
+      if (!commonViewAggregateEnabled || !(await fetchCommonViewStage(toISODate(weekStart), ["entries", "meetings"], true))) {
         window.location.reload()
         return
       }

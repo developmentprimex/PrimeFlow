@@ -1699,6 +1699,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   për ekipin në çdo datë të ngjarjes. `DE HOLIDAY` ruhet si Festë Externe
   informuese. Ndryshimi i datës, kategorisë ose anulimi në Microsoft
   pasqyrohet në hyrjet e sinkronizuara brenda intervalit të kontrolluar.
+  Common View lexon PV nga Outlook për javën aktuale dhe javët e ardhshme që
+  hap përdoruesi. Për ditët përtej sinkronizimit automatik lexon edhe Festë
+  PX, Festë Externe dhe TAK EXT. Takimet e lexuara para importit shfaqen për
+  informim. Kontrollo një javë të largët, ndryshimet pas rifreskimit dhe
+  përdorimin e hyrjeve të ruajtura kur Outlook nuk përgjigjet. Detyrat dhe
+  takimet e krijuara në PrimeFlow lexohen sipas datave të planifikuara.
   Festë PX nga Common View mund të krijohet edhe manualisht për një ditë
   ose për interval me `Until (optional)`. Data e fundit përfshihet dhe
   API-ja i ruan të gjitha datat bashkë. Kontrollo
