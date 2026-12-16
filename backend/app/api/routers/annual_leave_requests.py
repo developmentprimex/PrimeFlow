@@ -4,14 +4,18 @@ import logging
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.api.deps import get_current_user
 from app.db import get_db
-from app.models.annual_leave_request import AnnualLeaveRequest
+from app.models.annual_leave_request import AnnualLeaveBalance, AnnualLeaveRequest
+from app.models.enums import UserRole
+from app.services.annual_leave_balances import load_balances, name_key, read_report
 from app.models.common_entry import CommonEntry
 from app.models.department import Department
 from app.models.enums import CommonApprovalStatus, CommonCategory, NotificationType
@@ -145,6 +149,73 @@ async def _record_common_leave(
     return entry
 
 
+def _manage_balances(user):
+    return user.role == UserRole.ADMIN or (user.username or "").lower() in REVIEWER_USERNAMES
+
+
+def _staff():
+    return select(User).where(User.is_active.is_(True), User.work_staff_filter()).order_by(User.full_name, User.id)
+
+
+@router.post("/balances/import")
+async def import_balances(
+    file: UploadFile,
+    assignments: str | None = Form(None),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if not _manage_balances(user):
+        raise HTTPException(403, "Nuk ke qasje për import.")
+    data = await file.read(5_000_001)
+    if len(data) > 5_000_000 or not (file.filename or "").lower().endswith(".xlsx"):
+        raise HTTPException(422, "Zgjidh një skedar .xlsx deri në 5 MB.")
+    try:
+        period, rows = await run_in_threadpool(read_report, data)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(422, "Skedari Excel nuk u lexua.") from exc
+    if assignments is None:
+        names = {}
+        for person in await db.scalars(_staff()):
+            names.setdefault(name_key(person.full_name), []).append(person.id)
+        for row in rows:
+            matches = names.get(name_key(row["name"]), [])
+            row["user_id"] = matches[0] if len(matches) == 1 else None
+        return {"as_of": period, "rows": rows}
+
+    try:
+        mapping = TypeAdapter(dict[int, uuid.UUID]).validate_json(assignments)
+    except ValidationError as exc:
+        raise HTTPException(422, "Kontrollo lidhjet me llogaritë.") from exc
+    ids = set(mapping.values())
+    if not ids or len(ids) != len(mapping) or not mapping.keys() <= {row["row"] for row in rows}:
+        raise HTTPException(422, "Zgjidh të paktën një llogari dhe mos e përsërit.")
+    staff = await db.scalars(_staff().where(User.id.in_(ids)).with_for_update())
+    if {person.id for person in staff} != ids:
+        raise HTTPException(409, "Lista e stafit ka ndryshuar. Rifresko faqen.")
+    existing = {b.user_id: b for b in await db.scalars(
+        select(AnnualLeaveBalance).where(AnnualLeaveBalance.user_id.in_(ids))
+    )}
+    for row in rows:
+        uid = mapping.get(row["row"])
+        if uid is None:
+            continue
+        balance = existing.get(uid)
+        if balance is None:
+            balance = AnnualLeaveBalance(user_id=uid)
+            db.add(balance)
+        elif balance.as_of > period:
+            raise HTTPException(409, f"Rreshti {row['row']} ka një bilanc më të ri në sistem.")
+        add_audit_log(
+            db=db, actor_user_id=user.id, entity_type="annual_leave_balance", entity_id=uid,
+            action="imported", after={"as_of": period.isoformat()},
+        )
+        balance.days, balance.as_of = row["days"], period
+    await db.commit()
+    return {"count": len(ids)}
+
+
 @router.get("", response_model=AnnualLeaveInbox)
 async def list_requests(
     db: AsyncSession = Depends(get_db),
@@ -157,7 +228,12 @@ async def list_requests(
             AnnualLeaveRequest.reviewer_user_id == user.id,
         )).order_by(AnnualLeaveRequest.number.desc())
     )).all()
+    staff = (await db.scalars(_staff())).all() if _manage_balances(user) else None
+    balances = await load_balances(db, {user.id, *(person.id for person in staff or [])})
     return AnnualLeaveInbox(
+        balance=balances.get(user.id),
+        staff=[dict(id=p.id, name=p.full_name, username=p.username, balance=balances.get(p.id))
+               for p in staff] if staff is not None else None,
         reviewer_name=assigned_reviewer.full_name if assigned_reviewer else None,
         submission_block=submission_block,
         can_review=(

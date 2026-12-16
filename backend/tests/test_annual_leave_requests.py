@@ -3,6 +3,8 @@
 import os
 import unittest
 import uuid
+from io import BytesIO
+from openpyxl import Workbook
 from datetime import date
 from unittest.mock import AsyncMock, patch
 
@@ -27,7 +29,24 @@ from app.models.enums import CommonApprovalStatus, CommonCategory, UserRole
 from app.models.notification import Notification
 from app.models.user import User
 from app.services.report_attendance import load_report_attendance
+from app.services.annual_leave_balances import used_days, name_key
 from tests.test_migration_graph import migration_scripts
+
+
+class BalanceCalculationTests(unittest.TestCase):
+    def test_overlap_and_px_holiday(self):
+        person = uuid.uuid4()
+        monday = date(2026, 11, 2)
+        tuesday = date(2026, 11, 3)
+        periods = [
+            (person, False, (monday, monday, False, "08:00", "11:00", None, False)),
+            (person, False, (monday, monday, False, "10:00", "12:00", None, False)),
+            (person, False, (tuesday, tuesday, True, None, None, None, False)),
+            (uuid.uuid4(), True, (tuesday, tuesday, True, None, None, None, True)),
+        ]
+        self.assertEqual(used_days(periods, date(2026, 10, 31), person), 0.5)
+        self.assertEqual(used_days(periods, monday, person), 0)
+        self.assertEqual(name_key("Test A. Çelësi"), name_key("Test Celesi"))
 
 
 @unittest.skipUnless(os.getenv("ANNUAL_LEAVE_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
@@ -40,6 +59,7 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
         )
         self.addAsyncCleanup(engine.dispose)
         migration = migration_scripts().get_revision("0253_annual_leave_requests").module
+        balances = migration_scripts().get_revision("0254_annual_leave_balances").module
 
         def upgrade(connection):
             connection.execute(text("CREATE TABLE tasks (id uuid PRIMARY KEY)"))
@@ -47,6 +67,8 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
             Base.metadata.create_all(connection, tables=tables)
             with patch.object(migration, "op", Operations(MigrationContext.configure(connection))):
                 migration.upgrade()
+            with patch.object(balances, "op", Operations(MigrationContext.configure(connection))):
+                balances.upgrade()
 
         async with engine.begin() as connection:
             await connection.execute(text(f"CREATE SCHEMA {schema}"))
@@ -66,6 +88,7 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
             db.add_all([development, product_content, design, finance])
             await db.flush()
             accounts = [
+                ("administrator", "Administrator", finance, UserRole.ADMIN),
                 ("developer", "Developer", development, UserRole.STAFF),
                 ("content", "Content", product_content, UserRole.STAFF),
                 ("designer", "Designer", design, UserRole.STAFF),
@@ -103,6 +126,42 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
         return await self.client.request(
             method, f"{prefix}{path}", headers={"Authorization": f"Bearer {token}"}, **kwargs,
         )
+
+    async def test_import_and_personal_balance(self):
+        def report(end="31.10.2026"):
+            book = Workbook()
+            book.active.append([f"Periudha : 01.10.2026 - {end}"])
+            book.active.append(["Emri dhe Mbiemri", "Gjendja totale", "Gjendja totale"])
+            book.active.append(["Developer", 77, "3,75"])
+            book.active.append(["Unknown", 10, "-0.50"])
+            stream = BytesIO()
+            book.save(stream)
+            return {"file": ("PX.xlsx", stream.getvalue())}
+
+        path = "/balances/import"
+        for name in ("developer", "other.manager"):
+            self.assertEqual((await self.call(name, "POST", path, files=report())).status_code, 403)
+        preview = await self.call("administrator", "POST", path, files=report())
+        self.assertEqual(preview.status_code, 200, preview.text)
+        uid = str(self.users["developer"].id)
+        self.assertEqual([r["user_id"] for r in preview.json()["rows"]], [uid, None])
+        self.assertIsNone((await self.call("developer")).json()["balance"])
+        data = {"assignments": '{"3":"' + uid + '"}'}
+        result = await self.call("laurent.hoxha", "POST", path, files=report(), data=data)
+        self.assertEqual(result.status_code, 200, result.text)
+        older = await self.call("administrator", "POST", path, files=report("30.10.2026"), data=data)
+        self.assertEqual(older.status_code, 409)
+        self.assertIsNone((await self.call("content")).json()["balance"])
+        request = await self.call("developer", "POST", json={"start_date": "2026-10-29", "end_date": "2026-11-02"})
+        inbox = (await self.call("developer")).json()
+        self.assertIsNone(inbox["staff"])
+        self.assertEqual(inbox["balance"]["remaining"], 3.75)
+        decision = await self.call("laurent.hoxha", "POST", f"/{request.json()['id']}/decision", json={"status": "approved"})
+        self.assertEqual(decision.status_code, 200, decision.text)
+        balance = (await self.call("developer")).json()["balance"]
+        self.assertEqual(balance, {"days": 3.75, "used": 1, "remaining": 2.75, "as_of": "2026-10-31"})
+        staff = (await self.call("administrator")).json()["staff"]
+        self.assertEqual(next(p for p in staff if p["id"] == uid)["balance"], balance)
 
     async def test_routes_requests_and_limits_decisions_to_the_department_reviewer(self):
         dates = {"start_date": "2027-01-04", "end_date": "2027-01-06", "return_date": "2027-01-07"}

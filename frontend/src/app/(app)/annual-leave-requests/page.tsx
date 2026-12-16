@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { useAuth } from "@/lib/auth"
+import { PersonalBalance, StaffBalances, type Balance, type Employee } from "./balances"
 
 type RequestStatus = "pending" | "approved" | "rejected"
 type Decision = Exclude<RequestStatus, "pending">
@@ -38,6 +39,8 @@ type LeaveRequest = {
 }
 
 type Inbox = {
+  balance: Balance | null
+  staff: Employee[] | null
   reviewer_name: string | null
   submission_block: string | null
   can_review: boolean
@@ -190,6 +193,7 @@ export default function AnnualLeaveRequestsPage() {
         ...current, requests: current.requests.map((item) => item.id === request.id ? request : item),
       })
       setSelected(request)
+      if (status === "approved") void load()
       setDecisionNote("")
       toast.success(`Kërkesa PV-${request.number} ${status === "approved" ? "u miratua" : "u refuzua"}.`)
     } catch (error) {
@@ -223,6 +227,7 @@ export default function AnnualLeaveRequestsPage() {
           <Card>
             <CardHeader><CardTitle>Kërkesë e re</CardTitle></CardHeader>
             <CardContent>
+              <PersonalBalance balance={inbox.balance} />
               {inbox.submission_block ? (
                 <p className="text-sm text-muted-foreground">{inbox.submission_block}</p>
               ) : (
@@ -303,6 +308,7 @@ export default function AnnualLeaveRequestsPage() {
         </div>
       ) : null}
 
+      {inbox?.staff && <StaffBalances staff={inbox.staff} reload={load} />}
       <Dialog open={selected !== null} onOpenChange={(open) => { if (!open && !deciding) setSelected(null) }}>
         {selected ? (
           <DialogContent className="max-h-[90dvh] overflow-y-auto">

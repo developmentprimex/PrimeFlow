@@ -79,6 +79,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 | PX JAV | PX JAV, My View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, 1H Reports, Weekly Planner, Projects, PX JAV Kontrolli, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT |
 | Mungesa dhe pushime | Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow (edhe tabelat hyrëse), 1H Reports, Weekly Planner, PX JAV / PX JAV Kontrolli, Realization / Kontrolli ditor RLZ, Weekly Planning Check, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT, End Week BZ, Reports / Daily Report, eksportet e detyrave, raportimi personal Discord 1H/M2/M3 |
 | Kërkesat për pushim vjetor | Ekipi → Kërkesat për pushim vjetor. Kontrollo dërgimin nga llogaria e punonjësit, njoftimet, historikun dhe qasjen te vendimi. Miratuesi caktohet nga departamenti në momentin e dërgimit (Development → Laurent Hoxha, Product Content dhe Graphic Design → Diellza Veliu). Miratimi regjistron PV për punonjësin në Common View me datat dhe orët e miratuara, në të njëjtin transaksion me vendimin. Kontrollo gjithashtu pamjet e rreshtit “Mungesa dhe pushime”, Weekly Planner Short, PX Notes (shenja PV te përgjegjësi) dhe Meeting Scheduler (disponueshmëria). Kërkesat në pritje dhe të refuzuara nuk krijojnë PV. Shënimet e kërkesës dhe vendimit shihen vetëm te kërkesa. |
+| Bilanci i pushimit vjetor | Ekipi → Kërkesat për pushim vjetor. Importi PX dhe tabela e stafit u lejohen administratorëve dhe miratuesve të caktuar. Kontrollo lidhjen emër–llogari, datën e fundit të periudhës dhe kolonën e fundit “Gjendja totale”. Formulari tregon bilancin personal. Nga dita pas raportit zbriten PV-të e miratuara në Common View, edhe të ardhshmet, pa mbivendosje, fundjava dhe festa PX. Kontrollo edhe ndryshimet manuale të PV dhe FEST, importin e përsëritur dhe kërkesat me orë (8 orë për ditë). Bilancet nuk dërgohen te raportet M1/M3, PX Notes, Weekly Planner Short apo Meeting Scheduler. |
 | WFC INT / Waiting Client | WFC INT, My View, Department Views, Finance View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, PX Notes, PX JAV, Reports, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT |
 | Planifikim | Weekly Planner, Monthly Planner, PX JAV, My View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, Realization, Weekly Planning Check, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT |
 | Hijezimi i detyrave të përsëritura në Weekly Planner Short | Ekrani, Print, Excel dhe PNG përdorin gri `#9CA3AF` për përsëritjen pas ditës së parë të caktimit, si Weekly Planner në ekran dhe printim. Tabelat javore në Common View dhe Admin Tasks përdorin të njëjtën nuancë në stilet e tyre. |
@@ -398,6 +399,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   në orën 00:00, çdo postim pa reagimin 👍 shfaqet në të tria takimet,
   edhe në ditët pasuese. Rifreskimi e heq pikën kur ka të paktën një 👍
   në postimin origjinal dhe e rikthen nëse hiqet reagimi i fundit 👍.
+  Butoni 👍 në Department dhe My View përdor të njëjtin postim në
+  `#zhvillim-text`. PrimeFlow verifikon lejet e llogarisë së lidhur dhe
+  dërgon reagimin përmes botit. Pika largohet vetëm pas konfirmimit nga
+  Discord. Nëse reagimi ekziston, nuk shtohet një i dytë. Kontrollo që
+  eksportet e reja të Excel të pasqyrojnë të njëjtën listë të hapur.
   Kontrollo edhe variantet e ngjyrës së lëkurës dhe postimet vetëm me foto.
   Fotot e bashkëngjitura shfaqen si miniatura dhe hapen në panelin e pamjes
   paraprake. Skedarët e tjerë hapen nga lidhja me emrin e tyre. Rifreskimi i

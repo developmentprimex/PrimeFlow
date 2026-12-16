@@ -2,13 +2,22 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime, time
+from decimal import Decimal
 
-from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Identity, String, Time, Uuid, func
+from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Identity, Numeric, String, Time, Uuid, func
 from sqlalchemy.dialects.postgresql import ENUM
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
 from app.models.enums import CommonApprovalStatus
+
+
+class AnnualLeaveBalance(Base):
+    __tablename__ = "annual_leave_balances"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    as_of: Mapped[date] = mapped_column(Date)
+    days: Mapped[Decimal] = mapped_column(Numeric(9, 2))
 
 
 class AnnualLeaveRequest(Base):

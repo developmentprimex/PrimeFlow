@@ -93,6 +93,35 @@ export function useDevelopmentMeetingReport(slot: "M1" | "M2" | "M3", enabled: b
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
   const [savingNote, setSavingNote] = useState<NoteUpdate | null>(null)
+  const [reactingId, setReactingId] = useState<string | null>(null)
+
+  async function discussDiscordPost(id: string) {
+    if (reactingId) return
+    setReactingId(id)
+    try {
+      const response = await apiFetch(`/departments/development/discord-notes/${id}/discussed`, { method: "PUT" })
+      if (response.status !== 204) {
+        const error = await response.json().catch(() => null)
+        throw new Error(typeof error?.detail === "string" ? error.detail : "Discord nuk e konfirmoi reagimin.")
+      }
+      setReport(previous => previous && ({
+        ...previous,
+        sections: previous.sections.map(section => {
+          const notes = section.discord_notes
+          if (!notes) return section
+          const rows = notes.rows.filter(row => row.id !== id)
+          return { ...section, discord_notes: {
+            ...notes, rows, message: notes.message || (rows.length ? null : "Nuk ka pika të hapura."),
+          } }
+        }),
+      }))
+      toast.success("Pika u shënua si e diskutuar.")
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Reagimi nuk u konfirmua. Provo sërish.")
+    } finally {
+      setReactingId(null)
+    }
+  }
   const [savingMeeting, setSavingMeeting] = useState<{ id: string; date: string } | null>(null)
 
   useEffect(() => {
@@ -194,6 +223,7 @@ export function useDevelopmentMeetingReport(slot: "M1" | "M2" | "M3", enabled: b
       ? { ...section, rows: section.rows.filter(row => !resolvedNotes.ids.has(row.id)) } : section) },
     loading, failed, savingNote, updateNote, savingMeeting, updateMeetingStatus, refresh,
     resolveNote: resolvedNotes.resolve,
+    discussDiscordPost, reactingId,
     reload: () => setRefresh((previous) => previous + 1),
   }
 }
@@ -294,6 +324,7 @@ function meetingAppearance(meeting: M1Meeting) {
 }
 
 export function DevelopmentMeetingAnswer({
+  discussDiscordPost, reactingId,
   section, canUpdateMeetingStatus, pending, savingNote, updateNote, savingMeeting, updateMeetingStatus, resolveNote,
 }: {
   section: DevelopmentMeetingReport["sections"][number]
@@ -304,6 +335,8 @@ export function DevelopmentMeetingAnswer({
   savingMeeting: { id: string; date: string } | null
   updateMeetingStatus: (meeting: M1Meeting, title: string, status: MeetingStatus) => void
   resolveNote: (id: string) => void
+  discussDiscordPost: (id: string) => void
+  reactingId: string | null
 }) {
   const emailRows = section.rows.filter((row) => row.email_heading || row.email_body !== undefined)
   const groups: { horizontal: boolean; rows: typeof section.rows }[] = []
@@ -430,6 +463,16 @@ export function DevelopmentMeetingAnswer({
                 </a>
               ) : null}
             </div>
+            {discord && (
+              <Button type="button" size="sm" variant="outline"
+                className="ml-auto shrink-0 text-base hover:border-emerald-400 hover:bg-emerald-50 print:hidden"
+                title="Shëno si të diskutuar me 👍 nga boti në Discord"
+                aria-label={`Shëno si të diskutuar pikën nga ${row.title} me 👍 në Discord`}
+                aria-busy={reactingId === row.id} disabled={pending || reactingId !== null}
+                onClick={event => { event.stopPropagation(); discussDiscordPost(row.id) }}>
+                {reactingId === row.id ? "…" : "👍"}
+              </Button>
+            )}
             {!discord && (section.key === "notes" || row.email_review) ? (
               <div className="ml-auto flex flex-wrap items-center justify-end gap-2" aria-busy={Boolean(savingNoteAction)}>
                 {row.email_review?.is_discussed ? (
