@@ -1,6 +1,8 @@
 "use client"
 
 import * as React from "react"
+import { EmailTaskMarker } from "@/components/note-email-preview"
+import { getPlainMarkedText } from "@/lib/note-markup"
 
 export function CollapsibleTaskTitle({
   title,
@@ -24,7 +26,7 @@ export function CollapsibleTaskTitle({
   }, [isExpanded])
   const preview = title.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || title
   const canExpand = enabled && preview !== title
-  const content = renderTitle(canExpand && !isExpanded ? preview : title)
+  const content = <><EmailTaskMarker title={getPlainMarkedText(title)} />{renderTitle(canExpand && !isExpanded ? preview : title)}</>
   if (!canExpand) return <>{content}</>
 
   return (

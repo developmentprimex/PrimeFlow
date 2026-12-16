@@ -1,5 +1,7 @@
 "use client"
 
+import { EmailTaskMarker } from "@/components/note-email-preview"
+
 import * as React from "react"
 import { currentTaskPauseDay, isTaskPausedOnDay, taskPauseLabelOnDay, editableTaskPause, taskPausePayload, type TaskPauseRange } from "@/lib/task-pause"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
@@ -586,7 +588,7 @@ export default function TaskDetailsPage() {
                 </Button>
                 <div className="task-pause-surface flex items-start gap-2 rounded-md text-2xl font-semibold text-slate-900">
                   <TaskOneHMarkerEditor taskId={task.id} marker={shownTaskMarker?.one_h_marker} markerByGa={shownTaskMarker?.one_h_marker_by_ga} markerComment={shownTaskMarker?.one_h_marker_comment} className="mt-1" />
-                  <span className="min-w-0"><TaskMarkerComment comment={shownTaskMarker?.one_h_marker_comment} taskId={task.id} />{renderMarkedNoteContent(title || task.title, title || task.title)}</span>
+                  <span className="min-w-0"><TaskMarkerComment comment={shownTaskMarker?.one_h_marker_comment} taskId={task.id} /><EmailTaskMarker title={getPlainMarkedText(title || task.title)} />{renderMarkedNoteContent(title || task.title, title || task.title)}</span>
                   {isTaskPausedOnDay(task, currentTaskPauseDay()) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(task, currentTaskPauseDay())} />}
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">

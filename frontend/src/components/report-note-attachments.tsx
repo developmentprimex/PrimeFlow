@@ -4,7 +4,7 @@ import * as React from "react"
 import { Paperclip } from "lucide-react"
 import { toast } from "sonner"
 
-import { emailNoteTextWithoutLink, NO_EMAIL_SUMMARY, originalEmailUrl, ORIGINAL_EMAIL_LABEL } from "@/components/note-email-preview"
+import { EMAIL_NOTE_COLOR, EMAIL_NOTE_GLYPH, emailNoteTextWithoutLink, emailNoteTitleKind, emailSubjectKind, isEmailNoteText, NO_EMAIL_SUMMARY, originalEmailUrl, ORIGINAL_EMAIL_LABEL } from "@/components/note-email-preview"
 import { PX_NOTE_ACTIONS } from "@/components/px-note-action-button"
 import { ReportPxNoteActions, type ReportPxNoteAction } from "@/components/report-px-note-actions"
 import { Button } from "@/components/ui/button"
@@ -17,6 +17,15 @@ export type ReportNoteAttachments = Record<string, ReportNoteAttachment[]>
 
 function viewLabel(files: ReportNoteAttachment[]) {
   return files.length === 1 ? "View" : `View (${files.length})`
+}
+
+function reportEmailIcon(document: Document) {
+  const icon = document.createElement("span")
+  icon.className = "px-note-email-icon"
+  icon.setAttribute("role", "img")
+  icon.setAttribute("aria-label", "Email")
+  icon.textContent = EMAIL_NOTE_GLYPH
+  return icon
 }
 
 export function ReportNoteCell({ text, files, onOpen, noteId, onNoteResolved }: {
@@ -56,7 +65,6 @@ export function installReportNoteControls(
   if (!document) return
   const className = "px-note-attachment-view"
   document.querySelectorAll(`.${className}, .px-note-row-actions`).forEach((control) => control.remove())
-  if (!Object.keys(attachments ?? {}).length && !Object.keys(emails ?? {}).length && !Object.keys(headings ?? {}).length && !Object.keys(actions?.ids ?? {}).length && !resolvedRows?.length) return
   if (!document.getElementById("px-note-attachment-styles")) {
     const style = document.createElement("style")
     style.id = "px-note-attachment-styles"
@@ -66,6 +74,9 @@ export function installReportNoteControls(
       .${className}:hover { background:#eff6ff; }
       .px-note-email summary { display:flex; justify-content:space-between; gap:8px; cursor:pointer; overflow-wrap:anywhere; text-align:left; }
       .px-note-email summary::-webkit-details-marker { display:none; }
+      .px-note-email-heading { display:flex; align-items:flex-start; gap:8px; min-width:0; }
+      .px-note-email-icon { flex:none; color:${EMAIL_NOTE_COLOR}; font:28px/1 Arial,sans-serif; }
+      .px-note-email-kind { display:block; font:500 11px/16px Arial,sans-serif; }
       .px-note-email-symbol { display:inline-flex; align-items:center; justify-content:center; flex:none; width:24px; height:24px;
         border-radius:4px; color:#fff; background:#1e40af; font:bold 16px Arial; }
       .px-note-email-symbol::before { content:"+"; }
@@ -112,7 +123,8 @@ export function installReportNoteControls(
     }
     const email = emails?.[number]
     const heading = headings?.[number]
-    const existingText = cell.innerText.trim().replace(/\s+/g, " ")
+    const renderedText = cell.querySelector<HTMLElement>("[data-px-email-note-text]")
+    const existingText = (renderedText ?? cell).innerText.trim().replace(/\s+/g, " ")
     const manual = heading && (existingText === heading.original || existingText.startsWith(`${heading.original} `)) ? heading : undefined
     if ((email || manual) && !cell.querySelector(".px-note-email")) {
       const details = document.createElement("details")
@@ -120,10 +132,22 @@ export function installReportNoteControls(
       const summary = document.createElement("summary")
       const title = document.createElement("strong")
       title.textContent = email?.title ?? manual?.title ?? ""
+      const headingLayout = document.createElement("span")
+      headingLayout.className = "px-note-email-heading"
+      const titleBlock = document.createElement("span")
+      titleBlock.append(title)
+      const kind = emailSubjectKind(email?.subject ?? "") ?? emailNoteTitleKind(manual?.original ?? title.textContent)
+      if (kind) {
+        const label = document.createElement("span")
+        label.className = "px-note-email-kind"
+        label.textContent = kind
+        titleBlock.append(label)
+      }
+      headingLayout.append(reportEmailIcon(document), titleBlock)
       const symbol = document.createElement("span")
       symbol.className = "px-note-email-symbol"
       symbol.setAttribute("aria-label", "Hap detajet e shënimit")
-      summary.append(title, symbol)
+      summary.append(headingLayout, symbol)
       const body = document.createElement("div")
       body.className = "px-note-email-body"
       body.tabIndex = 0
@@ -150,6 +174,18 @@ export function installReportNoteControls(
       }
       details.append(body)
       cell.replaceChildren(details)
+    } else if (!renderedText && !cell.querySelector(".px-note-email") && isEmailNoteText(existingText)) {
+      const noteText = document.createElement("div")
+      noteText.dataset.pxEmailNoteText = "true"
+      noteText.append(...Array.from(cell.childNodes))
+      cell.append(reportEmailIcon(document), noteText)
+      const kind = emailNoteTitleKind(existingText)
+      if (kind) {
+        const label = document.createElement("span")
+        label.className = "px-note-email-kind"
+        label.textContent = kind
+        cell.append(label)
+      }
     }
     if (noteId && actions) {
       let layout = cell.querySelector<HTMLDivElement>(":scope > .px-note-row-layout")

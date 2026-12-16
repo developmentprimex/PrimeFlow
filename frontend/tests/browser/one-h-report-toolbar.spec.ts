@@ -344,7 +344,7 @@ test("PX Notes expands the saved summary and opens the original email separately
   const user = { id: "note-test-admin", full_name: "Notes admin", email: "admin@example.test", role: "ADMIN", is_active: true }
   const originalEmailUrl = "https://outlook.office.com/mail/deeplink/read/test"
   const manualEmailUrl = "https://mail.yandex.com/#message/123"
-  const email = { id: "px-mail", title: "EM IT: 10:00", subject: "Porosia", sender: "Drita <drita@example.test>", summary: "Klienti kërkon konfirmim.\n1) Verifiko porosinë.", original_email_url: originalEmailUrl,
+  const email = { id: "px-mail", title: "EM IT: 10:00", subject: "FW: Porosia", sender: "Drita <drita@example.test>", summary: "Klienti kërkon konfirmim.\n1) Verifiko porosinë.", original_email_url: originalEmailUrl,
     mailbox: "it@forestdream.de", internet_message_id: "<porosia+1@example.test>" }
   const timestamp = new Date().toISOString()
   const note = { status: "OPEN", note_type: "GA", created_at: timestamp, start_date: timestamp, updated_at: timestamp, attachments: [] }
@@ -370,12 +370,30 @@ test("PX Notes expands the saved summary and opens the original email separately
   })
 
   await page.goto("/ga-ka-notes")
-  await expect(page.getByText("Ordinary PX note", { exact: true })).toBeVisible()
+  const ordinaryNote = page.getByRole("row").filter({ hasText: "Ordinary PX note" })
+  await expect(ordinaryNote).toBeVisible()
+  await expect(ordinaryNote.getByRole("img", { name: "Email", exact: true })).toHaveCount(0)
+  for (const title of [email.title, "EM GA: 08:00 STD-STAUD"]) {
+    const row = page.getByRole("row").filter({ hasText: title })
+    const icon = row.getByRole("img", { name: "Email", exact: true })
+    await expect(icon).toBeVisible()
+    await expect(icon).toHaveCSS("width", "36px")
+    await expect(icon).toHaveCSS("color", "rgb(20, 83, 45)")
+    const iconBox = (await icon.boundingBox())!
+    const titleBox = (await row.getByText(title, { exact: true }).boundingBox())!
+    const cellBox = (await row.getByRole("cell").nth(1).boundingBox())!
+    expect(Math.abs(iconBox.y - cellBox.y - 8)).toBeLessThanOrEqual(1)
+    expect(Math.abs(iconBox.x - cellBox.x - 8)).toBeLessThanOrEqual(1)
+    expect(iconBox.y + iconBox.height).toBeLessThanOrEqual(titleBox.y)
+  }
   await page.getByRole("combobox", { name: "Content" }).click()
   await page.getByRole("option", { name: "Emails", exact: true }).click()
   await expect(page.getByText("Ordinary PX note", { exact: true })).toBeHidden()
   const content = page.locator("#ga-note-content-px-mail")
   await expect(content).toContainText(email.title)
+  const forwardLabel = content.locator("summary strong + span")
+  await expect(forwardLabel).toHaveText("Forward")
+  await expect(forwardLabel).toHaveCSS("display", "block")
   await expect(content.getByText(email.subject, { exact: false })).toBeHidden()
   await expect(content.getByText(email.sender, { exact: false })).toBeHidden()
   await expect(page.getByText("Saved original email", { exact: true })).toBeHidden()
@@ -928,7 +946,7 @@ for (const reportName of ["morning-report", "after-break-report", "tomorrow-prin
     const fixture = pxNoteReportFixtures()
     const reportDay = "2026-11-23"
     const originalUrl = "https://outlook.office.com/mail/deeplink/read/test"
-    const importedEmail = { id: "imported-note", title: "EM IT: 08:00 POROSIA", subject: "Porosia", sender: "Klienti",
+    const importedEmail = { id: "imported-note", title: "EM IT: 08:00 POROSIA", subject: "RE: Porosia", sender: "Klienti",
       summary: "Klienti kërkon konfirmim.\n1) Verifiko porosinë.", original_email_url: originalUrl }
     const user = { id: "22222222-2222-4222-8222-222222222222", full_name: "Test owner", email: "owner@example.com", role: reportName === "morning-report" ? "ADMIN" : "STAFF", is_active: true }
     const noteAttachments = {
@@ -1014,6 +1032,9 @@ for (const reportName of ["morning-report", "after-break-report", "tomorrow-prin
     await expect(emailNote.getByText("Kontrollo dokumentet.")).toBeVisible()
     await expect(emailNote.getByRole("link", { name: "Hap emailin origjinal" })).toHaveAttribute("href", originalUrl)
     const importedNote = notes.locator("tr").filter({ hasText: importedEmail.title }).last()
+    await expect(emailNote.getByRole("img", { name: "Email", exact: true })).toBeVisible()
+    await expect(importedNote.getByRole("img", { name: "Email", exact: true })).toBeVisible()
+    await expect(importedNote.locator("summary strong + span")).toHaveText("Reply")
     if (reportName !== "tomorrow-print-report") await expectActionsBesideNoteToggle(importedNote)
     const importedDetails = importedNote.getByLabel("Detajet e shënimit", { exact: true })
     await expect(importedDetails).toBeHidden()
@@ -1125,7 +1146,7 @@ test("M1 PIKAT closes its PX Note by source ID", async ({ page }) => {
   await expect(page.getByRole("dialog", { name: "Edit Note" })).toHaveCount(0)
 })
 
-function printFixture(legacy: boolean) {
+function printFixture(legacy: boolean, emailTask: boolean) {
   const python = process.env.ONE_H_FILTER_PYTHON || path.join(backend, process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python")
   return JSON.parse(execFileSync(python, ["-c", `
 import json, re, uuid
@@ -1133,8 +1154,10 @@ from datetime import date
 from app.services.tomorrow_print_report import _html_table
 ids=[str(uuid.uuid4()) for _ in range(8)]
 items=[dict(task_id=value,title='EF: Task '+str(index),start_date='2026-10-23',due_date='2026-10-26',status='DONE' if index==6 else 'TODO') for index,value in enumerate(ids)]
+${emailTask ? "items[0].update(title='LH: EM IT: 08:00 FW: BITTE DROP WF', assignees=['Luan Hoxha'])" : ""}
 table=_html_table([('1H 10:00',items[:7],False),('P: GA',items[7:],True)],report_date=date(2026,10,23))
 ${legacy ? "table=re.sub(r' data-task-status=\"[^\"]*\"', '', table)" : ""}
+${legacy && emailTask ? "table=re.sub(r'<span data-task-email-icon=.*?</span>', '', table)" : ""}
 summary=dict(report_date='2026-10-23',captured_at='2026-10-23T11:00:00Z',active_slot='11:00',
              active_interval=dict(start='10:00',end='11:00'),intervals={},
              tasks={value:{'11:00':2 if index==0 else 0} for index,value in enumerate(ids)})
@@ -1144,9 +1167,9 @@ print(json.dumps(dict(html='<html><body>'+table+'</body></html>',done_id=ids[6],
 }
 
 async function openPrintReport(page: Page, {
-  legacy = false, today = true, live = false, embedded = false, ga = false,
+  legacy = false, today = true, live = false, embedded = false, ga = false, emailTask = false,
 } = {}) {
-  const fixture = printFixture(legacy)
+  const fixture = printFixture(legacy, emailTask)
   if (live) {
     fixture.html = fixture.html.replace("<body>", '<body><div style="height:1800px"></div>')
       .replace("</body>", '<div style="height:900px"></div></body>')
@@ -1173,6 +1196,19 @@ async function openPrintReport(page: Page, {
   const frame = page.frameLocator('iframe[title$="generated email"]')
   await expect(frame.locator('td[data-task-id]:visible')).toHaveCount(8)
   return { frame, fixture }
+}
+
+for (const legacy of [true, false]) {
+  test(`SHTYPI ${legacy ? "Today saved" : "Tomorrow generated"} shows the envelope on an email task card`, async ({ page }) => {
+    const { frame, fixture } = await openPrintReport(page, { legacy, today: legacy, emailTask: true })
+    expect(fixture.html.includes("data-task-email-icon")).toBe(!legacy)
+    const card = frame.locator("td[data-task-id]").filter({ hasText: "BITTE DROP WF" })
+    await expect(card.getByRole("img", { name: "Email", exact: true })).toHaveCount(1)
+    await expect(card.getByRole("img", { name: "Email", exact: true })).toBeVisible()
+    await expect(card.getByRole("img", { name: "Email", exact: true })).toHaveCSS("width", "44px")
+    await expect(card.getByRole("img", { name: "Email", exact: true })).toHaveCSS("background-color", "rgb(20, 83, 45)")
+    await expect(frame.locator("td[data-task-id]").filter({ hasText: "Task 1" }).getByRole("img", { name: "Email" })).toHaveCount(0)
+  })
 }
 
 function report(slot = "11:00", empty = false, embedded = false, shared = false, done = false, discord = false) {

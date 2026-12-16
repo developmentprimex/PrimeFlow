@@ -1,6 +1,7 @@
 import { formatDateDMY, formatDateTimeDMY } from "@/lib/dates"
+import { EMAIL_NOTE_COLOR, EMAIL_NOTE_GLYPH } from "@/components/note-email-preview"
 
-export type ShortPlanOutputItem = { text: string; fill?: string; text_color?: string }
+export type ShortPlanOutputItem = { text: string; fill?: string; text_color?: string; email_note?: boolean }
 export type ShortPlanOutputSection = {
   name: string
   status?: string
@@ -98,6 +99,12 @@ export function printShortPlan({ week, weekEnd, author, status, sections }: Shor
           for (const item of entries) {
             const node = doc.createElement("p")
             node.textContent = item.text
+            if (item.email_note) {
+              const envelope = doc.createElement("span")
+              envelope.style.cssText = `display:block;color:${EMAIL_NOTE_COLOR};font-size:16px;line-height:1`
+              envelope.textContent = EMAIL_NOTE_GLYPH
+              node.prepend(envelope)
+            }
             if (item.fill) node.style.backgroundColor = `#${item.fill}`
             if (item.text_color) node.style.color = `#${item.text_color}`
             cell.append(node)
@@ -176,7 +183,7 @@ export function createShortPlanPng({ week, weekEnd, status, sections }: ShortPla
       context.font = "15px Arial"
       const measuredRows = [header, ...rows].map((cells) => {
         const entries = cells.map((items, column) => items.map((item) => ({
-          ...item, lines: wrapCanvasText(context, item.text, widths[column] - 20),
+          ...item, lines: [...(item.email_note ? [EMAIL_NOTE_GLYPH] : []), ...wrapCanvasText(context, item.text, widths[column] - 20)],
         })))
         const height = Math.max(32, ...entries.map((items) => items.reduce((sum, item) => sum + item.lines.length * lineHeight + 6, 8)))
         return { entries, height }
@@ -219,8 +226,10 @@ export function createShortPlanPng({ week, weekEnd, status, sections }: ShortPla
             context.fillStyle = `#${item.fill}`
             context.fillRect(left + 4, y, cellWidth - 8, itemHeight)
           }
-          context.fillStyle = item.text_color ? `#${item.text_color}` : "#111827"
-          item.lines.forEach((line, index) => context.fillText(line, left + 10, y + 3 + lineHeight * index))
+          item.lines.forEach((line, index) => {
+            context.fillStyle = item.email_note && index === 0 ? EMAIL_NOTE_COLOR : item.text_color ? `#${item.text_color}` : "#111827"
+            context.fillText(line, left + 10, y + 3 + lineHeight * index)
+          })
           y += itemHeight + 1
         }
         left += cellWidth

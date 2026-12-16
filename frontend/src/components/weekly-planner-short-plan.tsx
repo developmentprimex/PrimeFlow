@@ -1,5 +1,7 @@
 "use client"
 
+import { EmailNoteTitle, emailNoteTitleKind, isEmailNoteText } from "@/components/note-email-preview"
+
 import { formatTaskProducts, taskProductLabel, useWeeklyPlannerProductLabels, type ProductMetrics } from "@/lib/weekly-planner-task-products"
 
 import Link from "next/link"
@@ -488,8 +490,10 @@ function shortTaskOutput(entry: PlacedTask, products?: string, print?: { week: s
     markerAssignment?.due_date && `Afati ${dateFormat.format(new Date(markerAssignment.due_date))}`,
   ].filter(Boolean)
   const heading = shortTaskHeading(task)
+  const emailNote = task.is_note && isEmailNoteText(heading)
   return {
-    text: [print ? `${print.number}. ${heading}` : heading, details.join(" · ")].filter(Boolean).join("\n"),
+    text: [print ? `${print.number}. ${heading}` : heading, emailNote && emailNoteTitleKind(heading), details.join(" · ")].filter(Boolean).join("\n"),
+    email_note: emailNote || undefined,
     text_color: entry.repeated ? "9CA3AF" : undefined,
     fill: task.is_note ? "E0F2FE"
       : print && status === "PAUSED" ? outputStatusFills.PAUSED
@@ -549,7 +553,8 @@ function ShortCard({ entry, products, busy, onRemove, showOwner = false,
         <div className="flex items-start justify-between gap-1">
           <Link draggable={false} className="short-task-text min-w-0 text-sm font-bold leading-tight [overflow-wrap:anywhere] hover:underline" title={heading}
             href={isPxNote ? noteHref : task.is_note ? `/next-week-plan#ga-note-content-${task.reference_id}` : `/tasks/${taskId}`}>
-            {heading}{isPxNote && noteSchedule && <span className="ml-1 text-xs font-normal">· {noteSchedule}</span>}
+            {task.is_note && isEmailNoteText(heading) ? <EmailNoteTitle title={heading} kind={emailNoteTitleKind(heading)} /> : heading}
+            {isPxNote && noteSchedule && <span className="ml-1 text-xs font-normal">· {noteSchedule}</span>}
           </Link>
           {onRemove && <button type="button" className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-black/10 focus-visible:outline focus-visible:outline-2 disabled:cursor-default disabled:opacity-50 dark:hover:bg-white/15"
             aria-label={`${moveTarget?.slot ? "Hiqe nga kjo qelizë" : "Hiqe nga plani Short"}: ${heading}`}
@@ -723,7 +728,11 @@ export function ShortTaskPicker({ week, linking = false, busy = false, revision 
                 {results.map((task) => (
                   <li key={selectionKey(task)} className="flex items-center gap-2 py-2">
                     <div className="min-w-0 flex-1 break-words">
-                      <p className="text-sm font-medium">{getPlainMarkedText(task.title)}</p>
+                      <p className="text-sm font-medium">
+                        {task.is_note && isEmailNoteText(task.title)
+                          ? <EmailNoteTitle title={getPlainMarkedText(task.title)} kind={emailNoteTitleKind(task.title)} />
+                          : getPlainMarkedText(task.title)}
+                      </p>
                       <p className="text-xs text-muted-foreground">{[task.project_title, ...task.assignments.map((entry) => entry.name)].filter(Boolean).join(" · ")}</p>
                     </div>
                     <Button type="button" size="sm" variant="outline"
@@ -1574,7 +1583,9 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
                       This Week{note.needsPlacement ? " · Pa vendosje" : note.placed ? " · Në plan" : ""}
                     </span>}
                     <Link href={`/next-week-plan#ga-note-content-${note.id}`} draggable={false}
-                      className="font-medium [overflow-wrap:anywhere] hover:underline">{note.label}</Link>
+                      className="font-medium [overflow-wrap:anywhere] hover:underline">
+                      {isEmailNoteText(note.label) ? <EmailNoteTitle title={note.label} kind={emailNoteTitleKind(note.label)} /> : note.label}
+                    </Link>
                   </div>
                   {!readOnly && <button type="button" disabled={pending !== null} className={cn("rounded p-1 hover:bg-muted",
                     note.needsPlacement && "bg-red-100 text-red-900 hover:bg-red-200 dark:bg-red-900 dark:text-red-100 dark:hover:bg-red-800")}
@@ -1634,7 +1645,11 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Vendos shënimin në plan</DialogTitle>
-            <DialogDescription>{notePlacement.note.label}</DialogDescription>
+            <DialogDescription>
+              {isEmailNoteText(notePlacement.note.label)
+                ? <EmailNoteTitle title={notePlacement.note.label} kind={emailNoteTitleKind(notePlacement.note.label)} />
+                : notePlacement.note.label}
+            </DialogDescription>
           </DialogHeader>
           <select aria-label="Personi" value={notePlacement.ownerId} disabled={pending !== null}
             className="rounded-md border border-input bg-background p-2 text-sm"

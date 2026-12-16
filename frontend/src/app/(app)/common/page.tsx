@@ -2,6 +2,7 @@
 
 import { departmentRank, OTHER_DEPARTMENT_RANK } from "@/lib/department-name"
 import { titleHasEightAmIndicator as hasEightAmIndicator } from "@/lib/task-title-rules"
+import { EMAIL_NOTE_GLYPH, EMAIL_TASK_ICON_STYLE, EmailTaskMarker, emailTaskHeading } from "@/components/note-email-preview"
 import { taskMarkerLabel, splitTaskMarkers, type TaskMarkerValue } from "@/lib/task-markers"
 
 import * as React from "react"
@@ -5802,7 +5803,9 @@ export default function CommonViewPage() {
                 const startToday = !isMeetingTable && isCommonTaskStartToday(item as PrintTask, targetIso)
                 const content = isMeetingTable
                   ? `${taskNumber}. ${escapePrintHtml(title)}`
-                  : `${taskBadges}${markerComment}<span class="print-task-title">${taskNumber}. ${commonPrintTitleHtml(title)}</span>`
+                  : `${taskBadges}${markerComment}${emailTaskHeading(title)
+                    ? `<span role="img" aria-label="Email" style="${EMAIL_TASK_ICON_STYLE}">${EMAIL_NOTE_GLYPH}</span>`
+                    : ""}<span class="print-task-title">${taskNumber}. ${commonPrintTitleHtml(title)}</span>`
                 return `<td class="${isMeetingTable ? "print-meeting-cell" : `print-task-cell${startToday ? " has-start-today" : ""}`}"><div>${content}</div>${isMeetingTable ? "" : printTaskDatesHtml(item as PrintTask)}</td>`
               }).join("")
               const rowHeaders =
@@ -17242,6 +17245,7 @@ export default function CommonViewPage() {
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
                                     <span className="whitespace-pre-line">
+                                      <EmailTaskMarker title={getPlainMarkedText(e.title)} />
                                       {renderWfcText(commonPrintTaskTitle(e))}
                                     </span>
                                     {e.mira_dictation_source && <span className="text-xs text-muted-foreground">{miraDictationLabel(e.mira_dictation_source)}</span>}
@@ -17317,7 +17321,7 @@ export default function CommonViewPage() {
                                   {renderCommonTaskStatusIndicator(e)}
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
-                                    <span>{renderWfcText(commonPrintTitleLine(e.title))}</span>
+                                    <span><EmailTaskMarker title={getPlainMarkedText(e.title)} />{renderWfcText(commonPrintTitleLine(e.title))}</span>
                                     {renderTaskProducts(e, iso)}
                                   </span>
                                 </span>
@@ -17366,7 +17370,7 @@ export default function CommonViewPage() {
                                   {renderCommonTaskStatusIndicator(e, true)}
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
-                                    <span className="week-table-personal-task-title">{renderWfcText(commonPrintTitleLine(e.title))}</span>
+                                    <span className="week-table-personal-task-title"><EmailTaskMarker title={getPlainMarkedText(e.title)} />{renderWfcText(commonPrintTitleLine(e.title))}</span>
                                     {renderTaskProducts(e, iso)}
                                   </span>
                                 </span>
@@ -18156,6 +18160,7 @@ export default function CommonViewPage() {
                                           `${cell.title}${cell.meetingTimeLabel ? ` ${cell.meetingTimeLabel}` : ""}`,
                                         )}
                                       </span>
+                                      {isFastTaskRowId(row.id) && <EmailTaskMarker title={getPlainMarkedText(cell.title)} />}
                                       <span
                                         className={[
                                           "swimlane-title-text",

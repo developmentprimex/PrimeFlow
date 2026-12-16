@@ -16,6 +16,7 @@ import { useAuth } from "@/lib/auth"
 import { useMarkerComments } from "@/components/marker-comments-context"
 import { saveTaskMarkerComment } from "@/lib/task-marker-updates"
 import { installReportNoteControls, ReportNoteAttachmentDialog, type ReportNoteAttachment, type ReportNoteAttachments } from "@/components/report-note-attachments"
+import { EMAIL_NOTE_GLYPH, EMAIL_TASK_ICON_STYLE, emailTaskHeading } from "@/components/note-email-preview"
 import type { NoteEmailHeadings, NoteEmailPreviews } from "@/lib/types"
 import { isReportTaskDone, reportTaskUsers, reportSummaryUser, reportUserOptions, reportPlannerUserOrder, isReportSummaryTask, collapseEmptyReportTaskRows } from "@/lib/one-h-report-users"
 import { applyTaskStrikeBadges, taskHasStrikes, reportActivityTotals, type OneHStrikeSummary } from "@/lib/one-h-strikes"
@@ -1194,6 +1195,21 @@ export function PrintReportPage({
           syncPreviewCommentAttention()
           setupPreviewFilters()
           const document = previewFrameRef.current?.contentDocument
+          document?.querySelectorAll<HTMLElement>("[data-task-title-text]").forEach((title) => {
+            const savedIcon = title.parentElement?.querySelector<HTMLElement>("[data-task-email-icon]")
+            if (savedIcon) {
+              savedIcon.style.cssText = EMAIL_TASK_ICON_STYLE
+              return
+            }
+            if (!emailTaskHeading(title.textContent ?? "")) return
+            const icon = title.ownerDocument.createElement("span")
+            icon.dataset.taskEmailIcon = "true"
+            icon.setAttribute("role", "img")
+            icon.setAttribute("aria-label", "Email")
+            icon.style.cssText = EMAIL_TASK_ICON_STYLE
+            icon.textContent = EMAIL_NOTE_GLYPH
+            title.before(icon)
+          })
           if (today && document) applyTaskStrikeBadges(document, preview.one_h_strikes)
           if (!today) installReportNoteControls(document, preview.note_attachments, setNoteFiles, preview.note_emails, preview.note_email_headings)
         }}

@@ -30,6 +30,18 @@ def test_bz_title_addition_preserves_the_heading_and_existing_content():
     )
 
 
+def test_email_note_title_keeps_the_mira_addition_and_can_keep_per_task_com():
+    from app.api.routers.ga_notes import _title_for_note_task
+
+    addition = "[[added]]Mira BZ · Shto afatin.[[/added]]"
+    content = f"EM INFO PX: 08:00 POROSIA\n{addition}\nPërshkrimi i emailit"
+    title = _title_for_note_task(SimpleNamespace(), content)
+    assert title == f"EM INFO PX: 08:00 POROSIA\n{addition}"
+    assert preserve_title_comment_block("Titulli\nCOM: Koment personal", title) == (
+        f"EM INFO PX: 08:00 POROSIA\nCOM: Koment personal\n{addition}"
+    )
+
+
 def test_comment_updates_and_removal_preserve_other_com_notes():
     content = "Task\nCOM: Old\n\nCOM: Separate manual note\nDetails"
     updated = update_comment_in_title(content, "Old", "New")

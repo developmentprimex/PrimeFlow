@@ -14,7 +14,9 @@ from app.models.audit_log import AuditLog
 from app.models.checklist import Checklist
 from app.models.checklist_item import ChecklistItem
 from app.models.discord_voice_meeting import DiscordVoiceSegment
+from app.models.ga_note import GaNote
 from app.models.mira_bz_followup import MiraBzChecks, MiraBzRun
+from app.models.plan_note import PlanNote
 from app.models.task import Task
 from app.models.task_assignee import TaskAssignee
 from app.models.task_user_comment import TaskUserComment
@@ -23,7 +25,7 @@ from app.services.audit import add_audit_log
 from app.services import mira_task_comments as comments, task_reporting_choices
 from app.services.note_markup import NOTE_MARK_TOKEN_RE
 from app.services.primeflow_report import report_timezone
-from app.services.task_marker_comment_title import insert_below_title_comments
+from app.services.task_marker_comment_title import insert_below_title_comments, mira_bz_title_lines
 
 
 EXTRACT = """Ti je Mira. Përgatit një raport të thjeshtë në shqip për takimin.
@@ -322,25 +324,56 @@ async def accept_proposal(db, meeting_id, index, task_id, segment_id, proposal, 
     if any(point.get(key) != value for key, value in accepted.items()) or not text:
         raise HTTPException(409, "Propozimi ka ndryshuar. Rifresko raportin.")
 
-    permitted = await db.scalar(select(Task.id).where(
+    task = await db.scalar(select(Task).where(
         Task.id == task_id, comments.task_scope(meeting, user),
     ))
-    if not permitted:
+    if task is None:
         raise HTTPException(404, "Detyra nuk është e disponueshme për këtë takim.")
-    task, _ = await task_reporting_choices.lock_task_group(db, task_id)
+    source = None
+    # Source-note edits lock the note before updating its linked task copies.
+    if task.ga_note_origin_id:
+        model, source_id = GaNote, task.ga_note_origin_id
+    elif task.plan_note_origin_id:
+        model, source_id = PlanNote, task.plan_note_origin_id
+    else:
+        model, source_id = None, None
+    if model is not None:
+        source = await db.scalar(select(model).where(model.id == source_id).with_for_update()
+                                 .execution_options(populate_existing=True))
+        if source is None:
+            raise HTTPException(409, "Shënimi burimor nuk është më i disponueshëm.")
+        if isinstance(source, GaNote) and source.knowledge_type in ("PROMPT", "DEFINITION", "REGULATION"):
+            raise HTTPException(409, "Ky shënim Knowledge nuk mbështet shtimin e një plotësimi në titull.")
+    else:
+        task, _ = await task_reporting_choices.lock_task_group(db, task_id)
     existing = await db.scalar(proposal_approvals(meeting_id).where(AuditLog.after == accepted).limit(1))
     if existing:
         return accepted
 
     add_audit_log(db=db, actor_user_id=user.id, entity_type="mira_bz_meeting", entity_id=meeting_id,
                   action="ACCEPT_PROPOSAL", after=accepted)
-    await update_task_in_session(
-        task_id, TaskUpdate(
-            title=insert_below_title_comments(task.title, f"[[added]]Mira BZ · {' '.join(text.split())}[[/added]]"),
-            expected_title=task.title,
-        ),
-        db, user, return_dto=False,
-    )
+    addition = f"[[added]]Mira BZ · {' '.join(text.split())}[[/added]]"
+    if source is not None:
+        content = source.content
+        if addition not in mira_bz_title_lines(content):
+            content = insert_below_title_comments(content, addition)
+        if isinstance(source, GaNote):
+            from app.api.routers.ga_notes import update_ga_note_in_session
+            from app.schemas.ga_note import GaNoteUpdate
+
+            await update_ga_note_in_session(source.id, GaNoteUpdate(content=content), db, user,
+                                            preserve_task_comments=True)
+        else:
+            from app.api.routers.plan_notes import update_plan_note_in_session
+            from app.schemas.plan_note import PlanNoteUpdate
+
+            await update_plan_note_in_session(source.id, PlanNoteUpdate(content=content), db, user,
+                                              preserve_task_comments=True)
+    else:
+        await update_task_in_session(
+            task_id, TaskUpdate(title=insert_below_title_comments(task.title, addition), expected_title=task.title),
+            db, user, return_dto=False,
+        )
     return accepted
 
 

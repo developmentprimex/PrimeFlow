@@ -14,6 +14,7 @@ from functools import lru_cache
 from typing import Any
 
 from app.services.report_rich_text import wrapped_runs
+from app.services.px_note_email import EMAIL_NOTE_ICON, draw_email_note_icon
 
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 GREEN, GREEN_TEXT = "#dcfce7", "#14532d"
@@ -240,6 +241,9 @@ def render_docx(report: dict, *, blocks: list[dict] | None = None) -> bytes:
                 for item in runs:
                     rich_run = paragraph.add_run(item["text"])
                     font(rich_run, bold=bold, color=item.get("color", color))
+                    if item["text"].startswith(EMAIL_NOTE_ICON):
+                        rich_run.font.name = "Segoe UI Symbol"
+                        rich_run.font.size = Pt(16)
                     rich_run.font.strike = bool(item.get("strike"))
                     if item.get("fill"):
                         shade(rich_run._element.get_or_add_rPr(), item["fill"])
@@ -395,6 +399,10 @@ def render_png(report: dict, *, blocks: list[dict] | None = None) -> bytes:
                     if cell.get("rich_lines") is not None:
                         run_x = x + 6
                         for item in cell["rich_lines"][index]:
+                            if item["text"] == EMAIL_NOTE_ICON:
+                                draw_email_note_icon(draw, run_x, text_y)
+                                run_x += 20
+                                continue
                             run_width = draw.textlength(item["text"], font=cell["font"])
                             if item.get("fill"):
                                 draw.rectangle((run_x, text_y, run_x + run_width, text_y + 22), fill=item["fill"])

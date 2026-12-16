@@ -378,9 +378,15 @@ async def update_plan_note(
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
 ) -> PlanNoteOut:
+    return await update_plan_note_in_session(note_id, payload, db, user)
+
+
+async def update_plan_note_in_session(note_id, payload, db, user, *, preserve_task_comments=False):
+    from app.services.task_marker_comment_title import preserve_title_comment_block
+
     query = select(PlanNote).where(PlanNote.id == note_id)
-    if payload.comment_review_date is not None or payload.model_fields_set & {"planning_brief", "review_week", "next_week"}:
-        query = query.with_for_update()
+    if payload.comment_review_date is not None or payload.model_fields_set & {"content", "planning_brief", "review_week", "next_week"}:
+        query = query.with_for_update().execution_options(populate_existing=True)
     note = (await db.execute(query)).scalar_one_or_none()
     if note is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan note not found")
@@ -482,7 +488,7 @@ async def update_plan_note(
                 )
             )
 
-    if "content" in update_data and update_data["content"] != old_content:
+    if "content" in update_data and (update_data["content"] != old_content or preserve_task_comments):
         new_task_title = _plan_note_task_title(note.content)
         old_default_description = _plan_note_default_task_description(old_content)
         new_default_description = _plan_note_default_task_description(note.content)
@@ -492,13 +498,14 @@ async def update_plan_note(
         ).scalars().all()
 
         for task in linked_tasks:
-            task.title = new_task_title
+            previous_title = task.title
+            task.title = preserve_title_comment_block(previous_title, new_task_title) if preserve_task_comments else new_task_title
             record_title_strike_events(
                 db,
                 task_id=task.id,
                 actor_user_id=user.id,
-                before_title=old_content,
-                after_title=note.content,
+                before_title=previous_title if preserve_task_comments else old_content,
+                after_title=task.title if preserve_task_comments else note.content,
             )
             if task.description == old_default_description:
                 task.description = new_default_description

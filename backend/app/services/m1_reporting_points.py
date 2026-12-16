@@ -24,7 +24,8 @@ from app.models.enums import CommonCategory, GaNoteStatus
 from app.models.ga_note import GaNote
 from app.services.gmail_px_notes import GMAIL_NOTE_ORIGIN, sync_gmail_px_notes
 from app.services.px_note_email import (
-    email_preview, email_preview_text, is_discord_mention_email, is_discord_mention_note, is_email_note_content,
+    EMAIL_NOTE_COLOR, EMAIL_NOTE_ICON, email_note_html, email_note_kind, email_preview, email_preview_text,
+    is_discord_mention_email, is_discord_mention_note, is_email_note_content,
 )
 from app.models.plan_note import PlanNote
 from app.models.m1_reporting_points import M1ReportingPointsReport
@@ -530,6 +531,9 @@ def _table_rows(report: dict, key: str) -> list[list[dict]]:
             runs = marked_note_runs(row.get("content"))
             rendered[-1][2]["text"] = "".join(run["text"] for run in runs) or "-"
             rendered[-1][2]["runs"] = runs
+        if key == "notes" and ((preview := row.get("email_preview")) or is_email_note_content(row.get("content"))):
+            note_cell = rendered[-1][2]
+            note_cell["email_kind"] = email_note_kind(note_cell["text"], (preview or {}).get("subject", ""))
     return rendered
 
 
@@ -615,7 +619,8 @@ def render_html(report: dict) -> str:
     def cell_value(cell):
         if cell.get("delivery"):
             return m3.delivery_details_html(cell["delivery"])
-        return runs_html(cell["runs"]) if cell.get("runs") else html.escape(cell["text"]).replace("\n", "<br>")
+        rendered = runs_html(cell["runs"]) if cell.get("runs") else html.escape(cell["text"]).replace("\n", "<br>")
+        return email_note_html(cell["text"], rendered, is_email=True, kind=cell["email_kind"]) if "email_kind" in cell else rendered
 
     parts = ["<!doctype html><html><head><meta charset='utf-8'></head><body style='font-family:Arial,sans-serif;color:#0f172a'>"]
     for block in export_blocks(report):
@@ -648,6 +653,15 @@ def report_attachments(report: dict):
     from app.services.m3_reporting_points_attachments import render_docx, render_png, DOCX_MIME
     from app.services.reporting_points_excel import render_xlsx, XLSX_MIME
     blocks = export_blocks(report)
+    for block in blocks:
+        for row in block.get("rows", []):
+            for cell in row:
+                if "email_kind" in cell:
+                    runs = [{"text": EMAIL_NOTE_ICON + "\n", "color": EMAIL_NOTE_COLOR}, *(cell.get("runs") or [{"text": cell["text"]}])]
+                    if cell["email_kind"]:
+                        runs.append({"text": "\n" + cell["email_kind"]})
+                    cell["runs"] = runs
+                    cell["text"] = "".join(run["text"] for run in runs)
     stem = f"pikat_m1_{report['report_date']}"
     png = render_png(report, blocks=blocks)
     return [(stem + ".docx", render_docx(report, blocks=blocks), DOCX_MIME),

@@ -58,6 +58,7 @@ import { updateTaskMarkersInTree, useTaskMarkerUpdates } from "@/lib/task-marker
 import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { WeeklyPlanPerformanceView, type WeeklyPlanPerformanceResponse } from "@/components/weekly-plan-performance-view"
 import type { Department, GaNote, Project, Task, UserLookup } from "@/lib/types"
+import { EmailNoteTitle, emailNoteTitleKind, emailSubjectKind, isEmailNoteText, splitManualEmailNote } from "@/components/note-email-preview"
 import { dateObject } from "@/lib/weekly-planner-short-date"
 import { taskDateKey as budapestTaskDateKey, taskDatePeriod, taskPeriodDate, type TaskDatePeriod } from "@/lib/task-calendar-date"
 
@@ -3730,6 +3731,9 @@ export default function WeeklyPlannerPage() {
   const renderPlanningTaskCard = (task: Task) => {
     const planned = isTaskPlannedForWeek(task, plannerWeekStart, plannerWeekEnd)
     const note = task.ga_note_origin_id ? planningNoteById.get(task.ga_note_origin_id) : null
+    const emailTitle = note?.email_preview?.title ?? (note?.content && isEmailNoteText(note.content)
+      ? splitManualEmailNote(note.content)?.title ?? note.content.trim().split(/\r?\n/, 1)[0]
+      : null)
     const project = task.project_id ? planningProjectById.get(task.project_id) : null
     const dept = task.department_id ? planningDepartmentById.get(task.department_id) : null
     const source = taskSourceLabel(task)
@@ -3774,8 +3778,13 @@ export default function WeeklyPlannerPage() {
         </div>
 
         {note?.content ? (
-          <div className="mt-2 line-clamp-2 rounded-md border border-blue-100 bg-blue-50 px-2 py-1 text-xs text-blue-900">
-            Source note: {note.content}
+          <div className={`mt-2 rounded-md border border-blue-100 bg-blue-50 px-2 py-1 text-xs text-blue-900 ${emailTitle ? "" : "line-clamp-2"}`}>
+            {emailTitle
+              ? <>
+                <EmailNoteTitle title={emailTitle} kind={emailSubjectKind(note.email_preview?.subject ?? "") ?? emailNoteTitleKind(emailTitle)} />
+                <span className="line-clamp-2">{note.content.trimStart().split(/\r?\n/).slice(1).join(" ")}</span>
+              </>
+              : <>Source note: {note.content}</>}
           </div>
         ) : null}
 

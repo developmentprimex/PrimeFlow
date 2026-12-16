@@ -559,6 +559,20 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   në M1, M2 Post-Break, M1 PIKAT, 1H Reports, SHTYPI Tomorrow, Excel të PX Notes
   dhe përjashtimin nga API-ja publike. Tabela burimore shfaqet në ekranin e M1.
 
+- Zarfi jeshil identifikon shënimet nga emaili në PX Notes, PX JAV, burimin te
+  Weekly Planner, Weekly Planner Short dhe shënimet manuale që shfaqen në Watch. Në tabela është
+  lart majtas. M1, M2 Post-Break, M1 PIKAT, 1H Reports, 1H SHTYPI Tomorrow dhe
+  Development M1/M2/M3 e shfaqin pranë titullit ose mbi të. Forward dhe Reply
+  shfaqen poshtë titullit kur njihen nga subjekti. Kontrollo kuptimin e shenjës
+  në pamjet e raporteve, printim, HTML dhe dokumentet Excel, Word, PNG ose PDF
+  që përmbajnë vetë shënimin.
+- Kartat e detyrave me prefiks emaili kanë zarf 44 px në Common View,
+  1H SHTYPI Today/Tomorrow, Development, Graphic Design, Product Content,
+  My View, Finance, Open Tasks, Admin Tasks dhe Task Details. Kontrollo
+  Common View në printim, HTML të ruajtur dhe eksportet Excel, Word e PNG
+  të SHTYPI. Provo tituj me iniciale përpara prefiksit dhe një detyrë të
+  zakonshme pranë tyre.
+
 - M1 dhe M2 Post-Break përdorin të njëjtin lexim të Inbox-it për Gmail dhe
   Yandex. Për Gmail, kontrollo që rezultati bosh të vijë si JSON dhe të
   shfaqet si interval pa email. Për të dy ofruesit, kontrollo riprovën pas
@@ -3000,6 +3014,9 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   e kopjeve dhe shënimeve burimore aty ku aplikohet. Kontrollo titullin në
   Common View, Task Details dhe 1H SHTYPI Today/Tomorrow, refuzimin e një propozimi
   të ndryshuar, klikimet e përsëritura dhe rihapjen e BZ.
+  Për një detyrë të lidhur me PX Notes ose PX JAV, provo pranimin nga BZ
+  dhe kontrollo shënimin burimor, kopjet e detyrës dhe ruajtjen e COM për
+  secilën kopje. Për PX Notes nga email-et, kontrollo shtesën nën titullin EM.
   Kontrollo shenjimin e kaltër të rreshtit Mira BZ në My View të Development,
   Graphic Design dhe Product Content, si dhe në Finance. Hap titullin kur
   pamja fillimisht shfaq vetëm rreshtin e parë dhe kontrollo edhe titujt nga shënimet.

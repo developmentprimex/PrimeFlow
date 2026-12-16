@@ -9,6 +9,7 @@ from openpyxl import load_workbook
 from openpyxl.cell.rich_text import CellRichText
 
 from app.config import settings
+from app.services.px_note_email import EMAIL_NOTE_COLOR, EMAIL_NOTE_ICON
 from app.services.tomorrow_print_report import (
     _comment_user_initials,
     _comments_table_html,
@@ -32,6 +33,39 @@ from app.services.tomorrow_print_report import (
     render_marked_tomorrow_tasks,
     send_tomorrow_print_report,
 )
+
+
+def test_email_task_envelope_in_shtypi_visual_exports() -> None:
+    from docx import Document
+    from PIL import Image
+
+    target = date(2026, 12, 16)
+    task = {"title": "EM IT: 08:00 FW: BITTE DROP WF", "assignees": ["Luan Hoxha"]}
+    ordinary = {"title": "Ordinary task"}
+    rows = [("1H 10:00", [task, ordinary], False)]
+    html = _html_table(rows, report_date=target)
+    assert html.count('data-task-email-icon="true"') == 1
+    assert "width:44px;height:44px" in html
+
+    _, xlsx, _ = _excel_table_attachment(rows, [], target)
+    sheet = load_workbook(BytesIO(xlsx), rich_text=True).active
+    excel = next(cell.value for row in sheet for cell in row if "BITTE DROP WF" in str(cell.value))
+    assert excel[0].text == EMAIL_NOTE_ICON + "\n"
+    assert excel[0].font.color.rgb == f"FF{EMAIL_NOTE_COLOR[1:]}"
+    assert excel[0].font.sz == 24
+
+    _, docx, _ = _docx_table_attachment(rows, target)
+    document = Document(BytesIO(docx))
+    word_icons = [run for table in document.tables for row in table.rows for cell in row.cells
+                  for paragraph in cell.paragraphs for run in paragraph.runs if EMAIL_NOTE_ICON in run.text]
+    icon, = word_icons
+    assert icon.font.size.pt == 24
+    assert str(icon.font.color.rgb) == EMAIL_NOTE_COLOR[1:]
+
+    _, png, _ = _png_table_attachment(rows, target)
+    image = Image.open(BytesIO(png))
+    green = tuple(bytes.fromhex(EMAIL_NOTE_COLOR[1:]))
+    assert sum(count for count, color in image.getcolors(image.width * image.height) if color == green) > 500
 
 
 def test_m3_symbol_table_reuses_tomorrow_cards_for_marked_and_commented_tasks() -> None:

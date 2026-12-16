@@ -16,6 +16,37 @@ from app.api.routers.m1_reporting_points import ManualAnswersPayload
 DAY = date(2026, 10, 13)
 
 
+def test_email_note_marker_survives_html_word_png_and_excel():
+    from io import BytesIO
+
+    from bs4 import BeautifulSoup
+    from docx import Document
+    from openpyxl import load_workbook
+    from PIL import Image
+
+    from app.services.px_note_email import EMAIL_NOTE_COLOR, EMAIL_NOTE_ICON
+
+    title = "EM IT: 08:00 POROSIA"
+    report = {
+        "report_date": DAY.isoformat(),
+        "data": {"notes": [
+            {"source": "PX Notes", "content": title, "email_preview": {"title": title, "subject": "RE: Porosia"}},
+            {"source": "PX Notes", "content": "Shënim i zakonshëm"},
+        ]},
+    }
+    html = BeautifulSoup(service.render_html(report), "html.parser")
+    marker, = html.select('[role="img"][aria-label="Email"]')
+    assert marker.parent.get_text("|", strip=True) == f"{EMAIL_NOTE_ICON}|{title}|Reply"
+    attachments = {filename.rsplit(".", 1)[-1]: data for filename, data, _ in service.report_attachments(report)}
+    doc = Document(BytesIO(attachments["docx"]))
+    assert any(f"{EMAIL_NOTE_ICON}\n{title}\nReply" in cell.text
+               for table in doc.tables for row in table.rows for cell in row.cells)
+    sheet = load_workbook(BytesIO(attachments["xlsx"]), rich_text=True).worksheets[0]
+    assert any(str(cell.value) == f"{EMAIL_NOTE_ICON}\n{title}\nReply" for row in sheet for cell in row)
+    image = Image.open(BytesIO(attachments["png"]))
+    assert any(color == tuple(bytes.fromhex(EMAIL_NOTE_COLOR[1:])) for _, color in image.getcolors(image.width * image.height))
+
+
 def test_saved_email_preview_loads_the_missing_summary(monkeypatch):
     from app.api.routers import m1_reporting_points as router
     from app.services import report_attendance, report_note_attachments

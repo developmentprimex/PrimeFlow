@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { Mail } from "lucide-react"
 import type { NoteEmailHeading, NoteEmailPreview } from "@/lib/types"
 
 const MAIL_WEB_HOSTS = new Set([
@@ -8,8 +9,12 @@ const MAIL_WEB_HOSTS = new Set([
   "mail.google.com", "mail.yandex.com", "mail.yandex.ru", "mail.ya.ru",
 ])
 const MANUAL_EMAIL_LINK = /(?:^|\s)Email origjinal:\s*(\S+)\s*$/i
+const EMAIL_NOTE_PREFIX = /^\s*EM(?:\s*:\s*|\s+)(?:INFO\s+PX|IT|HF|PX\s+EU|GA|GMAIL)\s*[-:]/i
 export const ORIGINAL_EMAIL_LABEL = "Hap emailin origjinal"
 export const NO_EMAIL_SUMMARY = "Ky shënim nuk ka përmbledhje të ruajtur."
+export const EMAIL_NOTE_GLYPH = "\u2709\uFE0E"
+export const EMAIL_NOTE_COLOR = "#14532D"
+export const EMAIL_TASK_ICON_STYLE = `display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:44px;height:44px;margin-right:7px;border:2px solid #fff;border-radius:8px;background:${EMAIL_NOTE_COLOR};color:#fff;font:32px/1 Arial,sans-serif;vertical-align:middle;print-color-adjust:exact;-webkit-print-color-adjust:exact`
 
 export function emailSubjectKind(subject: string): "Forward" | "Reply" | undefined {
   const prefix = /^\s*(fwd?|wg|re|aw)\s*:/i.exec(subject)?.[1].toLowerCase()
@@ -17,9 +22,47 @@ export function emailSubjectKind(subject: string): "Forward" | "Reply" | undefin
   return prefix === "re" || prefix === "aw" ? "Reply" : "Forward"
 }
 
-export function EmailKindBadge({ kind }: { kind?: ReturnType<typeof emailSubjectKind> }) {
-  if (!kind) return null
-  return <span className="mr-1.5 inline-block rounded border border-blue-700/30 bg-blue-50 px-1.5 text-[11px] font-semibold leading-4 text-blue-950 dark:bg-blue-950 dark:text-blue-100">{kind}</span>
+export function EmailNoteIcon({ className = "size-7 shrink-0" }: { className?: string }) {
+  return <Mail role="img" aria-label="Email" data-email-note-icon className={`${className} text-[#14532D]`} strokeWidth={2.5} />
+}
+
+export function isEmailNoteText(content: string) {
+  return EMAIL_NOTE_PREFIX.test(content)
+}
+
+export function emailTaskHeading(title: string) {
+  const text = title.trimStart().replace(/^\d+\.\s+/, "")
+  if (isEmailNoteText(text)) return text
+  const withoutOwner = text.replace(/^[A-Z]{1,4}(?:\/[A-Z]{1,4})*:\s*/, "")
+  return isEmailNoteText(withoutOwner) ? withoutOwner : null
+}
+
+export function EmailTaskMarker({ title }: { title: string }) {
+  const email = emailTaskHeading(title)
+  return email ? (
+    <span role="img" aria-label="Email" className="mr-1.5 inline-flex size-11 shrink-0 items-center justify-center rounded-lg border-2 border-white bg-[#14532D] align-middle text-white [print-color-adjust:exact]">
+      <Mail aria-hidden="true" className="size-8 shrink-0" strokeWidth={2.5} />
+    </span>
+  ) : null
+}
+
+export function EmailNoteKind({ kind }: { kind?: ReturnType<typeof emailSubjectKind> }) {
+  return kind ? <span className="mt-0.5 text-[11px] font-medium leading-4" style={{ display: "block" }}>{kind}</span> : null
+}
+
+export function EmailNoteTitle({ title, kind, subtitle, hideIcon = false }: {
+  title: string; kind?: ReturnType<typeof emailSubjectKind>; subtitle?: string; hideIcon?: boolean
+}) {
+  return (
+    <span className="flex min-w-0 items-start gap-2">
+      {!hideIcon && <EmailNoteIcon />}
+      <span className="min-w-0">
+        <strong>{title}</strong>
+        <EmailNoteKind kind={kind} />
+        {subtitle && <span className="block text-xs">{subtitle}</span>}
+      </span>
+    </span>
+  )
 }
 
 export function originalEmailUrl(value?: string) {
@@ -47,19 +90,15 @@ export function OriginalEmailLink({ sourceUrl }: { sourceUrl?: string }) {
   )
 }
 
-export function EmailNoteDisclosure({ title, subtitle, children, sourceUrl, kind, outlookUrl }: {
+export function EmailNoteDisclosure({ title, subtitle, children, sourceUrl, kind, outlookUrl, hideIcon = false }: {
   title: string; children: React.ReactNode; sourceUrl?: string; kind?: ReturnType<typeof emailSubjectKind>
-  outlookUrl?: string; subtitle?: string
+  outlookUrl?: string; subtitle?: string; hideIcon?: boolean
 }) {
   const [expanded, setExpanded] = React.useState(false)
   return (
     <details className="min-w-0 whitespace-normal" onToggle={event => setExpanded(event.currentTarget.open)}>
       <summary className="group flex cursor-pointer list-none items-start justify-between gap-2 rounded [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 [&::-webkit-details-marker]:hidden">
-        <span className="min-w-0">
-          <EmailKindBadge kind={kind} />
-          <strong>{title}</strong>
-          {subtitle ? <span className="block text-xs">{subtitle}</span> : null}
-        </span>
+        <EmailNoteTitle title={title} kind={kind} subtitle={subtitle} hideIcon={hideIcon} />
         <span
           data-note-disclosure-toggle
           className="inline-flex size-6 shrink-0 items-center justify-center rounded border border-blue-900 bg-blue-800 text-base font-bold leading-none text-white group-hover:bg-blue-950 print:hidden"
@@ -77,15 +116,21 @@ export function EmailNoteDisclosure({ title, subtitle, children, sourceUrl, kind
   )
 }
 
-export function NoteEmailPreview({ email, outlookClassic = false }: { email: NoteEmailPreview; outlookClassic?: boolean }) {
+export function NoteEmailPreview({ email, outlookClassic = false, hideIcon = false }: {
+  email: NoteEmailPreview; outlookClassic?: boolean; hideIcon?: boolean
+}) {
   const outlookUrl = outlookClassic && email.mailbox && email.internet_message_id
     ? `primeflow-outlook://message/${encodeURIComponent(email.mailbox)}/${encodeURIComponent(email.internet_message_id)}`
     : undefined
   return (
-    <EmailNoteDisclosure title={email.title} sourceUrl={email.original_email_url} kind={emailSubjectKind(email.subject)} outlookUrl={outlookUrl}>
+    <EmailNoteDisclosure title={email.title} sourceUrl={email.original_email_url} kind={emailSubjectKind(email.subject) ?? emailNoteTitleKind(email.title)} outlookUrl={outlookUrl} hideIcon={hideIcon}>
       {email.summary || NO_EMAIL_SUMMARY}
     </EmailNoteDisclosure>
   )
+}
+
+export function emailNoteTitleKind(title: string) {
+  return emailSubjectKind(title.replace(EMAIL_NOTE_PREFIX, "").replace(/^\s*\d{1,2}:\d{2}\s*/, ""))
 }
 
 export function splitManualEmailNote(content: string) {
@@ -105,8 +150,18 @@ export function splitManualEmailNote(content: string) {
 
 export function reportEmailNoteDetails(text: string, heading: NoteEmailHeading | undefined) {
   const note = text.trim().replace(/\s+/g, " ")
-  if (!heading || (note !== heading.original && !note.startsWith(`${heading.original} `))) return null
+  if (!heading || (note !== heading.original && !note.startsWith(`${heading.original} `))) {
+    return isEmailNoteText(note) ? (
+      <div className="flex items-start gap-2">
+        <EmailNoteIcon />
+        <div className="min-w-0 break-words">
+          {text}
+          <EmailNoteKind kind={emailNoteTitleKind(note)} />
+        </div>
+      </div>
+    ) : null
+  }
   const body = emailNoteTextWithoutLink(note.slice(heading.original.length).trim(), heading.original_email_url)
-  const kind = splitManualEmailNote(heading.original)?.kind ?? splitManualEmailNote(heading.title)?.kind
+  const kind = emailNoteTitleKind(heading.original) ?? emailNoteTitleKind(heading.title)
   return <EmailNoteDisclosure title={heading.title} sourceUrl={heading.original_email_url} kind={kind}>{body || "Ky shënim nuk ka detaje."}</EmailNoteDisclosure>
 }

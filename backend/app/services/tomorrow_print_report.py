@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 from app.services.department_order import DEPARTMENT_ORDER, canonical_department_code
+from app.services.px_note_email import (
+    EMAIL_NOTE_COLOR, EMAIL_NOTE_ICON, draw_email_note_icon, email_note_html, email_note_kind, email_note_lines,
+    email_note_xlsx, format_email_note_docx, is_email_note_content,
+)
 from app.services.task_pause import PAUSED_ROW_LABEL, TASK_PAUSE_BACKGROUND, TASK_PAUSE_FOREGROUND, TASK_PAUSE_LABEL
 from app.services.report_attendance import attendance_from_items
 
@@ -686,6 +690,25 @@ def _task_title(item: dict[str, Any], *, personal: bool, marked: bool = False) -
         title = project_title_strikes(title, source, first_line_only=True)
     owners = _assignees(item) if not personal else []
     return (f"{'/'.join(owners)}: {title}" if owners else title) + status_label
+
+
+def _is_email_task_title(value: str) -> bool:
+    title = parse_marked_note_content(value).text
+    without_owner = re.sub(r"^[A-Z]{1,4}(?:/[A-Z]{1,4})*:\s*", "", title)
+    return is_email_note_content(title) or is_email_note_content(without_owner)
+
+
+def _task_email_icon_html(value: str) -> str:
+    if not _is_email_task_title(value):
+        return ""
+    return (
+        '<span data-task-email-icon="true" role="img" aria-label="Email" '
+        f'style="display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;'
+        f'width:44px;height:44px;margin-right:7px;border:2px solid #fff;border-radius:8px;'
+        f'background:{EMAIL_NOTE_COLOR};color:#fff;font:32px/1 Arial,sans-serif;vertical-align:middle;'
+        f'print-color-adjust:exact;-webkit-print-color-adjust:exact;">'
+        f'{EMAIL_NOTE_ICON}</span>'
+    )
 
 
 def _task_title_html(value: str, *, red_background: bool) -> str:
@@ -1642,7 +1665,7 @@ def _html_table(
                             f'<strong>COM:</strong> {html.escape(marker_comment)}</div>'
                         )
                         task_text_html = (
-                            f'<span data-task-title-text="true" style="{TASK_TITLE_TEXT_STYLE}">'
+                            f'{_task_email_icon_html(title)}<span data-task-title-text="true" style="{TASK_TITLE_TEXT_STYLE}">'
                             f'{task_number}. {title_html}</span>'
                         )
                         title_cells.append(
@@ -1694,7 +1717,8 @@ def _html_table(
                     if meeting
                     else _task_title_html(value, red_background=color == DEADLINE_COLOR)
                 )
-                task_content = f'{badges}{item_index + (chunk_index * 6) + 1}. {title_html}'
+                icon = "" if meeting else _task_email_icon_html(value)
+                task_content = f'{badges}{icon}{item_index + (chunk_index * 6) + 1}. {title_html}'
                 cells.append(
                     f'<td{background} style="{cell_style}">{task_content}</td>'
                 )
@@ -2005,6 +2029,8 @@ def _closing_sections_html(sections: list[ClosingSection]) -> str:
                         )
                     else:
                         cell_content = html.escape(str(value)).replace(chr(10), "<br>")
+                    if column == "NOTE":
+                        cell_content = email_note_html(str(value), cell_content)
                     cells.append(
                         f'<td style="{CELL_STYLE};background-color:{cell_color};color:{cell_foreground}{priority_border}{extra}">'
                         f'{cell_content}</td>'
@@ -2135,6 +2161,8 @@ def _excel_table_attachment(
                     color = _closing_row_color(row, table).removeprefix("#")
                     for column, (header, value) in enumerate(zip(table.columns, row.values), 1):
                         cell = sheet.cell(row_number, column, value)
+                        if header == "NOTE" and is_email_note_content(str(value)):
+                            cell.value = email_note_xlsx(str(value), email_note_kind(str(value)))
                         cell.fill = PatternFill("solid", fgColor=color)
                         cell.border = eight_am_border if row.is_eight_am else border
                         cell.alignment = Alignment(vertical="top", wrap_text=True)
@@ -2331,6 +2359,7 @@ def _excel_table_attachment(
                         f"{_meeting_title(item, meeting_type=meeting_type)} {str(item.get('time') or '').strip()}".strip()
                         if meeting else _task_title(item, personal=personal, marked=True)
                     )
+                    email_task = not meeting and _is_email_task_title(value)
                     if not meeting:
                         labels: list[str] = [f"[{_task_period_label(item)}]"]
                         if _task_status(item) == "WAITING_CONFIRMATION":
@@ -2366,6 +2395,12 @@ def _excel_table_attachment(
                             marker_label=marker_label,
                             marker_by_ga=_task_marker_was_set_by_ga(item),
                         )
+                    if email_task:
+                        icon = TextBlock(InlineFont(rFont="Segoe UI Symbol", sz=24, color=f"FF{EMAIL_NOTE_COLOR[1:]}"), EMAIL_NOTE_ICON + "\n")
+                        cell_value = CellRichText([icon, *cell_value] if isinstance(cell_value, CellRichText) else [icon, cell_value])
+                        dimension = sheet.row_dimensions[row_number]
+                        lines = sum(max(1, (len(line) + 24) // 25) for line in str(cell_value).splitlines()[1:])
+                        dimension.height = min(409, max(dimension.height or 0, 30 + 14 * lines))
                     cell = sheet.cell(row_number, item_index, cell_value)
                     if not meeting:
                         if background == TASK_PAUSE_BACKGROUND:
@@ -2653,11 +2688,12 @@ def _docx_table_attachment(
             run.bold = False
             run.font.color.rgb = RGBColor.from_string("0F2A5F")
         marker = _task_marker_label(item)
+        title = _task_title(item, personal=personal, marked=True)
         parts = [
             (f"{number}. [{_task_period_label(item)}]", color),
             (" [WFC INT]" if _task_status(item) == "WAITING_CONFIRMATION" else "", color),
             (f" {_task_marker_text_token(item)}" if marker else "", "DC2626"),
-            (f" {_task_title(item, personal=personal, marked=True)}", color),
+            (f" {title}", color),
         ]
         for value, run_color in parts:
             for part in marked_note_runs(value) if "[done]]" in value else [{"text": value}]:
@@ -2671,6 +2707,8 @@ def _docx_table_attachment(
                 run.font.color.rgb = RGBColor.from_string(run_color.removeprefix("#"))
                 if part.get("strike"):
                     run.font.strike = True
+        if _is_email_task_title(title):
+            format_email_note_docx(cell, "", size=24)
 
     def set_stacked_date_cell(cell: Any, value: str, *, color: str = "000000") -> None:
         first_line, second_line = str(value).split("\n", 1)
@@ -2796,6 +2834,8 @@ def _docx_table_attachment(
                             color=cell_foreground,
                             center=column in {"NR", "DISK"},
                         )
+                        if column == "NOTE" and is_email_note_content(str(value)):
+                            format_email_note_docx(cell, email_note_kind(str(value)))
 
     marker_legend_cell = document.add_table(rows=1, cols=1).cell(0, 0)
     shade(marker_legend_cell, "EFF6FF")
@@ -2964,17 +3004,24 @@ def _core_png_table_attachment(
                     if group:
                         label_line_count += len(wrap(" • ".join(group), small_bold, column_widths[1] - 12))
             line_counts = [label_line_count]
-            for item in chunk:
+            for item_index, item in enumerate(chunk):
                 # AM/PM and 08:00 share the top badge row. A deadline date
                 # uses its own row at the bottom of the task card.
                 badges = 1 + int(
                     bool(item.get("is_deadline_important") or item.get("isDeadlineImportant"))
                     and _task_due_day(item) is not None
                 )
-                line_counts.append(
-                    len(wrap(parse_marked_note_content(_task_title(item, personal=personal, marked=True)).text,
-                             regular, column_widths[2] - 12)) + badges
-                )
+                title = _task_title(item, personal=personal, marked=True)
+                value = parse_marked_note_content(title).text
+                task_font = regular
+                if _is_email_task_title(title):
+                    badges += 2
+                    value = f"{chunk_index * 6 + item_index + 1}. {value}"
+                    if marker_comment := _task_marker_comment(item):
+                        value = f"COM: {marker_comment}\n{value}"
+                    if _task_cell_style(item, personal=personal, report_date=target_date)[1] == DEADLINE_COLOR:
+                        task_font = bold
+                line_counts.append(len(wrap(value, task_font, column_widths[2 + item_index] - 12)) + badges)
             layout.append((label, chunk, personal, chunk_index, max(44, 12 + max(line_counts) * 21)))
 
     board_questions, staff_questions = _one_h_checklists_for_day(checklist_date)
@@ -3219,7 +3266,11 @@ def _core_png_table_attachment(
                     )
                     draw.text((badge_left + 6, text_y + 3), marker_label, fill="#DC2626", font=small_bold)
                 text_y += 28
-                value = f"{item_index + 1 + chunk_index * 6}. {_task_title(item, personal=personal, marked=True)}"
+                title = _task_title(item, personal=personal, marked=True)
+                if _is_email_task_title(title):
+                    draw_email_note_icon(draw, x + 6, text_y, prominent=True)
+                    text_y += 40
+                value = f"{item_index + 1 + chunk_index * 6}. {title}"
                 marker_comment = _task_marker_comment(item)
                 if marker_comment:
                     value = f"COM: {marker_comment}\n{value}"
@@ -3507,7 +3558,8 @@ def _png_table_attachment(
             row_layouts: list[tuple[ClosingTableRow, int]] = []
             for row in rendered_rows:
                 line_count = max(
-                    len(wrap(value, regular, widths[index] - 12))
+                    len(email_note_lines(str(value), wrap(value, regular, widths[index] - 12))
+                        if table.columns[index] == "NOTE" else wrap(value, regular, widths[index] - 12))
                     for index, value in enumerate(row.values)
                 )
                 row_layouts.append((row, max(38, line_count * 20 + 12)))
@@ -3558,8 +3610,16 @@ def _png_table_attachment(
                         draw.text((x + 6, y + 5), first_line, fill=cell_fg, font=regular)
                         draw.text((x + 6, divider_y + 5), second_line, fill=cell_fg, font=regular)
                     else:
-                        for line_index, line in enumerate(wrap(value, bold if column == "DISK" else regular, widths[index] - 12)):
-                            draw.text((x + 6, y + 6 + line_index * 20), line, fill=cell_fg, font=bold if column == "DISK" else regular)
+                        cell_font = bold if column == "DISK" else regular
+                        lines = wrap(value, cell_font, widths[index] - 12)
+                        if column == "NOTE":
+                            lines = email_note_lines(str(value), lines)
+                        for line_index, line in enumerate(lines):
+                            text_y = y + 6 + line_index * 20
+                            if line == EMAIL_NOTE_ICON:
+                                draw_email_note_icon(draw, x + 6, text_y)
+                            else:
+                                draw.text((x + 6, text_y), line, fill=cell_fg, font=cell_font)
                     x = right
                 y += row_height
             y += 12

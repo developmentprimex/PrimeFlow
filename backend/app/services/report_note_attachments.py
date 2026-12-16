@@ -1,5 +1,6 @@
 from collections import Counter, defaultdict
 from datetime import datetime
+from html import escape
 from uuid import UUID
 
 from bs4 import BeautifulSoup
@@ -14,7 +15,7 @@ from app.models.task import Task
 from app.services.after_break_report import BLUE_NOTE_COLUMNS, NOTE_REFERENCES, load_blue_notes, order_blue_note_references
 from app.services.meetings_report import _section_report_table_rows
 from app.services.px_note_email import (
-    EMAIL_NOTE_ORIGINS, email_preview, email_preview_text, email_title_from_content, manual_original_email_url,
+    EMAIL_NOTE_ORIGINS, email_note_html, email_preview, email_preview_text, email_title_from_content, manual_original_email_url,
 )
 
 
@@ -131,7 +132,9 @@ def compact_report_note_html(html: str, emails: dict[str, dict[str, str]]) -> st
         for row in rows[1:]:
             cells = row.find_all("td", recursive=False)
             if len(cells) > note_column and (email := emails.get(cells[0].get_text(strip=True))):
-                cells[note_column].string = email_preview_text(email)
+                rendered = email_note_html(email["title"], escape(email_preview_text(email)), subject=email.get("subject", ""), is_email=True)
+                cells[note_column].clear()
+                cells[note_column].extend(BeautifulSoup(rendered, "html.parser").contents)
     return str(document)
 
 

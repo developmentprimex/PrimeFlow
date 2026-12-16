@@ -11,6 +11,7 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from pydantic import BaseModel, Field, StringConstraints, model_validator
+from app.services.px_note_email import email_note_xlsx
 
 
 Label = Annotated[str, StringConstraints(max_length=500)]
@@ -20,6 +21,7 @@ class PlanItem(BaseModel):
     text: Annotated[str, StringConstraints(max_length=32767)]
     fill: Annotated[str, StringConstraints(pattern=r"^[0-9A-F]{6}$")] | None = None
     text_color: Annotated[str, StringConstraints(pattern=r"^[0-9A-F]{6}$")] | None = None
+    email_note: bool = False
 
 
 class PlanRow(BaseModel):
@@ -103,13 +105,15 @@ def build_short_plan_xlsx(week: date, plan: ShortPlanWorkbook) -> bytes:
                     if offset < len(entries):
                         item = entries[offset]
                         write_text(cell, item.text)
+                        if item.email_note:
+                            cell.value = email_note_xlsx(str(cell.value), "")
                         if item.fill:
                             cell.fill = PatternFill("solid", fgColor=f"FF{item.fill}")
                         if item.text_color:
                             font = copy(cell.font)
                             font.color = f"FF{item.text_color}"
                             cell.font = font
-                        lines = sum(max(1, (len(line) + 27) // 28) for line in item.text.split("\n"))
+                        lines = sum(max(1, (len(line) + 27) // 28) for line in item.text.split("\n")) + int(item.email_note)
                         row_dimension = ws.row_dimensions[next_row + offset]
                         row_dimension.height = max(row_dimension.height or 16, min(409, 16 * lines))
             next_row += height

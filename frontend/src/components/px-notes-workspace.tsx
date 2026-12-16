@@ -1,6 +1,6 @@
 "use client"
 
-import { EmailNoteDisclosure, NoteEmailPreview, splitManualEmailNote } from "@/components/note-email-preview"
+import { EMAIL_NOTE_COLOR, EMAIL_NOTE_GLYPH, EmailNoteDisclosure, EmailNoteIcon, isEmailNoteText, NoteEmailPreview, splitManualEmailNote } from "@/components/note-email-preview"
 
 import { taskMarkerLabel, splitTaskMarkers, type TaskMarkerValue } from "@/lib/task-markers"
 
@@ -133,6 +133,13 @@ const NOTES_RENDER_BATCH_SIZE = 80
 const EMAIL_MARKER_RE = /(^|\s)em:/i
 const NOTE_MARK_TOKEN_RE = /\[\[(done|added)\]\]|\[\[\/(done|added)\]\]/g
 const STRIKE_TIMESTAMP_RE = /^ \d{2}:\d{2} \d{2}\.\d{2}(?=$|\s)/
+
+function isEmailNote(note: GaNote, manualEmail = splitManualEmailNote(note.content || "")) {
+  return Boolean(note.email_preview || manualEmail)
+    || ["GMAIL", "INFO_PX_MAIL", "IT_MAIL", "HF_MAIL", "PX_EU_MAIL"].includes(note.knowledge_type ?? "")
+    || EMAIL_MARKER_RE.test(note.content || "")
+    || isEmailNoteText(note.content || "")
+}
 
 function shouldPreferCloudDictation(): boolean {
   if (typeof navigator === "undefined") return false
@@ -3201,10 +3208,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     }
     const matchesContentFilter = (note: GaNote) => {
       if (contentFilter === "all") return true
-      return Boolean(note.email_preview)
-        || Boolean(splitManualEmailNote(note.content || ""))
-        || ["GMAIL", "INFO_PX_MAIL", "IT_MAIL", "HF_MAIL", "PX_EU_MAIL"].includes(note.knowledge_type ?? "")
-        || EMAIL_MARKER_RE.test(note.content || "")
+      return isEmailNote(note)
     }
     const matchesOneHMarkerFilter = (note: GaNote) => {
       const markers = noteDisplayMarkers(note, noteTaskInfo.get(note.id))
@@ -4777,6 +4781,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                     // 3. Note's department_id is different from user's department (explicitly set, not auto-assigned)
                     const miraCollapsed = Boolean(note.from_mira) && !expandedMiraNoteIds.has(note.id)
                     const manualEmail = note.email_preview ? null : splitManualEmailNote(note.content || "")
+                    const showEmailIcon = isEmailNote(note, manualEmail)
                     const isFilteredView = departmentId !== "ALL" || projectId !== "NONE"
                     const isExplicitDepartment = note.department_id && note.department_id !== user?.department_id
                     const shouldShowDepartment = displayDepartment && (displayProject || isFilteredView || isExplicitDepartment)
@@ -4787,7 +4792,10 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                     return (
                       <tr key={note.id} className="hover:bg-muted/50 border-b transition-colors">
                         <td className="font-bold text-muted-foreground border border-slate-600 border-l-2 border-l-slate-800 p-2 align-middle whitespace-nowrap" style={{ verticalAlign: 'bottom' }}>{idx + 1}</td>
-                        <td className={`min-w-[280px] w-[280px] max-w-[280px] sm:min-w-[320px] sm:w-[320px] sm:max-w-[320px] whitespace-pre-wrap break-words border border-slate-600 p-2 align-middle ${shenimiCellClass}`} style={{ verticalAlign: 'bottom' }}>
+                        <td className={`min-w-[280px] w-[280px] max-w-[280px] sm:min-w-[320px] sm:w-[320px] sm:max-w-[320px] whitespace-pre-wrap break-words border border-slate-600 p-2 align-middle ${shenimiCellClass} ${showEmailIcon && !renderingPrintTable ? "relative pt-12" : ""}`} style={{ verticalAlign: 'bottom' }}>
+                          {showEmailIcon && (renderingPrintTable
+                            ? <div style={{ color: EMAIL_NOTE_COLOR, fontSize: 24, lineHeight: 1 }}>{EMAIL_NOTE_GLYPH}</div>
+                            : <EmailNoteIcon className="absolute top-2 left-2 size-9" />)}
                           <div className="flex flex-col gap-1">
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0 flex flex-wrap items-center gap-1">
@@ -4874,8 +4882,8 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                           <TaskMarkerComment comment={symbol.comment} />
                                         </span>
                                       ) : null)}
-                                      {note.email_preview ? <NoteEmailPreview email={note.email_preview} outlookClassic /> : manualEmail
-                                        ? <EmailNoteDisclosure title={manualEmail.title} sourceUrl={manualEmail.sourceUrl} kind={manualEmail.kind}>{renderMarkedNoteContent(manualEmail.body, canViewStrikeTimestamps)}</EmailNoteDisclosure>
+                                      {note.email_preview ? <NoteEmailPreview email={note.email_preview} outlookClassic hideIcon /> : manualEmail
+                                        ? <EmailNoteDisclosure title={manualEmail.title} sourceUrl={manualEmail.sourceUrl} kind={manualEmail.kind} hideIcon>{renderMarkedNoteContent(manualEmail.body, canViewStrikeTimestamps)}</EmailNoteDisclosure>
                                         : renderMarkedNoteContent(note.content, canViewStrikeTimestamps, commentLines)}
                                       {(note.email_preview || manualEmail) && commentLines.length > 0 && (
                                         <div className="whitespace-pre-wrap">{commentLines.join("\n")}</div>

@@ -1,7 +1,7 @@
 "use client"
 
 import PxNotesWorkspace from "@/components/px-notes-workspace"
-import { NoteEmailPreview } from "@/components/note-email-preview"
+import { EmailNoteDisclosure, NoteEmailPreview, splitManualEmailNote } from "@/components/note-email-preview"
 import { useAuth } from "@/lib/auth"
 import { renderMarkedNoteContent } from "@/lib/note-markup"
 import type { GaNote } from "@/lib/types"
@@ -35,11 +35,14 @@ export default function GaKaNotesPage() {
 
   if (!noteId) return <PxNotesWorkspace />
   if (note?.id !== noteId) return <p role="status">Duke ngarkuar shënimin…</p>
+  const manualEmail = splitManualEmailNote(note.content)
   if (note.status === "CLOSED") return <article className="space-y-3 rounded-lg border p-5">
     <Link className="text-sm font-medium underline" href="/ga-ka-notes">PX Notes</Link>
     <p className="text-sm font-medium">Closed</p>
     <div className="whitespace-pre-wrap break-words">
-      {note.email_preview ? <NoteEmailPreview email={note.email_preview} /> : renderMarkedNoteContent(note.content)}
+      {note.email_preview ? <NoteEmailPreview email={note.email_preview} /> : manualEmail
+        ? <EmailNoteDisclosure title={manualEmail.title} kind={manualEmail.kind} sourceUrl={manualEmail.sourceUrl}>{renderMarkedNoteContent(manualEmail.body)}</EmailNoteDisclosure>
+        : renderMarkedNoteContent(note.content)}
     </div>
   </article>
   return <PxNotesWorkspace key={note.id} editorNote={note} onEditorClose={() => router.replace("/ga-ka-notes")} />

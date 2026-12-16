@@ -90,11 +90,16 @@ _ga_note_default_task_description = ga_note_default_task_description
 
 
 def _title_for_note_task(note: GaNote, content: str) -> str:
+    from app.services.task_marker_comment_title import insert_below_title_comments, mira_bz_title_lines
+
     title = email_title_from_content(content)
-    if title:
-        return title
-    preview = email_preview(note)
-    return preview["title"] if preview else _ga_note_task_title(content)
+    if not title:
+        preview = email_preview(note)
+        title = preview["title"] if preview else None
+    if title is None:
+        return _ga_note_task_title(content)
+    additions = mira_bz_title_lines(content)
+    return insert_below_title_comments(title, "\n".join(additions)) if additions else title
 
 
 def _description_for_note_task(note: GaNote, content: str) -> str | None:
@@ -456,10 +461,17 @@ async def update_ga_note(
     user=Depends(get_current_user),
     only_if_unconverted: bool = False,
 ) -> GaNoteOut:
+    return await update_ga_note_in_session(note_id, payload, db, user, only_if_unconverted=only_if_unconverted)
+
+
+async def update_ga_note_in_session(note_id, payload, db, user, *, only_if_unconverted=False,
+                                    preserve_task_comments=False):
+    from app.services.task_marker_comment_title import preserve_title_comment_block
+
     note_query = select(GaNote).where(GaNote.id == note_id)
     guarded_close = only_if_unconverted and payload.status == GaNoteStatus.CLOSED
-    if guarded_close:
-        note_query = note_query.with_for_update()
+    if guarded_close or payload.content is not None:
+        note_query = note_query.with_for_update().execution_options(populate_existing=True)
     note = (await db.execute(note_query)).scalar_one_or_none()
     if note is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="GA note not found")
@@ -488,7 +500,8 @@ async def update_ga_note(
             marker_comment=payload.one_h_marker_comment,
         )
 
-    if payload.content is not None and payload.content != old_content and note.knowledge_type not in ("PROMPT", "DEFINITION", "REGULATION"):
+    if (payload.content is not None and (payload.content != old_content or preserve_task_comments)
+            and note.knowledge_type not in ("PROMPT", "DEFINITION", "REGULATION")):
         # Knowledge PX prompt-note tasks keep their "PROMPT: <prompt title>" titles.
         new_task_title = _title_for_note_task(note, note.content)
         old_default_description = _description_for_note_task(note, old_content)
@@ -499,15 +512,18 @@ async def update_ga_note(
         ).scalars().all()
 
         for task in linked_tasks:
+            previous_title = task.title
             # Tasks created from GA/KA notes should always track the note title.
             # Keep the stored title aligned with the full note text, only truncating at the task schema limit.
-            task.title = new_task_title
+            task.title = preserve_title_comment_block(previous_title, new_task_title) if preserve_task_comments else new_task_title
             record_title_strike_events(
                 db,
                 task_id=task.id,
                 actor_user_id=user.id,
-                before_title=_title_for_note_task(note, old_content) if note.knowledge_type == GMAIL_NOTE_ORIGIN else old_content,
-                after_title=new_task_title if note.knowledge_type == GMAIL_NOTE_ORIGIN else note.content,
+                before_title=previous_title if preserve_task_comments else (
+                    _title_for_note_task(note, old_content) if note.knowledge_type == GMAIL_NOTE_ORIGIN else old_content
+                ),
+                after_title=task.title if preserve_task_comments or note.knowledge_type == GMAIL_NOTE_ORIGIN else note.content,
             )
             if task.description == old_default_description:
                 task.description = new_default_description

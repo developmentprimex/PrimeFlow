@@ -7,7 +7,7 @@ import { toast } from "sonner"
 
 import { DiscordAttachmentFiles, type DiscordAttachmentFile } from "@/components/discord-reply-files"
 import { ReportPxNoteActions, useResolvedReportNotes } from "@/components/report-px-note-actions"
-import { EmailNoteDisclosure } from "@/components/note-email-preview"
+import { EmailNoteDisclosure, EmailNoteTitle, emailNoteTitleKind, emailSubjectKind } from "@/components/note-email-preview"
 import { MorningReorganization, REORGANIZATION_SECTION } from "@/components/morning-reorganization"
 import type { ReorganizationReason } from "@/components/report-reorganization-reasons"
 import { useConfirm } from "@/components/providers/confirm-dialog-provider"
@@ -397,9 +397,9 @@ export function DevelopmentMeetingAnswer({
                   <span className="sr-only">{row.task_status_labels.join(", ")}. </span>
                 ) : null}
                 {row.email_heading ? (
-                  <span className="block max-w-[80ch] truncate" title={row.email_heading}>{row.email_heading}</span>
+                  <EmailNoteTitle title={row.email_heading} kind={emailNoteTitleKind(row.email_heading) ?? emailSubjectKind(row.title.split(" · ")[1] ?? "")} />
                 ) : isEmailMessage ? (
-                  <EmailNoteDisclosure title={row.title} subtitle={row.detail} sourceUrl={row.href}>
+                  <EmailNoteDisclosure title={row.title} subtitle={row.detail} sourceUrl={row.href} kind={emailSubjectKind(row.title)}>
                     {row.email_body || "Ky email nuk ka tekst."}
                   </EmailNoteDisclosure>
                 ) : (

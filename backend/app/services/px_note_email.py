@@ -1,6 +1,7 @@
 """Compact email-backed PX Notes and read the original without altering notes."""
 
 import re
+from html import escape
 from email.utils import parseaddr
 from urllib.parse import urlsplit
 
@@ -14,6 +15,8 @@ _PREFIXES = {
     "GMAIL": "EM GMAIL",
 }
 EMAIL_NOTE_ORIGINS = tuple(_PREFIXES)
+EMAIL_NOTE_ICON = "\u2709\ufe0e"
+EMAIL_NOTE_COLOR = "#14532D"
 DISCORD_MAIL_DOMAINS = ("discord.com", "m.discord.com", "discordapp.com")
 DISCORD_MENTION_SUBJECT = "mentioned you in"
 _MAIL_WEB_HOSTS = {
@@ -70,6 +73,74 @@ def email_title_from_content(content: str) -> str | None:
 
 def is_email_note_content(content: str | None) -> bool:
     return bool(_EMAIL_NOTE_PREFIX.match((content or "").lstrip()))
+
+
+def email_note_kind(content: str, subject: str = "") -> str:
+    heading = content.lstrip().split("\n", 1)[0]
+    title = _EMAIL_NOTE_PREFIX.sub("", heading, count=1)
+    title = re.sub(r"^\s*\d{1,2}:\d{2}\s*", "", title)
+    # Compact report rows carry the original subject after the saved heading.
+    candidates = (subject, title.partition(" · ")[0], title.split(" · ")[1] if " · " in title else "")
+    for candidate in candidates:
+        if match := re.match(r"\s*(fwd?|wg|re|aw)\s*:", candidate, re.I):
+            return "Reply" if match[1].lower() in {"re", "aw"} else "Forward"
+    return ""
+
+
+def email_note_html(content: str, rendered: str, *, subject: str = "", is_email: bool = False, kind: str | None = None) -> str:
+    if not is_email and not is_email_note_content(content):
+        return rendered
+    kind = email_note_kind(content, subject) if kind is None else kind
+    label = f'<div style="font-size:11px;">{escape(kind)}</div>' if kind else ""
+    return (
+        f'<div role="img" aria-label="Email" style="color:{EMAIL_NOTE_COLOR};font-size:24px;line-height:1;">'
+        f'{EMAIL_NOTE_ICON}</div><div data-px-email-note-text="true">{rendered}</div>{label}'
+    )
+
+
+def email_note_lines(content: str, lines: list[str]) -> list[str]:
+    if not is_email_note_content(content):
+        return lines
+    kind = email_note_kind(content)
+    return [EMAIL_NOTE_ICON, *lines, *([kind] if kind else [])]
+
+
+def draw_email_note_icon(draw, x, y, *, prominent: bool = False) -> None:
+    if prominent:
+        draw.rounded_rectangle((x, y, x + 39, y + 37), radius=7, fill=EMAIL_NOTE_COLOR, outline="white", width=2)
+        draw.rectangle((x + 7, y + 10, x + 32, y + 27), outline="white", width=2)
+        draw.line((x + 8, y + 11, x + 20, y + 21, x + 31, y + 11), fill="white", width=2)
+    else:
+        draw.rectangle((x, y + 2, x + 19, y + 15), outline=EMAIL_NOTE_COLOR, width=2)
+        draw.line((x + 1, y + 3, x + 10, y + 10, x + 18, y + 3), fill=EMAIL_NOTE_COLOR, width=2)
+
+
+def format_email_note_docx(cell, kind: str, *, size: int = 16) -> None:
+    from docx.shared import Pt, RGBColor
+
+    paragraph = cell.paragraphs[0]
+    first_run = next(iter(paragraph.runs), None)
+    icon = paragraph.add_run(EMAIL_NOTE_ICON + "\n")
+    icon.font.name = "Segoe UI Symbol"
+    icon.font.size = Pt(size)
+    icon.font.color.rgb = RGBColor.from_string(EMAIL_NOTE_COLOR[1:])
+    if first_run is not None:
+        first_run._element.addprevious(icon._element)
+    if kind:
+        label = cell.paragraphs[-1].add_run("\n" + kind)
+        label.font.size = Pt(8)
+
+
+def email_note_xlsx(content: str, kind: str):
+    from openpyxl.cell.rich_text import CellRichText, TextBlock
+    from openpyxl.cell.text import InlineFont
+
+    icon = EMAIL_NOTE_ICON + "\n"
+    suffix = "\n" + kind if kind else ""
+    return CellRichText(
+        TextBlock(InlineFont(rFont="Segoe UI Symbol", sz=16, color=f"FF{EMAIL_NOTE_COLOR[1:]}"), icon),
+        content[:32767 - len(icon) - len(suffix)] + suffix,
+    )
 
 
 def original_email_url(value: str | None) -> str | None:

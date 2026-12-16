@@ -1,5 +1,8 @@
 "use client"
 
+import { EmailTaskMarker } from "@/components/note-email-preview"
+import { getPlainMarkedText } from "@/lib/note-markup"
+
 import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
 import { currentTaskPauseDay, isTaskPausedOnDay, taskPauseLabelOnDay, editableTaskPause, taskPausePayload, type TaskPauseRange } from "@/lib/task-pause"
@@ -868,7 +871,7 @@ export default function OpenTasksPage() {
                           <TableCell className="min-w-0 whitespace-normal px-1.5 py-2 align-middle">
                             <div className="flex items-start gap-1.5 break-words text-sm font-medium leading-snug text-slate-900">
                               <TaskOneHMarkerEditor taskId={task.id} marker={task.one_h_marker} markerByGa={task.one_h_marker_by_ga} markerComment={task.one_h_marker_comment} />
-                              <span className="min-w-0"><TaskMarkerComment comment={task.one_h_marker_comment} taskId={task.id} />{renderHighlightedAddedText(task.title)}</span>
+                              <span className="min-w-0"><TaskMarkerComment comment={task.one_h_marker_comment} taskId={task.id} /><EmailTaskMarker title={getPlainMarkedText(task.title)} />{renderHighlightedAddedText(task.title)}</span>
                             </div>
                           </TableCell>
                           <TableCell className="px-1.5 py-2 align-middle text-[13px] uppercase text-slate-700">{sourceLabel(task)}</TableCell>

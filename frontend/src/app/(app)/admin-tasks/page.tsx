@@ -1,5 +1,7 @@
 "use client"
 
+import { EmailTaskMarker } from "@/components/note-email-preview"
+
 import { departmentRank, OTHER_DEPARTMENT_RANK } from "@/lib/department-name"
 import { NextWorkdayTaskFeedback } from "@/components/next-workday-task-feedback"
 
@@ -7268,7 +7270,7 @@ export default function AdminTasksPage() {
                         </span>
                       ) : null}
                       <TaskOneHMarkerEditor taskId={row.taskId} marker={row.oneHMarker} markerByGa={row.oneHMarkerByGa} markerComment={row.oneHMarkerComment} />
-                      <span>{renderCommonMarkedTitle(row.title)}</span>
+                      <span><EmailTaskMarker title={getPlainMarkedText(row.title)} />{renderCommonMarkedTitle(row.title)}</span>
                       {rowTask && isTaskPausedOnDay(rowTask, todayIso) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(rowTask, todayIso)} />}
                     </div>
                   </TableCell>
@@ -7546,6 +7548,7 @@ export default function AdminTasksPage() {
                     <TableCell className={cellClass}>{row?.dateLabel ?? shortDate(task.due_date)}</TableCell>
                     <TableCell className={cellClass}>{row?.period || "–"}</TableCell>
                     <TableCell className={`${cellClass} min-w-[160px] whitespace-normal break-words font-medium sm:min-w-[220px]`}>
+                      <EmailTaskMarker title={getPlainMarkedText(row?.title ?? task.title)} />
                       {renderCommonMarkedTitle(row?.title ?? task.title)}
                       {task.is_paused && <TaskPauseBadge reportLabel={task.pause_label} />}
                     </TableCell>

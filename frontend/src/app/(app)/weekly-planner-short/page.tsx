@@ -1,5 +1,7 @@
 "use client"
 
+import { EmailNoteTitle, emailNoteTitleKind, isEmailNoteText } from "@/components/note-email-preview"
+
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { ChevronRight, RefreshCw } from "lucide-react"
@@ -381,7 +383,7 @@ function ExpandableFinding({ item, noteActions }: { item: Finding; noteActions?:
             <button type="button" aria-expanded={open} aria-controls={detailId}
               onClick={() => setOpen(!open)}
               className={`${titleClass} text-left underline decoration-muted-foreground/50 underline-offset-2 hover:decoration-current ${expandedNote ? "font-semibold" : ""}`}>
-              {item.label}
+              {isEmailNoteText(item.label) ? <EmailNoteTitle title={item.label} kind={emailNoteTitleKind(item.label)} /> : item.label}
             </button>
           ) : item.href ? (
             <Link href={item.href} className={`${titleClass} underline decoration-muted-foreground/50 underline-offset-2 hover:decoration-current`}>

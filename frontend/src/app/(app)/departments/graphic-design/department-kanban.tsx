@@ -9,6 +9,7 @@ import { dailyReportTaskOrderRank, isTaskPausedOnDay, orderDailyReportTasks, tas
 import { taskResponseError } from "@/lib/task-completion"
 import { MyViewTaskColumns } from "@/components/my-view-task-columns"
 import { CollapsibleTaskTitle } from "@/components/collapsible-task-title"
+import { EmailTaskMarker } from "@/components/note-email-preview"
 import { calendarMeetingTimeRange } from "@/lib/calendar-meeting-time"
 import { ProjectActivityControl, ProjectActivityFilterControl, ProjectListEmptyState, matchesProjectActivity, type ProjectActivityFilter } from "@/components/project-activity"
 import { useBrowserTabTitle } from "@/components/browser-tab-title"
@@ -8584,6 +8585,7 @@ export default function DepartmentKanban() {
                                       <div className="flex items-center gap-2 flex-wrap min-w-0">
                                         <div className={`min-w-0 whitespace-pre-line break-words text-[12px] font-medium leading-4.5 ${isCompleted ? "text-slate-500" : "text-slate-800"}`}>
                                           <TaskMarkerComment comment={t.one_h_marker_comment} taskId={t.id} />
+                                          <EmailTaskMarker title={getPlainMarkedText(t.title || "")} />
                                           {typeof t.title === "string" && t.title.includes("[[")
                                             ? renderMarkedNoteContent(t.title, t.title)
                                             : t.title}
@@ -9506,6 +9508,7 @@ export default function DepartmentKanban() {
                                 <span className="whitespace-pre-wrap break-words">
                                   {isTaskPausedOnDay(row, selectedAllReportIso) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(row, selectedAllReportIso)} />}
                                   <TaskMarkerComment taskId={row.taskId} />
+                                  <EmailTaskMarker title={getPlainMarkedText(row.title)} />
                                   {(() => {
                                     const hasMarks = typeof row.title === "string" && row.title.includes("[[")
                                     const renderedTitle = hasMarks ? renderMarkedNoteContent(row.title, row.title) : row.title
@@ -9638,6 +9641,7 @@ export default function DepartmentKanban() {
                             <span className="whitespace-pre-wrap break-words">
                                 {isTaskPausedOnDay(row, selectedAllReportIso) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(row, selectedAllReportIso)} />}
                                 <TaskMarkerComment taskId={row.taskId} />
+                                <EmailTaskMarker title={getPlainMarkedText(row.title)} />
                               {(() => {
                                 const hasMarks = typeof row.title === "string" && row.title.includes("[[")
                                 const renderedTitle = hasMarks ? renderMarkedNoteContent(row.title, row.title) : row.title

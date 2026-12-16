@@ -114,10 +114,10 @@ class MeetingBzMatchingTests(unittest.IsolatedAsyncioTestCase):
         point = {"task_id": str(task_id), "segment_id": str(segment_id), "proposal": "Shto afatin."}
         checks = SimpleNamespace(ko1={"points": [point]}, ko2=None)
         original_title = "Detyra BZ\r\nCOM: Komenti i simbolit\r\nRreshti ekzistues"
-        task = SimpleNamespace(title=original_title)
+        task = SimpleNamespace(title=original_title, ga_note_origin_id=None, plan_note_origin_id=None)
         db = AsyncMock()
         db.get.side_effect = [checks, None] * 3
-        db.scalar.side_effect = [task_id, None, task_id, point]
+        db.scalar.side_effect = [task, None, task, point]
 
         with (patch.object(reports.comments, "get_meeting", AsyncMock(return_value=meeting)),
               patch.object(reports.task_reporting_choices, "lock_task_group", AsyncMock(return_value=(task, [task]))),
@@ -136,6 +136,38 @@ class MeetingBzMatchingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload.title, "Detyra BZ\r\nCOM: Komenti i simbolit\r\n"
                                         "[[added]]Mira BZ · Shto afatin.[[/added]]\r\nRreshti ekzistues")
         audit.assert_called_once()
+
+    async def test_accept_updates_the_source_for_tasks_linked_to_px_notes_or_px_jav(self):
+        from app.models.ga_note import GaNote
+        from app.models.plan_note import PlanNote
+
+        reports = bz.reports
+        meeting_id, task_id, segment_id = [uuid4() for _ in range(3)]
+        user = SimpleNamespace(id=uuid4(), role=UserRole.ADMIN)
+        point = {"task_id": str(task_id), "segment_id": str(segment_id), "proposal": "Shto afatin."}
+        for model, origin, handler in (
+            (GaNote, "ga_note_origin_id", "ga_notes.update_ga_note_in_session"),
+            (PlanNote, "plan_note_origin_id", "plan_notes.update_plan_note_in_session"),
+        ):
+            with self.subTest(origin=origin):
+                note = model(id=uuid4(), content="Titulli\nCOM: Komenti burimor\nDetajet")
+                task = SimpleNamespace(ga_note_origin_id=None, plan_note_origin_id=None)
+                setattr(task, origin, note.id)
+                db = AsyncMock()
+                db.add = Mock()
+                db.get.side_effect = [SimpleNamespace(ko1={"points": [point]}, ko2=None), None]
+                db.scalar.side_effect = [task, note, None]
+                with (patch.object(reports.comments, "get_meeting", AsyncMock()),
+                      patch("app.api.routers." + handler, AsyncMock()) as update_note,
+                      patch("app.api.routers.tasks.update_task_in_session", AsyncMock()) as update_task):
+                    result = await reports.accept_proposal(db, meeting_id, 0, task_id, segment_id, point["proposal"], user)
+                self.assertEqual(result, point)
+                self.assertEqual(update_note.await_args.args[0], note.id)
+                self.assertEqual(update_note.await_args.args[1].content,
+                                 "Titulli\nCOM: Komenti burimor\n"
+                                 "[[added]]Mira BZ · Shto afatin.[[/added]]\nDetajet")
+                self.assertTrue(update_note.await_args.kwargs["preserve_task_comments"])
+                update_task.assert_not_awaited()
 
 
 @unittest.skipUnless(os.environ.get("VOICE_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")

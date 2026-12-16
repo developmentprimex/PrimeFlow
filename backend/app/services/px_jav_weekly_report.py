@@ -24,6 +24,10 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 from openpyxl import Workbook, load_workbook
+from app.services.px_note_email import (
+    EMAIL_NOTE_COLOR, EMAIL_NOTE_ICON, email_note_kind, email_note_xlsx,
+    format_email_note_docx, is_email_note_content,
+)
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from pydantic import BaseModel, Field
@@ -488,8 +492,9 @@ def render_xlsx(report: PxJavWeeklyReport) -> bytes:
     ]
     detail_sheet.append(headers)
     for row in report.rows:
+        content = email_note_xlsx(row.content, email_note_kind(row.content)) if is_email_note_content(row.content) else row.content
         detail_sheet.append([
-            row.number, _review_label(row), row.content, row.comment, row.note_status, row.priority,
+            row.number, _review_label(row), content, row.comment, row.note_status, row.priority,
             "YES" if row.discussed else "NO", "YES" if row.next_week else "NO",
             "FUNDVIT" if row.year_end_comment else "NO",
             row.created_at.replace(tzinfo=None), row.created_by, row.department, row.project,
@@ -749,6 +754,8 @@ def render_docx(report: PxJavWeeklyReport) -> bytes:
         ]
         for index, (cell, value) in enumerate(zip(row.cells, values)):
             _write_docx_cell(cell, value, size=6.3, bold=index == 1, center=index in {0, 1, 3, 4, 8, 9})
+        if is_email_note_content(item.content):
+            format_email_note_docx(row.cells[2], email_note_kind(item.content))
         _set_cell_shading(row.cells[1], result_fills[_review_label(item)])
 
     output = io.BytesIO()
@@ -853,6 +860,10 @@ def render_pdf(report: PxJavWeeklyReport) -> bytes:
     result_rows: dict[str, list[int]] = defaultdict(list)
     for item in report.rows:
         content = html.escape(item.content).replace("\n", "<br/>")
+        if is_email_note_content(item.content):
+            content = f'<font color="{EMAIL_NOTE_COLOR}" size="14">{EMAIL_NOTE_ICON[0]}</font><br/>{content}'
+            if kind := email_note_kind(item.content):
+                content += f"<br/>{kind}"
         if item.comment:
             content += f"<br/><br/><b>Koment:</b> {html.escape(item.comment).replace(chr(10), '<br/>')}"
         row_index = len(data)

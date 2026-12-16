@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 from app.services.department_order import DEPARTMENT_ORDER, canonical_department_code
+from app.services.px_note_email import (
+    EMAIL_NOTE_ICON, draw_email_note_icon, email_note_html, email_note_kind, email_note_lines,
+    format_email_note_docx, is_email_note_content,
+)
 from app.services.report_rich_text import (
     mark_wrapped_title_lines, marked_note_runs, project_selected_title_strikes, runs_html,
 )
@@ -3961,6 +3965,8 @@ def _render_ascii_table_html(lines: list[str], tone: str = "", caption: str = ""
                 header[index], current_cell, strong_start_due_divider=_is_m3_start_due_table(caption),
                 light_marker=row_tone == "eight-am:deadline",
             )
+            if tone == "notes" and _normalized_table_header(header[index]) == "NOTE":
+                cell_html = email_note_html(current_cell, cell_html)
             row_cells.append(
                 f"<td{_email_column_width_attr(column_widths[index])}{cell_style} class=\"{' '.join(filter(None, cell_classes))}\">"
                 f"{cell_html}</td>"
@@ -4839,6 +4845,8 @@ def render_section_report_docx(
                 )
                 outline = "#DC2626" if tone.split(":", 1)[0] == "eight-am" else ("#2563EB" if highlighted else "#CBD5E1")
                 cell_style(cell, cell_fill, color=cell_color, bold=cell_bold, size=8, outline=outline)
+                if header_name == "NOTE" and is_email_note_content(str(value)):
+                    format_email_note_docx(cell, email_note_kind(str(value)))
                 if header_name == "TITLE" and _split_leading_task_marker(str(value)):
                     marker_run = cell.paragraphs[0].runs[0]
                     marker_run.bold = True
@@ -4958,6 +4966,11 @@ def render_section_report_png(
     def table_header_height(header: list[str]) -> int:
         return 54 if PAUSE_DAYS_HEADER in header else 34
 
+    def table_cell_lines(header, value, column_width, text_font):
+        content = str(value)
+        lines = wrap(content, text_font, max(20, column_width - 12))
+        return email_note_lines(content, lines) if _normalized_table_header(header) == "NOTE" else lines
+
     def block_height(block: dict[str, Any]) -> int:
         if block["kind"] == "group":
             return 39
@@ -4968,7 +4981,10 @@ def render_section_report_png(
         column_widths = widths(block["header"], block["rows"])
         rows = table_header_height(block["header"]) + (32 if block["caption"] else 0)
         for row in block["rows"]:
-            row_height = max(31, 8 + max(len(wrap(str(value), font, max(20, column_widths[index] - 12))) for index, value in enumerate(row)) * 22)
+            row_height = max(31, 8 + max(
+                len(table_cell_lines(block["header"][index], value, column_widths[index], font))
+                for index, value in enumerate(row)
+            ) * 22)
             if any(
                 _is_stacked_start_due_cell(block["header"][index], str(value))
                 for index, value in enumerate(row)
@@ -5028,13 +5044,12 @@ def render_section_report_png(
             y += header_height
             for row_index, row in enumerate(block["rows"]):
                 cells = [
-                    wrap(
-                        str(value),
+                    table_cell_lines(
+                        header[index], value, column_widths[index],
                         bold
                         if _normalized_table_header(block["header"][index]) == "TITLE"
                         and _split_leading_task_marker(str(value))
                         else font,
-                        max(20, column_widths[index] - 12),
                     )
                     for index, value in enumerate(row)
                 ]
@@ -5086,6 +5101,9 @@ def render_section_report_png(
                         for line_index, text in enumerate(cells[index]):
                             text_x = x + 6
                             text_y = y + 5 + line_index * 22
+                            if text == EMAIL_NOTE_ICON:
+                                draw_email_note_icon(draw, text_x, text_y)
+                                continue
                             marked = _split_leading_task_marker(text) if header_name == "TITLE" and line_index == 0 else None
                             if marked:
                                 marker, task_title = marked

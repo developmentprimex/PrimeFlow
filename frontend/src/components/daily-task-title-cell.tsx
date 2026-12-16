@@ -6,6 +6,7 @@ import { useAuth } from "@/lib/auth"
 import { getPlainMarkedText, parseMarkedNoteContent, renderParsedMarkedRange, taskTitleWithoutComments, toggleMarkedTextSelection, withTaskTitleComments, type TextMarkRange } from "@/lib/note-markup"
 import type { Task } from "@/lib/types"
 import { TableCell } from "@/components/ui/table"
+import { EmailTaskMarker } from "@/components/note-email-preview"
 
 type SavedTitle = { task?: Task; noteId?: string; content: string }
 
@@ -167,6 +168,7 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
       <div className="flex min-w-0 items-start gap-2">
         <span className="min-w-0 flex-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
           {prefix}
+          <EmailTaskMarker title={parsed.text} />
           {projectTitle ? <span>{projectTitle} : </span> : null}
           <span
             ref={textRef}

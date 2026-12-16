@@ -4,7 +4,7 @@ import type { ReorganizationReason } from "@/components/report-reorganization-re
 
 import type { ReactNode } from "react"
 import { MorningTaskFeedback, type TaskFeedback, type TaskFeedbackRow, type TaskFeedbackRows } from "@/components/morning-task-feedback"
-import { EmailNoteDisclosure, NoteEmailPreview, splitManualEmailNote } from "@/components/note-email-preview"
+import { EmailNoteDisclosure, EmailNoteIcon, EmailNoteKind, emailNoteTitleKind, isEmailNoteText, NoteEmailPreview, splitManualEmailNote } from "@/components/note-email-preview"
 import type { NoteEmailPreview as EmailPreview } from "@/lib/types"
 import { ReportNoteCell } from "@/components/report-note-attachments"
 import { useResolvedReportNotes } from "@/components/report-px-note-actions"
@@ -25,8 +25,12 @@ type NoteRow = { id: string; source?: string; author?: string; content: string; 
 function PointNote({ note }: { note: NoteRow }) {
   if (note.email_preview) return <NoteEmailPreview email={note.email_preview} />
   const email = splitManualEmailNote(note.content)
-  return email ? <EmailNoteDisclosure title={email.title} sourceUrl={email.sourceUrl} kind={email.kind}>{renderMarkedNoteContent(email.body)}</EmailNoteDisclosure>
-    : renderMarkedNoteContent(note.content)
+  if (email) return <EmailNoteDisclosure title={email.title} sourceUrl={email.sourceUrl} kind={email.kind}>{renderMarkedNoteContent(email.body)}</EmailNoteDisclosure>
+  const content = renderMarkedNoteContent(note.content)
+  if (!isEmailNoteText(note.content)) return content
+  return <div className="flex items-start gap-2"><EmailNoteIcon /><div className="min-w-0">
+    {content}<EmailNoteKind kind={emailNoteTitleKind(note.content)} />
+  </div></div>
 }
 type TaskRow = { id: string; is_paused?: boolean; pause_label?: string; title: string; status: string; created_at: string; start_date?: string | null; assignees?: string; department?: string; am_pm?: string; task_type?: string; marker?: string; planned_for?: string }
 export type ReportingPointsReport = {

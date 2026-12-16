@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { EmailNoteIcon, EmailNoteKind, emailNoteTitleKind, isEmailNoteText } from "@/components/note-email-preview"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -98,6 +99,7 @@ export default function WatchGaNotesPage() {
               </Badge>
               <span className="text-xs text-slate-500">{formatShortDate(note.created_at)}</span>
             </div>
+            {isEmailNoteText(note.content) && <EmailNoteIcon className="mt-1 size-6" />}
             <div
               className="mt-1 text-sm text-slate-800"
               style={{
@@ -109,6 +111,7 @@ export default function WatchGaNotesPage() {
             >
               {note.content || "-"}
             </div>
+            {isEmailNoteText(note.content) && <EmailNoteKind kind={emailNoteTitleKind(note.content)} />}
           </div>
         ))}
       </div>

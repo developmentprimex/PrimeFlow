@@ -100,6 +100,7 @@ for (const { slug, name, code } of [
 ]) {
   test(`${slug} hides the edit action on system task rows`, async ({ page }) => {
     const { tasks } = await fixture(page)
+    tasks[0].title = "EM IT: 08:00 FW: Shared task"
     const systemTask = Object.assign(tasks[1], {
       title: "Recurring task", task_type: "system", system_template_origin_id: tasks[1].id,
       assigned_to: owners[0].id, assignees: [owners[0]], is_1h_report: false,
@@ -120,6 +121,8 @@ for (const { slug, name, code } of [
     await expect(systemRow.getByRole("cell", { name: "SYS", exact: true }).first()).toBeVisible()
     await expect(systemRow.getByRole("button", { name: editName, exact: true })).toHaveCount(0)
     await expect(regularRow.getByRole("button", { name: editName, exact: true })).toBeVisible()
+    await expect(regularRow.getByRole("img", { name: "Email", exact: true })).toHaveCSS("width", "44px")
+    await expect(systemRow.getByRole("img", { name: "Email", exact: true })).toHaveCount(0)
   })
 
   test(`${slug} saves a colleague's task from the Daily Report and department task list`, async ({ page }) => {
@@ -555,6 +558,32 @@ test("Common View distinguishes WFC INT from WFE and shows the selected confirme
   await expect(confirmation.getByText("CON: HS", { exact: true })).toBeVisible()
   await expect(client.getByText("CON: HS", { exact: true })).toHaveCount(0)
 })
+
+test("Common View shows the envelope on an email task card", async ({ page }) => {
+  const { tasks } = await fixture(page)
+  tasks[0].title = "LH: EM IT: 08:00 FW: BITTE DROP WF"
+  tasks[1].title = "Hourly task"
+  await page.goto("/common")
+  await page.getByRole("button", { name: "This Week", exact: true }).click()
+  const table = page.locator(".week-table-view")
+  const emailCard = table.locator(".week-table-entry").filter({ hasText: "BITTE DROP WF" }).first()
+  const ordinaryCard = table.locator(".week-table-entry").filter({ hasText: "Hourly task" }).first()
+  await expect(emailCard.getByRole("img", { name: "Email", exact: true })).toBeVisible()
+  await expect(emailCard.getByRole("img", { name: "Email", exact: true })).toHaveCSS("width", "44px")
+  await expect(ordinaryCard).toBeVisible()
+  await expect(ordinaryCard.getByRole("img", { name: "Email", exact: true })).toHaveCount(0)
+})
+
+for (const route of ["/open-tasks", `/tasks/${taskIds[0]}`]) {
+  test(`${route} shows the prominent envelope on email tasks`, async ({ page }) => {
+    const { tasks } = await fixture(page)
+    tasks[0].title = "EM IT: 08:00 FW: BITTE DROP WF"
+    await page.goto(route)
+    const icon = page.getByRole("img", { name: "Email", exact: true }).first()
+    await expect(icon).toBeVisible()
+    await expect(icon).toHaveCSS("width", "44px")
+  })
+}
 
 test("Common View shows clean weekly titles and shades only paused cards in screen and print", async ({ page }) => {
   await fixture(page)

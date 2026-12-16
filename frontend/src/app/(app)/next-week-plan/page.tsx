@@ -3,6 +3,7 @@
 import { type TaskMarkerValue } from "@/lib/task-markers"
 
 import * as React from "react"
+import { EMAIL_NOTE_COLOR, EMAIL_NOTE_GLYPH, EmailNoteIcon, EmailNoteKind, emailNoteTitleKind, isEmailNoteText } from "@/components/note-email-preview"
 import { TaskPauseBadge } from "@/components/task-pause-field"
 import { currentTaskPauseDay, editableTaskPause, formatTaskPauseRange, isPauseRangeOnDay, type TaskPauseRange } from "@/lib/task-pause"
 import { TaskOneHMarkerEditor } from "@/components/task-one-h-marker-editor"
@@ -2628,7 +2629,7 @@ export default function NextWeekPlanPage() {
     }
     const matchesContentFilter = (note: PlanNote) => {
       if (contentFilter === "all") return true
-      return EMAIL_MARKER_RE.test(note.content || "")
+      return isEmailNoteText(note.content || "") || EMAIL_MARKER_RE.test(note.content || "")
     }
     const matchesNextWeekFilter = (note: PlanNote) => {
       if (nextWeekFilter === "all") return true
@@ -3174,6 +3175,12 @@ export default function NextWeekPlanPage() {
                 
                 // Clone the table and clean up React-specific attributes
                 const clonedTable = table.cloneNode(true) as HTMLElement
+                clonedTable.querySelectorAll("[data-email-note-icon]").forEach((icon) => {
+                  const glyph = document.createElement("div")
+                  glyph.textContent = EMAIL_NOTE_GLYPH
+                  glyph.style.cssText = `color:${EMAIL_NOTE_COLOR};font-size:24px;line-height:1`
+                  icon.replaceWith(glyph)
+                })
                 clonedTable.querySelectorAll('[data-planning-editor="true"]').forEach((row) => row.remove())
                 clonedTable.querySelectorAll('[role="checkbox"]').forEach((el) => {
                   const span = document.createElement('span')
@@ -3504,6 +3511,7 @@ export default function NextWeekPlanPage() {
                       : "Edit"
                     const canCreateTask = !isClosed && (!hasProject || isDevLinked)
                     const showManualOnly = hasProject && !isDevLinked
+                    const showEmailIcon = isEmailNoteText(note.content || "") || EMAIL_MARKER_RE.test(note.content || "")
                     const shenimiCellClass = isClosed
                       ? "bg-slate-300 opacity-70"
                       : hasTask
@@ -3531,7 +3539,8 @@ export default function NextWeekPlanPage() {
                       <React.Fragment key={note.id}>
                       <tr className="hover:bg-muted/50 border-b transition-colors">
                         <td className="font-bold text-muted-foreground border border-slate-600 border-l-2 border-l-slate-800 p-2 align-middle whitespace-nowrap" style={{ verticalAlign: 'bottom' }}>{idx + 1}</td>
-                        <td className={`min-w-[400px] w-[400px] max-w-[400px] whitespace-pre-wrap break-words border border-slate-600 p-2 align-middle ${shenimiCellClass}`} style={{ verticalAlign: 'bottom' }}>
+                        <td className={`min-w-[400px] w-[400px] max-w-[400px] whitespace-pre-wrap break-words border border-slate-600 p-2 align-middle ${shenimiCellClass} ${showEmailIcon ? "relative pt-12" : ""}`} style={{ verticalAlign: 'bottom' }}>
+                          {showEmailIcon && <EmailNoteIcon className="absolute top-2 left-2 size-9" />}
                           <div className="flex flex-col gap-1">
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0 flex-1 flex flex-col gap-1">
@@ -3655,6 +3664,7 @@ export default function NextWeekPlanPage() {
                             <div id={`ga-note-content-${note.id}`} className="min-w-0 text-sm break-words">
                               {renderMarkedNoteContent(note.content)}
                             </div>
+                            {showEmailIcon && <EmailNoteKind kind={emailNoteTitleKind(note.content || "")} />}
                             {taskInfo?.description && (
                               <div className="border-t border-slate-200/80 pt-1 text-[11px] text-slate-600 line-clamp-4 whitespace-pre-wrap break-words">
                                 {taskInfo.description}

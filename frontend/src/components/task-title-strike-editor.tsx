@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { Strikethrough } from "lucide-react"
+import { EmailTaskMarker } from "@/components/note-email-preview"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { addInsertedTextRange, adjustTextRangesForTextChange, parseMarkedNoteContent, renderMarkedNoteContent, serializeMarkedNoteContent, toggleDoneRange } from "@/lib/note-markup"
@@ -32,6 +33,7 @@ export function TaskTitleStrikeEditor({ id, value, onChange, disabled, className
 
   return (
     <>
+      <EmailTaskMarker title={text} />
       {!disabled && (
         <Button type="button" size="sm" variant="outline"
           title="Select text or place the cursor on a line"
