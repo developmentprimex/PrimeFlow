@@ -24,6 +24,7 @@ from app.services import mira_private_meetings as private_meetings
 from app.services.discord_voice_note_format import meeting_url
 from app.services.mira_development_name import meeting_title
 from app.services.primeflow_report import report_timezone
+from app.services.ga_identity import is_ga_user
 
 router = APIRouter()
 Category = Literal["STRUKTURA", "RREGULLORE", "DEFINIME", "PROCESE", "TJETER"]
@@ -75,6 +76,13 @@ class PrivateMeetingEdit(BaseModel):
 def require_private_mira_editor(user: User = Depends(get_current_user)) -> User:
     if user.username != "diellza.veliu":
         raise HTTPException(403, "Qasja te versionet private të Mira-s është vetëm për Diellza Veliun.")
+    return user
+
+
+def require_mira_meeting_reader(user: User = Depends(get_current_user)) -> User:
+    """Reading Discord meeting sections: Diellza Veliu (with her private copy) and GA (read only)."""
+    if user.username != "diellza.veliu" and not is_ga_user(user):
+        raise HTTPException(403, "Leximi i takimeve të Mira-s këtu është vetëm për GA dhe Diellza Veliun.")
     return user
 
 
@@ -134,7 +142,7 @@ async def catalog_meeting(source: Literal["discord", "host", "desktop"], meeting
 async def private_meeting_search(
     query: str = Query(default="", max_length=200), day: date | None = None,
     limit: int = Query(default=20, ge=1, le=50), offset: int = Query(default=0, ge=0),
-    db: AsyncSession = Depends(get_db), user: User = Depends(require_private_mira_editor),
+    db: AsyncSession = Depends(get_db), user: User = Depends(require_mira_meeting_reader),
 ):
     return await private_meetings.find_meetings(db, query.strip(), day, limit, offset)
 
@@ -143,7 +151,7 @@ async def private_meeting_search(
 async def read_private_meeting(
     meeting_id: uuid.UUID, section: private_meetings.Section,
     limit: int = Query(default=25, ge=1, le=50), offset: int = Query(default=0, ge=0),
-    db: AsyncSession = Depends(get_db), user: User = Depends(require_private_mira_editor),
+    db: AsyncSession = Depends(get_db), user: User = Depends(require_mira_meeting_reader),
 ):
     return await private_meetings.read_section(db, user, meeting_id, section, limit, offset)
 
