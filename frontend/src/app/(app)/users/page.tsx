@@ -34,11 +34,11 @@ export default function UsersPage() {
   React.useEffect(() => {
     void load()
     const loadDepartments = async () => {
-      const res = await apiFetch("/departments")
+      const res = await apiFetch(isAdmin ? "/departments?include_household=true" : "/departments")
       if (res.ok) setDepartments((await res.json()) as Department[])
     }
     void loadDepartments()
-  }, [load])
+  }, [load, apiFetch, isAdmin])
 
   if (!user || user.role === "STAFF") {
     return <div className="text-sm text-muted-foreground">Forbidden.</div>

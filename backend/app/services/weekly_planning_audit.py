@@ -868,7 +868,7 @@ async def _planner_occurrences(
     if project_ids:
         projects = (await db.execute(select(Project).where(Project.id.in_(project_ids)))).scalars().all()
         project_map = {project.id: project for project in projects}
-    department_rows = (await db.execute(select(Department.id, Department.code))).all()
+    department_rows = (await db.execute(Department.work_select(Department.id, Department.code))).all()
     department_code_by_id = {department_id: code for department_id, code in department_rows}
 
     occurrences: dict[tuple[str, str, str], AuditTaskOccurrence] = {}
@@ -1024,7 +1024,7 @@ async def build_weekly_planning_audit(
     )).scalars().all()
     excluded_accounts = settings.WEEKLY_PLANNING_AUDIT_EXCLUDED_ACCOUNTS.split(",")
     users = [user for user in users if is_reportable_person(user, excluded_accounts)]
-    departments = (await db.execute(select(Department))).scalars().all()
+    departments = (await db.execute(Department.work_select())).scalars().all()
     department_map = {department.id: department.name for department in departments}
 
     leave_entries = (await db.execute(

@@ -117,7 +117,7 @@ async def collect(db, day: date) -> dict:
         await db.execute(select(Segment.id, Segment.session_id, Segment.sequence, Segment.speaker_id)
             .where(Segment.session_id.in_(list(by_meeting))))}
     segment_keys = {segment_id: key for key, (segment_id, _) in segments.items()}
-    users = (await db.scalars(select(User).where(User.is_active.is_(True)))).all()
+    users = (await db.scalars(select(User).where(User.is_active.is_(True), User.non_service_filter()))).all()
     links = (await db.execute(select(DiscordLink.discord_user_id, DiscordLink.user_id))).all()
     people = People(users, links)
 

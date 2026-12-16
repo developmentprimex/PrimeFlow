@@ -33,9 +33,9 @@ async def load_people(db, row):
         participants = set((await db.execute(select(MeetingParticipant.user_id)
             .where(MeetingParticipant.meeting_id == row.meeting_id))).scalars())
     participants.add(row.created_by)
-    users = (await db.execute(select(User.id, User.full_name).where(User.is_active.is_(True)).order_by(User.full_name))).all()
+    users = (await db.execute(select(User.id, User.full_name).where(User.is_active.is_(True), User.non_service_filter()).order_by(User.full_name))).all()
     people = sorted(((u.id, u.full_name) for u in users if u.full_name), key=lambda p: p[0] not in participants)
-    departments = (await db.execute(select(Department.name).order_by(Department.name))).scalars().all()
+    departments = (await db.execute(Department.work_select(Department.name).order_by(Department.name))).scalars().all()
     return people, [p for p in people if p[0] in participants], list(departments)
 
 

@@ -1115,7 +1115,7 @@ async def _morning_task_context(db: AsyncSession, report_day: date) -> tuple:
     tasks, names, assignee_ids_by_task = await filter_task_context(db, report_day, tasks, names, assignee_ids_by_task)
     department_codes = {
         department_id: code
-        for department_id, code in (await db.execute(select(Department.id, Department.code))).all()
+        for department_id, code in (await db.execute(Department.work_select(Department.id, Department.code))).all()
     }
     await apply_weekly_planner_task_order(db, tasks, assignee_ids_by_task, department_codes)
     return tasks, names, assignee_ids_by_task, department_codes
@@ -1305,7 +1305,7 @@ async def _day_context_section(
     block_lines = list(dict.fromkeys(line for line in block_lines if line and not line.startswith("(")))
     department_codes = {
         department_id: code
-        for department_id, code in (await db.execute(select(Department.id, Department.code))).all()
+        for department_id, code in (await db.execute(Department.work_select(Department.id, Department.code))).all()
     }
 
     lines = [
@@ -1385,7 +1385,7 @@ async def build_morning_report_sections(
 
     department_codes = {
         department_id: code
-        for department_id, code in (await db.execute(select(Department.id, Department.code))).all()
+        for department_id, code in (await db.execute(Department.work_select(Department.id, Department.code))).all()
     }
     await apply_weekly_planner_task_order(db, tasks, assignee_ids_by_task, department_codes)
     user_department_codes = {

@@ -372,7 +372,7 @@ async def _ga_hv_bodies(db: AsyncSession, report_day: date) -> tuple[str, str]:
     tasks, names, assignee_ids = await filter_task_context(db, report_day, tasks, names, assignee_ids)
     department_codes = {
         department_id: code
-        for department_id, code in (await db.execute(select(Department.id, Department.code))).all()
+        for department_id, code in (await db.execute(Department.work_select(Department.id, Department.code))).all()
     }
     await apply_weekly_planner_task_order(db, tasks, assignee_ids, department_codes)
     return await _m3_finance_ga_sections(db, tasks, names, report_day)

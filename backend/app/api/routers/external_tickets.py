@@ -424,7 +424,7 @@ async def external_ticket_task_options(
     ).scalars().all()
     projects = [project for project in projects if is_std_project_title(project.title)]
     users = (
-        await db.execute(select(User).where(User.is_active.is_(True)).order_by(User.full_name.asc().nullslast(), User.username.asc()))
+        await db.execute(select(User).where(User.is_active.is_(True), User.non_service_filter()).order_by(User.full_name.asc().nullslast(), User.username.asc()))
     ).scalars().all()
     return StdTicketTaskOptionsOut(
         projects=[

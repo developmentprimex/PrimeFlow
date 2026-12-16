@@ -1490,7 +1490,7 @@ async def create_system_task_template(
 
     if department_id is not None:
         department = (
-            await db.execute(select(Department).where(Department.id == department_id))
+            await db.execute(Department.work_select().where(Department.id == department_id))
         ).scalar_one_or_none()
         if department is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found")
@@ -1840,7 +1840,7 @@ async def update_system_task_template(
     if scope_value == SystemTaskScope.DEPARTMENT and target_department is not None:
         # Allow all users to edit tasks from any department
         department = (
-            await db.execute(select(Department).where(Department.id == target_department))
+            await db.execute(Department.work_select().where(Department.id == target_department))
         ).scalar_one_or_none()
         if department is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found")

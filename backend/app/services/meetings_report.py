@@ -935,7 +935,7 @@ async def apply_weekly_planner_task_order(
         return
     codes = department_codes or {
         department_id: code
-        for department_id, code in (await db.execute(select(Department.id, Department.code))).all()
+        for department_id, code in (await db.execute(Department.work_select(Department.id, Department.code))).all()
     }
     user_ids = {
         user_id
@@ -993,7 +993,7 @@ async def weekly_planner_user_sort_keys(
         return {}
     codes = department_codes or {
         department_id: code
-        for department_id, code in (await db.execute(select(Department.id, Department.code))).all()
+        for department_id, code in (await db.execute(Department.work_select(Department.id, Department.code))).all()
     }
     users = (await db.execute(select(User).where(User.work_staff_filter()).where(User.id.in_(user_ids)))).scalars().all()
     result: dict[Any, tuple[int, str, int, int, str]] = {}
@@ -1892,7 +1892,7 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
     system_late = _dedupe_system_task_rows([task for task in system_tasks if _late_days(task) > 0])
     department_codes = {
         department_id: code
-        for department_id, code in (await db.execute(select(Department.id, Department.code))).all()
+        for department_id, code in (await db.execute(Department.work_select(Department.id, Department.code))).all()
     }
     staff = (await db.execute(select(User.id, User.department_id, User.full_name).where(User.work_staff_filter()))).all()
     user_department_codes = {
@@ -2890,7 +2890,7 @@ async def _bz_alignment_lines(
     users_map = {user.id: user for user in users}
     department_codes = {
         department_id: code
-        for department_id, code in (await db.execute(select(Department.id, Department.code))).all()
+        for department_id, code in (await db.execute(Department.work_select(Department.id, Department.code))).all()
     }
     ga_user = next((user for user in users if is_ga_username(user.username)), None)
     ga_user_id = ga_user.id if ga_user else None
@@ -2991,7 +2991,7 @@ async def _bz_template_metadata(db: AsyncSession) -> dict[str, tuple[str, str]]:
     users_by_id = {user.id: user for user in users}
     department_codes = {
         department_id: code
-        for department_id, code in (await db.execute(select(Department.id, Department.code))).all()
+        for department_id, code in (await db.execute(Department.work_select(Department.id, Department.code))).all()
     }
     metadata: dict[str, tuple[str, str]] = {}
     for template in templates:
@@ -3352,7 +3352,7 @@ async def refresh_saved_leave_table(
             } - {None}
             users = (await db.execute(select(User).where(User.id.in_(user_ids)))).scalars().all() if user_ids else []
             names = {user.id: user.full_name or user.username or user.email for user in users}
-            codes = dict((await db.execute(select(Department.id, Department.code))).all()) if users else {}
+            codes = dict((await db.execute(Department.work_select(Department.id, Department.code))).all()) if users else {}
             departments = {
                 user.id: (
                     _m3_department_code_label(user.department_id, codes)

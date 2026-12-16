@@ -148,7 +148,7 @@ async def build_tomorrow_closing_sections(
     department_codes = {
         department_id: code
         for department_id, code in (
-            await db.execute(select(Department.id, Department.code))
+            await db.execute(Department.work_select(Department.id, Department.code))
         ).all()
     }
     await apply_weekly_planner_task_order(

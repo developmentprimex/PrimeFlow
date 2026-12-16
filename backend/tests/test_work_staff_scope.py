@@ -6,7 +6,7 @@ from datetime import datetime, time, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
-from sqlalchemy import create_engine, select
+from sqlalchemy import JSON, create_engine, select
 from sqlalchemy.orm import Session
 
 from app.api.routers.users import list_users, list_users_lookup
@@ -33,7 +33,9 @@ class AsyncReader:
 class WorkStaffScopeTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.engine = create_engine("sqlite://")
-        Base.metadata.create_all(self.engine, tables=[Department.__table__, User.__table__, Task.__table__, TaskAssignee.__table__])
+        # SQLite cannot create PostgreSQL JSONB columns. Adapt only the test DDL.
+        with patch.object(Task.__table__.c.pause_periods, "type", JSON(none_as_null=True)):
+            Base.metadata.create_all(self.engine, tables=[Department.__table__, User.__table__, Task.__table__, TaskAssignee.__table__])
         self.session = Session(self.engine)
         self.db = AsyncReader(self.session)
         self.admin = SimpleNamespace(role=UserRole.ADMIN, id=uuid.uuid4())
@@ -61,6 +63,82 @@ class WorkStaffScopeTests(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
         self.session.close()
         self.engine.dispose()
+
+    async def test_department_lists_and_m3_only_count_company_departments(self):
+        from app.api.routers.departments import list_departments
+        from app.services import m3_reporting_points as m3
+        from app.services.daily_realization_metrics import calculate_daily_metrics
+
+        self.session.add_all([Department(name="Other", code=" gap "),
+                              Department(name=" ga personal ", code="ALT"),
+                              Department(name="GA", code="GA")])
+        self.session.commit()
+        public = await list_departments(db=self.db, user=self.admin)
+        self.assertEqual({d.code for d in public}, {"DEV", "GA"})
+        admin = await list_departments(db=self.db, user=self.admin, include_household=True)
+        self.assertEqual(len(admin), 5)
+        with self.assertRaises(HTTPException):
+            await list_departments(db=self.db, user=self.staff, include_household=True)
+        policy = SimpleNamespace(excludes=lambda _: False)
+        live = AsyncMock(return_value={"metrics": calculate_daily_metrics([]), "baseline_available": True})
+        with patch.object(m3, "load_report_attendance", AsyncMock(return_value=policy)), \
+             patch.object(m3, "build_live_daily_realization", live):
+            result = await m3.build_realization_capture(self.db, datetime(2026, 12, 16).date())
+        self.assertEqual({d["code"] for d in result["departments"]}, {"DEV", "GA"})
+        self.assertEqual(live.await_count, 2)
+        self.assertEqual(result["employees"], 2)
+        self.assertEqual(result["missing_departments"], [])
+
+    def test_old_m3_captures_exclude_household_without_mutating_history(self):
+        from app.services import m3_reporting_points as m3
+
+        saved = {"percent": 25, "employees": 5, "missing_departments": ["home"],
+                 "discord_departments": [{"code": "DEV"}, {"code": "GAP"}],
+                 "departments": [
+                     {"code": "DEV", "employees": 2, "baseline_available": True,
+                      "metrics": {"raw_plan_realization": 75}},
+                     {"code": "GAP", "employees": 3, "department_id": "home"},
+                 ]}
+        cleaned = m3._work_capture(saved)
+        self.assertEqual(cleaned["percent"], 75)
+        self.assertEqual(cleaned["employees"], 2)
+        self.assertTrue(cleaned["baseline_available"])
+        self.assertEqual(cleaned["missing_departments"], [])
+        self.assertEqual([d["code"] for d in m3.realization_department_rows(saved)], ["DEV"])
+        self.assertEqual(m3.initial_realization_departments(saved), [{"code": "DEV"}])
+        self.assertEqual(saved["percent"], 25)
+        self.assertEqual(len(saved["departments"]), 2)
+
+    async def test_mcp_login_is_manageable_but_excluded_from_work(self):
+        service = User(full_name="PrimeFlow MCP Service", username="primeflow-mcp",
+                       email="primeflow-mcp@primexeu.com", department_id=self.work_department.id,
+                       password_hash="unused", role=UserRole.STAFF, is_active=True)
+        self.session.add(service)
+        self.session.commit()
+        accounts = await list_users(db=self.db, user=self.admin, include_household=True)
+        self.assertTrue(any(u.id == service.id and u.is_active for u in accounts))
+        for endpoint in (list_users, list_users_lookup):
+            for include_inactive in (False, True):
+                users = await endpoint(db=self.db, user=self.admin, include_inactive=include_inactive)
+                self.assertNotIn(service.id, {u.id for u in users})
+        ids = [service.id, self.people["EF"].id]
+        self.assertEqual(set(await _user_department_map(self.db, ids, active_only=True)), {ids[1]})
+        from app.services.tomorrow_print_report import _missing_blocked_initials, _missing_one_h_initials
+
+        day = datetime(2026, 12, 16).date()
+        roster = self.session.scalars(select(User).where(User.work_staff_filter(), User.is_active.is_(True)))
+        payload = {"users": [{"id": str(u.id), "full_name": u.full_name, "username": u.username}
+                             for u in roster]}
+        missing = _missing_one_h_initials(payload, day)
+        self.assertIn("10:00", missing)
+        for initials in [*missing.values(), _missing_blocked_initials(payload, day)]:
+            self.assertIn("EF", initials)
+            self.assertNotIn("PMS", initials)
+
+        for username, email in ((None, "PrimeFlow-MCP@primexeu.com"), ("PrimeFlow-MCP", "new@example.com")):
+            service.username, service.email = username, email
+            people = set(self.session.scalars(select(User.id).where(User.non_service_filter())))
+            self.assertEqual(people, {p.id for p in self.people.values()})
 
     async def test_default_lists_exclude_household_even_when_inactive_requested(self):
         expected = {self.people[key].id for key in ("EF", "GA", "NONE")}
@@ -115,6 +193,7 @@ class WorkStaffScopeTests(unittest.IsolatedAsyncioTestCase):
             for key_person in links:
                 self.session.add(TaskAssignee(task_id=task.id, user_id=self.people[key_person].id))
             examples[key] = task.id
+        self.session.add(Task(title="Personal without assignee", department_id=self.home_department.id))
         self.session.commit()
         result = self.session.scalars(select(Task.id).where(Task.work_staff_filter())).all()
         self.assertEqual(set(result), {examples[key] for key in ("shared", "work", "unassigned", "work_link_only")})

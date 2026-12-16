@@ -394,9 +394,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 - Development → Meetings → M1/M2/M3 lexon postimet nga kanali tekst
   i vetëm me emrin `#zhvillim-text` në serverin Discord të konfiguruar.
   Department, My View dhe Export Excel kontrollojnë lejet e llogarisë
-  Discord të lidhur dhe të botit për historikun e kanalit. M1 lexon nga
-  dita e fundit e punës në 16:30 deri në 08:15, M2 nga 08:15 deri në
-  12:00 dhe M3 nga 12:00 deri në 16:30, me kufi te ora e kontrollit.
+  Discord të lidhur dhe të botit për historikun e kanalit. Nga 16.12.2026
+  në orën 00:00, çdo postim pa reagimin 👍 shfaqet në të tria takimet,
+  edhe në ditët pasuese. Rifreskimi e heq pikën kur ka të paktën një 👍
+  në postimin origjinal dhe e rikthen nëse hiqet reagimi i fundit 👍.
+  Kontrollo edhe variantet e ngjyrës së lëkurës dhe postimet vetëm me foto.
   Fotot e bashkëngjitura shfaqen si miniatura dhe hapen në panelin e pamjes
   paraprake. Skedarët e tjerë hapen nga lidhja me emrin e tyre. Rifreskimi i
   raportit lexon lidhjet e reja nga Discord. Excel përfshin autorin, orën,
@@ -2756,6 +2758,22 @@ të API-së dhe provo leximin nga Claude para, gjatë dhe pas ndërrimit të
 origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
 
 ## Pikat kryesore në kod
+
+- GA PERSONAL (GAP) është hapësirë personale. Për listat dhe raportet e punës
+  përdor `Department.work_select()`. Vetëm administratori te Users kërkon
+  `/departments?include_household=true` për të menaxhuar anëtarësinë.
+  Kontrollo që GA të mbetet i veçantë nga GAP. Verifiko Development, Graphic
+  Design, Product Content, My View, Finance, Common View, planifikuesit, 1H,
+  M1/M2/M3, Realization ditore/javore/mujore, eksportet dhe proceset automatike.
+  Te M3 PIKAT kontrollo totalin, numrin e punonjësve, mungesën e të dhënave
+  dhe raportet e ruajtura, përfshirë M3 Control dhe përgjigjet në Discord.
+
+- Llogaria teknike `primeflow-mcp` mbetet aktive në Administration → Users.
+  `User.work_staff_filter()` e përjashton nga listat e stafit, Common View,
+  planifikimi, 1H SHTYPI Sot/Nesër (edhe personat pa slot), M1/M2/M3 dhe eksportet.
+  Listat që përfshijnë edhe GA PERSONAL përdorin `User.non_service_filter()`.
+  Kontrollo edhe Skills, Question Library, File Access, tiketat, Mira, analizën
+  e regjistrimeve dhe pjesëmarrësit nga Outlook. Verifiko raportet e rigjeneruara.
 
 - NLL dhe AM/PM redaktohen nga rreshti i detyrës te Daily Report në My View
   për Development, Graphic Design, Product Content dhe Finance. Rreshtat

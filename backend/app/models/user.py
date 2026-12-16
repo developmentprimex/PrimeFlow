@@ -37,8 +37,16 @@ class User(Base):
     department = relationship("Department", lazy="noload")
 
     @classmethod
+    def non_service_filter(cls):
+        """Exclude the MCP login from people lists, including cross-department lists."""
+        return (
+            (func.lower(func.trim(cls.email)) != "primeflow-mcp@primexeu.com")
+            & (func.lower(func.trim(func.coalesce(cls.username, ""))) != "primeflow-mcp")
+        )
+
+    @classmethod
     def work_staff_filter(cls):
-        """Household department accounts are active logins, not company staff.
+        """Exclude household and service accounts from company staff.
 
         Apply explicitly to work rosters/assignments. Authentication, account
         administration and GA PERSONAL membership must still find these users.
@@ -46,9 +54,8 @@ class User(Base):
         """
         from app.models.department import Department
 
-        household_departments = select(Department.id).where(or_(
-            func.upper(func.trim(Department.code)) == "GAP",
-            func.upper(func.trim(Department.name)) == "GA PERSONAL",
-        ))
-        return or_(cls.department_id.is_(None), cls.department_id.not_in(household_departments))
+        household_departments = select(Department.id).where(Department.household_filter()).correlate(None)
+        return cls.non_service_filter() & or_(
+            cls.department_id.is_(None), cls.department_id.not_in(household_departments)
+        )
 

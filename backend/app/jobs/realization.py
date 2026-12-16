@@ -37,7 +37,7 @@ async def capture_daily_realization_baselines() -> dict[str, int]:
         return {"captured": 0, "skipped": 0, "failed": 0}
     captured = skipped = failed = 0
     async with SessionLocal() as db:
-        department_ids = (await db.execute(select(Department.id))).scalars().all()
+        department_ids = (await db.execute(Department.work_select(Department.id))).scalars().all()
         admin = (await db.execute(select(User).where(
             User.role == UserRole.ADMIN, User.is_active.is_(True)
         ).limit(1))).scalar_one_or_none()
@@ -111,7 +111,7 @@ async def generate_daily_realization_snapshots() -> dict[str, int]:
 
     calculated = skipped = failed = 0
     async with SessionLocal() as db:
-        department_ids = (await db.execute(select(Department.id))).scalars().all()
+        department_ids = (await db.execute(Department.work_select(Department.id))).scalars().all()
         admins = (
             await db.execute(
                 select(User).where(User.role == UserRole.ADMIN, User.is_active.is_(True)).limit(1)
@@ -180,7 +180,7 @@ async def generate_weekly_realization_results() -> dict[str, int]:
     day = datetime.now(ZoneInfo(settings.REALIZATION_TIMEZONE)).date()
     calculated = skipped = failed = 0
     async with SessionLocal() as db:
-        department_ids = (await db.execute(select(Department.id))).scalars().all()
+        department_ids = (await db.execute(Department.work_select(Department.id))).scalars().all()
         admin = (
             await db.execute(
                 select(User).where(User.role == UserRole.ADMIN, User.is_active.is_(True)).limit(1)

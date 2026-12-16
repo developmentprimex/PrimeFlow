@@ -55,7 +55,7 @@ async def _build_authoritative_report(db: AsyncSession, *, day: date, variant: s
     department_ids = sorted({user.department_id for user in users if user.department_id}, key=str)
     department_names = {
         row.id: row.name for row in (await db.execute(
-            select(Department).where(Department.id.in_(department_ids))
+            Department.work_select().where(Department.id.in_(department_ids))
         )).scalars().all()
     } if department_ids else {}
     live_people: dict[uuid.UUID, dict[str, Any]] = {}

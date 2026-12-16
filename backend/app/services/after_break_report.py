@@ -528,7 +528,7 @@ async def build_unfinished_priority_task_rows(
     await apply_weekly_planner_task_order(db, tasks, assignee_ids_by_task)
     department_codes = {
         department_id: code
-        for department_id, code in (await db.execute(select(Department.id, Department.code))).all()
+        for department_id, code in (await db.execute(Department.work_select(Department.id, Department.code))).all()
     }
     cutoff, cutoff_timezone = await _after_break_cutoff(db, report_day)
     rows = _unfinished_priority_task_rows(
@@ -678,7 +678,7 @@ async def apply_waiting_client_task_table(
     tasks, names, assignee_ids_by_task = await filter_task_context(db, report_day, tasks, names, assignee_ids_by_task)
     department_codes = {
         department_id: code
-        for department_id, code in (await db.execute(select(Department.id, Department.code))).all()
+        for department_id, code in (await db.execute(Department.work_select(Department.id, Department.code))).all()
     }
     # Use the exact same department mapping for both the visible DEP column and
     # the Weekly Planner department/user ordering metadata.
@@ -1487,7 +1487,7 @@ async def build_after_break_report_sections(db: AsyncSession, report_day: date) 
     tasks, names, assignee_ids_by_task = await filter_task_context(db, report_day, tasks, names, assignee_ids_by_task)
     department_codes = {
         department_id: code
-        for department_id, code in (await db.execute(select(Department.id, Department.code))).all()
+        for department_id, code in (await db.execute(Department.work_select(Department.id, Department.code))).all()
     }
     await apply_weekly_planner_task_order(
         db, tasks, assignee_ids_by_task, department_codes

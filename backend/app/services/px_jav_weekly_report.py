@@ -297,7 +297,7 @@ async def build_px_jav_weekly_report(
         departments = {
             item.id: item
             for item in (
-                await db.execute(select(Department).where(Department.id.in_(department_ids)))
+                await db.execute(Department.work_select().where(Department.id.in_(department_ids)))
             ).scalars().all()
         }
 

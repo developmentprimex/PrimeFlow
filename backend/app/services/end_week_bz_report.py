@@ -173,7 +173,7 @@ async def build_end_week_bz_report_sections(db: AsyncSession, report_day: date) 
     assignees = await _effective_task_assignee_ids(db, tasks)
     tasks, names, assignees = await filter_task_context(db, report_day, tasks, names, assignees)
     await apply_weekly_planner_task_order(db, tasks, assignees)
-    departments = dict((await db.execute(select(Department.id, Department.code))).all())
+    departments = dict((await db.execute(Department.work_select(Department.id, Department.code))).all())
     open_for_day = [task for task in tasks if _is_open(task) and _task_covers_day(task, report_day)]
 
     ga_note_ids = {task.ga_note_origin_id for task in tasks if task.ga_note_origin_id}

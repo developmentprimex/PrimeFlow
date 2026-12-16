@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import re
-from datetime import datetime, time
+from datetime import date, datetime, time
 from urllib.parse import urlsplit
 
 import httpx
@@ -11,25 +11,26 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.models.discord_assistant import DiscordLink
-from app.services.primeflow_report import previous_working_day
+from app.services.ga_discord_mentions import normalize_emoji
 
 DISCORD_API = "https://discord.com/api/v10"
 CHANNEL_NAME = "zhvillim-text"
+DISCUSSION_START = date(2026, 12, 16)
 READ_PERMISSIONS = (1 << 10) | (1 << 16)  # VIEW_CHANNEL and READ_MESSAGE_HISTORY
 ADMINISTRATOR = 1 << 3
 DISCORD_EPOCH_MS = 1420070400000
 ATTACHMENT_HOSTS = {"cdn.discordapp.com", "media.discordapp.net"}
 PREVIEW_IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"}
-END_TIMES = {"M1": time(8, 15), "M2": time(12), "M3": time(16, 30)}
 logger = logging.getLogger(__name__)
 
 
-def _window(slot, now):
-    day = now.date()
-    start_day = previous_working_day(day) if slot == "M1" else day
-    start_at = {"M1": END_TIMES["M3"], "M2": END_TIMES["M1"], "M3": END_TIMES["M2"]}[slot]
-    return (datetime.combine(start_day, start_at, now.tzinfo),
-            min(now, datetime.combine(day, END_TIMES[slot], now.tzinfo)))
+def _discussed(message):
+    for reaction in message.get("reactions") or []:
+        emoji = reaction.get("emoji") or {}
+        if (reaction.get("count", 0) > 0 and not emoji.get("id")
+                and normalize_emoji(emoji.get("name") or "") == "👍"):
+            return True
+    return False
 
 
 def _can_read_channel(guild, channel, member_id, member):
@@ -100,6 +101,8 @@ async def _read_messages(client, guild_id, channel_id, start, end):
             posted = datetime.fromisoformat(message["timestamp"]).astimezone(start.tzinfo)
             if message["channel_id"] != channel_id or not start <= posted < end:
                 continue
+            if _discussed(message):
+                continue
             content = _safe_text(message.get("content"))
             if not content:
                 content = "\n".join(filter(None, (_safe_text(embed.get("description") or embed.get("title"))
@@ -142,9 +145,9 @@ async def load_development_discord_notes(db, user, slot, now):
     ))
     if not discord_id or not discord_id.isdecimal():
         return {"rows": [], "message": "Lidh llogarinë Discord për të parë shënimet e kanalit."}
-    start, end = _window(slot, now)
+    start, end = datetime.combine(DISCUSSION_START, time.min, now.tzinfo), now
     if end <= start:
-        return {"rows": [], "message": f"Leximi për {slot} fillon në {start:%H:%M}."}
+        return {"rows": [], "message": f"Pikat e diskutimit fillojnë nga {start:%d.%m.%Y}."}
     try:
         async with asyncio.timeout(12), httpx.AsyncClient(
             base_url=DISCORD_API, timeout=6, headers={"Authorization": f"Bot {token}"},
@@ -170,11 +173,12 @@ async def load_development_discord_notes(db, user, slot, now):
     except (httpx.HTTPError, TimeoutError, KeyError, TypeError, ValueError) as error:
         logger.warning("Development Discord notes unavailable: %s", type(error).__name__)
         return {"rows": [], "message": "Shënimet nga #zhvillim-text nuk mund të lexoheshin."}
-    message = "Disa postime erdhën pa tekst nga Discord. Kontrollo lejen Message Content të botit." if unreadable else (
-        None if rows else "Asnjë shënim nga #zhvillim-text në këtë interval."
-    )
-    return {"rows": rows, "message": message,
-            "interval": f"{start:%d.%m.%Y %H:%M} – {end:%d.%m.%Y %H:%M}"}
+    interval = f"Pikat e hapura nga {start:%d.%m.%Y} · Reago me 👍 në Discord kur pika të diskutohet."
+    empty = "Nuk ka pika të hapura."
+    message = None if rows else empty
+    if unreadable:
+        message = "Disa postime erdhën pa tekst nga Discord. Kontrollo lejen Message Content të botit."
+    return {"rows": rows, "message": message, "interval": interval}
 
 
 async def attach_development_discord_notes(db, user, slot, now, report, checklist_items):

@@ -1791,7 +1791,7 @@ async def weekly_table_planner(
     if user.role == UserRole.STAFF:
         department_id = user.department_id
     
-    dept_stmt = select(Department)
+    dept_stmt = Department.work_select()
     if department_id is not None:
         # MANAGERs should have the same access as ADMINS for weekly planner
         # For non-ADMIN/MANAGER users, ensure they can only access their own department
@@ -1845,7 +1845,7 @@ async def short_product_metrics(db: AsyncSession, week_start: date, targets: set
     if not targets:
         return result
     owner_ids = {owner_id for _, owner_id in targets}
-    departments = select(Department).where(Department.id.in_(
+    departments = Department.work_select().where(Department.id.in_(
         select(User.department_id).where(User.id.in_(owner_ids))
     ))
     table = await _build_weekly_table(db, week_start, departments, None, False, False, owner_ids)
@@ -1876,7 +1876,7 @@ async def _build_weekly_table(db, week_start_date, dept_stmt, department_id, inc
     working_days = _get_next_5_working_days(week_start_date)
     week_end = working_days[-1]
     # Identify departments with special weekly planner logic (use all departments, not filtered)
-    all_dept_rows = (await db.execute(select(Department.id, Department.name))).all()
+    all_dept_rows = (await db.execute(Department.work_select(Department.id, Department.name))).all()
     dev_dept_names = {"Development"}
     dev_dept_ids = {dept_id for dept_id, name in all_dept_rows if name in dev_dept_names}
     # Product Content department: tasks should only show on due_date, not from start_date to due_date
@@ -3329,7 +3329,7 @@ async def update_weekly_table_user_order(
     ensure_department_access(user, payload.department_id)
 
     dept = (
-        await db.execute(select(Department).where(Department.id == payload.department_id))
+        await db.execute(Department.work_select().where(Department.id == payload.department_id))
     ).scalar_one_or_none()
     if dept is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found")
@@ -3516,7 +3516,7 @@ async def create_weekly_snapshot_for_week(
     ensure_manager_or_admin(user)
     ensure_department_access(user, payload.department_id)
 
-    dept = (await db.execute(select(Department).where(Department.id == payload.department_id))).scalar_one_or_none()
+    dept = (await db.execute(Department.work_select().where(Department.id == payload.department_id))).scalar_one_or_none()
     if dept is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found")
 
@@ -3540,7 +3540,7 @@ async def save_weekly_snapshot(
     ensure_manager_or_admin(user)
     ensure_department_access(user, payload.department_id)
 
-    dept = (await db.execute(select(Department).where(Department.id == payload.department_id))).scalar_one_or_none()
+    dept = (await db.execute(Department.work_select().where(Department.id == payload.department_id))).scalar_one_or_none()
     if dept is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found")
 
@@ -3680,7 +3680,7 @@ async def weekly_plan_vs_actual_compare(
     normalized_week_start = _week_start(week_start)
     week_end = _get_next_5_working_days(normalized_week_start)[-1]
 
-    department = (await db.execute(select(Department).where(Department.id == department_id))).scalar_one_or_none()
+    department = (await db.execute(Department.work_select().where(Department.id == department_id))).scalar_one_or_none()
     department_name = department.name if department is not None else None
 
     planned_official_snapshot = (
@@ -3811,7 +3811,7 @@ async def weekly_plan_vs_final_compare(
     normalized_week_start = _week_start(week_start)
     week_end = _get_next_5_working_days(normalized_week_start)[-1]
 
-    department = (await db.execute(select(Department).where(Department.id == department_id))).scalar_one_or_none()
+    department = (await db.execute(Department.work_select().where(Department.id == department_id))).scalar_one_or_none()
     department_name = department.name if department is not None else None
 
     planned_official_snapshot = (
@@ -3969,7 +3969,7 @@ async def weekly_snapshot_compare_by_id(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Snapshots must be from the same week.")
 
     department = (
-        await db.execute(select(Department).where(Department.id == baseline_snapshot.department_id))
+        await db.execute(Department.work_select().where(Department.id == baseline_snapshot.department_id))
     ).scalar_one_or_none()
     department_name = department.name if department is not None else None
 
@@ -4227,7 +4227,7 @@ async def get_weekly_planner_legend(
     ensure_department_access(user, department_id)
     
     # Get department to check if it's Development
-    dept = (await db.execute(select(Department).where(Department.id == department_id))).scalar_one_or_none()
+    dept = (await db.execute(Department.work_select().where(Department.id == department_id))).scalar_one_or_none()
     if not dept:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found")
     

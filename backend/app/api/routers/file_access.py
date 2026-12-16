@@ -146,7 +146,7 @@ def _request_to_out(request: FileAccessRequest) -> FileAccessRequestOut:
 
 
 async def _get_approvers(db: AsyncSession) -> list[User]:
-    users = (await db.execute(select(User).where(User.is_active.is_(True)))).scalars().all()
+    users = (await db.execute(select(User).where(User.is_active.is_(True), User.non_service_filter()))).scalars().all()
     return [user for user in users if _is_file_access_approver(user)]
 
 
@@ -155,7 +155,7 @@ async def list_user_mappings(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(get_current_user),
 ) -> list[FileAccessUserMappingOut]:
-    users = (await db.execute(select(User).where(User.is_active.is_(True)).order_by(User.full_name))).scalars().all()
+    users = (await db.execute(select(User).where(User.is_active.is_(True), User.non_service_filter()).order_by(User.full_name))).scalars().all()
     return [
         FileAccessUserMappingOut(
             user_id=user.id,

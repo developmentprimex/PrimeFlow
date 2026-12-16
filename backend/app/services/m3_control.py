@@ -394,7 +394,7 @@ async def _load_base(run: M3Run) -> dict | None:
 
         assignees = await _effective_task_assignee_ids(db, list(by_id.values()))
         users = {user.id: user for user in (await db.execute(select(User).where(User.work_staff_filter()))).scalars().all()}
-        departments = {item.id: item for item in (await db.execute(select(Department))).scalars().all()}
+        departments = {item.id: item for item in (await db.execute(Department.work_select())).scalars().all()}
         project_ids = {task.project_id for task in by_id.values() if getattr(task, "project_id", None)}
         projects = {
             pid: title for pid, title in (await db.execute(

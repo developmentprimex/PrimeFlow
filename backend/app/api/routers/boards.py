@@ -43,7 +43,7 @@ async def create_board(
     ensure_manager_or_admin(user)
     ensure_department_access(user, payload.department_id)
 
-    dept = (await db.execute(select(Department).where(Department.id == payload.department_id))).scalar_one_or_none()
+    dept = (await db.execute(Department.work_select().where(Department.id == payload.department_id))).scalar_one_or_none()
     if dept is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found")
 

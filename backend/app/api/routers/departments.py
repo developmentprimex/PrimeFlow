@@ -163,10 +163,15 @@ def _clients_path_for_department(department: Department) -> Path | None:
 
 
 @router.get("", response_model=list[DepartmentOut])
-async def list_departments(db: AsyncSession = Depends(get_db), _=Depends(get_current_user)) -> list[DepartmentOut]:
+async def list_departments(
+    db: AsyncSession = Depends(get_db), user=Depends(get_current_user), include_household: bool = False,
+) -> list[DepartmentOut]:
+    if include_household and user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    statement = select(Department) if include_household else Department.work_select()
     departments = (
         await db.execute(
-            select(Department)
+            statement
             .options(load_only(Department.id, Department.name, Department.code, Department.realization_mode))
         )
     ).scalars().all()
@@ -187,7 +192,7 @@ async def update_department_realization_mode(
 ) -> DepartmentOut:
     if user.role is not UserRole.ADMIN:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
-    department = await db.get(Department, department_id)
+    department = await db.scalar(Department.work_select().where(Department.id == department_id))
     if department is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found")
     before = department.realization_mode

@@ -378,7 +378,7 @@ async def build_daily_rlz_control(db: AsyncSession, *, day: date, department_id:
     users = [user for user in users if not policy.excludes(user.id)]
     department_ids = {subject.department_id for subject in users if subject.department_id}
     departments = {row.id: row.name for row in (await db.execute(
-        select(Department).where(Department.id.in_(department_ids))
+        Department.work_select().where(Department.id.in_(department_ids))
     )).scalars().all()} if department_ids else {}
     people, totals = [], {"employees_checked": 0, "employees_not_saved": 0, "employees_stale": 0,
                          "employees_approval_pending": 0, "employees_approval_stale": 0,

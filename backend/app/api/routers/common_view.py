@@ -630,7 +630,7 @@ async def _build_common_view(
     needs_departments = any(name in requested for name in ["departments", "meetings", "tasks"])
     if needs_departments:
         ts = _time_start()
-        departments = sorted((await db.execute(select(Department))).scalars().all(), key=department_sort_key)
+        departments = sorted((await db.execute(Department.work_select())).scalars().all(), key=department_sort_key)
         departments_map = {d.id: d for d in departments}
         _time_end("departments", ts)
         if "departments" in requested:

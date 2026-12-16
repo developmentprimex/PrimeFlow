@@ -3007,7 +3007,7 @@ async def build_open_tasks_xlsx(
     if department_ids:
         department_map = {
             department.id: department
-            for department in (await db.execute(select(Department).where(Department.id.in_(department_ids)))).scalars().all()
+            for department in (await db.execute(Department.work_select().where(Department.id.in_(department_ids)))).scalars().all()
         }
 
     ga_note_map: dict[uuid.UUID, GaNote] = {}
@@ -4450,7 +4450,7 @@ async def _daily_report_rows_for_user(
     dept_code: str | None = None
     if department_id is not None:
         dept = (
-            await db.execute(select(Department).where(Department.id == department_id))
+            await db.execute(Department.work_select().where(Department.id == department_id))
         ).scalar_one_or_none()
         if dept is not None:
             dept_code = (dept.code or "").strip().upper() or None
@@ -4666,7 +4666,7 @@ async def _daily_report_rows_for_user(
     department_map: dict[uuid.UUID, Department] = {}
     if dept_ids:
         departments = (
-            await db.execute(select(Department).where(Department.id.in_(dept_ids)))
+            await db.execute(Department.work_select().where(Department.id.in_(dept_ids)))
         ).scalars().all()
         department_map = {dept.id: dept for dept in departments}
 
@@ -5029,7 +5029,7 @@ async def export_daily_report_xlsx(
 
     department_label = ""
     if department_id:
-        department = (await db.execute(select(Department).where(Department.id == department_id))).scalar_one_or_none()
+        department = (await db.execute(Department.work_select().where(Department.id == department_id))).scalar_one_or_none()
         department_label = department.name if department else ""
     ws.cell(row=dept_row, column=1, value=f"Department: {department_label or '-'}")
     if all_users:
@@ -5363,7 +5363,7 @@ async def export_system_task_templates_xlsx(
     department_map: dict[uuid.UUID, str] = {}
     if department_ids:
         departments = (
-            await db.execute(select(Department).where(Department.id.in_(department_ids)))
+            await db.execute(Department.work_select().where(Department.id.in_(department_ids)))
         ).scalars().all()
         department_map = {d.id: (d.code or d.name or "") for d in departments}
 
@@ -5703,7 +5703,7 @@ async def export_system_tasks_xlsx(
     department_map: dict[uuid.UUID, str] = {}
     if department_ids:
         departments = (
-            await db.execute(select(Department).where(Department.id.in_(department_ids)))
+            await db.execute(Department.work_select().where(Department.id.in_(department_ids)))
         ).scalars().all()
         department_map = {d.id: (d.code or d.name or "") for d in departments}
 
@@ -6062,7 +6062,7 @@ async def preview_system_tasks(
     department_map: dict[uuid.UUID, str] = {}
     if department_ids:
         departments = (
-            await db.execute(select(Department).where(Department.id.in_(department_ids)))
+            await db.execute(Department.work_select().where(Department.id.in_(department_ids)))
         ).scalars().all()
         department_map = {d.id: (d.code or d.name or "") for d in departments}
 
@@ -7194,7 +7194,7 @@ async def export_weekly_plan_vs_final_xlsx(
     week_dates = planners_router._get_next_5_working_days(normalized_week_start)
     week_end = week_dates[-1]
 
-    department = (await db.execute(select(Department).where(Department.id == department_id))).scalar_one_or_none()
+    department = (await db.execute(Department.work_select().where(Department.id == department_id))).scalar_one_or_none()
     dept_label = _display_department_name(department.name if department is not None else "")
 
     title_label = (
@@ -7611,7 +7611,7 @@ async def export_ga_notes_xlsx(
     
     departments_map = {}
     if department_ids:
-        departments = (await db.execute(select(Department).where(Department.id.in_(department_ids)))).scalars().all()
+        departments = (await db.execute(Department.work_select().where(Department.id.in_(department_ids)))).scalars().all()
         departments_map = {d.id: d for d in departments}
     
     projects_map = {}
@@ -7876,7 +7876,7 @@ async def export_weekly_plan_vs_actual_xlsx(
     week_dates = planners_router._get_next_5_working_days(normalized_week_start)
     week_end = week_dates[-1]
 
-    department = (await db.execute(select(Department).where(Department.id == department_id))).scalar_one_or_none()
+    department = (await db.execute(Department.work_select().where(Department.id == department_id))).scalar_one_or_none()
     dept_label = _display_department_name(department.name if department is not None else "")
 
     title_label = (
@@ -8231,7 +8231,7 @@ async def export_weekly_snapshot_compare_xlsx(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Snapshots must be from the same week.")
 
     department = (
-        await db.execute(select(Department).where(Department.id == baseline_snapshot.department_id))
+        await db.execute(Department.work_select().where(Department.id == baseline_snapshot.department_id))
     ).scalar_one_or_none()
     dept_label = _display_department_name(department.name if department is not None else "")
 

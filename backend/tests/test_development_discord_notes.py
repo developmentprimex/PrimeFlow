@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, time
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
@@ -10,22 +10,37 @@ import pytest
 from app.services import development_discord_notes as service
 
 
-def test_windows_split_the_day_and_include_the_weekend_in_monday_m1():
-    monday = datetime(2026, 11, 30, 17, 0, tzinfo=ZoneInfo("Europe/Tirane"))
-    start, end = service._window("M1", monday)
-    assert (start.day, start.time(), end.time()) == (27, time(16, 30), time(8, 15))
-    assert service._window("M2", monday)[0] == end
-    assert service._window("M3", monday)[0] == service._window("M2", monday)[1]
-    assert service._window("M3", monday)[1].time() == time(16, 30)
+@pytest.mark.parametrize(("emoji", "count", "expected"), [
+    ("👍", 1, True), ("👍🏽", 2, True), ("👍", 0, False), ("✅", 1, False), ("👎", 1, False),
+])
+def test_only_active_thumbs_up_marks_a_post_discussed(emoji, count, expected):
+    post = {"content": "👍", "reactions": [
+        {"emoji": {"name": "👍", "id": "123"}, "count": 1},
+        {"emoji": {"name": emoji}, "count": count},
+    ]}
+    assert service._discussed(post) is expected
+    post["reactions"] = []
+    assert not service._discussed(post)
+
+
+def test_discussed_page_does_not_hide_older_open_post(monkeypatch):
+    tz = ZoneInfo("Europe/Tirane")
+    start, end = datetime(2026, 12, 16, tzinfo=tz), datetime(2027, 1, 5, tzinfo=tz)
+    post = {"id": "10", "channel_id": "2", "timestamp": start.isoformat(),
+            "content": "Pikë e hapur", "author": {"username": "Autor"}}
+    page = [{**post, "id": str(i), "timestamp": "2027-01-04T10:00:00+01:00",
+             "reactions": [{"emoji": {"name": "👍"}, "count": 1}]} for i in range(200, 100, -1)]
+    get = AsyncMock(side_effect=[page, [post]])
+    monkeypatch.setattr(service, "_get", get)
+    rows, unreadable = asyncio.run(service._read_messages(None, "1", "2", start, end))
+    assert get.await_args.kwargs["params"]["before"] == "101"
+    assert [row["id"] for row in rows] == ["10"]
+    assert not unreadable
 
 
 @pytest.mark.parametrize("allowed", [True, False])
-@pytest.mark.parametrize(("slot", "posted_at", "end_at"), [
-    ("M1", "08:00", "08:15"),
-    ("M2", "10:00", "12:00"),
-    ("M3", "13:00", "16:30"),
-])
-def test_only_linked_members_with_channel_history_can_read_posts(monkeypatch, allowed, slot, posted_at, end_at):
+@pytest.mark.parametrize("slot", ["M1", "M2", "M3"])
+def test_only_linked_members_with_channel_history_can_read_posts(monkeypatch, allowed, slot):
     monkeypatch.setattr(service.settings, "DISCORD_GUILD_ID", "1")
     monkeypatch.setattr(service.settings, "DISCORD_BOT_TOKEN", "test-token")
     db = SimpleNamespace(scalar=AsyncMock(return_value="4"))
@@ -38,7 +53,7 @@ def test_only_linked_members_with_channel_history_can_read_posts(monkeypatch, al
     }
     photo_url = "https://cdn.discordapp.com/attachments/2/10/foto.png?ex=1&is=2&hm=signature"
     pdf_url = "https://cdn.discordapp.com/attachments/2/11/udhezime.pdf?ex=1&is=2&hm=signature"
-    sample = {"id": "3", "channel_id": "2", "timestamp": f"2026-11-27T{posted_at}:00+01:00",
+    sample = {"id": "3", "channel_id": "2", "timestamp": "2026-12-16T16:45:00+01:00",
               "content": "Shënim\nRreshti 2", "author": {"username": "Autor"},
               "attachments": [
                   {"filename": "udhëzime.pdf", "url": pdf_url, "content_type": "application/pdf"},
@@ -59,7 +74,7 @@ def test_only_linked_members_with_channel_history_can_read_posts(monkeypatch, al
         "/api/v10/guilds/1/members/5": {"roles": []},
         "/api/v10/users/@me": {"id": "5"},
         "/api/v10/channels/2/messages": [sample, {**sample, "id": "7", "channel_id": "6"},
-                                        {**sample, "id": "8", "timestamp": f"2026-11-27T{end_at}:00+01:00"},
+                                        {**sample, "id": "8", "timestamp": "2026-12-16T17:00:00+01:00"},
                                         image_post],
     }
 
@@ -70,14 +85,14 @@ def test_only_linked_members_with_channel_history_can_read_posts(monkeypatch, al
     client = httpx.AsyncClient
     monkeypatch.setattr(service.httpx, "AsyncClient", lambda **kwargs: client(transport=httpx.MockTransport(respond), **kwargs))
     result = asyncio.run(service.load_development_discord_notes(
-        db, SimpleNamespace(id="user"), slot, datetime(2026, 11, 27, 17, tzinfo=ZoneInfo("Europe/Tirane")),
+        db, SimpleNamespace(id="user"), slot, datetime(2026, 12, 16, 17, tzinfo=ZoneInfo("Europe/Tirane")),
     ))
     assert any(path.endswith("/messages") for path in requested) == allowed
     if allowed:
         note, image = result["rows"]
         assert note == {
             "id": "3", "title": "Autor", "detail": "Shënim\nRreshti 2",
-            "labels": [f"27.11.2026 {posted_at}"], "href": "https://discord.com/channels/1/2/3",
+            "labels": ["16.12.2026 16:45"], "href": "https://discord.com/channels/1/2/3",
             "attachments": [
                 {"filename": "udhëzime.pdf", "image": False, "url": pdf_url},
                 {"filename": "pa-link.pdf", "image": False},
@@ -88,6 +103,28 @@ def test_only_linked_members_with_channel_history_can_read_posts(monkeypatch, al
         assert image["attachments"][0] == {"filename": "foto.png", "image": True, "url": photo_url}
         assert image["attachments"][1]["image"] is False
         assert result["message"] is None
+
+        history = responses["/api/v10/channels/2/messages"]
+        history[:] = [
+            {**sample, "timestamp": "2026-12-16T00:00:00+01:00"},
+            {**image_post, "timestamp": "2026-12-17T19:30:00+01:00"},
+            {**sample, "id": "11", "timestamp": "2026-12-15T23:59:59+01:00"},
+            {**sample, "id": "12", "timestamp": "2026-12-18T07:45:00+01:00",
+             "reactions": [{"emoji": {"name": "👍🏽"}, "count": 1}]},
+        ]
+
+        def pending_ids():
+            report = asyncio.run(service.load_development_discord_notes(
+                db, SimpleNamespace(id="user"), slot,
+                datetime(2026, 12, 18, 8, tzinfo=ZoneInfo("Europe/Tirane")),
+            ))
+            return [row["id"] for row in report["rows"]]
+
+        assert pending_ids() == ["3", "9"]
+        history[0]["reactions"] = [{"emoji": {"name": "👍"}, "count": 1}]
+        assert pending_ids() == ["9"]
+        history[0]["reactions"] = []
+        assert pending_ids() == ["3", "9"]
     else:
         assert result["rows"] == []
         assert "nuk ka leje leximi" in result["message"]

@@ -276,7 +276,7 @@ async def backfill_saved_note_authors(db: AsyncSession, row: M1ReportingPointsRe
 
 async def prepare_task_context(db: AsyncSession, tasks: list) -> tuple[list, list, dict, dict]:
     users = (await db.execute(select(User).where(User.work_staff_filter()))).scalars().all()
-    departments = dict((await db.execute(select(Department.id, Department.code))).all())
+    departments = dict((await db.execute(Department.work_select(Department.id, Department.code))).all())
     assignees = {}
     if tasks:
         for task_id, user_id in (await db.execute(select(TaskAssignee.task_id, TaskAssignee.user_id).where(

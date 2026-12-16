@@ -627,8 +627,8 @@ async def sync_external_calendar_events(
             key=lambda event: parse_graph_datetime(event.get("start"))
             or datetime.max.replace(tzinfo=timezone.utc)
         )
-        users = list((await db.execute(select(User).where(User.is_active.is_(True)))).scalars().all())
-        departments = list((await db.execute(select(Department).order_by(Department.name))).scalars().all())
+        users = list((await db.execute(select(User).where(User.is_active.is_(True), User.non_service_filter()))).scalars().all())
+        departments = list((await db.execute(Department.work_select().order_by(Department.name))).scalars().all())
         users_by_email = {user.email.strip().casefold(): user for user in users if user.email}
 
         existing_rows = list(

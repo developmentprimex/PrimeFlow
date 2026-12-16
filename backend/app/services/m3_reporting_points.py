@@ -21,7 +21,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.audit_log import AuditLog
-from app.models.department import Department
+from app.models.department import Department, is_household_department
 from app.models.m3_reporting_points import M3ReportingPointsReport
 from app.models.project import Project
 from app.models.task import Task
@@ -224,7 +224,7 @@ def select_task_sections(tasks: list[Any], events: list[Any], day: date, *, post
 async def build_task_data(db: AsyncSession, day: date, *, section_selector=select_task_sections) -> dict:
     local_start = datetime.combine(day, time.min, tzinfo=report_timezone())
     start, end = local_start.astimezone(timezone.utc), (local_start + timedelta(days=1)).astimezone(timezone.utc)
-    tasks = list((await db.execute(select(Task).where(Task.is_active.is_(True), Task.created_at < end)
+    tasks = list((await db.execute(select(Task).where(Task.work_staff_filter(), Task.is_active.is_(True), Task.created_at < end)
                                   .order_by(Task.department_id, Task.title, Task.id))).scalars().all())
     events = list((await db.execute(select(AuditLog).where(
         AuditLog.entity_type == "task", AuditLog.action.in_(DATE_ACTIONS),
@@ -243,7 +243,7 @@ async def build_task_data(db: AsyncSession, day: date, *, section_selector=selec
         return sections
     users = {user.id: user.full_name or user.username or user.email
              for user in (await db.execute(select(User).where(User.work_staff_filter()))).scalars().all()}
-    department_codes = {item.id: item.code for item in (await db.execute(select(Department))).scalars().all()}
+    department_codes = {item.id: item.code for item in (await db.execute(Department.work_select())).scalars().all()}
     projects = {item.id: item.title for item in (await db.execute(select(Project).where(
         Project.id.in_({task.project_id for task in tasks if task.id in selected and task.project_id})
     ))).scalars().all()}
@@ -302,6 +302,7 @@ async def build_underload_staff(db: AsyncSession, day: date) -> list[dict]:
     # PX Notes may store the note body below the title line.
     normalized_title = func.upper(func.translate(Task.title, "Ëë", "Ee"))
     candidates = (await db.execute(select(Task).where(
+        Task.work_staff_filter(),
         Task.is_active.is_(True), Task.created_at < end, normalized_title.op("~")(UNDERLOAD_TITLE_PATTERN),
     ))).scalars().all()
     planned = [task for task in candidates if planned_for_report_day(
@@ -326,7 +327,7 @@ async def build_realization_capture(db: AsyncSession, day: date) -> dict:
         User.department_id.is_not(None)))).scalars().all())
     policy = await load_report_attendance(db, day)
     users = [user for user in users if not policy.excludes(user.id)]
-    department_by_id = {item.id: item for item in (await db.execute(select(Department))).scalars().all()}
+    department_by_id = {item.id: item for item in (await db.execute(Department.work_select())).scalars().all()}
     people, missing, departments = [], [], []
     for department_id in sorted(department_by_id, key=lambda value: department_sort_key(department_by_id[value])):
         live = await build_live_daily_realization(db, department_id=department_id, day=day)
@@ -356,10 +357,35 @@ async def build_realization_capture(db: AsyncSession, day: date) -> dict:
             "comment": realization_comment(percent), "departments": departments}
 
 
+def _work_capture(realization: dict) -> dict:
+    """Rebuild legacy totals from work metrics without modifying the saved report."""
+    original = realization["departments"]
+    work = [row for row in original if not is_household_department(row.get("code"), row.get("name"))]
+    if len(work) == len(original):
+        return realization
+    result = {**realization, "departments": work}
+    excluded = {str(row["department_id"]) for row in original if row not in work and row.get("department_id")}
+    if "missing_departments" in result:
+        result["missing_departments"] = [value for value in result["missing_departments"] if str(value) not in excluded]
+    if all(isinstance(row.get("employees"), int) for row in work):
+        result["employees"] = sum(row["employees"] for row in work)
+        result["baseline_available"] = bool(result["employees"]) and all(row.get("baseline_available") for row in work)
+    if all("raw_plan_realization" in (row.get("metrics") or {}) for row in work):
+        try:
+            metrics = combine_daily_metrics(row["metrics"] for row in work)
+        except KeyError:
+            # Older reports may lack the weights required for a reliable total.
+            return result
+        percent = metrics["raw_plan_realization"]
+        result.update(metrics=metrics, percent=percent, comment=realization_comment(percent))
+    return result
+
+
 def realization_department_rows(realization: dict | None) -> list[dict]:
     return [{**item, "comment": realization_department_comment(item.get("percent"))}
             for item in (realization or {}).get("departments", [])
-            if str(item.get("code") or "").strip().upper() not in {"GA", "HR"}]
+            if not is_household_department(item.get("code"), item.get("name"))
+            and str(item.get("code") or "").strip().upper() not in {"GA", "HR"}]
 
 
 REALIZATION_COMMENT_MANAGERS = {
@@ -380,10 +406,13 @@ def realization_comment_requests(realization: dict | None) -> dict[str, str]:
 
 
 def initial_realization_departments(realization: dict) -> list[dict]:
-    return realization.get("discord_departments", [
+    if "discord_departments" in realization:
+        return [item for item in realization["discord_departments"]
+                if not is_household_department(item.get("code"), item.get("name"))]
+    return [
         {"code": item["code"], "percent": item.get("percent")}
         for item in realization_department_rows(realization)
-    ])
+    ]
 
 
 def record_realization_capture(row: M3ReportingPointsReport, realization: dict, now: datetime) -> None:
@@ -462,6 +491,7 @@ def report_payload(row: M3ReportingPointsReport) -> dict:
     realization = row.realization
     answers = row.manual_answers or {}
     if realization and "departments" in realization:
+        realization = _work_capture(realization)
         requests = realization_comment_requests(realization)
         departments = realization_department_rows(realization)
         for item in departments:

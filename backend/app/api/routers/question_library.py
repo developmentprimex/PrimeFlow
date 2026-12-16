@@ -452,7 +452,7 @@ async def export_question_category_excel(
         active_users = (
             await db.execute(
                 select(User)
-                .where(User.is_active.is_(True))
+                .where(User.is_active.is_(True), User.non_service_filter())
                 .order_by(User.full_name, User.email)
             )
         ).scalars().all()

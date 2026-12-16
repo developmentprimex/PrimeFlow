@@ -75,7 +75,7 @@ async def create_internal_note(
 ) -> list[InternalNoteOut]:
     if payload.department_id is not None:
         department = (
-            await db.execute(select(Department).where(Department.id == payload.department_id))
+            await db.execute(Department.work_select().where(Department.id == payload.department_id))
         ).scalar_one_or_none()
         if department is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found")

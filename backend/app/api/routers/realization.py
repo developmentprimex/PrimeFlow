@@ -327,7 +327,10 @@ def _ensure_department_scope(user: User, department_id: uuid.UUID) -> None:
 async def _period(
     db: AsyncSession, period_id: uuid.UUID, *, for_update: bool = False
 ) -> RealizationPeriod:
-    statement = select(RealizationPeriod).where(RealizationPeriod.id == period_id)
+    statement = select(RealizationPeriod).where(
+        RealizationPeriod.id == period_id,
+        RealizationPeriod.department_id.in_(Department.work_select(Department.id)),
+    )
     if for_update:
         statement = statement.with_for_update()
     row = (
@@ -1703,6 +1706,7 @@ async def export_realization_excel(
     start = normalize_week_start(week_start)
     end = weekly_end(start)
     period_statement = select(RealizationPeriod).where(
+        RealizationPeriod.department_id.in_(Department.work_select(Department.id)),
         RealizationPeriod.period_type == "WEEKLY",
         RealizationPeriod.start_date == start,
         RealizationPeriod.end_date == end,
@@ -1719,7 +1723,7 @@ async def export_realization_excel(
     departments_by_id = {
         row.id: row.name
         for row in (
-            await db.execute(select(Department).where(Department.id.in_(department_ids)))
+            await db.execute(Department.work_select().where(Department.id.in_(department_ids)))
         ).scalars().all()
     }
     managers_by_department_id: dict[uuid.UUID, str] = {}
@@ -1783,7 +1787,7 @@ async def get_weekly_realization(
 ) -> RealizationWeeklyOut:
     _ensure_department_scope(user, department_id)
     department = (
-        await db.execute(select(Department).where(Department.id == department_id))
+        await db.execute(Department.work_select().where(Department.id == department_id))
     ).scalar_one_or_none()
     if department is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found")
@@ -1825,7 +1829,7 @@ async def prepare_weekly_realization(
         )
 
     department = (
-        await db.execute(select(Department).where(Department.id == department_id))
+        await db.execute(Department.work_select().where(Department.id == department_id))
     ).scalar_one_or_none()
     if department is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found")
@@ -1921,7 +1925,7 @@ async def calculate_realization(
     if user.role not in {UserRole.MANAGER, UserRole.ADMIN}:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
     department = (
-        await db.execute(select(Department).where(Department.id == department_id))
+        await db.execute(Department.work_select().where(Department.id == department_id))
     ).scalar_one_or_none()
     if department is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found")
@@ -2101,7 +2105,7 @@ async def get_daily_realization(
 ) -> RealizationDailyOut:
     _ensure_department_scope(user, department_id)
     department = (
-        await db.execute(select(Department).where(Department.id == department_id))
+        await db.execute(Department.work_select().where(Department.id == department_id))
     ).scalar_one_or_none()
     if department is None:
         raise HTTPException(status_code=404, detail="Department not found")
@@ -2180,7 +2184,7 @@ async def prepare_daily_checklist(
     ):
         raise HTTPException(status_code=403, detail="Forbidden")
     department = (
-        await db.execute(select(Department).where(Department.id == department_id))
+        await db.execute(Department.work_select().where(Department.id == department_id))
     ).scalar_one_or_none()
     if department is None:
         raise HTTPException(status_code=404, detail="Department not found")
@@ -2444,7 +2448,7 @@ async def calculate_daily_realization(
         raise HTTPException(status_code=403, detail="STAFF cannot recalculate a department snapshot")
     _ensure_department_scope(user, department_id)
     department = (
-        await db.execute(select(Department).where(Department.id == department_id))
+        await db.execute(Department.work_select().where(Department.id == department_id))
     ).scalar_one_or_none()
     if department is None:
         raise HTTPException(status_code=404, detail="Department not found")
@@ -2495,7 +2499,7 @@ async def prepare_daily_realization(
             "closable_from": closable_from(day).isoformat(),
         })
     department = (
-        await db.execute(select(Department).where(Department.id == department_id))
+        await db.execute(Department.work_select().where(Department.id == department_id))
     ).scalar_one_or_none()
     if department is None:
         raise HTTPException(status_code=404, detail="Department not found")
@@ -2930,7 +2934,7 @@ async def get_monthly_realization(
     start = month_start.replace(day=1)
     next_month = date(start.year + (1 if start.month == 12 else 0), 1 if start.month == 12 else start.month + 1, 1)
     end = next_month - timedelta(days=1)
-    department = await db.get(Department, department_id)
+    department = await db.scalar(Department.work_select().where(Department.id == department_id))
     if department is None:
         raise HTTPException(status_code=404, detail="Department not found")
     # Read-only aggregation: monthly GET never creates a period or rewrites results.

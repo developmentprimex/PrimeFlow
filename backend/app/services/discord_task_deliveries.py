@@ -136,7 +136,7 @@ async def _task_rows(db: AsyncSession, day: date, today: date, guild_id: str | N
     identities = {user.id: (user, discord_id) for user, discord_id in people}
     choices = await personal_choices(db, [task_id for task_id, members in owners.items() if len(members) > 1], day)
     names = {user.id: user.full_name or user.username or user.email for user, _ in people}
-    department_codes = dict((await db.execute(select(Department.id, Department.code))).tuples().all())
+    department_codes = dict((await db.execute(Department.work_select(Department.id, Department.code))).tuples().all())
     person_order = await weekly_planner_user_sort_keys(db, set(identities), department_codes)
     rows = []
     for task, project, marker, marker_by_ga in tasks:
@@ -495,7 +495,7 @@ async def _missing_morning_coverage(db: AsyncSession, day: date, today: date) ->
     missing = set(eligible) - covered
     if not missing:
         return []
-    departments = dict((await db.execute(select(Department.id, Department.code))).tuples().all())
+    departments = dict((await db.execute(Department.work_select(Department.id, Department.code))).tuples().all())
     order = await weekly_planner_user_sort_keys(db, missing, departments)
     return [{
         "id": str(owner), "initials": _initials(eligible[owner].full_name), "person": eligible[owner].full_name,
@@ -533,7 +533,7 @@ async def _format_missing_slots(db: AsyncSession, rows) -> list[dict]:
     if not rows:
         return []
     owners = {owner for _, _, owner, _ in rows if owner}
-    departments = dict((await db.execute(select(Department.id, Department.code))).tuples().all())
+    departments = dict((await db.execute(Department.work_select(Department.id, Department.code))).tuples().all())
     owner_departments = dict((await db.execute(select(User.id, User.department_id).where(User.id.in_(owners)))).tuples().all())
     person_order = await weekly_planner_user_sort_keys(db, owners, departments)
     project_ids = {task.project_id for task, *_ in rows if task.project_id}

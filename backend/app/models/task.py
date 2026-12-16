@@ -137,6 +137,7 @@ class Task(Base):
     @classmethod
     def work_staff_filter(cls):
         """Hide household-only assignments; retain shared company work."""
+        from app.models.department import Department
         from app.models.user import User
         from app.models.task_assignee import TaskAssignee
 
@@ -152,7 +153,11 @@ class Task(Base):
             and_(cls.assigned_to.is_not(None), cls.assigned_to.in_(staff)),
             cls.id.in_(staff_links),
         )
-        return or_(~household_owned, staff_owned)
+        personal_departments = select(Department.id).where(Department.household_filter()).correlate(None)
+        return and_(
+            or_(cls.department_id.is_(None), cls.department_id.not_in(personal_departments)),
+            or_(~household_owned, staff_owned),
+        )
 
 
 @event.listens_for(Task, "before_insert")

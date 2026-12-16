@@ -82,7 +82,7 @@ async def repetitive_task_report_rows(db: AsyncSession) -> list[list[str]]:
     user_map = {item.id: item for item in users if not policy.excludes(item.id)}
     department_ids = {item.department_id for item in [*templates, *tasks, *users] if item.department_id}
     departments = (await db.execute(
-        select(Department).where(Department.id.in_(department_ids))
+        Department.work_select().where(Department.id.in_(department_ids))
     )).scalars().all() if department_ids else []
     department_map = {item.id: item.code or item.name for item in departments}
 

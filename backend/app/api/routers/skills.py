@@ -112,7 +112,7 @@ async def get_team_matrix(
         select(User, UserTaskPreference)
         .outerjoin(UserTaskPreference, UserTaskPreference.user_id == User.id)
         .options(joinedload(User.department))
-        .where(User.is_active.is_(True))
+        .where(User.is_active.is_(True), User.non_service_filter())
         .order_by(User.full_name, User.id)
     )).all()
     return [_matrix_item(profile, user) for user, profile in rows]
@@ -130,7 +130,7 @@ async def get_recommendations(
         select(UserTaskPreference)
         .join(User, User.id == UserTaskPreference.user_id)
         .options(joinedload(UserTaskPreference.user).joinedload(User.department))
-        .where(User.is_active.is_(True))
+        .where(User.is_active.is_(True), User.non_service_filter())
     )).scalars().unique().all()
     ranked = rank_profiles(profiles, category)
     return [
@@ -155,7 +155,7 @@ async def get_user_skills(
     _manager: User = Depends(require_manager_or_admin),
 ) -> TeamSkillsMatrixItem:
     user = (await db.execute(
-        select(User).options(joinedload(User.department)).where(User.id == user_id, User.is_active.is_(True))
+        select(User).options(joinedload(User.department)).where(User.id == user_id, User.is_active.is_(True), User.non_service_filter())
     )).scalar_one_or_none()
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
