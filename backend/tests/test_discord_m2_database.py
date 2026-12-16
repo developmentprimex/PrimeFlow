@@ -4,7 +4,7 @@ import copy
 import os
 import unittest
 import uuid
-from datetime import datetime, time, timezone
+from datetime import datetime, time, timedelta, timezone
 from unittest.mock import patch
 
 os.environ.setdefault('DATABASE_URL', 'postgresql+asyncpg://test:test@127.0.0.1/primeflow_test')
@@ -184,6 +184,80 @@ class M2DatabaseTests(unittest.IsolatedAsyncioTestCase):
             assert "Problem teknik · Koment nga Discord" in report.manual_answers[f"pm_comment:{self.task_id}"]
             assert "Arsye nga My View" in report.manual_answers[f"pm_my_view_comment:{self.task_id}:{self.uid}"]
             assert (await db.get(Task, self.task_id)).finish_period == "PM"
+
+    async def test_continue_all_saves_only_unanswered_pm_questions_for_today_and_this_person(self):
+        from app.api.routers import m2_reporting_points as web
+        from app.services import discord_answer_sync, report_attendance
+
+        now = datetime.now(timezone.utc)
+        cases = ('first', 'second', 'no', 'web', 'paused', 'moved', 'pending', 'delivery', 'old', 'unasked')
+        async with self.sessions() as db:
+            other_link = await db.scalar(select(DiscordLink).where(DiscordLink.user_id == self.uid2))
+            tasks = {case: Task(id=uuid.uuid4(), title=case, assigned_to=self.uid,
+                status='PAUSED' if case == 'paused' else 'TODO', is_active=True,
+                start_date=datetime.combine(self.day, time(8), report_timezone()),
+                due_date=datetime.combine(self.day, time(16), report_timezone()),
+                finish_period='AM' if case == 'moved' else 'PM') for case in cases}
+            db.add_all(tasks.values())
+            await db.flush()
+            db.add(TaskAssignee(task_id=tasks['first'].id, user_id=self.uid2))
+            rows = {case: {'task_id': str(task.id), 'title': task.title, 'status': 'TODO'}
+                    for case, task in tasks.items()}
+            questions = {case: Question(id=uuid.uuid4(), link_id=self.link_id,
+                day=self.day - timedelta(days=1) if case == 'old' else self.day, task_id=task.id,
+                kind='delivery' if case == 'delivery' else 'continuation', context_key=case,
+                snapshot=rows[case], lease_until=now) for case, task in tasks.items() if case != 'unasked'}
+            questions['shared'] = Question(id=uuid.uuid4(), link_id=other_link.id, day=self.day,
+                task_id=tasks['first'].id, kind='continuation', context_key='first',
+                snapshot=rows['first'], lease_until=now)
+            questions['first'].sent_at, questions['first'].message_id = now, '555'
+            db.add_all(questions.values())
+            await db.flush()
+            db.add(DiscordM2Postponement(question_id=questions['pending'].id, requester_link_id=self.link_id,
+                approver_user_id=self.uid2, task_id=tasks['pending'].id, day=self.day, request_id='987',
+                status='PENDING', change_kind='due', proposed_dates={}, original_tasks=[], reason_code='OTHER',
+                comment='Pending request', lease_until=now))
+            db.add(M2ReportingPointsReport(report_date=self.day, status='DRAFT', manual_answers={},
+                data={'pm_continuation': [rows[case] for case in ('first', 'second', 'no', 'web')]}))
+            db.add(TaskUserComment(task_id=tasks['first'].id, user_id=self.uid, comment='Existing note'))
+            await db.commit()
+
+        await self.reply(str(questions['no'].id), choice='JO', reason_code='OTHER', comment='Përgjigje individuale')
+        with patch.object(report_attendance, 'load_report_attendance', return_value=report_attendance.ReportAttendance()):
+            async with self.sessions() as db:
+                user = await db.get(User, self.uid)
+                await web.save_daily_pm_continuation(tasks['web'].id,
+                    web.DailyPmChoice(report_date=self.day, choice='JO', reason_code='OTHER', comment='Nga My View'), db, user)
+
+            async def confirm():
+                async with self.sessions() as db:
+                    return await api.continue_all(questions['first'].id, self.actor, db)
+
+            results = await asyncio.gather(confirm(), confirm())
+            assert sorted(len(result['updates']) for result in results) == [0, 2]
+            assert {job['snapshot']['title'] for result in results for job in result['updates']} == {'first', 'second'}
+
+            async with self.sessions() as db:
+                user = await db.get(User, self.uid)
+                choices = await web.daily_pm_continuations(self.day, db, user)
+                assert [choices[str(tasks[case].id)] for case in ('first', 'second', 'no', 'web')] == ['PO', 'PO', 'JO', 'JO']
+                assert choices[str(tasks['unasked'].id)] is None
+                for case in ('paused', 'moved', 'pending', 'delivery', 'old', 'shared'):
+                    assert (await db.get(Question, questions[case].id)).answered_at is None
+                report = await db.scalar(select(M2ReportingPointsReport))
+                assert report.manual_answers[f'pm_choice:{tasks["first"].id}'] == 'PO'
+                assert 'Përgjigje individuale' in report.manual_answers[f'pm_comment:{tasks["no"].id}']
+                assert 'Nga My View' in report.manual_answers[f'pm_my_view_comment:{tasks["web"].id}:{self.uid}']
+                exported = api.reports.export_blocks(api.reports.report_payload(report))
+                pm_table = next(block for block in exported if block['kind'] == 'table'
+                                and any(column == 'choice' for column, _, _ in block['columns']))
+                assert [row[-2]['text'] for row in pm_table['rows']] == ['PO', 'PO', 'JO', 'JO']
+                note = await db.scalar(select(TaskUserComment.comment).where(TaskUserComment.task_id == tasks['first'].id))
+                assert note.startswith('Existing note') and note.count('Vazhdon në PM: PO') == 1
+                stored = await db.get(Question, questions['first'].id)
+                link = await db.get(DiscordLink, self.link_id)
+                sync_job = await discord_answer_sync.make_job(db, 'm2', stored, link)
+                assert sync_job['message_id'] == '555' and sync_job['payload']['choice'] == 'PO'
 
     async def test_am_comment_saves_the_daily_explanation_once_without_changing_task_planning(self):
         qid = uuid.UUID((await self.claim())[0]['id'])

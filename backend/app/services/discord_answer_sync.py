@@ -142,7 +142,9 @@ async def make_job(db, kind, source, link):
         return None
     changed_on_platform = bool(payload.get('platform_status') or payload.get('continuation') or payload.get('postponement')
         or payload.get('my_view_pm_choice')
-        or payload.get('kind') == 'unfinished') if kind == 'm2' else bool(payload.get('status'))
+        or payload.get('kind') == 'unfinished'
+        or (payload.get('kind') == 'continuation' and payload.get('choice') == 'PO'
+            and source.day == datetime.now(report_timezone()).date())) if kind == 'm2' else bool(payload.get('status'))
     # Leave unanswered task cards/wizards alone until a platform change matters.
     if not changed_on_platform and not source.sync_hash:
         return None

@@ -139,7 +139,10 @@ const navGroups: NavGroup[] = [
     id: "team",
     label: "Ekipi",
     icon: Users,
-    items: [{ href: "/skills", label: "Matrica e Aftësive", icon: BrainCircuit }],
+    items: [
+      { href: "/skills", label: "Matrica e Aftësive", icon: BrainCircuit },
+      { href: "/annual-leave-requests", label: "Kërkesat për pushim vjetor", icon: CalendarCheck },
+    ],
   },
   {
     id: "knowledge-px",

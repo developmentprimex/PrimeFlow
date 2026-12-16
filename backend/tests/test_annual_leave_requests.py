@@ -1,0 +1,230 @@
+"""Exercise the leave request approval boundary with an isolated PostgreSQL schema."""
+
+import os
+import unittest
+import uuid
+from datetime import date
+from unittest.mock import AsyncMock, patch
+
+import httpx
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from fastapi import FastAPI
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@127.0.0.1/primeflow_test")
+os.environ.setdefault("JWT_SECRET", "annual-leave-request-tests-not-for-production")
+
+from app.api.routers import annual_leave_requests as api
+from app.api.routers import common_entries
+from app.auth.security import create_access_token
+from app.db import Base, get_db
+from app.models.audit_log import AuditLog
+from app.models.common_entry import CommonEntry
+from app.models.department import Department
+from app.models.enums import CommonApprovalStatus, CommonCategory, UserRole
+from app.models.notification import Notification
+from app.models.user import User
+from app.services.report_attendance import load_report_attendance
+from tests.test_migration_graph import migration_scripts
+
+
+@unittest.skipUnless(os.getenv("ANNUAL_LEAVE_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
+class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        schema = f"annual_leave_test_{uuid.uuid4().hex}"
+        engine = create_async_engine(
+            os.environ["ANNUAL_LEAVE_TEST_DATABASE_URL"],
+            connect_args={"server_settings": {"search_path": schema}},
+        )
+        self.addAsyncCleanup(engine.dispose)
+        migration = migration_scripts().get_revision("0253_annual_leave_requests").module
+
+        def upgrade(connection):
+            connection.execute(text("CREATE TABLE tasks (id uuid PRIMARY KEY)"))
+            tables = [model.__table__ for model in (Department, User, AuditLog, Notification, CommonEntry)]
+            Base.metadata.create_all(connection, tables=tables)
+            with patch.object(migration, "op", Operations(MigrationContext.configure(connection))):
+                migration.upgrade()
+
+        async with engine.begin() as connection:
+            await connection.execute(text(f"CREATE SCHEMA {schema}"))
+            await connection.run_sync(upgrade)
+
+        async def drop_schema():
+            async with engine.begin() as connection:
+                await connection.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+
+        self.addAsyncCleanup(drop_schema)
+        self.sessions = async_sessionmaker(engine, expire_on_commit=False)
+        async with self.sessions() as db:
+            development = Department(code="DEV", name="Development")
+            product_content = Department(code="PCM", name="Product Content")
+            design = Department(code="GD", name="Graphic Design")
+            finance = Department(code="FIN", name="Finance")
+            db.add_all([development, product_content, design, finance])
+            await db.flush()
+            accounts = [
+                ("developer", "Developer", development, UserRole.STAFF),
+                ("content", "Content", product_content, UserRole.STAFF),
+                ("designer", "Designer", design, UserRole.STAFF),
+                ("finance", "Finance", finance, UserRole.STAFF),
+                ("laurent.hoxha", "Laurent Hoxha", development, UserRole.MANAGER),
+                ("diellza.veliu", "Diellza Veliu", design, UserRole.MANAGER),
+                ("other.manager", "Other Manager", development, UserRole.MANAGER),
+            ]
+            users = [
+                User(username=username, full_name=name, email=f"{username}@example.test",
+                     password_hash="unused", department_id=department.id, role=role)
+                for username, name, department, role in accounts
+            ]
+            db.add_all(users)
+            await db.commit()
+        self.users = {user.username: user for user in users}
+
+        async def test_db():
+            async with self.sessions() as db:
+                yield db
+
+        app = FastAPI()
+        app.include_router(api.router, prefix="/annual-leave-requests")
+        app.include_router(common_entries.router, prefix="/common-entries")
+        app.dependency_overrides[get_db] = test_db
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+        self.addAsyncCleanup(self.client.aclose)
+        publisher = patch.object(api, "publish_notification", new_callable=AsyncMock)
+        publisher.start()
+        self.addCleanup(publisher.stop)
+
+    async def call(self, username, method="GET", path="", *, prefix="/annual-leave-requests", **kwargs):
+        user = self.users[username]
+        token = create_access_token(user_id=user.id, role=user.role.value, department_id=user.department_id)
+        return await self.client.request(
+            method, f"{prefix}{path}", headers={"Authorization": f"Bearer {token}"}, **kwargs,
+        )
+
+    async def test_routes_requests_and_limits_decisions_to_the_department_reviewer(self):
+        dates = {"start_date": "2027-01-04", "end_date": "2027-01-06", "return_date": "2027-01-07"}
+        for employee, approver in (
+            ("developer", "Laurent Hoxha"), ("content", "Diellza Veliu"), ("designer", "Diellza Veliu"),
+        ):
+            result = await self.call(employee, "POST", json={**dates, "note": "Private request note"})
+            self.assertEqual(result.status_code, 201, result.text)
+            self.assertEqual(result.json()["reviewer_name"], approver)
+        self.assertEqual((await self.call("finance", "POST", json=dates)).status_code, 409)
+        self.assertEqual((await self.call("laurent.hoxha", "POST", json=dates)).status_code, 409)
+        self.assertEqual((await self.call("developer", "POST", json=dates)).status_code, 409)
+
+        review_queue = (await self.call("laurent.hoxha")).json()["requests"]
+        self.assertEqual(len(review_queue), 1)
+        self.assertEqual(review_queue[0]["requester_name"], "Developer")
+        self.assertEqual(len((await self.call("diellza.veliu")).json()["requests"]), 2)
+        self.assertEqual((await self.call("other.manager")).json()["requests"], [])
+
+        decide = f"/{review_queue[0]['id']}/decision"
+        for unauthorized in ("developer", "diellza.veliu", "other.manager"):
+            result = await self.call(unauthorized, "POST", decide, json={"status": "approved"})
+            self.assertEqual(result.status_code, 404)
+        async with self.sessions() as db:
+            self.assertIsNone(await db.scalar(select(CommonEntry)))
+        approval = {"status": "approved", "note": "Private decision note"}
+        result = await self.call("laurent.hoxha", "POST", decide, json=approval)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["status"], "approved")
+        self.assertEqual((await self.call("developer")).json()["requests"][0]["status"], "approved")
+        retry = await self.call("laurent.hoxha", "POST", decide, json=approval)
+        self.assertEqual(retry.json()["decided_at"], result.json()["decided_at"])
+
+        on_leave = date(2027, 1, 5)
+        response = await self.call(
+            "developer", prefix="/common-entries", params={"from": on_leave.isoformat(), "to": on_leave.isoformat()},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        entry, = response.json()
+        self.assertEqual(entry["category"], "Annual Leave")
+        self.assertEqual(entry["approval_status"], "approved")
+        self.assertEqual(entry["assigned_to_user_id"], str(self.users["developer"].id))
+        self.assertEqual(entry["approved_by_user_id"], str(self.users["laurent.hoxha"].id))
+        self.assertEqual(entry["description"], "Date range: 2027-01-04 to 2027-01-06 (Full day)")
+        response = await self.call(
+            "developer", path="/blocks", prefix="/common-entries",
+            params={"start": on_leave.isoformat(), "end": on_leave.isoformat()},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        block, = response.json()
+        self.assertEqual(block["entry_id"], entry["id"])
+        self.assertTrue(block["full_day"])
+        self.assertEqual((block["start_date"], block["end_date"]), (dates["start_date"], dates["end_date"]))
+        async with self.sessions() as db:
+            self.assertTrue((await load_report_attendance(db, on_leave)).excludes(self.users["developer"].id))
+            self.assertFalse((await load_report_attendance(db, date(2027, 1, 7))).excludes(self.users["developer"].id))
+            notifications = (await db.scalars(select(Notification.user_id))).all()
+            self.assertCountEqual(notifications, [
+                self.users[name].id for name in ("laurent.hoxha", "diellza.veliu", "diellza.veliu", "developer")
+            ])
+
+    async def test_partial_day_and_rejection_allow_corrected_request(self):
+        dates = {
+            "start_date": "2027-01-04", "end_date": "2027-01-04", "return_date": "2027-01-05",
+            "start_time": "13:00", "end_time": "16:30",
+        }
+        invalid = await self.call("designer", "POST", json={**dates, "end_time": "12:00"})
+        self.assertEqual(invalid.status_code, 422)
+        result = await self.call("designer", "POST", json=dates)
+        self.assertEqual(result.status_code, 201, result.text)
+        self.assertEqual(result.json()["start_time"], "13:00:00")
+
+        decide = f"/{result.json()['id']}/decision"
+        decision = {"status": "rejected"}
+        self.assertEqual((await self.call("diellza.veliu", "POST", decide, json=decision)).status_code, 422)
+        decision["note"] = "Kontrollo intervalin."
+        rejected = await self.call("diellza.veliu", "POST", decide, json=decision)
+        self.assertEqual(rejected.status_code, 200, rejected.text)
+        self.assertEqual(rejected.json()["decision_note"], decision["note"])
+        async with self.sessions() as db:
+            self.assertIsNone(await db.scalar(select(CommonEntry)))
+        corrected = await self.call("designer", "POST", json={**dates, "start_time": "14:00"})
+        self.assertEqual(corrected.status_code, 201, corrected.text)
+        approved = await self.call(
+            "diellza.veliu", "POST", f"/{corrected.json()['id']}/decision", json={"status": "approved"},
+        )
+        self.assertEqual(approved.status_code, 200, approved.text)
+        response = await self.call(
+            "designer", path="/blocks", prefix="/common-entries",
+            params={"start": dates["start_date"], "end": dates["end_date"]},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        block, = response.json()
+        self.assertFalse(block["full_day"])
+        self.assertEqual((block["start_time"], block["end_time"]), ("14:00", "16:30"))
+        async with self.sessions() as db:
+            policy = await load_report_attendance(db, date(2027, 1, 4))
+            self.assertFalse(policy.excludes(self.users["designer"].id))
+
+    async def test_approval_reuses_matching_manual_common_view_leave(self):
+        day = date(2027, 1, 4)
+        async with self.sessions() as db:
+            entry = CommonEntry(
+                category=CommonCategory.annual_leave, title="Developer",
+                entry_date=day, description="Manual note\n\nDate: 2027-01-04 (Full day)",
+                created_by_user_id=self.users["other.manager"].id,
+                assigned_to_user_id=self.users["developer"].id,
+                approval_status=CommonApprovalStatus.pending,
+            )
+            db.add(entry)
+            await db.commit()
+
+        dates = {"start_date": day.isoformat(), "end_date": day.isoformat()}
+        result = await self.call("developer", "POST", json=dates)
+        self.assertEqual(result.status_code, 201, result.text)
+        approved = await self.call(
+            "laurent.hoxha", "POST", f"/{result.json()['id']}/decision", json={"status": "approved"},
+        )
+        self.assertEqual(approved.status_code, 200, approved.text)
+        async with self.sessions() as db:
+            saved, = (await db.scalars(select(CommonEntry))).all()
+            self.assertEqual(saved.id, entry.id)
+            self.assertEqual(saved.description, entry.description)
+            self.assertEqual(saved.approval_status, CommonApprovalStatus.approved)
+            self.assertEqual(saved.approved_by_user_id, self.users["laurent.hoxha"].id)

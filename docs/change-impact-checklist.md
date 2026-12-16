@@ -78,6 +78,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 | PX Notes | PX Notes, My View, Department Views, Finance View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, 1H Reports, Projects, Weekly Planner, Reports, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT |
 | PX JAV | PX JAV, My View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, 1H Reports, Weekly Planner, Projects, PX JAV Kontrolli, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT |
 | Mungesa dhe pushime | Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow (edhe tabelat hyrëse), 1H Reports, Weekly Planner, PX JAV / PX JAV Kontrolli, Realization / Kontrolli ditor RLZ, Weekly Planning Check, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT, End Week BZ, Reports / Daily Report, eksportet e detyrave, raportimi personal Discord 1H/M2/M3 |
+| Kërkesat për pushim vjetor | Ekipi → Kërkesat për pushim vjetor. Kontrollo dërgimin nga llogaria e punonjësit, njoftimet, historikun dhe qasjen te vendimi. Miratuesi caktohet nga departamenti në momentin e dërgimit (Development → Laurent Hoxha, Product Content dhe Graphic Design → Diellza Veliu). Miratimi regjistron PV për punonjësin në Common View me datat dhe orët e miratuara, në të njëjtin transaksion me vendimin. Kontrollo gjithashtu pamjet e rreshtit “Mungesa dhe pushime”, Weekly Planner Short, PX Notes (shenja PV te përgjegjësi) dhe Meeting Scheduler (disponueshmëria). Kërkesat në pritje dhe të refuzuara nuk krijojnë PV. Shënimet e kërkesës dhe vendimit shihen vetëm te kërkesa. |
 | WFC INT / Waiting Client | WFC INT, My View, Department Views, Finance View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, PX Notes, PX JAV, Reports, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT |
 | Planifikim | Weekly Planner, Monthly Planner, PX JAV, My View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, Realization, Weekly Planning Check, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT |
 | Hijezimi i detyrave të përsëritura në Weekly Planner Short | Ekrani, Print, Excel dhe PNG përdorin gri `#9CA3AF` për përsëritjen pas ditës së parë të caktimit, si Weekly Planner në ekran dhe printim. Tabelat javore në Common View dhe Admin Tasks përdorin të njëjtën nuancë në stilet e tyre. |
@@ -2123,6 +2124,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   detyrë/person/ditë. Vazhdimi AM→PM nuk ndryshon periudhën apo datat e taskut;
   ruhet në pyetjen PM dhe shfaqet edhe në M2 PIKAT/email/eksport. Mbyllja kalon
   përmes komandës normale të taskut; shtyrja përmes konfirmimit të Diellzës.
+  `Po për të gjitha` në kartën M2 · PM ruan PO për pyetjet PM të hapura të
+  të njëjtit person dhe të së njëjtës ditë. Kontrollo që zgjedhjet, komentet dhe
+  shtyrjet ekzistuese të ruhen, kartat e Discord të rifreskohen dhe zgjedhjet
+  të pasqyrohen te Daily Report në My View dhe te M2 PIKAT e daljet e tij.
   Butoni AM `Vazhdon në PM` ruan PO direkt. `Nuk vazhdon në PM` kërkon
   arsyen nga lista dhe komentin, që ruhen te përgjigjja PM dhe shfaqen në
   M2 PIKAT, preview, email dhe eksporte. Kontrollo kartat e vjetra,
