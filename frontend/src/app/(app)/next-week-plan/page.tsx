@@ -924,6 +924,63 @@ function planningUsers(value: string | null | undefined, users: UserLookup[]): s
   return [...new Set(ids)]
 }
 
+function PxJavCommentEditor({
+  comment, referenceDay, showStandardComment, saving, onSave,
+}: {
+  comment: string
+  referenceDay: string
+  showStandardComment: boolean
+  saving: boolean
+  onSave: (value: string, reviewDate: string | null) => Promise<boolean>
+}) {
+  const [draft, setDraft] = React.useState<string | null>(null)
+
+  async function save(value: string, reviewDate: string | null) {
+    const saved = await onSave(value, reviewDate)
+    if (saved) setDraft(null)
+    return saved
+  }
+
+  return (
+    <>
+      {showStandardComment && (
+        <PxJavCommentSelect
+          comment={comment}
+          referenceDay={referenceDay}
+          disabled={saving}
+          onSave={save}
+        />
+      )}
+      <Textarea
+        value={draft ?? comment}
+        placeholder="Koment"
+        aria-label="Koment"
+        rows={3}
+        className="min-h-[72px] w-full resize-none rounded-sm border-slate-300 bg-white px-2 py-1.5 text-xs leading-snug whitespace-pre-wrap"
+        disabled={saving}
+        onChange={(event) => setDraft(event.currentTarget.value)}
+        onBlur={(event) => {
+          if (draft === null || saving) return
+          const value = event.currentTarget.value
+          if (value.trim() === comment.trim()) {
+            setDraft(null)
+            return
+          }
+          const today = primeFlowDateKey(new Date().toISOString())!
+          const reviewDate = showStandardComment ? pxJavCommentPlan(value, today)?.reviewDate : null
+          void save(value, reviewDate ?? null)
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+            event.preventDefault()
+            event.currentTarget.blur()
+          }
+        }}
+      />
+    </>
+  )
+}
+
 export default function NextWeekPlanPage() {
   const { user, apiFetch } = useAuth()
   const confirm = useConfirm()
@@ -1293,12 +1350,8 @@ export default function NextWeekPlanPage() {
     })
   }, [loadNoteTasks, noteOriginsKey])
 
-  const updateNoteCommentDraft = React.useCallback((noteId: string, comment: string) => {
-    setNotes((prev) => prev.map((note) => (note.id === noteId ? { ...note, comment } : note)))
-  }, [])
-
   const saveNoteComment = React.useCallback(
-    async (noteId: string, comment: string, previousComment = "", reviewDate: string | null = null) => {
+    async (noteId: string, comment: string, reviewDate: string | null) => {
       const trimmed = comment.trim()
 
       setSavingCommentIds((prev) => ({ ...prev, [noteId]: true }))
@@ -1323,7 +1376,6 @@ export default function NextWeekPlanPage() {
         setNotes((prev) => prev.map((note) => (note.id === updated.id ? updated : note)))
         return true
       } catch (error) {
-        updateNoteCommentDraft(noteId, previousComment)
         toast.error(error instanceof Error ? error.message : "Failed to save comment")
         return false
       } finally {
@@ -1334,7 +1386,7 @@ export default function NextWeekPlanPage() {
         })
       }
     },
-    [apiFetch, updateNoteCommentDraft]
+    [apiFetch]
   )
 
   async function setNoteReviewWeek(noteId: string, reviewWeek: string | null) {
@@ -3728,39 +3780,12 @@ export default function NextWeekPlanPage() {
                               ? { ...entry, planning_brief: { ...saved.planning_brief, review_week: entry.planning_brief?.review_week } } : entry))} />
                         </td>
                         <td className="border border-slate-600 p-1 align-top min-w-[180px] w-[180px] max-w-[180px]">
-                          {!isClosed && !hasTask && (
-                            <PxJavCommentSelect
-                              comment={commentValue}
-                              referenceDay={planningReferenceDay}
-                              disabled={isSavingPlanning}
-                              onSave={(value, reviewDate) => saveNoteComment(note.id, value, commentValue, reviewDate)}
-                            />
-                          )}
-                          <Textarea
-                            value={commentValue}
-                            placeholder="Koment"
-                            aria-label="Koment"
-                            rows={3}
-                            className="min-h-[72px] w-full resize-none rounded-sm border-slate-300 bg-white px-2 py-1.5 text-xs leading-snug whitespace-pre-wrap"
-                            disabled={isSavingPlanning}
-                            onFocus={(event) => {
-                              event.currentTarget.dataset.previousValue = commentValue
-                            }}
-                            onChange={(event) => updateNoteCommentDraft(note.id, event.target.value)}
-                            onBlur={(event) => {
-                              const previousValue = event.currentTarget.dataset.previousValue ?? ""
-                              const nextValue = event.currentTarget.value
-                              if (nextValue.trim() !== previousValue.trim()) {
-                                const today = primeFlowDateKey(new Date().toISOString())!
-                                const reviewDate = !isClosed && !hasTask ? pxJavCommentPlan(nextValue, today)?.reviewDate : null
-                                void saveNoteComment(note.id, nextValue, previousValue, reviewDate)
-                              }
-                            }}
-                            onKeyDown={(event) => {
-                              if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-                                event.currentTarget.blur()
-                              }
-                            }}
+                          <PxJavCommentEditor
+                            comment={commentValue}
+                            referenceDay={planningReferenceDay}
+                            showStandardComment={!isClosed && !hasTask}
+                            saving={isSavingComment}
+                            onSave={(value, reviewDate) => saveNoteComment(note.id, value, reviewDate)}
                           />
                         </td>
                         <td className="border border-slate-600 p-1 align-middle whitespace-nowrap min-w-[50px] w-[50px] max-w-[50px]" style={{ verticalAlign: 'bottom' }}>

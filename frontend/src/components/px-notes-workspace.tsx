@@ -19,7 +19,7 @@ import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { PxNoteActionButton } from "@/components/px-note-action-button"
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -32,7 +32,7 @@ import { BoldOnlyEditor } from "@/components/bold-only-editor"
 import { TaskSkillField } from "@/components/task-skill-field"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { miraDictationLabel } from "@/lib/mira"
-import { addInsertedTextRange, adjustTextRangesForTextChange, getPlainMarkedText, getTextChangeBounds, hasNewNoteContent, NEW_NOTE_TEMPLATE, normalizeAddedRanges, normalizeTextRanges, serializeMarkedNoteContent, toggleDoneRange } from "@/lib/note-markup"
+import { addInsertedTextRange, adjustTextRangesForTextChange, getPlainMarkedText, hasNewNoteContent, NEW_NOTE_TEMPLATE, normalizeAddedRanges, normalizeTextRanges, serializeMarkedNoteContent, toggleDoneRange } from "@/lib/note-markup"
 import { useNewNoteDraft } from "@/lib/use-new-note-draft"
 import { TeamMarkerCommentsButton } from "@/components/team-marker-comments-button"
 import { KNOWLEDGE_CONFIG, knowledgeText, type KnowledgeType } from "@/components/knowledge/knowledge-config"
@@ -48,7 +48,7 @@ import { inferSkillCategory, SKILL_CATEGORIES } from "@/lib/skills"
 import { useCloudDictation } from "@/lib/useCloudDictation"
 import { useSpeechDictation } from "@/lib/useSpeechDictation"
 import { useVoiceAssistant } from "@/lib/useVoiceAssistant"
-import { createNotesVoiceController, reconcileSavedNoteDraft, type NotesVoiceAdapter, type NotesVoiceState } from "@/lib/px-notes-voice"
+import { capitalizeNewNoteTitle, createNotesVoiceController, insertNewNoteDictation, reconcileSavedNoteDraft, type NotesVoiceAdapter, type NotesVoiceState } from "@/lib/px-notes-voice"
 import { applyNoteCommentTextEdit, projectNoteComments } from "@/lib/px-note-comment-text"
 import { PxNotesMiraControls } from "@/components/px-notes-mira-controls"
 import type { Department, GaNote, GaNoteAttachment, PlanNote, Project, SkillCategory, SkillCategoryInference, Task, TaskAssignee, TaskFinishPeriod, TaskPriority, UserLookup } from "@/lib/types"
@@ -1035,17 +1035,12 @@ function capitalizeNoteFirstLetter(text: string): string {
   )
 }
 
-function normalizeNoteTextareaInput(textarea: HTMLTextAreaElement): string {
+function normalizeNoteTextareaInput(textarea: HTMLTextAreaElement, normalize = capitalizeNoteFirstLetter): string {
   const previous = textarea.value
-  const normalized = capitalizeNoteFirstLetter(previous)
+  const normalized = normalize(previous)
   if (previous === normalized) return normalized
 
-  const { prefixLength, previousChangeEnd, nextChangeEnd } = getTextChangeBounds(previous, normalized)
-  const mapPosition = (position: number) => {
-    if (position <= prefixLength) return position
-    if (position >= previousChangeEnd) return position + nextChangeEnd - previousChangeEnd
-    return nextChangeEnd
-  }
+  const mapPosition = (position: number) => normalize(previous.slice(0, position)).length
   const start = mapPosition(textarea.selectionStart)
   const end = mapPosition(textarea.selectionEnd)
   const direction = textarea.selectionDirection
@@ -1156,7 +1151,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   const [projectId, setProjectId] = React.useState(urlProjectId || "NONE")
   const isGaUser = user?.email?.trim().toLowerCase() === "ga@primexeu.com"
   const { content, setContent, textareaRef: contentTextareaRef, prefillFields, canToggleFields, canUndoFields, toggleFields, resetAfterSave } =
-    useNewNoteDraft(user, capitalizeNoteFirstLetter)
+    useNewNoteDraft(user, capitalizeNewNoteTitle)
   const [noteType] = React.useState<NoteType>("GA")
   const [priority] = React.useState<NotePriority>("NONE")
   const [loading, setLoading] = React.useState(false)
@@ -1321,6 +1316,16 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     }, 0)
   }, [restoreEditSelection])
 
+  const insertDictationAtCursor = React.useCallback((text: string) => {
+    const transcript = text.trim()
+    const textarea = contentTextareaRef.current
+    if (!transcript || !textarea) return
+
+    const next = insertNewNoteDictation(textarea.value, textarea.selectionStart, textarea.selectionEnd, transcript)
+    flushSync(() => setContent(next.text))
+    textarea.setSelectionRange(next.cursor, next.cursor)
+  }, [contentTextareaRef, setContent])
+
   const {
     isSupported: isVoiceSupported,
     isListening: isVoiceListening,
@@ -1329,16 +1334,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     toggle: toggleVoice,
   } = useSpeechDictation({
     lang: speechLang,
-    onFinalText: (text) => {
-      const finalText = text.trim()
-      if (!finalText) return
-      setContent((prev) => {
-        const base = prev ?? ""
-        const needsSeparator = base.length > 0 && !/\s$/.test(base)
-        const separator = needsSeparator ? "\n" : ""
-        return `${base}${separator}${finalText}`
-      })
-    },
+    onFinalText: insertDictationAtCursor,
   })
 
   const {
@@ -1350,16 +1346,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   } = useCloudDictation({
     apiFetch,
     lang: cloudLang,
-    onFinalText: (text) => {
-      const finalText = text.trim()
-      if (!finalText) return
-      setContent((prev) => {
-        const base = prev ?? ""
-        const needsSeparator = base.length > 0 && !/\s$/.test(base)
-        const separator = needsSeparator ? "\n" : ""
-        return `${base}${separator}${finalText}`
-      })
-    },
+    onFinalText: insertDictationAtCursor,
   })
 
   const voiceMode =
@@ -1370,6 +1357,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         : isCloudSupported
           ? "cloud"
           : "none"
+  const dictating = isVoiceListening || isCloudRecording
 
   const {
     isSupported: isEditVoiceSupported,
@@ -2016,7 +2004,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
       return
     }
     const contentWithProgress = synchronizeNumberedListProgress({
-      text: capitalizeNoteFirstLetter(content.trim()),
+      text: content.trim(),
       doneRanges: [],
       addedRanges: [],
     }).text
@@ -3372,7 +3360,10 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         })
         const textarea = editNoteId ? editTextareaRef.current : contentTextareaRef.current
         if (textarea && editNoteId) restoreEditSelection(textarea, draft.cursor.start, draft.cursor.end)
-        else textarea?.setSelectionRange(draft.cursor.start, draft.cursor.end)
+        else textarea?.setSelectionRange(
+          capitalizeNewNoteTitle(draft.text.slice(0, draft.cursor.start)).length,
+          capitalizeNewNoteTitle(draft.text.slice(0, draft.cursor.end)).length,
+        )
       },
       select: async selected => {
         if (editorNote && selected.id !== editorNote.id) throw new Error("Hap këtë Note nga lista PX Notes.")
@@ -3401,8 +3392,10 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     if (isEditCloudRecording) stopEditCloud()
     void startMira()
   }
-  const miraControls = <PxNotesMiraControls phase={miraPhase} muted={miraMuted} error={miraError} audioBlocked={miraAudioBlocked}
-    onStart={startNotesMira} onStop={stopMira} onMute={muteMira} onResume={() => void resumeMira()} />
+  const miraControls = {
+    phase: miraPhase, muted: miraMuted, error: miraError, audioBlocked: miraAudioBlocked,
+    onStart: startNotesMira, onStop: stopMira, onMute: muteMira, onResume: () => void resumeMira(),
+  }
 
   const attachmentDialogItems = React.useMemo(() => {
     if (!attachmentsDialogNoteId) return []
@@ -3467,7 +3460,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
           <DialogHeader className="shrink-0">
             <DialogTitle>Edit Note</DialogTitle>
           </DialogHeader>
-          {miraControls}
+          <PxNotesMiraControls {...miraControls} />
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1">
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3926,61 +3919,33 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
       <Card>
         <CardHeader>
           <CardTitle className="text-sm">New Note</CardTitle>
-          <CardAction>
-            <div className="flex items-center gap-2">
-              <Select value={voiceLanguage} onValueChange={handleVoiceLanguageChange}>
-                <SelectTrigger className="h-8 w-[130px] text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="en">English</SelectItem>
-                  <SelectItem value="sq">Albanian</SelectItem>
-                </SelectContent>
-              </Select>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="h-8 gap-2"
-                onClick={handleVoiceToggle}
-                disabled={voiceMode === "none" || (voiceMode === "cloud" && isCloudTranscribing)}
-                title={
-                  voiceMode === "browser"
-                    ? isVoiceListening
-                      ? "Stop voice dictation"
-                      : "Start voice dictation"
-                    : voiceMode === "cloud"
-                      ? isCloudRecording
-                        ? "Stop cloud dictation"
-                        : "Start cloud dictation"
-                      : "Voice dictation not supported"
-                }
-              >
-                {voiceMode === "cloud" ? (
-                  isCloudRecording ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />
-                ) : isVoiceListening ? (
-                  <Square className="h-4 w-4" />
-                ) : (
-                  <Mic className="h-4 w-4" />
-                )}
-                {voiceMode === "cloud"
-                  ? isCloudRecording
-                    ? "Stop"
-                    : isCloudTranscribing
-                      ? "Transcribing"
-                      : "Voice"
-                  : isVoiceListening
-                    ? "Stop"
-                    : "Voice"}
-              </Button>
-              {voiceMode === "cloud" ? (
-                <span className="text-[11px] text-slate-500">Cloud fallback</span>
-              ) : null}
-            </div>
-          </CardAction>
         </CardHeader>
         <CardContent className="space-y-3">
-          {miraControls}
+          <div className="flex flex-wrap items-start gap-2" role="group" aria-label="Diktimi">
+            <Button
+              type="button"
+              size="sm"
+              variant={dictating ? "default" : "outline"}
+              className="h-11 gap-2"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={handleVoiceToggle}
+              disabled={voiceMode === "none" || isCloudTranscribing}
+              title={voiceMode === "none" ? "Ky shfletues nuk e mbështet diktimin" : undefined}
+            >
+              {dictating ? <Square className="size-4" /> : <Mic className="size-4" />}
+              {dictating ? "Ndalo diktimin" : isCloudTranscribing ? "Po transkriptohet…" : "Dikto tekst"}
+            </Button>
+            <PxNotesMiraControls {...miraControls} startLabel="Mira me komanda" />
+            <Select value={voiceLanguage} onValueChange={handleVoiceLanguageChange}>
+              <SelectTrigger className="data-[size=default]:h-11 w-[130px] text-xs" aria-label="Gjuha e diktimit">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="en">English</SelectItem>
+                <SelectItem value="sq">Albanian</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <Button type="button" variant="outline" size="sm" className="h-8 gap-2" onClick={applyNewNoteBold}>
@@ -4005,10 +3970,15 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                 {posting ? "Saving..." : "Save note"}
               </Button>
             </div>
+            <p id="px-new-note-title-help" className="text-xs text-muted-foreground">
+              Rreshti i parë është titulli. Për të kaluar te përmbajtja, shtyp Enter ose thuaj “rresht i ri” me Mira.
+            </p>
             <Textarea
               ref={contentTextareaRef}
               value={content}
-              onChange={(event) => setContent(normalizeNoteTextareaInput(event.currentTarget))}
+              aria-label="Shënimi i ri"
+              aria-describedby="px-new-note-title-help"
+              onChange={(event) => setContent(normalizeNoteTextareaInput(event.currentTarget, capitalizeNewNoteTitle))}
               rows={7}
               className="min-h-[110px] md:min-h-[120px] resize-none text-base md:text-lg bg-primary/5 border-primary/40 shadow-[0_0_0_1px_rgba(0,0,0,0.04)] focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:border-primary"
               autoFocus

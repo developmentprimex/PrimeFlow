@@ -14,6 +14,20 @@ function load() {
 const draft = (text, doneRanges = [], addedRanges = []) => ({ text, doneRanges, addedRanges, cursor: { start: text.length, end: text.length } })
 const operation = (action, text = null, number = null, position = null) => ({ action, text, number, position })
 
+test("new PX Notes uppercase only the title, including across dictated chunks before the footer", () => {
+  const { capitalizeNewNoteTitle, insertNewNoteDictation, editNoteDraft } = load()
+  const footer = "\n\n\nDL:\nAM/PM:\nLL: Graphic Design\nSIMBOLI:"
+  const first = insertNewNoteDictation(footer, 0, 0, "raporti")
+  const title = insertNewNoteDictation(first.text, first.cursor, first.cursor, "i çështjeve")
+  const body = insertNewNoteDictation(title.text, title.cursor + 1, title.cursor + 1, "Dërgo raportin.")
+  assert.equal(body.text, "RAPORTI I ÇËSHTJEVE\nDërgo raportin." + footer.slice(1))
+  assert.equal(capitalizeNewNoteTitle(footer), footer)
+  assert.equal(capitalizeNewNoteTitle("\n  raporti\r\nDërgo raportin."), "\n  RAPORTI\r\nDërgo raportin.")
+
+  const mira = editNoteDraft(draft(""), [operation("insert_text", "raporti i çështjeve"), operation("new_line"), operation("insert_text", "Dërgo raportin.")])
+  assert.equal(capitalizeNewNoteTitle(mira.text), "RAPORTI I ÇËSHTJEVE\nDërgo raportin.")
+})
+
 test("dictation, new lines and points edit the draft without writing spoken commands into it", () => {
   const { editNoteDraft } = load()
   const result = editNoteDraft(draft("Raporti"), [operation("new_line"), operation("insert_text", "Kontrollo rezultatet"), operation("add_point", "Dërgo raportin")])

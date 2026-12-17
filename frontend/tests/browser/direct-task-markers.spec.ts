@@ -1401,6 +1401,96 @@ for (const report of ['morning-report', 'after-break-report', 'meetings-report']
   })
 }
 
+async function pxJavCommentFixture(page: Page) {
+  await fixture(page)
+  const now = new Date().toISOString()
+  const note = {
+    id: "11111111-1111-4111-8111-111111111111",
+    content: "PX JAV comment test",
+    comment: "Old search phrase",
+    note_type: "GA",
+    status: "OPEN",
+    created_by: owners[0].id,
+    department_id: department.id,
+    created_at: now,
+    updated_at: now,
+    is_converted_to_task: false,
+    attachments: [],
+  }
+  const writes: unknown[] = []
+  await page.route(/\/api\/plan-notes(\?|$)/, route => route.fulfill({ json: [note] }))
+  await page.route(`**/api/plan-notes/${note.id}`, async route => {
+    const body = route.request().postDataJSON()
+    writes.push(body)
+    if (writes.length === 1) {
+      return route.fulfill({ status: 500, json: { detail: "Comment save failed" } })
+    }
+    Object.assign(note, body)
+    return route.fulfill({ json: note })
+  })
+  return { note, writes }
+}
+
+test("PX JAV keeps a comment draft editable under search and after a failed save", async ({ page }) => {
+  const { note, writes } = await pxJavCommentFixture(page)
+  await page.goto("/next-week-plan")
+  const search = page.getByRole("textbox", { name: "Search notes" })
+  const comment = page.getByRole("textbox", { name: "Koment", exact: true })
+  await search.fill(note.comment)
+  await expect(comment).toHaveValue(note.comment)
+  await comment.fill("New draft")
+  await comment.press("End")
+  await comment.press("Enter")
+  await comment.pressSequentially("Second line")
+  const updatedComment = "New draft\nSecond line"
+  await expect(comment).toHaveValue(updatedComment)
+  expect(writes).toEqual([])
+
+  await search.click()
+  await expect(page.getByText("Comment save failed", { exact: true })).toBeVisible()
+  await expect(comment).toHaveValue(updatedComment)
+  expect(writes).toEqual([{ comment: updatedComment }])
+
+  await comment.focus()
+  await comment.press("Control+Enter")
+  await expect(comment).toHaveCount(0)
+  expect(writes).toEqual([{ comment: updatedComment }, { comment: updatedComment }])
+  await search.fill(updatedComment.split("\n")[1])
+  await expect(comment).toHaveValue(updatedComment)
+})
+
+test("Weekly Planner Short point 8 keeps the comment after a failed save", async ({ page }) => {
+  const { note, writes } = await pxJavCommentFixture(page)
+  const week = "2026-12-14"
+  await page.route(`**/api/weekly-planner-short/${week}`, route => route.fulfill({
+    json: { questions: Array.from({ length: 18 }, (_, index) => `Point ${index + 1}`), points: [], comments: [], department_confirmations: {} },
+  }))
+  await page.route("**/api/tasks/by-ga-notes/summary", route => route.fulfill({ json: [] }))
+
+  await page.goto(`/weekly-planner-short?tab=agenda&week=${week}`)
+  const finding = page.getByRole("button", { name: note.content, exact: true })
+  await finding.click()
+  const comment = page.getByRole("textbox", { name: "Koment PX JAV", exact: true })
+  await expect(comment).toHaveValue(note.comment)
+  const updatedComment = "Updated from point 8"
+  await comment.fill(updatedComment)
+  expect(writes).toEqual([])
+
+  await comment.blur()
+  await expect(page.getByText(/Shënimi nuk u ruajt/)).toBeVisible()
+  await expect(comment).toBeEnabled()
+  await expect(comment).toHaveValue(updatedComment)
+
+  await comment.focus()
+  await comment.blur()
+  await expect.poll(() => writes.length).toBe(2)
+  await expect(comment).toBeEnabled()
+  expect(writes).toEqual([{ comment: updatedComment }, { comment: updatedComment }])
+  await finding.click()
+  await finding.click()
+  await expect(comment).toHaveValue(updatedComment)
+})
+
 for (const source of ['ga-notes', 'plan-notes']) {
   test(`${source}: an unconverted Note ${source === 'ga-notes' ? 'shows read-only symbols in PX Notes' : 'edits its own symbol without changing task copies'}`, async ({ page }) => {
     const { writes } = await fixture(page)

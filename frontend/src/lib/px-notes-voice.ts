@@ -18,6 +18,29 @@ type Piece = { start: number; end: number } | { text: string; added?: boolean }
 type Point = { start: number; end: number; prefixEnd: number; numeric: boolean }
 const footerPattern = /^(?:DL|AM\/PM|LL|SIMBOLI):/im
 
+export function capitalizeNewNoteTitle(text: string): string {
+  const title = /^[^\S\r\n]*\S[^\r\n]*/m.exec(text)
+  if (!title || (title.index > 0 && footerPattern.test(title[0].trimStart()))) return text
+  return text.slice(0, title.index) + title[0].toUpperCase() + text.slice(title.index + title[0].length)
+}
+
+function dictationText(before: string, spoken: string, after: string): string {
+  const leading = before && !/\s$/.test(before) && !/^[\s,.;:!?]/.test(spoken) ? " " : ""
+  const trailing = after && !/^[\s,.;:!?]/.test(after) ? " " : ""
+  return leading + spoken + trailing
+}
+
+export function insertNewNoteDictation(text: string, start: number, end: number, spoken: string) {
+  const before = text.slice(0, start)
+  const after = text.slice(end)
+  const inserted = dictationText(before, spoken, after)
+  const prefix = before + inserted
+  return {
+    text: capitalizeNewNoteTitle(prefix + after),
+    cursor: capitalizeNewNoteTitle(prefix).length,
+  }
+}
+
 function pointsIn(text: string): Point[] {
   const limit = text.search(footerPattern)
   const end = limit < 0 ? text.length : limit
@@ -92,7 +115,7 @@ export function editNoteDraft(original: NoteVoiceDraft, operations: NoteVoiceOpe
       const start = Math.max(0, Math.min(draft.cursor.start, draft.text.length))
       const end = Math.max(start, Math.min(draft.cursor.end, draft.text.length))
       const before = draft.text.slice(0, start), after = draft.text.slice(end)
-      const content = action === "new_line" ? "\n" : `${before && !/\s$/.test(before) && !/^[\s,.;:!?]/.test(text!) ? " " : ""}${text}${after && !/^\s|^[,.;:!?]/.test(after) ? " " : ""}`
+      const content = action === "new_line" ? "\n" : dictationText(before, text!, after)
       draft = insert(draft, start, end, content)
     } else if (action === "add_point") {
       if (!text?.trim()) throw new Error("Mungon teksti i pikës.")

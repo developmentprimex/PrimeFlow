@@ -462,7 +462,11 @@ function PxJavFindingEditor({ note, actions }: { note: PlanNote; actions: NoteAc
     <Textarea aria-label="Koment PX JAV" placeholder="Koment PX JAV" rows={2} className="min-h-12 text-xs"
       key={`${commentAttempt}:${comment}`} defaultValue={comment} disabled={busy} onBlur={(event) => {
         const value = event.currentTarget.value.trim()
-        if (comment !== value) void actions.run(note.id, { comment: value }).finally(() => setCommentAttempt((attempt) => attempt + 1))
+        if (comment !== value) {
+          void actions.run(note.id, { comment: value }).then((saved) => {
+            if (saved) setCommentAttempt((attempt) => attempt + 1)
+          })
+        }
       }} />
     <div className="flex flex-wrap gap-2">
       <Link href={`/next-week-plan?shortFor=${note.id}&week=${actions.week}#ga-note-content-${note.id}`}

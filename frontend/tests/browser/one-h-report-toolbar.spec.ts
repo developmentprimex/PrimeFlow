@@ -270,8 +270,25 @@ for (const [path, api, isGa] of [
     const user = { id: "notes-user", full_name: "Notes user", email: isGa && path === "ga-ka-notes" ? "ga@primexeu.com" : "notes@example.test",
       username: isGa && path === "next-week-plan" ? "gane.arifaj" : "notes-user", role: isGa ? "STAFF" : "ADMIN", is_active: true }
     const template = "\n\n\nDL:\nAM/PM:\nLL:\nSIMBOLI:"
-    const noteText = "Shënim i ri për planin"
+    const noteText = "Shënim i ri për planin\nDërgo raportin te ekipi."
+    const formattedNote = path === "ga-ka-notes" ? "SHËNIM I RI PËR PLANIN\nDërgo raportin te ekipi." : noteText
     const saved: string[] = []
+    if (path === "ga-ka-notes" && !isGa) {
+      await page.addInitScript(() => {
+        class MockSpeechRecognition {
+          onresult?: (event: unknown) => void
+          start() {
+            const results: unknown[] = []
+            window.addEventListener("test-dictation", (event) => {
+              results.push(Object.assign([{ transcript: (event as CustomEvent<string>).detail }], { isFinal: true }))
+              this.onresult?.({ resultIndex: results.length - 1, results })
+            })
+          }
+          stop() {}
+        }
+        Object.defineProperty(window, "SpeechRecognition", { value: MockSpeechRecognition })
+      })
+    }
     await page.addInitScript(account => {
       localStorage.setItem("primex_access_token", "test-only-browser-token")
       localStorage.setItem("primex_user", JSON.stringify(account))
@@ -317,25 +334,42 @@ for (const [path, api, isGa] of [
     await text.focus()
     expect(await text.evaluate((element: HTMLTextAreaElement) => element.selectionStart)).toBe(0)
     await page.keyboard.insertText(noteText)
+    await expect(text).toHaveValue(formattedNote + template)
     await save.click()
     await expect(text).toHaveValue(isGa ? template : "")
-    expect(saved).toEqual([noteText + template])
+    expect(saved).toEqual([formattedNote + template])
 
     if (!isGa) {
       await text.fill(`${noteText}\nDL: 08:00`)
       await fields.click()
-      await expect(text).toHaveValue(`${noteText}\nDL: 08:00\n\n\nAM/PM:\nLL:\nSIMBOLI:`)
+      await expect(text).toHaveValue(`${formattedNote}\nDL: 08:00\n\n\nAM/PM:\nLL:\nSIMBOLI:`)
       await undoFields.click()
-      await expect(text).toHaveValue(`${noteText}\nDL: 08:00`)
+      await expect(text).toHaveValue(`${formattedNote}\nDL: 08:00`)
       await fields.click()
       await text.fill(`${noteText}\nDL: 08:00\n\n\nAM/PM: AM\nLL:\nSIMBOLI:`)
       await undoFields.click()
-      await expect(text).toHaveValue(`${noteText}\nDL: 08:00\n\n\nAM/PM: AM`)
+      await expect(text).toHaveValue(`${formattedNote}\nDL: 08:00\n\n\nAM/PM: AM`)
       await text.fill(noteText)
       await save.click()
       await expect(text).toHaveValue("")
-      expect(saved).toEqual([noteText + template, noteText])
+      expect(saved).toEqual([formattedNote + template, formattedNote])
       await expect(fields).toBeEnabled()
+    }
+    if (path === "ga-ka-notes" && !isGa) {
+      const dictation = composer.getByRole("group", { name: "Diktimi" })
+      const voice = dictation.getByRole("button", { name: "Dikto tekst" })
+      await expect(dictation.getByRole("button", { name: "Mira me komanda" })).toBeVisible()
+      await text.focus()
+      await voice.click()
+      await page.evaluate(() => {
+        window.dispatchEvent(new CustomEvent("test-dictation", { detail: "raporti" }))
+        window.dispatchEvent(new CustomEvent("test-dictation", { detail: "i shitjeve" }))
+      })
+      await expect(text).toHaveValue("RAPORTI I SHITJEVE")
+      await text.press("Enter")
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent("test-dictation", { detail: "Dërgo raportin." })))
+      await expect(text).toHaveValue("RAPORTI I SHITJEVE\nDërgo raportin.")
+      await dictation.getByRole("button", { name: "Ndalo diktimin" }).click()
     }
   })
 }

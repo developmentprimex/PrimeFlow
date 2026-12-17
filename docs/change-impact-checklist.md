@@ -2277,6 +2277,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   ruajtjen me dhe pa fusha dhe validimin e modelit pa tekst. Printimi, Excel-i,
   1H Reports, After Break, M1 PIKAT dhe raporti javor PX JAV lexojnë tekstin e
   ruajtur. Kontrollo edhe krijimin e detyrës nga shënimi në të dy formularët.
+- Te New Note në PX Notes, kontrollo që titulli bëhet me shkronja të mëdha
+  gjatë shkrimit, diktimit të thjeshtë dhe diktimit me Mira. Teksti pas
+  rreshtit të titullit ruan shkrimin normal, përfshirë fushat e modelit.
+  Printimi dhe eksportet përdorin titullin e ruajtur. Formulari i PX JAV
+  përdor formatimin e vet.
 - PX Notes dhe PX JAV lidhen me taskat përmes origjinës së Note dhe paketave
   Note–Task. Kontrollo edhe taskat për secilin përgjegjës, afatet dhe markerat.
   PX Notes lexon `/plan-notes?converted_to_task_only=true`: përfshin shënimet
