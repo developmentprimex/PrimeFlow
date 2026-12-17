@@ -1364,7 +1364,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 - M1 dhe M2: pyetja **A ka reply nga GA tek detyrat nga stafi për GA?** përdor
   evidencën ditore `discord_ga_reply_snapshots` nga kanali Discord
   `1572160944358953042`, përmes `discord_ga_replies.py` në bot dhe shërbimit
-  përkatës të API-së. M1 nis nga 16:30 e ditës së kaluar. Të hënën nis nga
+  përkatës të API-së. `DISCORD_GA_ADDITIONAL_REPLY_USER_ID` shton një autor GA
+  për përgjigjet, komentet dhe skedarët në M1/M2. Lidhja primare verifikon
+  evidencën e ditës, ndërsa reagimet përdorin identitetin primar.
+  M1 nis nga 16:30 e ditës së kaluar. Të hënën nis nga
   e premtja në 16:30 dhe përfshin fundjavën. M2 nis nga 08:00 e datës së
   raportit. Kufiri i fundit është momenti i gjenerimit,
   sipas orës së raportit. Kur leximi i Discord-it ende nuk mbulon atë orë,

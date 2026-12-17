@@ -45,6 +45,32 @@ def table_rows(body):
 
 
 class DiscordGaRepliesTests(unittest.TestCase):
+    def test_additional_ga_account_contributes_replies_and_files_to_m1_and_m2(self):
+        additional_id = "123456789012345678"
+        request = message(1, content=f"<@{additional_id}> Pyetja origjinale", mentions_ga=False)
+        source = evidence([
+            request,
+            message(2, GA, "Përgjigjja e llogarisë primare", reference_id="1"),
+            message(3, additional_id, "Përgjigjja e llogarisë së dytë", reference_id="1", attachments=1),
+            message(4, "20", "Koment i stafit", attachments=1),
+        ])
+        snapshot = SimpleNamespace(evidence=source)
+        with (
+            patch.object(settings, "DISCORD_GA_ADDITIONAL_REPLY_USER_ID", additional_id),
+            patch.object(service, "_snapshot_for_day", AsyncMock(return_value=snapshot)),
+            patch.object(service, "fetch_discord_message_attachments", AsyncMock(return_value=[])) as fetch,
+        ):
+            for report in ("M1", "M2"):
+                body = service.render_summary(
+                    source, NOW, NOW, window=service._report_window(NOW.date(), report, NOW), include_details=True,
+                )
+                rows = table_rows(body)
+                assert [row[3] for row in rows] == ["Përgjigjja e llogarisë primare", "Përgjigjja e llogarisë së dytë"]
+                assert rows[1][2] == "Pyetja origjinale"
+                asyncio.run(service.attachment_links_for_report(None, NOW.date(), report, NOW, "3"))
+                fetch.assert_awaited_with(source["channel_id"], "3", additional_id)
+            assert service._linked_reply_ids(source) == ["3"]
+
     def test_m1_and_m2_use_their_own_local_start_and_the_generation_cutoff(self):
         tz = ZoneInfo("Europe/Tirane")
         cutoff = datetime(2026, 11, 17, 11, 30, tzinfo=tz)
