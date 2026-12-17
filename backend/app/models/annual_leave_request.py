@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime, time
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Identity, JSON, Numeric, String, Time, Uuid, func
+from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Identity, JSON, Numeric, String, Text, Time, Uuid, func
 from sqlalchemy.dialects.postgresql import ENUM
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -19,6 +19,18 @@ class AnnualLeaveBalance(Base):
     as_of: Mapped[date] = mapped_column(Date)
     days: Mapped[Decimal] = mapped_column(Numeric(9, 2))
     report_details: Mapped[dict | None] = mapped_column(JSON)
+
+
+class AnnualLeaveRule(Base):
+    __tablename__ = "annual_leave_rules"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    title: Mapped[str] = mapped_column(String(160))
+    kind: Mapped[str] = mapped_column(String(32))
+    description: Mapped[str] = mapped_column(Text)
+    threshold_months: Mapped[int | None] = mapped_column()
+    monthly_days: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
 class AnnualLeaveRequest(Base):

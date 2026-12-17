@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime, time
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -88,6 +89,31 @@ class LeaveReportBalance(LeaveBalance):
 
 class StaffLeaveReport(StaffBalance):
     balance: LeaveReportBalance | None
+
+
+class AnnualLeaveRuleInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    title: str = Field(min_length=1, max_length=160)
+    kind: Literal["eligibility", "monthly_accrual", "absence_deduction", "lateness_deduction", "other"]
+    description: str = Field(default="", max_length=4000)
+    threshold_months: int | None = Field(default=None, ge=0, le=2147483647)
+    monthly_days: Decimal | None = Field(default=None, ge=0, max_digits=5, decimal_places=2)
+
+    @model_validator(mode="after")
+    def validate_fields_for_kind(self):
+        if self.threshold_months is not None and self.kind != "eligibility":
+            raise ValueError("Pragu në muaj përdoret vetëm për të drejtën e pushimit vjetor.")
+        if self.monthly_days is not None and self.kind != "monthly_accrual":
+            raise ValueError("Ditët në muaj përdoren vetëm për shtesën mujore.")
+        return self
+
+
+class AnnualLeaveRuleOut(AnnualLeaveRuleInput):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    updated_at: datetime
 
 
 class AnnualLeaveInbox(BaseModel):

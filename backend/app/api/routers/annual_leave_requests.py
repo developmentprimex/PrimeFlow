@@ -11,9 +11,9 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_admin
 from app.db import get_db
-from app.models.annual_leave_request import AnnualLeaveBalance, AnnualLeaveRequest
+from app.models.annual_leave_request import AnnualLeaveBalance, AnnualLeaveRequest, AnnualLeaveRule
 from app.models.enums import UserRole
 from app.services.annual_leave_balances import load_balances, name_key, read_report
 from app.models.common_entry import CommonEntry
@@ -22,7 +22,8 @@ from app.models.enums import CommonApprovalStatus, CommonCategory, NotificationT
 from app.models.notification import Notification
 from app.models.user import User
 from app.schemas.annual_leave_request import (
-    AnnualLeaveCreate, AnnualLeaveDecision, AnnualLeaveInbox, AnnualLeaveOut, StaffLeaveReport,
+    AnnualLeaveCreate, AnnualLeaveDecision, AnnualLeaveInbox, AnnualLeaveOut,
+    AnnualLeaveRuleInput, AnnualLeaveRuleOut, StaffLeaveReport,
 )
 from app.services.audit import add_audit_log
 from app.services.department_order import canonical_department_code
@@ -157,6 +158,47 @@ def _manage_balances(user):
 
 def _staff():
     return select(User).where(User.is_active.is_(True), User.work_staff_filter()).order_by(User.full_name, User.id)
+
+
+@router.get("/rules", response_model=list[AnnualLeaveRuleOut])
+async def list_rules(db: AsyncSession = Depends(get_db), _: User = Depends(require_admin)):
+    return (await db.scalars(select(AnnualLeaveRule).order_by(AnnualLeaveRule.title, AnnualLeaveRule.id))).all()
+
+
+@router.post("/rules", status_code=status.HTTP_201_CREATED, response_model=AnnualLeaveRuleOut)
+async def create_rule(payload: AnnualLeaveRuleInput, db: AsyncSession = Depends(get_db), user: User = Depends(require_admin)):
+    fields = payload.model_dump()
+    rule = AnnualLeaveRule(**fields)
+    db.add(rule)
+    await db.flush()
+    await db.refresh(rule)
+    result = AnnualLeaveRuleOut.model_validate(rule)
+    add_audit_log(db=db, actor_user_id=user.id, entity_type="annual_leave_rule", entity_id=rule.id,
+                  action="created", after=payload.model_dump(mode="json"))
+    await db.commit()
+    return result
+
+
+@router.put("/rules/{rule_id}", response_model=AnnualLeaveRuleOut)
+async def update_rule(rule_id: uuid.UUID, payload: AnnualLeaveRuleInput, db: AsyncSession = Depends(get_db),
+                      user: User = Depends(require_admin)):
+    rule = await db.scalar(select(AnnualLeaveRule).where(AnnualLeaveRule.id == rule_id).with_for_update())
+    if rule is None:
+        raise HTTPException(404, "Rregulli nuk u gjet.")
+    current = AnnualLeaveRuleOut.model_validate(rule)
+    before = current.model_dump(exclude={"id", "updated_at"})
+    fields = payload.model_dump()
+    if fields != before:
+        for field, value in fields.items():
+            setattr(rule, field, value)
+        await db.flush()
+        await db.refresh(rule)
+        add_audit_log(db=db, actor_user_id=user.id, entity_type="annual_leave_rule", entity_id=rule.id,
+                      action="updated", before=current.model_dump(mode="json", exclude={"id", "updated_at"}),
+                      after=payload.model_dump(mode="json"))
+    result = AnnualLeaveRuleOut.model_validate(rule)
+    await db.commit()
+    return result
 
 
 @router.get("/balances", response_model=list[StaffLeaveReport])

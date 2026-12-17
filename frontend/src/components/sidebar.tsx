@@ -143,6 +143,7 @@ const navGroups: NavGroup[] = [
       { href: "/skills", label: "Matrica e Aftësive", icon: BrainCircuit },
       { href: "/annual-leave-requests", label: "Kërkesat për pushim vjetor", icon: CalendarCheck },
       { href: "/annual-leave-balances", label: "Pushimi vjetor i stafit", icon: FileSpreadsheet },
+      { href: "/annual-leave-rules", label: "Rregullat e PV-së", icon: ScrollText, roles: ["ADMIN"] },
     ],
   },
   {

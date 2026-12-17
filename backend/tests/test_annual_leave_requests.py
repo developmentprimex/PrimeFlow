@@ -61,6 +61,7 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
         migration = migration_scripts().get_revision("0253_annual_leave_requests").module
         balances = migration_scripts().get_revision("0254_annual_leave_balances").module
         report_details = migration_scripts().get_revision("0255_annual_leave_report_details").module
+        rules = migration_scripts().get_revision("0256_annual_leave_rules").module
 
         def upgrade(connection):
             connection.execute(text("CREATE TABLE tasks (id uuid PRIMARY KEY)"))
@@ -72,6 +73,8 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
                 balances.upgrade()
             with patch.object(report_details, "op", Operations(MigrationContext.configure(connection))):
                 report_details.upgrade()
+            with patch.object(rules, "op", Operations(MigrationContext.configure(connection))):
+                rules.upgrade()
 
         async with engine.begin() as connection:
             await connection.execute(text(f"CREATE SCHEMA {schema}"))
@@ -129,6 +132,36 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
         return await self.client.request(
             method, f"{prefix}{path}", headers={"Authorization": f"Bearer {token}"}, **kwargs,
         )
+
+    async def test_admin_can_list_create_and_edit_rule_drafts(self):
+        path = "/rules"
+        rule = {"title": "Pragu i punësimit", "kind": "eligibility"}
+        for role in ("developer", "laurent.hoxha"):
+            self.assertEqual((await self.call(role, path=path)).status_code, 403)
+            self.assertEqual((await self.call(role, "POST", path, json=rule)).status_code, 403)
+        self.assertEqual((await self.call("administrator", path=path)).json(), [])
+        self.assertEqual((await self.call("administrator", "POST", path, json={**rule, "title": "  "})).status_code, 422)
+        self.assertEqual((await self.call("administrator", "POST", path, json={**rule, "monthly_days": "1.67"})).status_code, 422)
+        created = await self.call("administrator", "POST", path, json=rule)
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertIsNone(created.json()["threshold_months"])
+        rule_path = path + "/" + created.json()["id"]
+        edited = {**rule, "threshold_months": 6}
+        self.assertEqual((await self.call("laurent.hoxha", "PUT", rule_path, json=edited)).status_code, 403)
+        updated = await self.call("administrator", "PUT", rule_path, json=edited)
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(updated.json()["threshold_months"], 6)
+        self.assertEqual((await self.call("administrator", path=path)).json(), [updated.json()])
+
+        monthly = {"title": "Shtesa mujore", "kind": "monthly_accrual", "monthly_days": "1.67"}
+        result = await self.call("administrator", "POST", path, json=monthly)
+        self.assertEqual(result.status_code, 201, result.text)
+        self.assertEqual(result.json()["monthly_days"], "1.67")
+        for kind in ("absence_deduction", "lateness_deduction"):
+            result = await self.call("administrator", "POST", path, json={"title": kind, "kind": kind})
+            self.assertEqual(result.status_code, 201, result.text)
+            self.assertEqual(result.json()["description"], "")
+            self.assertIsNone(result.json()["monthly_days"])
 
     async def test_import_and_personal_balance(self):
         def report(end="31.10.2026"):

@@ -139,7 +139,11 @@ export function StaffBalances({ staff, reload }: { staff: Employee[]; reload: ()
           </div>
         </> : <>
           <p className="text-muted-foreground">Gjendja totale vjen nga Excel-i. Ditët e mbetura llogariten duke zbritur PV pas raportit, përfshirë pushimet e ardhshme të miratuara. Një ditë pune llogaritet me 8 orë, pa fundjavat dhe festat PX.</p>
-          <Table aria-label="Pushimi vjetor i stafit" containerClassName="rounded-md border" className="tabular-nums [&_td]:px-3 [&_th]:px-3">
+          <Table
+            aria-label="Pushimi vjetor i stafit"
+            containerClassName="rounded-md border-2 border-foreground/60"
+            className="border-separate border-spacing-0 tabular-nums [&_:is(th,td)]:border-r [&_:is(th,td)]:border-b [&_:is(th,td)]:border-foreground/25 [&_:is(th,td)]:px-3 [&_tr>:last-child]:border-r-0 [&_tbody>tr:last-child>td]:border-b-0"
+          >
             <TableHeader className="bg-muted/60 text-xs uppercase tracking-wide [&_th]:font-semibold">
               <TableRow>
                 <TableHead scope="col" className="sticky left-0 z-10 w-12 min-w-12 bg-muted text-center">Nr.</TableHead>
@@ -157,20 +161,20 @@ export function StaffBalances({ staff, reload }: { staff: Employee[]; reload: ()
             <TableBody>
               {staff.map(({ id, name, username, balance }, index) => (
                 <TableRow key={id} className="group">
-                  <TableCell className="sticky left-0 w-12 min-w-12 bg-background text-center text-muted-foreground group-hover:bg-muted">{index + 1}</TableCell>
-                  <TableCell className="sticky left-12 bg-background font-medium group-hover:bg-muted">{name}</TableCell>
+                  <TableCell className="sticky left-0 z-10 w-12 min-w-12 bg-background text-center text-muted-foreground group-hover:bg-muted">{index + 1}</TableCell>
+                  <TableCell className="sticky left-12 z-10 bg-background font-medium group-hover:bg-muted">{name}</TableCell>
                   <TableCell className="text-muted-foreground">{username ?? "—"}</TableCell>
-                  {balance ? <>
-                    <TableCell className="text-right">{date(balance.as_of)}</TableCell>
-                    {reportColumns.map(({ key, kind }) => (
-                      <TableCell key={key} className={kind === "text" ? "min-w-32 max-w-64 whitespace-normal wrap-break-word" : "text-right"}>
-                        {formatReportValue(balance.report_details?.[key], kind)}
-                      </TableCell>
-                    ))}
-                    <TableCell className="text-right">{format(balance.days)}</TableCell>
-                    <TableCell className="text-right">{format(balance.used)}</TableCell>
-                    <TableCell className="text-right font-semibold">{format(balance.remaining)}</TableCell>
-                  </> : <TableCell colSpan={reportColumns.length + 4} className="text-muted-foreground">Pa bilanc</TableCell>}
+                  <TableCell className={balance ? "text-right" : "text-muted-foreground"}>
+                    {balance ? date(balance.as_of) : "Pa bilanc"}
+                  </TableCell>
+                  {reportColumns.map(({ key, kind }) => (
+                    <TableCell key={key} className={kind === "text" ? "min-w-32 max-w-64 whitespace-normal wrap-break-word" : "text-right"}>
+                      {balance && formatReportValue(balance.report_details?.[key], kind)}
+                    </TableCell>
+                  ))}
+                  <TableCell className="text-right">{balance && format(balance.days)}</TableCell>
+                  <TableCell className="text-right">{balance && format(balance.used)}</TableCell>
+                  <TableCell className="text-right font-semibold">{balance && format(balance.remaining)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
