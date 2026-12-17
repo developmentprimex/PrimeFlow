@@ -24,8 +24,10 @@ async def _delete(client: httpx.AsyncClient, path: str) -> None:
         logger.warning('Soniox cleanup failed for %s (HTTP %s)', path, status)
 
 
-async def transcribe(wav: bytes, *, api_key: str, context: str, language_hint: str | None, timeout: int) -> dict:
-    payload = {'model': MODEL, 'context': context}
+async def transcribe(wav: bytes, *, api_key: str, context: str | None = None, language_hint: str | None, timeout: int) -> dict:
+    payload = {'model': MODEL}
+    if context:
+        payload['context'] = context
     if language_hint:
         payload['language_hints'] = [language_hint]
 

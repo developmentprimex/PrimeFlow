@@ -5,13 +5,25 @@ import {decodeMessage,MAX_LINE} from './protocol.mjs';
 
 // Undecodable audio from everyone for this long means capture is broken, not hiccuping.
 const UNDECODABLE_LIMIT_MS=30000;
+const SAME_SPEAKER_WAIT_MS=800;
 
 // No player, encoder, TTS or audio-sending API is used by this worker.
 export function createReceiver({sessionId,instanceId,guildId,channelId,userId,emit,voice,makeDecoder,now=()=>performance.now()}) {
   const began=now(),streams=new Map(),decoders=new Map(),timers=new Set();
+  const pendingFlushes=new Map();
+  let latestSpeaker=null;
   let adapter,closed=false,partial=false,recovering=false,troubleSince=null;
   const out=m=>emit({...m,session_id:sessionId,instance_id:instanceId});
   const buffer=new SegmentBuffer(out);
+  function clearPendingFlush(id){
+    const timer=pendingFlushes.get(id);
+    if(timer===undefined)return;
+    clearTimeout(timer);timers.delete(timer);pendingFlushes.delete(id);
+  }
+  function flushSpeaker(id){
+    clearPendingFlush(id);
+    try{buffer.flush(id);}catch{fail('audio_backpressure');}
+  }
   const connection=voice.joinVoiceChannel({guildId,channelId,selfMute:true,selfDeaf:false,daveEncryption:true,
     adapterCreator:methods=>{adapter=methods;return {sendPayload:payload=>{out({type:'gateway_send',payload});return true;},destroy:()=>{}};}});
   function stop(){
@@ -51,16 +63,28 @@ export function createReceiver({sessionId,instanceId,guildId,channelId,userId,em
     else if(state.status==='disconnected'&&!recovering)recover(state.closeCode);
   });
   connection.receiver.speaking.on('start',id=>{
-    if(closed||streams.has(id))return;
+    if(closed)return;
+    latestSpeaker=id;
+    for(const speaker of pendingFlushes.keys()){
+      if(speaker===id)clearPendingFlush(speaker);
+      else flushSpeaker(speaker);
+      if(closed)return;
+    }
+    if(streams.has(id))return;
     let decoded=false,badPackets=0,released=false,decoder;
     const stream=connection.receiver.subscribe(id,{end:{behavior:voice.EndBehaviorType.AfterSilence,duration:1200}});
     streams.set(id,stream);
     const watchdog=setTimeout(()=>{timers.delete(watchdog);if(!decoded)drop('no_decoded_audio');},10000);timers.add(watchdog);
-    function release(){
+    function release(allowBatch=false){
       if(released)return;released=true;
       if(streams.get(id)===stream)streams.delete(id);
       clearTimeout(watchdog);timers.delete(watchdog);
-      if(!closed){try{buffer.flush(id);}catch{fail('audio_backpressure');}}
+      if(!closed){
+        if(allowBatch&&decoded&&latestSpeaker===id){
+          const timer=setTimeout(()=>flushSpeaker(id),SAME_SPEAKER_WAIT_MS);
+          timers.add(timer);pendingFlushes.set(id,timer);
+        }else flushSpeaker(id);
+      }
       // stop() may already have freed it; a WASM decoder must not be freed twice.
       if(decoder&&decoders.get(id)===decoder){decoders.delete(id);decoder.delete?.();}
     }
@@ -94,8 +118,8 @@ export function createReceiver({sessionId,instanceId,guildId,channelId,userId,em
       badPackets=0;
       if(pcm.length){decoded=true;troubleSince=null;try{buffer.push(id,pcm,now()-began);}catch{fail('audio_backpressure');}}
     });
-    stream.once('end',release);
-    stream.once('close',release);
+    stream.once('end',()=>release(true));
+    stream.once('close',()=>release(true));
     stream.on('error',()=>drop('receive_error'));
   });
   const ready=voice.entersState(connection,voice.VoiceConnectionStatus.Ready,15000).then(()=>{if(!closed)out({type:'ready'});}).catch(()=>fail('connect_timeout'));

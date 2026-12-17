@@ -297,6 +297,8 @@ Soniox receives each existing audio segment through its private Files API. The w
 
 The same backend `SONIOX_API_KEY` activates `stt-async-v6` for Discord Mira 1H, Mira Zhvillim, `/takimi`, Mira Javor Short, Mira Takime Interne, and Mira Desktop. The shared transcription service returns the segment text in the existing format so the callers can retain speaker and timing metadata. If Soniox fails, the backend makes one OpenAI attempt within the upload deadline.
 
+The shared meeting transcription service sends the Albanian language hint without a per-segment text prompt. The Discord capture worker briefly holds a completed audio fragment so it can join audio from the same speaker if they resume quickly. A different speaker or the end of the meeting flushes the pending audio. The audio and wall-time limits stay at ten seconds per segment.
+
 For live Discord Mira Host sessions, set `MIRA_HOST_SONIOX_ENABLED=true` alongside `SONIOX_API_KEY` in the Discord bot environment and restart that bot. The key also needs **Speech-to-text, real-time** permission. Soniox `stt-rt-v6` transcribes speech and OpenAI Realtime generates Mira’s spoken answer and calls the existing tools. If the Soniox connection fails, that voice session switches its audio input back to OpenAI.
 
 ## Quality changes (2026-10-20)

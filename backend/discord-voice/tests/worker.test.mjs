@@ -15,6 +15,26 @@ function fixture(makeDecoder=()=>({decode:x=>x,delete(){}}),{entersState=async()
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 
+test('a speaker resuming briefly batches audio until a different speaker starts',async()=>{
+ mock.timers.enable({apis:['setTimeout']});
+ const f=fixture();
+ const start=id=>f.conn.receiver.speaking.emit('start',id);
+ try{
+  await f.r.ready;
+  start('10');f.streams.get('10').emit('data',Buffer.alloc(1920,1));
+  f.clock.t=1210;f.streams.get('10').emit('end');
+  f.clock.t=1500;mock.timers.tick(290);
+  start('10');f.streams.get('10').emit('data',Buffer.alloc(1920,2));
+  f.clock.t=2710;f.streams.get('10').emit('end');
+  assert.equal(f.events.filter(x=>x.type==='segment').length,0);
+  start('11');
+  const [segment]=f.events.filter(x=>x.type==='segment');
+  assert.deepEqual([segment.speaker_id,segment.start_ms,segment.end_ms],['10',0,1510]);
+  assert.deepEqual(Buffer.from(segment.audio_base64,'base64').subarray(44),
+    Buffer.concat([Buffer.alloc(1920,1),Buffer.alloc(1920,2)]));
+ }finally{f.r.stop();mock.timers.reset();}
+});
+
 test('a transient Discord disconnect reconnects without ending the meeting',async()=>{
  const f=fixture();await f.r.ready;
  try{

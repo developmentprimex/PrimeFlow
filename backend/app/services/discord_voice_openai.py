@@ -212,18 +212,22 @@ async def transcribe_segment(wav):
             audio.setnchannels(2);audio.setsampwidth(2);audio.setframerate(48000)
             audio.writeframes(pcm+bytes(19200-len(pcm)))
         wav=padded.getvalue()
-    prompt = await mira_prompts.text('transcription')
-    openai_payload = {'data': {'model': settings.DISCORD_MEETING_TRANSCRIBE_MODEL, 'prompt': prompt},
-                      'files': {'file': ('meeting.wav', wav, 'audio/wav')}}
-    if settings.SONIOX_API_KEY:
+    body = None
+    soniox_key = settings.SONIOX_API_KEY
+    if soniox_key:
         try:
-            body = await soniox_transcription.transcribe(wav, api_key=settings.SONIOX_API_KEY,
-                context=prompt, language_hint='sq', timeout=SONIOX_SEGMENT_TIMEOUT)
+            body = await soniox_transcription.transcribe(wav, api_key=soniox_key,
+                language_hint='sq', timeout=SONIOX_SEGMENT_TIMEOUT)
         except ValueError:
             logger.warning('Discord segment transcription fell back from Soniox to OpenAI')
+    if body is None:
+        openai_payload = {'data': {'model': settings.DISCORD_MEETING_TRANSCRIBE_MODEL,
+                                  'prompt': await mira_prompts.text('transcription')},
+                          'files': {'file': ('meeting.wav', wav, 'audio/wav')}}
+        if soniox_key:
             body = await request('audio/transcriptions', timeout=TRANSCRIBE_TIMEOUT, **openai_payload)
-    else:
-        body = await transcribe_with_retries(**openai_payload)
+        else:
+            body = await transcribe_with_retries(**openai_payload)
     result=body.get('text')
     if not isinstance(result,str) or len(result)>16000:raise ValueError('invalid_transcript')
     return result.strip()

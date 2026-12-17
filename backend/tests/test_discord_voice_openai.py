@@ -159,6 +159,7 @@ class VoiceProviderTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await provider.transcribe_segment(audio), 'E kryjmë sot.')
         self.assertEqual(soniox.await_args.args, (audio,))
         self.assertEqual(soniox.await_args.kwargs['language_hint'], 'sq')
+        self.assertNotIn('context', soniox.await_args.kwargs)
         self.assertEqual(openai.await_count, 1)
         self.assertLess(provider.SONIOX_SEGMENT_TIMEOUT + provider.TRANSCRIBE_TIMEOUT + 10, 90)
 
