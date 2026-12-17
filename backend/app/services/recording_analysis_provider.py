@@ -17,7 +17,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 from app.config import settings
 from app.api.routers.speech import ALBANIAN_TRANSCRIPTION_PROMPT
-from app.services import mira_prompts
+from app.services import mira_prompts, soniox_transcription
 from app.services.discord_voice_openai import albanian_date, request
 
 SEGMENT_SECONDS = 300
@@ -139,15 +139,19 @@ async def transcribe(wav: bytes, language: str, *, vocabulary=(), previous='', r
     if review:
         data['prompt'] += (' Dëgjo me kujdes gegërishten dhe fjalitë e ndërprera. Transkripto gjithë bisedën. '
                            'Kur fjalët nuk dallohen, shëno [e paqartë] në vend që t’i hamendësosh.')
-    # The provider rejects the Albanian code `sq`; keep its Albanian prompt
-    # and let it detect the spoken language instead of rejecting the upload.
-    if language not in ('auto', 'sq') and settings.RECORDING_TRANSCRIBE_LANGUAGE_HINT:
-        if settings.RECORDING_TRANSCRIBE_MODEL.startswith('gpt-transcribe'):
-            data['languages[]'] = [language]
-        else:
-            data['language'] = language
-    body = await with_retries(lambda: request('audio/transcriptions', timeout=TRANSCRIBE_TIMEOUT, scope='general',
-        data=data, files={'file': ('segment.wav', wav, 'audio/wav')}))
+    language_hint = language if language != 'auto' and settings.RECORDING_TRANSCRIBE_LANGUAGE_HINT else None
+    if settings.SONIOX_API_KEY:
+        body = await soniox_transcription.transcribe(wav, api_key=settings.SONIOX_API_KEY,
+            context=data['prompt'], language_hint=language_hint, timeout=TRANSCRIBE_TIMEOUT)
+    else:
+        # The OpenAI file transcription endpoint rejects the Albanian code.
+        if language_hint and language_hint != 'sq':
+            if settings.RECORDING_TRANSCRIBE_MODEL.startswith('gpt-transcribe'):
+                data['languages[]'] = [language_hint]
+            else:
+                data['language'] = language_hint
+        body = await with_retries(lambda: request('audio/transcriptions', timeout=TRANSCRIBE_TIMEOUT, scope='general',
+            data=data, files={'file': ('segment.wav', wav, 'audio/wav')}))
     text = body.get('text')
     if not isinstance(text, str) or len(text) > 20000:
         raise ValueError('invalid_transcript')

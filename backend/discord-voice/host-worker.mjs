@@ -1,9 +1,10 @@
 import {pathToFileURL} from 'node:url';
 import {Mixer,SpeakerTimeline,Playback,createOpusEncoder,int16FromBase64,int16ToBase64,toRealtime} from './host-audio.mjs';
 import {createGateway} from './host-gateway.mjs';
+import {connectSoniox} from './host-soniox.mjs';
 
 // Mira Host: the second Discord bot that speaks in the 1H. It joins with its
-// own token, streams everyone's voice to OpenAI Realtime and plays Mira's
+// own token, transcribes staff audio and plays Mira's OpenAI Realtime
 // answers. The silent recorder (worker.mjs) keeps running untouched beside it.
 export const MAX_LINE=2000000;
 const INPUT_CHUNK_MS=100;
@@ -34,8 +35,9 @@ export function decodeCommand(line){
 }
 
 export function createHost({emit,voice,makeDecoder,makeEncoder=createOpusEncoder,WebSocketImpl=globalThis.WebSocket,
-  gatewayFactory=createGateway,now=()=>performance.now(),setTimer=setTimeout,clearTimer=clearTimeout}){
+  gatewayFactory=createGateway,sonioxFactory=connectSoniox,now=()=>performance.now(),setTimer=setTimeout,clearTimer=clearTimeout}){
   let gateway,connection,realtime,adapter,guildId,channelId,closed=false,joined=false;
+  let sonioxKey,soniox,sonioxTimer,openAIInputOffset=0;
   let responseActive=false,currentResponse=null,inputTimer,outputTimer,inputClock=0,nextFrameAt=0,silenceLeft=0;
   // Mira joins early and silent: until the first instruction nobody's voice reaches Realtime,
   // so she cannot answer people who are already chatting in the channel.
@@ -279,6 +281,12 @@ export function createHost({emit,voice,makeDecoder,makeEncoder=createOpusEncoder
         if((responseActive||playback.playing)&&bargeTimer===null)bargeTimer=setTimer(checkBargeIn,BARGE_IN_MS);
         break;
       case 'input_audio_buffer.speech_stopped':
+        if(Number.isFinite(message.audio_start_ms)){
+          speechAudioStart=message.audio_start_ms;
+          speechStartedWall=new Date(inputEpoch+speechAudioStart).toISOString();
+          const origin=[...turnTimeline].reverse().find(entry=>entry.start<=speechAudioStart);
+          speechTurnId=origin?.turnId??null;speechEpoch=origin?.epoch??null;
+        }
         lastSpeech={speaker_id:speakerTimeline.speaker(speechAudioStart,message.audio_end_ms),speech_id:message.item_id,
           turn_id:speechTurnId,epoch:speechEpoch,ended_at:inputEpoch!==null&&Number.isFinite(message.audio_end_ms)?new Date(inputEpoch+message.audio_end_ms).toISOString():null,
           at:inputEpochClock!==null&&Number.isFinite(message.audio_end_ms)&&message.audio_end_ms<=speakerTimeline.end?
@@ -423,10 +431,44 @@ export function createHost({emit,voice,makeDecoder,makeEncoder=createOpusEncoder
       ['realtime','openai-insecure-api-key.'+secret]);
     realtime.onmessage=event=>{
       let message;try{message=JSON.parse(typeof event.data==='string'?event.data:Buffer.from(event.data).toString());}catch{return;}
+      if(message.type==='input_audio_buffer.speech_started')message.audio_start_ms+=openAIInputOffset;
+      if(message.type==='input_audio_buffer.speech_stopped')message.audio_end_ms+=openAIInputOffset;
       try{onRealtime(message);}catch{emit({type:'log',event:'realtime_event_failed',kind:message?.type??null});}
     };
     realtime.onclose=event=>fail('realtime_closed',{close_code:event?.code??null});
     realtime.onerror=()=>{};
+  }
+
+  function onSonioxTurn({text,start,end}){
+    if(closed||!soniox||inputEpoch===null||start<0||end<=start||end>speakerTimeline.end+1)return;
+    const item_id='soniox-'+(++eventSequence);
+    if(!userSpeaking)onRealtime({type:'input_audio_buffer.speech_started',item_id,audio_start_ms:start});
+    onRealtime({type:'input_audio_buffer.speech_stopped',item_id,audio_start_ms:start,audio_end_ms:end});
+    const source=lastSpeech;
+    const transcript=text.slice(0,4000);
+    onRealtime({type:'conversation.item.input_audio_transcription.completed',item_id,transcript});
+    if(!source?.needsReply||userPaused)return;
+    rt({type:'conversation.item.create',item:{type:'message',role:'user',content:[{type:'input_text',text:transcript}]}});
+    continuationPending=true;
+    maybeContinue();
+  }
+
+  function useOpenAIInput(code){
+    if(closed)return;
+    clearTimer(sonioxTimer);
+    soniox?.close();soniox=null;sonioxKey=null;
+    openAIInputOffset=speakerTimeline.end;
+    userSpeaking=false;
+    clearTimer(bargeTimer);bargeTimer=null;
+    emit({type:'log',event:'soniox_live_fallback',code});
+  }
+
+  function startSoniox(){
+    if(!sonioxKey||soniox)return;
+    try{
+      soniox=sonioxFactory({WebSocketImpl,key:sonioxKey,onTurn:onSonioxTurn,onFailure:useOpenAIInput});
+      sonioxTimer=setTimer(()=>useOpenAIInput('connect_timeout'),5000);
+    }catch{useOpenAIInput('connect_failed');}
   }
 
   // ---- Discord audio in/out
@@ -438,9 +480,19 @@ export function createHost({emit,voice,makeDecoder,makeEncoder=createOpusEncoder
       const count=Math.min(due,24000);inputClock=now();
       const audio=mixer.pull(count);
       if(listening&&realtimeReady){
+        const usingSoniox=soniox?.send(audio);
+        if(soniox&&!usingSoniox){inputTimer=setTimer(sendInput,INPUT_CHUNK_MS/2);return;}
         if(inputEpoch===null){inputEpoch=Date.now()-count/24;inputEpochClock=now()-count/24;}
+        const start=speakerTimeline.end;
         speakerTimeline.add(count/24,mixer.lastEnergy);
-        rt({type:'input_audio_buffer.append',audio:int16ToBase64(audio)});
+        if(usingSoniox){
+          clearTimer(sonioxTimer);
+          if(!userSpeaking&&now()-lastVoiceAt<=VOICE_RECENT_MS){
+            onRealtime({type:'input_audio_buffer.speech_started',audio_start_ms:start});
+          }else if(userSpeaking&&now()-lastVoiceAt>3000){
+            userSpeaking=false;
+          }
+        }else rt({type:'input_audio_buffer.append',audio:int16ToBase64(audio)});
       }
     }
     inputTimer=setTimer(sendInput,INPUT_CHUNK_MS/2);
@@ -521,6 +573,7 @@ export function createHost({emit,voice,makeDecoder,makeEncoder=createOpusEncoder
 
   function start(m){
     guildId=m.guild_id;channelId=m.channel_id;
+    sonioxKey=m.soniox_api_key;
     toolsets=m.toolsets??{};
     phaseInstructions=m.instructions_by_phase??{};phase='GA_PHASE';
     turnTimeline.push({start:0,turnId:null,epoch:focusEpoch});
@@ -552,6 +605,7 @@ export function createHost({emit,voice,makeDecoder,makeEncoder=createOpusEncoder
     for(const stream of streams.values())stream.destroy?.();
     try{connection?.destroy();}catch{}
     try{realtime?.close();}catch{}
+    clearTimer(sonioxTimer);soniox?.close();
     gateway?.close();encoder?.delete();mixer.clear();
     emit({type:'stopped'});
   }
@@ -560,6 +614,7 @@ export function createHost({emit,voice,makeDecoder,makeEncoder=createOpusEncoder
     start,stop,configure,
     say(text,{respond=true}={}){
       listening=true;
+      startSoniox();
       if(respond)recoveryAttempts=0;
       if(respond)lastSpeech=null;
       if(respond){queuedSays.push(text);maybeContinue();}

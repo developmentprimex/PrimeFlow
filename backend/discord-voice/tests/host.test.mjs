@@ -5,6 +5,7 @@ import {FRAME_BYTES,Mixer,SpeakerTimeline,Playback,createOpusEncoder,toDiscord,t
 import {createOpusDecoder} from '../opus.mjs';
 import {BARGE_IN_MS,SAY_WAIT_MS,createHost,decodeCommand} from '../host-worker.mjs';
 import {createGateway} from '../host-gateway.mjs';
+import {connectSoniox} from '../host-soniox.mjs';
 
 function gatewayFixture(){
   const sockets=[],timers=new Set(),diagnostics=[],closed=[];
@@ -113,7 +114,7 @@ test('commands are validated',()=>{
   assert.equal(decodeCommand('{"type":"say","text":"hi"}').type,'say');
 });
 
-function fakes({realtimeReady=true,voiceReady=false,toolsets={},instructions_by_phase={},makeDecoder=()=>({decode:packet=>packet})}={}){
+function fakes({realtimeReady=true,voiceReady=false,toolsets={},instructions_by_phase={},makeDecoder=()=>({decode:packet=>packet}),sonioxFactory}={}){
   const sent=[],events=[];
   const streams=new Map();
   class FakeSocket{constructor(url,protocols){this.url=url;this.protocols=protocols;this.readyState=1;FakeSocket.last=this;}
@@ -135,13 +136,69 @@ function fakes({realtimeReady=true,voiceReady=false,toolsets={},instructions_by_
   };
   const host=createHost({emit:m=>events.push(m),voice,makeDecoder,
     makeEncoder:()=>({encode:f=>f.subarray(0,3),delete(){}}),WebSocketImpl:FakeSocket,gatewayFactory,
-    now:()=>clock.at,setTimer,clearTimer:id=>clock.timers.delete(id)});
-  host.start({guild_id:'1',channel_id:'2',token:'t',client_secret:'ek_1',model:'gpt-realtime',toolsets,instructions_by_phase});
+    now:()=>clock.at,setTimer,clearTimer:id=>clock.timers.delete(id),sonioxFactory});
+  host.start({guild_id:'1',channel_id:'2',token:'t',client_secret:'ek_1',model:'gpt-realtime',toolsets,instructions_by_phase,
+    ...(sonioxFactory?{soniox_api_key:'test-key'}:{})});
   if(realtimeReady)host._onRealtime({type:'session.created'});
   return {host,sent,events,advance,connection,streams,socket:FakeSocket.last,dispatch:(...a)=>dispatch(...a)};
 }
 
 const speech=()=>Int16Array.from({length:240},(_,i)=>i%2?2000:-2000);
+
+test('Soniox submits PCM and collects only final tokens up to an endpoint',()=>{
+  let socket;
+  class FakeSonioxSocket {
+    constructor(url,protocols){this.protocols=protocols;this.readyState=1;this.messages=[];socket=this;}
+    send(message){this.messages.push(message);}
+    close(){this.readyState=3;}
+  }
+  const turns=[];
+  const connection=connectSoniox({WebSocketImpl:FakeSonioxSocket,key:'test-key',
+    onTurn:turn=>turns.push(turn),onFailure:assert.fail});
+  socket.onopen();
+  assert.deepEqual(socket.protocols,['soniox-api-key','test-key']);
+  const config=JSON.parse(socket.messages[0]);
+  assert.equal(config.model,'stt-rt-v6');
+  assert.equal(config.sample_rate,24000);
+  assert.equal(config.enable_endpoint_detection,true);
+  assert.equal(connection.send(new Int16Array([1,-1])),true);
+  assert.deepEqual(socket.messages[1],Buffer.from([1,0,255,255]));
+  const send=(...tokens)=>socket.onmessage({data:JSON.stringify({tokens})});
+  send({text:'Jo',is_final:false});
+  send({text:'Po',is_final:true,start_ms:50,end_ms:80});
+  assert.deepEqual(turns,[]);
+  send({text:', nesër.',is_final:true,start_ms:80,end_ms:420},{text:'<end>',is_final:true});
+  assert.deepEqual(turns,[{text:'Po, nesër.',start:50,end:420}]);
+  connection.close();
+});
+
+test('Soniox live transcripts retain Discord speaker identity and drive a text-based response',async()=>{
+  let soniox,closed=0;
+  const {host,sent,events,advance,connection,streams,dispatch}=fakes({voiceReady:true,sonioxFactory:options=>{
+    soniox=options;
+    return {send:()=>true,close:()=>closed++};
+  }});
+  dispatch('GUILD_CREATE',{id:'1'});
+  await Promise.resolve();
+  host.configure('STAFF_PHASE','7','turn-1');
+  host.say('System context',{respond:false});
+  connection.receiver.speaking.emit('start','7');
+  streams.get('7').emit('data',toDiscord(new Int16Array(2400).fill(2000)).pcm);
+  advance(100);
+  soniox.onTurn({start:0,end:95,text:'Po, e kryj nesër.'});
+  const transcript=events.find(event=>event.type==='transcript');
+  assert.equal(transcript.speaker_id,'7');
+  assert.equal(transcript.turn_id,'turn-1');
+  assert.equal(transcript.text,'Po, e kryj nesër.');
+  assert.equal(sent.find(event=>event.item?.role==='user').item.content[0].text,transcript.text);
+  assert.equal(sent.filter(event=>event.type==='response.create').length,1);
+  assert.ok(!sent.some(event=>event.type==='input_audio_buffer.append'));
+  soniox.onFailure('organization_balance_exhausted');
+  advance(100);
+  assert.ok(sent.some(event=>event.type==='input_audio_buffer.append'));
+  assert.equal(closed,1);
+  host.stop();
+});
 
 function finishOpening(host){
   host._onRealtime({type:'response.created',response:{id:'opening-end'}});

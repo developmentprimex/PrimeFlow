@@ -302,9 +302,12 @@ nuk ndryshon: ai vazhdon të transkriptojë si më parë, edhe kur Mira e mban t
 sepse një bot mund të jetë vetëm në një voice channel për server. Mira Host hyn në kanalin 1H dhe
 flet përmes OpenAI Realtime (`MIRA_HOST_MODEL`, parazgjedhje `gpt-realtime-2.1-mini`).
 Për kthim te modeli i mëparshëm vendos `MIRA_HOST_MODEL=gpt-realtime-2.1` në `backend/.env`
-dhe rinis API-n. Ky konfigurim vlen vetëm për Mira Host; zëri `marin` dhe transkriptimi
-`gpt-4o-transcribe` ruhen gjatë provës në shqip. Semantic VAD përdor `eagerness=medium` për
-përgjigje më të shpejta pa e trajtuar çdo pauzë si fjali të përfunduar. Kur dikush flet më shumë se një
+dhe rinis API-n. Transkriptimi OpenAI përdor `gpt-4o-transcribe` me Semantic VAD.
+Për transkriptim live me Soniox vendos `MIRA_HOST_SONIOX_ENABLED=true` dhe `SONIOX_API_KEY`
+te konfigurimi i botit Discord dhe rinise botin. Çelësi duhet të ketë lejen **Speech-to-text, real-time**.
+Soniox `stt-rt-v6` dërgon tekstin e finalizuar të çdo ndërhyrjeje te OpenAI Realtime, që gjeneron zërin e Mira-s dhe thërret mjetet e takimit.
+Nëse Soniox nuk mund ta vazhdojë seancën, Mira kalon te transkriptimi OpenAI për pjesën e mbetur të takimit.
+Kur dikush flet më shumë se një
 "aha" ose "po", ajo ndalet dhe dëgjon. Pas një veprimi, PËRGJIGJA vazhdon sapo përfundojnë të gjitha
 rezultatet dhe PËRGJIGJA përkatëse Realtime, pavarësisht rendit në të cilin mbërrijnë.
 Mesazhet me shkrim i dërgon boti ekzistues PrimeFlow në kanalet private të `/lidh`.
