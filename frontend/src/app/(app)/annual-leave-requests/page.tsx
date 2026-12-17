@@ -14,7 +14,7 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { useAuth } from "@/lib/auth"
-import { PersonalBalance, StaffBalances, type Balance, type Employee } from "./balances"
+import { PersonalBalance, type Balance } from "./balances"
 
 type RequestStatus = "pending" | "approved" | "rejected"
 type Decision = Exclude<RequestStatus, "pending">
@@ -40,7 +40,6 @@ type LeaveRequest = {
 
 type Inbox = {
   balance: Balance | null
-  staff: Employee[] | null
   reviewer_name: string | null
   submission_block: string | null
   can_review: boolean
@@ -127,7 +126,7 @@ export default function AnnualLeaveRequestsPage() {
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoadError("")
     try {
-      const response = await apiFetch("/annual-leave-requests", { signal })
+      const response = await apiFetch("/annual-leave-requests?include_staff=false", { signal })
       if (!response.ok) throw new Error(await readError(response, "Kërkesat nuk u ngarkuan."))
       const data: Inbox = await response.json()
       if (!signal?.aborted) setInbox(data)
@@ -308,7 +307,6 @@ export default function AnnualLeaveRequestsPage() {
         </div>
       ) : null}
 
-      {inbox?.staff && <StaffBalances staff={inbox.staff} reload={load} />}
       <Dialog open={selected !== null} onOpenChange={(open) => { if (!open && !deciding) setSelected(null) }}>
         {selected ? (
           <DialogContent className="max-h-[90dvh] overflow-y-auto">

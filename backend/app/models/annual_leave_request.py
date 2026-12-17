@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime, time
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Identity, Numeric, String, Time, Uuid, func
+from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Identity, JSON, Numeric, String, Time, Uuid, func
 from sqlalchemy.dialects.postgresql import ENUM
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -18,6 +18,7 @@ class AnnualLeaveBalance(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     as_of: Mapped[date] = mapped_column(Date)
     days: Mapped[Decimal] = mapped_column(Numeric(9, 2))
+    report_details: Mapped[dict | None] = mapped_column(JSON)
 
 
 class AnnualLeaveRequest(Base):

@@ -82,6 +82,14 @@ class StaffBalance(BaseModel):
     balance: LeaveBalance | None
 
 
+class LeaveReportBalance(LeaveBalance):
+    report_details: dict[str, str | int | float | bool | None] | None
+
+
+class StaffLeaveReport(StaffBalance):
+    balance: LeaveReportBalance | None
+
+
 class AnnualLeaveInbox(BaseModel):
     balance: LeaveBalance | None
     staff: list[StaffBalance] | None
