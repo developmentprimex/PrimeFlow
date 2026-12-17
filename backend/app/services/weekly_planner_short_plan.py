@@ -71,6 +71,7 @@ class Assignment(BaseModel):
     task_id: UUID
     due_date: datetime | None
     status: str
+    completed_day: date | None = None
     total_products: int | None = None
     completed_products: int | None = None
     products_by_day: dict[date, tuple[int, int]] | None = None
@@ -455,6 +456,8 @@ async def saved_assignments_by_user_day(
         for slot in slots:
             if entry.single_day is not None and slot.day != entry.single_day:
                 continue
+            if entry.completed_day is not None and slot.day > entry.completed_day:
+                continue
             if interval.includes(slot):
                 by_user_day[entry.user_id, slot.day][entry.task_id, slot.period] = WeeklyTableShortAssignment(
                     task_id=entry.task_id, title=entry.title or card.title, period=slot.period,
@@ -466,7 +469,7 @@ async def saved_assignments_by_user_day(
             if card.is_note:
                 continue
             for entry in card.assignments:
-                if entry.user_id not in user_ids or entry.status == "DONE":
+                if entry.user_id not in user_ids or (entry.status == "DONE" and entry.completed_day is None):
                     continue
                 add_assignment(card, entry, entry_range(card, entry, week_start))
         return {key: list(entries.values()) for key, entries in by_user_day.items()}
@@ -657,6 +660,8 @@ async def load_cards(db, references, placements=None, *, week_start=None):
         assignments = []
         for task, _ in members:
             status = "PAUSED" if task.status != "DONE" and pause_until_on_day(task.pause_periods, today) else task.status
+            completed_day = (task.completed_at.astimezone(zone).date()
+                             if status == "DONE" and task.completed_at is not None else None)
             due_slot = deadline_slot(task, week_start) if week_start is not None else None
             single_day = None
             if task.start_date is not None and task.due_date is not None:
@@ -668,7 +673,7 @@ async def load_cards(db, references, placements=None, *, week_start=None):
             if total is None:
                 total = origin_totals.get(origins.get(task.id))
             assignments += [Assignment(user_id=user_id, name=name, department_id=department_id, task_id=task.id, title=task.title,
-                                       due_date=task.due_date, status=status,
+                                       due_date=task.due_date, status=status, completed_day=completed_day,
                                        total_products=total, completed_products=completed,
                                        products_by_day=daily_counts.get(task.id),
                                        created_at=task.created_at, is_system=task.system_template_origin_id is not None,
