@@ -6,12 +6,14 @@ import uuid
 from io import BytesIO
 from openpyxl import Workbook
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
 import httpx
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from fastapi import FastAPI
+from pydantic import ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -28,12 +30,31 @@ from app.models.department import Department
 from app.models.enums import CommonApprovalStatus, CommonCategory, UserRole
 from app.models.notification import Notification
 from app.models.user import User
+from app.schemas.annual_leave_request import AnnualLeaveRuleInput
 from app.services.report_attendance import load_report_attendance
 from app.services.annual_leave_balances import used_days, name_key
 from tests.test_migration_graph import migration_scripts
 
 
 class BalanceCalculationTests(unittest.TestCase):
+    def test_rule_draft_numeric_values(self):
+        monthly = {"kind": "monthly_accrual", "title": "Shtesa mujore"}
+        self.assertIsNone(AnnualLeaveRuleInput(**monthly).monthly_days)
+        self.assertEqual(AnnualLeaveRuleInput(**monthly, monthly_days=1.67).monthly_days, Decimal("1.67"))
+        for value in ("ditë", -1, 1.678, 1000, True):
+            with self.subTest(monthly_days=value), self.assertRaises(ValidationError):
+                AnnualLeaveRuleInput(**monthly, monthly_days=value)
+
+        eligibility = {"kind": "eligibility", "title": "Pragu"}
+        self.assertEqual(AnnualLeaveRuleInput(**eligibility, threshold_months=6).threshold_months, 6)
+        for value in ("6", True, -1, 6.5):
+            with self.subTest(threshold_months=value), self.assertRaises(ValidationError):
+                AnnualLeaveRuleInput(**eligibility, threshold_months=value)
+        with self.assertRaises(ValidationError):
+            AnnualLeaveRuleInput(**monthly, threshold_months=6)
+        with self.assertRaises(ValidationError):
+            AnnualLeaveRuleInput(**monthly, monthly_day=6)
+
     def test_overlap_and_px_holiday(self):
         person = uuid.uuid4()
         monday = date(2026, 11, 2)

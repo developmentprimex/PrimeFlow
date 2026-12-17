@@ -89,11 +89,6 @@ export default function AnnualLeaveRulesPage() {
       setSaveError("Plotëso titullin.")
       return
     }
-    const monthlyDays = draft.kind === "monthly_accrual" ? draft.days.trim().replace(",", ".") : ""
-    if (monthlyDays && !/^\d{1,3}(\.\d{1,2})?$/.test(monthlyDays)) {
-      setSaveError("Vendos ditët në muaj me deri në dy shifra dhjetore.")
-      return
-    }
     setSaving(true)
     setSaveError("")
     try {
@@ -103,7 +98,7 @@ export default function AnnualLeaveRulesPage() {
         body: JSON.stringify({
           title, description, kind: draft.kind,
           threshold_months: draft.kind === "eligibility" && draft.months !== "" ? Number(draft.months) : null,
-          monthly_days: monthlyDays || null,
+          monthly_days: draft.kind === "monthly_accrual" && draft.days !== "" ? Number(draft.days) : null,
         }),
       })
       if (!response.ok) throw new Error()
@@ -187,13 +182,16 @@ export default function AnnualLeaveRulesPage() {
             </div>
             {draft.kind === "eligibility" && <div className="space-y-2">
               <Label htmlFor="pv-rule-months">Muaj nga fillimi i punës</Label>
-              <Input id="pv-rule-months" type="number" min={0} max={2147483647} step={1} disabled={saving}
+              <Input id="pv-rule-months" type="number" min={0} max={2147483647} step={1} disabled={saving} aria-describedby="pv-rule-months-hint"
                 value={draft.months} onChange={event => setDraft({ ...draft, months: event.target.value })} />
+              <p id="pv-rule-months-hint" className="text-xs text-muted-foreground">Vendos një numër të plotë, p.sh. 6.</p>
             </div>}
             {draft.kind === "monthly_accrual" && <div className="space-y-2">
               <Label htmlFor="pv-rule-days">Ditë pushimi që shtohen në muaj</Label>
-              <Input id="pv-rule-days" inputMode="decimal" disabled={saving} value={draft.days}
+              <Input id="pv-rule-days" type="number" inputMode="decimal" min={0} max={999.99} step={0.01} disabled={saving}
+                aria-describedby="pv-rule-days-hint" value={draft.days}
                 onChange={event => setDraft({ ...draft, days: event.target.value })} />
+              <p id="pv-rule-days-hint" className="text-xs text-muted-foreground">Përdor deri në dy shifra dhjetore, p.sh. 1,67.</p>
             </div>}
             <div className="space-y-2">
               <Label htmlFor="pv-rule-description">{draft.kind.endsWith("_deduction") ? "Mënyra e zbritjes" : "Përshkrimi"}</Label>

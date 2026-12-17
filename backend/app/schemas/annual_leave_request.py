@@ -92,12 +92,12 @@ class StaffLeaveReport(StaffBalance):
 
 
 class AnnualLeaveRuleInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     title: str = Field(min_length=1, max_length=160)
     kind: Literal["eligibility", "monthly_accrual", "absence_deduction", "lateness_deduction", "other"]
     description: str = Field(default="", max_length=4000)
-    threshold_months: int | None = Field(default=None, ge=0, le=2147483647)
+    threshold_months: int | None = Field(default=None, strict=True, ge=0, le=2147483647)
     monthly_days: Decimal | None = Field(default=None, ge=0, max_digits=5, decimal_places=2)
 
     @model_validator(mode="after")
