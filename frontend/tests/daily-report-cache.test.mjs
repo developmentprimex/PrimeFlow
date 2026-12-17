@@ -66,3 +66,59 @@ test("an unavailable report clears the cached slots and is never written to stor
   assert.deepEqual(applied, [report, null])
   assert.deepEqual(writes, [])
 })
+
+test("refresh after save bypasses older requests and updates the stored report", async () => {
+  const source = readFileSync(new URL("../src/lib/use-daily-report-loader.ts", import.meta.url), "utf8")
+  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } })
+  const requests = []
+  const applied = []
+  const writes = []
+  let applyInitialReport
+  const modules = {
+    react: {
+      useState: initial => [initial, () => {}],
+      useRef: initial => ({ current: initial }),
+      useCallback: callback => callback,
+      useLayoutEffect: effect => effect(),
+      useEffect: effect => effect(),
+    },
+    "@/lib/daily-report-cache": {
+      loadDailyReportWithCache: async (_key, request, apply, isCurrent) => {
+        const report = await request()
+        applyInitialReport = () => { if (isCurrent()) apply(report) }
+      },
+    },
+    "@/lib/persistent-page-cache": {
+      writePersistentPageCache: (key, report) => writes.push({ key, report }),
+    },
+  }
+  const exports = {}
+  new Function("require", "exports", outputText)(name => modules[name], exports)
+  const { refresh } = exports.useDailyReportLoader({
+    apiFetch: (path, options) => {
+      const request = deferred()
+      requests.push({ path, options, ...request })
+      return request.promise
+    },
+    scope: "viewer|department|person|2026-12-17",
+    enabled: true,
+    day: "2026-12-17",
+    departmentId: "department",
+    userId: "person",
+    apply: report => applied.push(report),
+  })
+
+  const postSave = refresh()
+  assert.equal(requests[0].options.signal.aborted, true)
+  assert.equal(requests[1].options.cache, "no-store")
+  assert.equal(requests[1].path, "/reports/daily?day=2026-12-17&department_id=department&user_id=person")
+
+  const savedReport = { day: "2026-12-17", slot: "11:00" }
+  requests[1].resolve({ ok: true, json: async () => savedReport })
+  await postSave
+  requests[0].resolve({ ok: true, json: async () => ({ slot: "10:00" }) })
+  await new Promise(resolve => setImmediate(resolve))
+  applyInitialReport()
+  assert.deepEqual(applied, [savedReport])
+  assert.deepEqual(writes, [{ key: "daily-report|viewer|department|person|2026-12-17", report: savedReport }])
+})

@@ -377,6 +377,35 @@ test("Development saves M1 and M2 reorganization answers separately and shows th
   await expect(form).toHaveCount(0)
 })
 
+for (const { slug, name, code } of [
+  { slug: "development", name: "Development", code: "DEV" },
+  { slug: "graphic-design", name: "Graphic Design", code: "GD" },
+  { slug: "project-content-manager", name: "Project Content Manager", code: "PCM" },
+]) {
+  test(`${slug} returns from Meetings to All using My View Dep`, async ({ page }) => {
+    await fixture(page)
+    await page.route("**/api/departments", route => route.fulfill({ json: [{ ...department, name, code }] }))
+    await page.route("**/api/reports/daily?*", route => route.fulfill({ status: 404, json: {} }))
+    await page.goto(`/departments/${slug}?view=mine&daily=full`)
+
+    const shortcut = page.getByRole("link", { name: "My View Dep", exact: true })
+    const meetings = page.getByRole("button", { name: /^meetings(?:\s+\d+)?$/i })
+    const all = page.getByRole("button", { name: /^all\s+\(?\d+\)?$/i })
+    await expect(shortcut).toHaveAttribute("href", `/departments/${slug}?view=mine&daily=full`)
+    await meetings.click()
+    await expect(page).toHaveURL(/tab=meetings/)
+    await shortcut.click()
+    await expect(all).toHaveAttribute("aria-pressed", "true")
+
+    await meetings.click()
+    await page.getByRole("button", { name: "Department", exact: true }).click()
+    await expect(page).toHaveURL(/view=department/)
+    await shortcut.click()
+    await expect(page).toHaveURL(`/departments/${slug}?view=mine&daily=full`)
+    await expect(all).toHaveAttribute("aria-pressed", "true")
+  })
+}
+
 test("Development opens the complete email only when its note is expanded", async ({ page }) => {
   await fixture(page)
   const items = ["M1", "M2", "M3"].map(day => ({

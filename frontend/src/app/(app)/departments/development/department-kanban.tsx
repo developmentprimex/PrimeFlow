@@ -13,6 +13,7 @@ import { EmailTaskMarker } from "@/components/note-email-preview"
 import { calendarMeetingTimeRange, meetingTimeColumns } from "@/lib/calendar-meeting-time"
 import { ProjectActivityControl, ProjectActivityFilterControl, ProjectListEmptyState, matchesProjectActivity, type ProjectActivityFilter } from "@/components/project-activity"
 import { useBrowserTabTitle } from "@/components/browser-tab-title"
+import { departmentViewNavigation } from "@/lib/department-view-navigation"
 import { TaskOneHMarkerEditor } from "@/components/task-one-h-marker-editor"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { MyViewMarkerScope } from "@/components/marker-comments-context"
@@ -62,7 +63,7 @@ import { DailyPmContinuationCell, useDailyPmContinuation } from "@/components/da
 import { hasDeliveryMarker } from "@/lib/task-markers"
 import { DailyTaskDeliveryCell, DailyTaskDeliveryPrintCell, type StaffDeliveryAnswers, useDailyTaskDelivery } from "@/components/daily-task-delivery"
 import { useDailyReportScope } from "@/lib/use-daily-report-scope"
-import { loadDailyReportWithCache } from "@/lib/daily-report-cache"
+import { useDailyReportLoader } from "@/lib/use-daily-report-loader"
 import { DailyTaskTitleCell } from "@/components/daily-task-title-cell"
 import { weeklyPlanStatusBgClass } from "@/lib/weekly-plan-status"
 import { cn } from "@/lib/utils"
@@ -93,7 +94,6 @@ const TABS = [
   { id: "meetings", label: "Meetings", tone: "neutral" },
 ] as const
 
-type TabId = (typeof TABS)[number]["id"]
 type AllRange = "today" | "tomorrow" | "past-7-days" | "this-week" | "next-week" | "all" | "date"
 
 type MicrosoftEvent = {
@@ -1342,10 +1342,8 @@ export default function DepartmentKanban() {
   const confirm = useConfirm()
   const pathname = usePathname()
   const searchParams = useSearchParams()
-  const tabParam = searchParams.get("tab")
   const msParam = searchParams.get("ms")
-  const normalizedTab = tabParam === "tasks" ? "no-project" : tabParam
-  const isTabId = Boolean(normalizedTab && TABS.some((tab) => tab.id === normalizedTab))
+  const { activeTab, setActiveTab, viewMode, setViewMode } = departmentViewNavigation(searchParams, TABS)
   const returnToTasks = `${pathname}?tab=no-project`
   const printedAt = React.useMemo(() => new Date(), [])
   const printInitials = React.useMemo(
@@ -1395,23 +1393,13 @@ export default function DepartmentKanban() {
   const [checkingMsStatus, setCheckingMsStatus] = React.useState(false)
   const [loading, setLoading] = React.useState(true)
   const [loadingExtras, setLoadingExtras] = React.useState(false)
-  const [viewMode, setViewMode] = React.useState<"department" | "mine">("department")
   useBrowserTabTitle(viewMode === "mine" ? "My View · Development" : "Development")
-  React.useEffect(() => {
-    if (searchParams.get("view") !== "mine") return
-    const timer = window.setTimeout(() => setViewMode("mine"), 0)
-    return () => window.clearTimeout(timer)
-  }, [searchParams])
-  const [activeTab, setActiveTab] = React.useState<TabId>(
-    isTabId ? (normalizedTab as TabId) : "all"
-  )
   const [allRange, setAllRange] = React.useState<AllRange>("today")
   const [allDateInput, setAllDateInput] = React.useState(() => todayInputValue())
   const [showAllDoneTasks, setShowAllDoneTasks] = React.useState(false)
   const [selectedUserId, setSelectedUserId] = React.useState<string>("__all__")
   const [fastTaskDateInput, setFastTaskDateInput] = React.useState(() => todayInputValue())
   const [showAllFastTasks, setShowAllFastTasks] = React.useState(false)
-  const [loadingDailyReport, setLoadingDailyReport] = React.useState(false)
   const [dailyReportCommentEdits, setDailyReportCommentEdits] = React.useState<Record<string, string>>({})
   const [savingDailyReportComments, setSavingDailyReportComments] = React.useState<Record<string, boolean>>({})
   const [exportingDailyReport, setExportingDailyReport] = React.useState(false)
@@ -2129,12 +2117,6 @@ export default function DepartmentKanban() {
       cancelled = true
     }
   }, [apiFetch, meetings])
-
-  React.useEffect(() => {
-    if (isTabId) {
-      setActiveTab(normalizedTab as TabId)
-    }
-  }, [isTabId, normalizedTab])
 
   const departmentMap = React.useMemo(() => new Map(departments.map((dep) => [dep.id, dep])), [departments])
   const userMap = React.useMemo(() => new Map(users.map((u) => [u.id, u])), [users])
@@ -4846,68 +4828,19 @@ export default function DepartmentKanban() {
     return state && filteredDepartmentReport && !canEditDepartmentReport ? { ...state, is_editable: false } : state
   }
 
-  // Load the personal report for My View or the person selected in Department.
-  React.useEffect(() => {
-    let cancelled = false
-    const run = async () => {
-      const shouldFetchDailyReport =
-        (viewMode === "mine" || filteredDepartmentReport) && (activeTab === "all" || activeTab === "system")
-      if (!shouldFetchDailyReport) {
-        setDailyReport(null)
-        setDailyReportOneHSlots({})
-        setLoadingDailyReport(false)
-        return
-      }
-      const targetUserId = dailyReportUserId
-      if (!department?.id || !targetUserId) {
-        setDailyReport(null)
-        setDailyReportOneHSlots({})
-        setLoadingDailyReport(false)
-        return
-      }
-      const dailyReportCacheKey = `daily-report|${user?.id}|${department.id}|${targetUserId}|${selectedAllReportIso}`
-      const qs = new URLSearchParams({
-        day: selectedAllReportIso,
-        department_id: department.id,
-        user_id: targetUserId,
-      })
-      setLoadingDailyReport(true)
-      await loadDailyReportWithCache(dailyReportCacheKey, async () => {
-        const res = await apiFetch(`/reports/daily?${qs.toString()}`)
-        return res.ok ? await res.json() as DailyReportResponse : null
-      }, (report) => {
-        setDailyReport(report)
-        setDailyReportOneHSlots(buildDailyReportOneHSlotMap(report))
-        setLoadingDailyReport(false)
-      }, () => !cancelled)
-    }
-    void run()
-    return () => {
-      cancelled = true
-    }
-  }, [activeTab, apiFetch, dailyReportUserId, department?.id, filteredDepartmentReport, selectedAllReportIso, setDailyReport, setDailyReportOneHSlots, user?.id, viewMode])
-
-  const refreshDailyReport = React.useCallback(async () => {
-    const shouldFetchDailyReport =
-      (viewMode === "mine" || filteredDepartmentReport) && (activeTab === "all" || activeTab === "system")
-    if (!shouldFetchDailyReport) return
-    const targetUserId = dailyReportUserId
-    if (!department?.id || !targetUserId) return
-    try {
-      const qs = new URLSearchParams({
-        day: selectedAllReportIso,
-        department_id: department.id,
-        user_id: targetUserId,
-      })
-      const res = await apiFetch(`/reports/daily?${qs.toString()}`)
-      if (!res.ok) return
-      const payload = (await res.json()) as DailyReportResponse
-      setDailyReport(payload)
-      setDailyReportOneHSlots(buildDailyReportOneHSlotMap(payload))
-    } catch {
-      // ignore refresh failures
-    }
-  }, [activeTab, apiFetch, dailyReportUserId, department?.id, filteredDepartmentReport, selectedAllReportIso, setDailyReport, setDailyReportOneHSlots, viewMode])
+  const applyDailyReport = React.useCallback((report: DailyReportResponse | null) => {
+    setDailyReport(report)
+    setDailyReportOneHSlots(buildDailyReportOneHSlotMap(report))
+  }, [setDailyReport, setDailyReportOneHSlots])
+  const { loading: loadingDailyReport, refresh: refreshDailyReport } = useDailyReportLoader({
+    apiFetch,
+    scope: dailyReportScope,
+    enabled: (viewMode === "mine" || filteredDepartmentReport) && (activeTab === "all" || activeTab === "system"),
+    day: selectedAllReportIso,
+    departmentId: department?.id,
+    userId: dailyReportUserId,
+    apply: applyDailyReport,
+  })
 
   const loadTaskChecklist = React.useCallback(async (taskId: string) => {
     if (!taskId || taskChecklists[taskId] !== undefined) return
@@ -6377,6 +6310,7 @@ export default function DepartmentKanban() {
       setDepartmentTasks((prev) => prev.map((t) => (t.id === allTodayEditingTaskId ? updated : t)))
       setNoProjectTasks((prev) => prev.map((t) => (t.id === allTodayEditingTaskId ? updated : t)))
       setSystemCreatedTasks((prev) => prev.map((t) => (t.id === allTodayEditingTaskId ? updated : t)))
+      setCrossDepartmentAssignedTasks((prev) => prev.map((task) => task.id === updated.id ? updated : task))
       setCrossDepartmentConfirmTasks((prev) => {
         const exists = prev.some((t) => t.id === updated.id)
         if (!exists) return prev
@@ -7427,6 +7361,7 @@ export default function DepartmentKanban() {
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
+                    aria-pressed={isActive}
                     className={`chip ${isActive ? "active" : ""}`}
                   >
                     {tab.id === "meetings" ? tab.label : `${tab.label} (${counts[tab.id]})`}

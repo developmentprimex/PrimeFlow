@@ -43,6 +43,9 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   View. Janë implementime të veçanta; kontrollohen të tria kur preken.
 - **My View**: mënyrë shfaqjeje brenda faqeve të departamenteve, krahas
   Department View; nuk është një implementim i vetëm për të gjitha departamentet.
+  Development, Graphic Design dhe Product Content ruajnë skedën dhe pamjen në
+  adresë. Kontrollo që “My View Dep” të hapë All si nga Meetings në My View,
+  ashtu edhe nga pamja Department.
 - **Finance View**: implementim më vete. Human Resources aktualisht është
   “Coming soon”; shtoje në hartë kur të implementohet.
 - **M1 / M2 / M3**: Morning Report, After Break Report dhe Meetings Report.

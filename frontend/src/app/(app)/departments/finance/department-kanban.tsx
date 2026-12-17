@@ -33,7 +33,7 @@ import { DailyPmContinuationCell, useDailyPmContinuation } from "@/components/da
 import { hasDeliveryMarker } from "@/lib/task-markers"
 import { DailyTaskDeliveryCell, deliveryAnswerText, useDailyTaskDelivery } from "@/components/daily-task-delivery"
 import { useDailyReportScope } from "@/lib/use-daily-report-scope"
-import { loadDailyReportWithCache } from "@/lib/daily-report-cache"
+import { useDailyReportLoader } from "@/lib/use-daily-report-loader"
 import { DailyTaskTitleCell } from "@/components/daily-task-title-cell"
 import { formatDateDMY, toDateInputValue } from "@/lib/dates"
 import { mergeMiraBzTitleAdditions, renderMarkedNoteContent } from "@/lib/note-markup"
@@ -405,48 +405,17 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
   const pmContinuation = useDailyPmContinuation(todayIso, showingPersonDailyReport && !showTomorrow && (!filteredDepartmentReport || canEditDepartmentReport), dailyReportUserId)
   const taskDelivery = useDailyTaskDelivery(todayIso, showingPersonDailyReport && !showTomorrow && (!filteredDepartmentReport || canEditDepartmentReport), dailyReportUserId)
 
-  const refreshDailyReport = React.useCallback(async () => {
-    if (!department?.id || !dailyReportUserId) {
-      setDailyReport(null)
-      return
-    }
-
-    const query = new URLSearchParams({
-      day: todayIso,
-      department_id: department.id,
-      user_id: dailyReportUserId,
-    })
-    const response = await apiFetch(`/reports/daily?${query.toString()}`, { cache: "no-store" })
-    if (!response.ok) throw new Error("Unable to load today's Daily Report details.")
-    setDailyReport((await response.json()) as DailyReportResponse)
-  }, [apiFetch, dailyReportUserId, department?.id, setDailyReport, todayIso])
+  const { refresh: refreshDailyReport } = useDailyReportLoader({
+    apiFetch,
+    scope: dailyReportScope,
+    enabled: true,
+    day: todayIso,
+    departmentId: department?.id,
+    userId: dailyReportUserId,
+    apply: setDailyReport,
+  })
 
   useVisibleRefresh(async () => { await Promise.all([loadData(), refreshDailyReport()]) })
-
-  React.useEffect(() => {
-    let cancelled = false
-
-    const loadDailyReport = async () => {
-      if (!department?.id || !dailyReportUserId) {
-        setDailyReport(null)
-        return
-      }
-      const query = new URLSearchParams({
-        day: todayIso,
-        department_id: department.id,
-        user_id: dailyReportUserId,
-      })
-      await loadDailyReportWithCache(`daily-report|${dailyReportScope}`, async () => {
-        const response = await apiFetch(`/reports/daily?${query.toString()}`)
-        return response.ok ? await response.json() as DailyReportResponse : null
-      }, setDailyReport, () => !cancelled)
-    }
-
-    void loadDailyReport()
-    return () => {
-      cancelled = true
-    }
-  }, [apiFetch, dailyReportScope, dailyReportUserId, department?.id, setDailyReport, todayIso])
 
   const dailyTaskById = React.useMemo(() => new Map([
     ...(dailyReport?.tasks_today ?? []), ...(dailyReport?.tasks_overdue ?? []),
@@ -631,11 +600,15 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
       const nextSlot = slotValue === ONE_H_REPORT_SLOT_NONE_VALUE ? null : normalizeOneHReportSlot(slotValue)
       setUpdatingTaskIds((prev) => ({ ...prev, [taskId]: true }))
       try {
-        const endpoint = filteredDepartmentReport ? "/one-h-report-slot" : ""
+        const endpoint = showingPersonDailyReport ? "/one-h-report-slot" : ""
         const res = await apiFetch(`/tasks/${taskId}${endpoint}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ one_h_report_slot: nextSlot, ...(filteredDepartmentReport ? { report_date: todayIso, user_id: dailyReportUserId } : {}) }),
+          body: JSON.stringify({
+            one_h_report_slot: nextSlot,
+            ...(showingPersonDailyReport ? { report_date: todayIso } : {}),
+            ...(filteredDepartmentReport ? { user_id: dailyReportUserId } : {}),
+          }),
         })
 
         if (!res.ok) {
@@ -650,7 +623,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
         }
 
         const updatedTask = (await res.json()) as Task
-        if (filteredDepartmentReport) await refreshDailyReport()
+        if (showingPersonDailyReport) await refreshDailyReport()
         else handleTaskUpdated(updatedTask)
         toast.success("Slot updated")
       } catch (slotError) {
@@ -664,7 +637,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
         })
       }
     },
-    [apiFetch, dailyReportUserId, filteredDepartmentReport, handleTaskUpdated, refreshDailyReport, todayIso]
+    [apiFetch, dailyReportUserId, filteredDepartmentReport, handleTaskUpdated, refreshDailyReport, showingPersonDailyReport, todayIso]
   )
 
   const completionActorId = user?.id
@@ -763,7 +736,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
           <div className="space-y-1">
             <CardTitle>{department?.name || "Finance"} Department Tasks</CardTitle>
           </div>
-          {!showTomorrow && <Button onClick={() => void loadData()} variant="outline">Refresh</Button>}
+          {!showTomorrow && <Button onClick={() => void Promise.all([loadData(), refreshDailyReport()])} variant="outline">Refresh</Button>}
         </CardHeader>
         {!showTomorrow && <CardContent className="space-y-4">
           <div className="grid gap-4 md:grid-cols-4">
@@ -935,8 +908,8 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                             task={row.task}
                             prefix={<TaskMarkerComment comment={row.task.one_h_marker_comment} taskId={row.task.id} />}
                             onSaved={({ task }) => {
-                              if (task) setTasks((items) => items.map((entry) => entry.id === task.id ? { ...entry, ...task } : entry))
-                              void loadData(true)
+                              if (task) handleTaskUpdated(task)
+                              void Promise.all([loadData(true), refreshDailyReport()])
                             }}
                           >
                             {row.task.mira_dictation_source && <span className="block text-xs text-muted-foreground">{miraDictationLabel(row.task.mira_dictation_source)}</span>}
@@ -1162,9 +1135,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
         onUpdated={async (updatedTask) => {
           handleTaskUpdated(updatedTask)
           void loadData()
-          if (showingPersonDailyReport) {
-            await refreshDailyReport().catch((error) => console.warn("Failed to refresh Finance Daily Report after saving:", error))
-          }
+          if (showingPersonDailyReport) await refreshDailyReport()
           if (updatedTask.title !== editingTask?.title) window.dispatchEvent(new Event("primex:tasks-changed"))
         }}
         showDescriptionField
