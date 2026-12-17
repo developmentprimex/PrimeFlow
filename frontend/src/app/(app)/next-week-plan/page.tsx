@@ -1041,8 +1041,10 @@ export default function NextWeekPlanPage() {
     .filter((entry) => entry.is_active !== false && !entry.weekly_planner_hidden && entry.department_id)
     .sort((a, b) => (a.full_name || a.username || a.email).localeCompare(b.full_name || b.username || b.email)), [users])
   const [creatingTask, setCreatingTask] = React.useState(false)
-  const [includeInShort, setIncludeInShort] = React.useState(false)
+  const [includeInShort, setIncludeInShort] = React.useState(true)
   const [shortWeekOverride, setShortWeekOverride] = React.useState("")
+  const [shortStartOverride, setShortStartOverride] = React.useState("")
+  const [shortEndOverride, setShortEndOverride] = React.useState("")
   const [taskStatusFilter, setTaskStatusFilter] = React.useState<TaskStatusFilter>("all")
   const [contentFilter, setContentFilter] = React.useState<ContentFilter>("all")
   const [nextWeekFilter, setNextWeekFilter] = React.useState<NextWeekFilter>("all")
@@ -1059,9 +1061,18 @@ export default function NextWeekPlanPage() {
   const [taskDueDate, setTaskDueDate] = React.useState("")
   const [taskStartDate, setTaskStartDate] = React.useState("")
   const shortWeekDay = taskStartDate || taskDueDate
-  const shortWeek = shortWeekOverride || (shortWeekDay
-    ? toISODate(getMonday(new Date(`${shortWeekDay.slice(0, 10)}T12:00:00`)))
-    : mondayISO())
+  const shortWeek = shortWeekOverride || (shortWeekDay ? monday(shortWeekDay) : defaultShortWeek())
+  const shortFriday = shiftDate(shortWeek, 4)
+  const shortSlots = Array.from({ length: 5 }, (_, day) => shiftDate(shortWeek, day)).flatMap((day) =>
+    (["am", "pm"] as const).map((period) => ({ day, period, key: `${day}-${period}` })),
+  )
+  const shortStartDay = shortWeekDay >= shortWeek && shortWeekDay <= shortFriday ? shortWeekDay : shortWeek
+  const shortStart = shortSlots.find((slot) => slot.key === shortStartOverride)
+    ?? shortSlots.find((slot) => slot.day === shortStartDay && slot.period === "am")!
+  const shortEndDay = taskDueDate >= shortStart.day && taskDueDate <= shortFriday ? taskDueDate : shortStart.day
+  const shortEnd = shortSlots.find((slot) => slot.key === shortEndOverride && slot.key >= shortStart.key)
+    ?? shortSlots.find((slot) => slot.day === shortEndDay && slot.period === (taskFinishPeriod === "AM" ? "am" : "pm") && slot.key >= shortStart.key)
+    ?? shortStart
   const [taskDeadlineImportant, setTaskDeadlineImportant] = React.useState(false)
   const [taskIsRepetitive, setTaskIsRepetitive] = React.useState(false)
   const [taskAssigneeIds, setTaskAssigneeIds] = React.useState<string[]>([])
@@ -2113,13 +2124,16 @@ export default function NextWeekPlanPage() {
     setTaskOneHMarker(note.one_h_marker ?? ONE_H_MARKER_NONE)
     setTaskOneHMarkerComment(note.one_h_marker_comment ?? "")
     setTaskDialogNoteId(note.id)
-    setIncludeInShort(false)
-    setShortWeekOverride("")
+    const plannedDue = parsePxJavDate(brief?.dl, referenceDay) ?? ""
+    setIncludeInShort(true)
+    setShortWeekOverride(plannedDue ? "" : brief?.review_week ?? "")
+    setShortStartOverride("")
+    setShortEndOverride("")
     setTaskTitle(defaultTitle)
     setTaskDescription("") // start empty so creator can add detailed description
     setTaskPriority(plannedType && validTypes.includes(plannedType) ? plannedType : note.priority === "HIGH" ? "HIGH" : "NORMAL")
     setTaskFinishPeriod(FINISH_PERIOD_NONE_VALUE)
-    setTaskDueDate(parsePxJavDate(brief?.dl, referenceDay) ?? "")
+    setTaskDueDate(plannedDue)
     setTaskStartDate("")
     setTaskDeadlineImportant(false)
     setTaskIsRepetitive(false)
@@ -2261,7 +2275,14 @@ export default function NextWeekPlanPage() {
           assigned_to: taskAssigneeIds[0] ?? null,
           assignees: taskAssigneeIds,
           plan_note_origin_id: note.id,
-          ...(includeInShort ? { weekly_planner_short_week: shortWeek } : {}),
+          ...(includeInShort ? {
+            weekly_planner_short_week: shortWeek,
+            weekly_planner_short_interval: {
+              day: shortStart.day,
+              period: shortStart.period,
+              through: { day: shortEnd.day, period: shortEnd.period },
+            },
+          } : {}),
           department_id: primaryDepartmentId,
           project_id: taskProjectId !== "NONE" ? taskProjectId : null,
           is_bllok: isBllok,
@@ -2274,24 +2295,13 @@ export default function NextWeekPlanPage() {
         }),
       })
       if (!taskRes.ok) {
-        const error = includeInShort && taskRes.status === 409 ? await taskRes.json().catch(() => null) : null
+        const error = await taskRes.json().catch(() => null)
         toast.error(typeof error?.detail === "string" ? error.detail : "Failed to create task")
         return
       }
       const createdTask = (await taskRes.json()) as Task
-      const patchRes = await apiFetch(`/plan-notes/${note.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ is_converted_to_task: true }),
-      })
-      if (patchRes.ok) {
-        const updated = (await patchRes.json()) as PlanNote
-        setNotes((prev) => prev.map((n) => (n.id === note.id ? updated : n)))
-      } else {
-        setNotes((prev) =>
-          prev.map((n) => (n.id === note.id ? { ...n, is_converted_to_task: true } : n))
-        )
-      }
+      setNotes((prev) => prev.map((n) => n.id === note.id ? { ...n, is_converted_to_task: true } : n))
+      setTaskStatusFilter((filter) => filter === "notes" ? "all" : filter)
       setNoteTaskInfo((prev) => {
         const next = new Map(prev)
         const userMapById = new Map(users.map((u) => [u.id, u]))
@@ -4497,13 +4507,36 @@ export default function NextWeekPlanPage() {
                       onChange={(event) => setIncludeInShort(event.target.checked)} />
                     Përfshije në planin Short
                   </label>
-                  {includeInShort && <label className="flex items-center gap-2 text-sm">
-                    Java
-                    <input type="date" value={shortWeek} disabled={creatingTask}
-                      className="rounded-md border bg-background px-2 py-1"
-                      onChange={(event) => setShortWeekOverride(event.target.value
-                        ? toISODate(getMonday(new Date(`${event.target.value}T12:00:00`))) : "")} />
-                  </label>}
+                  {includeInShort && <>
+                    <label className="flex items-center gap-2 text-sm">
+                      Java
+                      <input type="date" value={shortWeek} disabled={creatingTask}
+                        className="h-9 rounded-md border bg-background px-2"
+                        onChange={(event) => {
+                          setShortWeekOverride(event.target.value ? monday(event.target.value) : "")
+                          setShortStartOverride("")
+                          setShortEndOverride("")
+                        }} />
+                    </label>
+                    <label className="flex items-center gap-2 text-sm">
+                      Nga
+                      <select value={shortStart.key} disabled={creatingTask} className="h-9 rounded-md border bg-background px-2"
+                        onChange={(event) => setShortStartOverride(event.target.value)}>
+                        {shortSlots.map((slot) => <option key={slot.key} value={slot.key}>
+                          {formatISODateDMY(slot.day)} {slot.period.toUpperCase()}
+                        </option>)}
+                      </select>
+                    </label>
+                    <label className="flex items-center gap-2 text-sm">
+                      Deri më
+                      <select value={shortEnd.key} disabled={creatingTask} className="h-9 rounded-md border bg-background px-2"
+                        onChange={(event) => setShortEndOverride(event.target.value)}>
+                        {shortSlots.filter((slot) => slot.key >= shortStart.key).map((slot) => <option key={slot.key} value={slot.key}>
+                          {formatISODateDMY(slot.day)} {slot.period.toUpperCase()}
+                        </option>)}
+                      </select>
+                    </label>
+                  </>}
                 </div>
                 <div className="ml-auto flex gap-2">
                   <Button variant="outline" onClick={() => setTaskDialogNoteId(null)}>

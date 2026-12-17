@@ -114,6 +114,15 @@ export function isNoteDone(note: MeetingNote): boolean {
   return note.is_closed || note.manual_status === "DONE"
 }
 
+export type MeetingPointStatusFilter = "all" | "open" | "closed" | MeetingNoteTaskStatus
+
+export function matchesMeetingPointStatus(note: MeetingNote, filter: MeetingPointStatusFilter): boolean {
+  if (filter === "all") return true
+  if (filter === "open") return !isNoteDone(note)
+  if (filter === "closed") return isNoteDone(note)
+  return note.manual_status === filter
+}
+
 export function userName(users: Map<string, LookupUser>, id: string | null | undefined): string {
   if (!id) return "—"
   const user = users.get(id)
@@ -174,6 +183,6 @@ export async function readError(response: Response, fallback: string): Promise<s
 /** Column titles: EXT meetings show the client-facing English headers. */
 export function noteColumns(kind: MeetingKind) {
   return kind === "EXTERNAL"
-    ? { nr: "NO.", source: "SOURCE", date: "DATE", note: "QUESTION / CASE", answer: "ANSWER", owner: "OWNER", due: "DEADLINE", status: "STATUS" }
-    : { nr: "NR", source: "BURIMI", date: "DATA", note: "SHËNIMI / PYETJA", answer: "PËRSHKRIMI / PËRGJIGJA", owner: "KUSH", due: "AFATI", status: "STATUSI" }
+    ? { nr: "NO.", source: "SOURCE", note: "QUESTION / CASE", answer: "ANSWER", owner: "OWNER", due: "DEADLINE", status: "STATUS" }
+    : { nr: "NR", source: "BURIMI", note: "SHËNIMI / PYETJA", answer: "PËRSHKRIMI / PËRGJIGJA", owner: "KUSH", due: "AFATI", status: "STATUSI" }
 }

@@ -1,5 +1,7 @@
 "use client"
 
+import { DepartmentUserFilter } from "@/components/department-user-filter"
+
 import { taskRowHasEightAmIndicator } from "@/lib/task-title-rules"
 import { TaskReportSlotField } from "@/components/task-report-slot-field"
 import { DailyProjectCoverageNotices } from "@/components/daily-project-coverage-notices"
@@ -1397,7 +1399,7 @@ export default function DepartmentKanban() {
   const [allRange, setAllRange] = React.useState<AllRange>("today")
   const [allDateInput, setAllDateInput] = React.useState(() => todayInputValue())
   const [showAllDoneTasks, setShowAllDoneTasks] = React.useState(false)
-  const [selectedUserId, setSelectedUserId] = React.useState<string>("__all__")
+  const [userSelection, setUserSelection] = React.useState<string[]>([])
   const [fastTaskDateInput, setFastTaskDateInput] = React.useState(() => todayInputValue())
   const [showAllFastTasks, setShowAllFastTasks] = React.useState(false)
   const [dailyReportCommentEdits, setDailyReportCommentEdits] = React.useState<Record<string, string>>({})
@@ -2214,10 +2216,11 @@ export default function DepartmentKanban() {
     () => (department ? users.filter((u) => u.department_id === department.id) : []),
     [department, users]
   )
-  React.useEffect(() => {
-    if (selectedUserId === "__all__" || departmentUsers.some((member) => member.id === selectedUserId)) return
-    setSelectedUserId("__all__")
-  }, [departmentUsers, selectedUserId])
+  const selectedUserIds = React.useMemo(
+    () => userSelection.filter((id) => departmentUsers.some((member) => member.id === id)),
+    [departmentUsers, userSelection],
+  )
+  const selectedUserId = selectedUserIds.length === 1 ? selectedUserIds[0] : "__all__"
   const weeklyNotesColumns = Math.max(1, departmentUsers.length)
   const noProjectAssigneeLabel = React.useMemo(() => {
     if (noProjectAssignees.length === 0) return "Unassigned"
@@ -2639,11 +2642,10 @@ export default function DepartmentKanban() {
     })
   }, [projects, projectMembers, user?.id, viewMode])
 
-  const crossDepartmentTaskUserId = React.useMemo(() => {
-    if (isMineView && user?.id) return user.id
-    if (selectedUserId !== "__all__") return selectedUserId
-    return null
-  }, [isMineView, selectedUserId, user?.id])
+  const crossDepartmentTaskUserIds = React.useMemo(
+    () => isMineView && user?.id ? [user.id] : selectedUserIds,
+    [isMineView, selectedUserIds, user?.id],
+  )
   const localProjectIds = React.useMemo(() => new Set(projects.map((project) => project.id)), [projects])
   const isCrossDepartmentTask = React.useCallback(
     (task: Task) => {
@@ -2723,27 +2725,30 @@ export default function DepartmentKanban() {
   const visibleInternalNotes = React.useMemo(() => {
     const base = isMineView && user?.id ? internalNotes.filter((n) => n.to_user_id === user.id) : internalNotes
     const filteredByUser =
-      !isMineView && selectedUserId !== "__all__"
-        ? base.filter((n) => n.to_user_id === selectedUserId)
+      !isMineView && selectedUserIds.length > 0
+        ? base.filter((n) => selectedUserIds.includes(n.to_user_id))
         : base
     if (internalNotesFilter === "done") return filteredByUser.filter((n) => n.is_done)
     if (internalNotesFilter === "undone") return filteredByUser.filter((n) => !n.is_done)
     return filteredByUser
-  }, [internalNotes, internalNotesFilter, isMineView, selectedUserId, user?.id])
+  }, [internalNotes, internalNotesFilter, isMineView, selectedUserIds, user?.id])
   const viewUserId = React.useMemo(() => {
     if (viewMode === "mine" && user?.id) return user.id
-    if (selectedUserId !== "__all__") return selectedUserId
+    if (selectedUserIds.length) return null
     const isAdminOrManager = user?.role === "ADMIN" || user?.role === "MANAGER"
     if (!isAdminOrManager && user?.id) return user.id
     return null
-  }, [selectedUserId, user?.id, user?.role, viewMode])
+  }, [selectedUserIds, user?.id, user?.role, viewMode])
   const getInternalNoteStatusNotes = React.useCallback(
     (notes: InternalNote[]) => {
+      if (!isMineView && selectedUserIds.length) {
+        return notes.filter((note) => selectedUserIds.includes(note.to_user_id))
+      }
       if (!viewUserId) return notes
       const filtered = notes.filter((n) => n.to_user_id === viewUserId)
       return filtered.length ? filtered : notes
     },
-    [viewUserId]
+    [isMineView, selectedUserIds, viewUserId]
   )
   const groupedInternalNotes = React.useMemo(() => {
     const normalizeTime = (value?: string | null) => {
@@ -2779,8 +2784,8 @@ export default function DepartmentKanban() {
     if (isMineView && user?.id) {
       grouped = grouped.filter((group) => group.toUserIds.includes(user.id))
     }
-    if (!isMineView && selectedUserId !== "__all__") {
-      grouped = grouped.filter((group) => group.toUserIds.includes(selectedUserId))
+    if (!isMineView && selectedUserIds.length) {
+      grouped = grouped.filter((group) => group.toUserIds.some((id) => selectedUserIds.includes(id)))
     }
     grouped = grouped.filter((group) => {
       if (internalNotesFilter === "all") return true
@@ -2795,7 +2800,7 @@ export default function DepartmentKanban() {
       const bTime = b.note.created_at ? new Date(b.note.created_at).getTime() : 0
       return bTime - aTime
     })
-  }, [getInternalNoteStatusNotes, internalNotes, internalNotesFilter, isMineView, selectedUserId, user?.id])
+  }, [getInternalNoteStatusNotes, internalNotes, internalNotesFilter, isMineView, selectedUserIds, user?.id])
   React.useEffect(() => {
     if ((!isMineView && !filteredDepartmentReport) || !dailyReportUserId) {
       setMyMeetings([])
@@ -2881,36 +2886,31 @@ export default function DepartmentKanban() {
   React.useEffect(() => {
     let cancelled = false
     const run = async () => {
-      if (!crossDepartmentTaskUserId) {
+      if (!crossDepartmentTaskUserIds.length) {
         setCrossDepartmentAssignedTasks([])
         return
       }
       try {
-        const qs = new URLSearchParams({
-          include_done: "true",
-          assigned_to: crossDepartmentTaskUserId,
-        })
-        const res = await apiFetch(`/tasks?${qs.toString()}`)
-        if (!res.ok) {
-          console.warn("Failed to load cross-department assigned tasks", res.status)
-          if (!cancelled) setCrossDepartmentAssignedTasks([])
-          return
-        }
-        const payload = (await res.json()) as Task[]
-        if (cancelled) return
         const localTaskIds = new Set([...departmentTasks, ...noProjectTasks].map((task) => task.id))
-        const filtered = payload.filter(
-          (task) =>
+        const results = await Promise.all(crossDepartmentTaskUserIds.map(async (userId) => {
+          const qs = new URLSearchParams({ include_done: "true", assigned_to: userId })
+          const res = await apiFetch(`/tasks?${qs.toString()}`)
+          if (!res.ok) {
+            console.warn("Failed to load cross-department assigned tasks", res.status)
+            return []
+          }
+          const tasks = await res.json() as Task[]
+          return tasks.filter((task) =>
             !task.system_template_origin_id &&
             !localTaskIds.has(task.id) &&
             isCrossDepartmentTask(task) &&
-            isTaskOwnedByViewUser(task, crossDepartmentTaskUserId)
-        )
-        const taskMap = new Map<string, Task>()
-        for (const task of filtered) {
-          if (!taskMap.has(task.id)) taskMap.set(task.id, task)
+            isTaskOwnedByViewUser(task, userId),
+          )
+        }))
+        if (!cancelled) {
+          const tasksById = new Map(results.flat().map((task) => [task.id, task]))
+          setCrossDepartmentAssignedTasks(Array.from(tasksById.values()))
         }
-        setCrossDepartmentAssignedTasks(Array.from(taskMap.values()))
       } catch (error) {
         console.warn("Failed to load cross-department assigned tasks", error)
         if (!cancelled) setCrossDepartmentAssignedTasks([])
@@ -2922,7 +2922,7 @@ export default function DepartmentKanban() {
     }
   }, [
     apiFetch,
-    crossDepartmentTaskUserId,
+    crossDepartmentTaskUserIds,
     departmentTasks,
     isCrossDepartmentTask,
     isTaskOwnedByViewUser,
@@ -2995,10 +2995,7 @@ export default function DepartmentKanban() {
       const isDone = taskStatusValue(task) === "DONE"
       if (!matchesRange && !completedInRange) return false
       if (allRangeDoneToggleApplies && isDone && !showAllDoneTasks) return false
-      if (selectedUserId !== "__all__") {
-        return isTaskOwnedByViewUser(task, selectedUserId)
-      }
-      return true
+      return isMineView || !selectedUserIds.length || selectedUserIds.some((id) => isTaskOwnedByViewUser(task, id))
     })
   }, [
     allRange,
@@ -3006,7 +3003,8 @@ export default function DepartmentKanban() {
     isTaskOwnedByViewUser,
     allRangeDoneToggleApplies,
     matchesTaskAllRange,
-    selectedUserId,
+    selectedUserIds,
+    isMineView,
     showAllDoneTasks,
     visibleSystemCreatedTasks,
   ])
@@ -3018,17 +3016,15 @@ export default function DepartmentKanban() {
       const isDone = taskStatusValue(task) === "DONE"
       if (!matchesRange && !completedToday && !isOverdue) return false
       if (allRangeDoneToggleApplies && isDone && !showAllDoneTasks) return false
-      if (selectedUserId !== "__all__") {
-        return isTaskOwnedByViewUser(task, selectedUserId)
-      }
-      return true
+      return isMineView || !selectedUserIds.length || selectedUserIds.some((id) => isTaskOwnedByViewUser(task, id))
     })
   }, [
     allRange,
     isTaskCompletedInAllRange,
     projectTasks,
     matchesTaskAllRange,
-    selectedUserId,
+    selectedUserIds,
+    isMineView,
     isTaskOwnedByViewUser,
     allRangeDoneToggleApplies,
     overdueTaskIds,
@@ -3105,17 +3101,15 @@ export default function DepartmentKanban() {
       const isDone = taskStatusValue(task) === "DONE"
       if (!matchesRange && !completedToday && !isOverdue) return false
       if (allRangeDoneToggleApplies && isDone && !showAllDoneTasks) return false
-      if (selectedUserId !== "__all__") {
-        return isTaskOwnedByViewUser(task, selectedUserId)
-      }
-      return true
+      return isMineView || !selectedUserIds.length || selectedUserIds.some((id) => isTaskOwnedByViewUser(task, id))
     })
   }, [
     allRange,
     isTaskCompletedInAllRange,
     matchesTaskAllRange,
     visibleNoProjectTasks,
-    selectedUserId,
+    selectedUserIds,
+    isMineView,
     isTaskOwnedByViewUser,
     allRangeDoneToggleApplies,
     overdueTaskIds,
@@ -3124,27 +3118,22 @@ export default function DepartmentKanban() {
   const selectedDateNoProjectTasks = React.useMemo(() => {
     if (showAllFastTasks) {
       return visibleNoProjectTasks.filter((task) => {
-        if (selectedUserId !== "__all__") {
-          return isTaskOwnedByViewUser(task, selectedUserId)
-        }
-        return true
+        return isMineView || !selectedUserIds.length || selectedUserIds.some((id) => isTaskOwnedByViewUser(task, id))
       })
     }
     return visibleNoProjectTasks.filter((task) => {
       const matchesSelectedDate = isTaskActiveForDate(task, selectedFastTaskDate)
       const completedOnSelectedDate = isTaskCompletedOnDate(task, selectedFastTaskDate)
       if (!matchesSelectedDate && !completedOnSelectedDate) return false
-      if (selectedUserId !== "__all__") {
-        return isTaskOwnedByViewUser(task, selectedUserId)
-      }
-      return true
+      return isMineView || !selectedUserIds.length || selectedUserIds.some((id) => isTaskOwnedByViewUser(task, id))
     })
   }, [
     visibleNoProjectTasks,
     isTaskActiveForDate,
     selectedFastTaskDate,
     isTaskCompletedOnDate,
-    selectedUserId,
+    selectedUserIds,
+    isMineView,
     showAllFastTasks,
     isTaskOwnedByViewUser,
   ])
@@ -4513,9 +4502,8 @@ export default function DepartmentKanban() {
 
   const allTodayPrintBaseUsers = React.useMemo(() => {
     if (viewMode === "department") {
-      if (selectedUserId !== "__all__") {
-        const selected = departmentUsers.find((member) => member.id === selectedUserId)
-        return selected ? [selected] : []
+      if (selectedUserIds.length) {
+        return departmentUsers.filter((member) => selectedUserIds.includes(member.id))
       }
       return departmentUsers.filter((member) => {
         const username = member.username?.toLowerCase()
@@ -4533,7 +4521,7 @@ export default function DepartmentKanban() {
       ]
     }
     return []
-  }, [departmentUsers, selectedUserId, user, viewMode])
+  }, [departmentUsers, selectedUserIds, user, viewMode])
 
   const allTodayPrintItems = React.useMemo(() => {
     const items: Array<{
@@ -5646,8 +5634,8 @@ export default function DepartmentKanban() {
       if (allRange === "all") {
         qs.set("all_open", "true")
       }
-      if (selectedUserId && selectedUserId !== "__all__") {
-        qs.set("user_id", selectedUserId)
+      if (selectedUserIds.length) {
+        for (const id of selectedUserIds) qs.append("user_ids", id)
       } else {
         qs.set("all_users", "true")
       }
@@ -7737,19 +7725,7 @@ export default function DepartmentKanban() {
                 ) : null}
                 {viewMode === "department" ? (
                   <>
-                    <Select value={selectedUserId} onValueChange={setSelectedUserId}>
-                      <SelectTrigger className="h-8 sm:h-9 w-full sm:w-48 border-slate-200 focus:border-slate-400 rounded-xl text-xs sm:text-sm">
-                        <SelectValue placeholder="All users" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="__all__">All users</SelectItem>
-                        {departmentUsers.map((u) => (
-                          <SelectItem key={u.id} value={u.id}>
-                            {u.full_name || u.username || "-"}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <DepartmentUserFilter people={departmentUsers} selectedIds={selectedUserIds} onChange={setUserSelection} />
                     <Button
                       variant="outline"
                       className="h-8 sm:h-9 rounded-xl border-slate-300 bg-white px-2 sm:px-3 text-xs sm:text-sm text-slate-900 shadow-sm hover:bg-slate-50 flex-1 sm:flex-none"
@@ -10071,19 +10047,7 @@ export default function DepartmentKanban() {
                   </SelectContent>
                 </Select>
                 {viewMode === "department" ? (
-                  <Select value={selectedUserId} onValueChange={setSelectedUserId}>
-                    <SelectTrigger className="h-8 sm:h-9 w-full sm:w-48 border-slate-200 focus:border-slate-400 rounded-xl text-xs sm:text-sm">
-                      <SelectValue placeholder="All users" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="__all__">All users</SelectItem>
-                      {departmentUsers.map((u) => (
-                        <SelectItem key={u.id} value={u.id}>
-                          {u.full_name || u.username || "-"}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <DepartmentUserFilter people={departmentUsers} selectedIds={selectedUserIds} onChange={setUserSelection} />
                 ) : null}
                 <Dialog open={internalNoteOpen} onOpenChange={setInternalNoteOpen}>
                   <DialogTrigger asChild>
@@ -11460,9 +11424,9 @@ export default function DepartmentKanban() {
             <div>Department: {departmentName}</div>
             {showAllTodayPrint ? (
               <div>
-                Users: {selectedUserId === "__all__"
-                  ? "All users"
-                  : allTodayPrintColumns[0]?.label || "Selected user"}
+                Users: {selectedUserIds.length
+                  ? allTodayPrintBaseUsers.map((member) => member.full_name || member.username || "-").join(", ")
+                  : "All users"}
               </div>
             ) : (
               <div>User: {user?.full_name || user?.username || "-"}</div>

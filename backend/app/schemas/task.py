@@ -9,6 +9,7 @@ from pydantic import BaseModel, EmailStr, Field
 
 from app.models.enums import ProjectPhaseStatus, TaskFinishPeriod, TaskPriority, TaskSkillCategory, TaskStatus
 from app.schemas.plan_note import PxJavPlanningBrief
+from app.schemas.weekly_planner_short import SlotRange
 
 
 class TaskAssigneeOut(BaseModel):
@@ -139,6 +140,7 @@ class TaskCreate(BaseModel):
     ga_note_origin_id: uuid.UUID | None = None
     plan_note_origin_id: uuid.UUID | None = None
     weekly_planner_short_week: date | None = Field(default=None, exclude=True)
+    weekly_planner_short_interval: SlotRange | None = Field(default=None, exclude=True)
     status: TaskStatus | None = None
     pause_days: int | None = Field(default=None, strict=True, ge=1, le=365, exclude=True)
     pause_from: date | None = Field(default=None, exclude=True)

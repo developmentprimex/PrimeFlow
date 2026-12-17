@@ -12,10 +12,11 @@ import { ChevronDown, ChevronLeft, ChevronRight, ImagePlus, Mic } from "lucide-r
 import { toast } from "sonner"
 import { useAuth } from "@/lib/auth"
 import {
-  clock, dmy, isNoteDone, readError, STATUS_STYLE,
-  type MeetingDetail, type MeetingNote, type MeetingNotePage, type MeetingNotePageDetail, type MeetingNoteTaskStatus,
+  clock, dmy, isNoteDone, matchesMeetingPointStatus, readError, STATUS_STYLE,
+  type MeetingDetail, type MeetingNote, type MeetingNotePage, type MeetingNotePageDetail, type MeetingNoteTaskStatus, type MeetingPointStatusFilter,
 } from "@/lib/meeting-notes"
 import { MeetingNoteSession, NotesTable } from "@/components/meeting-notes/notes-table"
+import { PointStatusFilter } from "@/components/meeting-notes/point-status-filter"
 import { SessionSummaryPanel, TranscriptAnswer, useSessionSummary } from "@/components/meeting-notes/session-summary"
 import { BzReviewPanel } from "@/components/meeting-notes/bz-review"
 import { LinkPointsDialog } from "@/components/meeting-notes/link-points-dialog"
@@ -62,7 +63,7 @@ function MeetingDetailPage() {
   const [savingPage, setSavingPage] = React.useState(false)
   const [error, setError] = React.useState("")
   const [loadedNotesScope, setLoadedNotesScope] = React.useState("")
-  const [showClosedNotes, setShowClosedNotes] = React.useState(false)
+  const [pointStatus, setPointStatus] = React.useState<MeetingPointStatusFilter | null>(null)
   const [selected, setSelected] = React.useState<Set<string>>(new Set())
   const [linkSelection, setLinkSelection] = React.useState<{ scope: string; notes: MeetingNote[] } | null>(null)
   const [text, setText] = React.useState("")
@@ -276,12 +277,14 @@ function MeetingDetailPage() {
   if (!detail) return <p role="status" className="text-sm text-muted-foreground">{t("Duke ngarkuar…")}</p>
 
   const currentPage = sharedPage?.id === pageId ? sharedPage : null
-  const visibleNotes = notes.filter((note) => {
-    if (!currentPage || !session) return (!pageId && showClosedNotes) || !isNoteDone(note)
+  const activePointStatus = pointStatus ?? (pageId ? "all" : "open")
+  const sessionNotes = notes.filter((note) => {
+    if (!currentPage || !session) return true
     const discussed = noteWasDiscussed(currentPage, note, id, session)
     if (sessionOnly) return discussed
     return discussed || (note.occurrence_date <= session && !isNoteDone(note))
   })
+  const visibleNotes = sessionNotes.filter((note) => matchesMeetingPointStatus(note, activePointStatus))
   const statusCounts = (["TODO", "IN_PROGRESS", "WAITING_CLIENT", "DONE"] as MeetingNoteTaskStatus[]).map((status) => ({
     status, count: notes.filter((note) => note.manual_status === status).length,
   }))
@@ -406,10 +409,6 @@ function MeetingDetailPage() {
       {(english || !currentSession?.recordings.length) && <Button asChild size="sm" variant={currentSession?.recordings.length ? "outline" : "default"}>
         <Link href={`/meeting-recordings?meeting_id=${id}${session ? `&date=${session}` : ""}`}><Mic aria-hidden="true" />{t("Nis regjistrimin")}</Link>
       </Button>}
-      {!pageId && <Button type="button" size="sm" variant={showClosedNotes ? "default" : "outline"} aria-pressed={showClosedNotes}
-        className="h-8 rounded-full px-3 text-[13px]" onClick={() => setShowClosedNotes((current) => !current)}>
-        {t("Shfaq edhe të mbyllurat")}
-      </Button>}
       {canceled.length > 0 && <span className="text-xs text-muted-foreground">{t("Seancat e anuluara: shënimet e hapura kalojnë vetë te seanca e radhës.")}</span>}
     </div>
 
@@ -452,6 +451,10 @@ function MeetingDetailPage() {
       {english ? "Items discussed in this session. Answer and status fields show their current values."
         : "Pikat e trajtuara në këtë seancë. Përgjigjet dhe statuset shfaqin vlerat aktuale."}
     </p>}
+    <PointStatusFilter english={english} value={activePointStatus} onChange={(value) => {
+      setPointStatus(value)
+      setSelected(new Set())
+    }} />
     {loadingNotes ? <p role="status" className="text-sm text-muted-foreground">{t("Duke ngarkuar…")}</p>
       : visibleNotes.length ? <MeetingNoteSession.Provider value={noteContext}><NotesTable notes={visibleNotes} kind={detail.kind} users={users} selected={selected} recordingHref={recordingHref}
         renderTaskActions={detail.can_review_bz && session ? (note) => <NoteTaskActions key={`${session}:${note.id}`}
@@ -465,7 +468,9 @@ function MeetingDetailPage() {
           context={noteContext} recordingHref={recordingHref} onChanged={(updated) => { replaceNote(updated); refreshHistory() }}
           onConflict={() => { if (session) void loadNotes(session, pageId, true) }} /> : undefined}
       /></MeetingNoteSession.Provider>
-      : <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">{t("Nuk ka shënime për këtë seancë ende.")}</p>}
+      : <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">
+        {t(sessionNotes.length ? "Nuk ka pika që përputhen me filtrin." : "Nuk ka shënime për këtë seancë ende.")}
+      </p>}
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
       <StatusLegend english={english} withStatuses={false} />
       <div className="flex flex-wrap gap-1" aria-label={english ? "Task totals" : "Numërimet e detyrave"}>

@@ -2000,7 +2000,15 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
     """
     if before_commit is not None and (payload.plan_note_origin_id or payload.dependency_task_id):
         raise ValueError("Provenance hook does not support plan notes or dependencies")
+
+    short_week = payload.weekly_planner_short_week
+    short_interval = payload.weekly_planner_short_interval
+
     async def finish_creation(notifications=()):
+        if short_week is not None and payload.plan_note_origin_id is not None:
+            from app.services.weekly_planner_short_plan import include_created_px_jav_tasks
+
+            await include_created_px_jav_tasks(db, short_week, payload.plan_note_origin_id, short_interval)
         if short_notifications is not None:
             short_notifications.extend(notifications)
             await db.flush()
@@ -2012,9 +2020,14 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
             except Exception:
                 pass
 
-    short_week = payload.weekly_planner_short_week
     if short_week is not None and (payload.plan_note_origin_id is None or short_week.weekday() != 0):
         raise HTTPException(422, "Zgjidh të hënën e javës për një detyrë nga PX JAV.")
+    if short_interval is not None:
+        through = short_interval.through or short_interval
+        if (short_week is None or short_interval.excluded
+                or not 0 <= (short_interval.day - short_week).days <= (through.day - short_week).days < 5
+                or (short_interval.day, short_interval.period) > (through.day, through.period)):
+            raise HTTPException(422, "Zgjidh një interval të vlefshëm brenda ditëve të punës së javës në Short.")
     if short_week is not None:
         from app.services.weekly_planner_short_plan import require_draft
 
@@ -2188,10 +2201,6 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
                         )
         if plan_note.project_id is not None and plan_note.project_id != payload.project_id:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Plan note project mismatch")
-        if short_week is not None:
-            from app.services.weekly_planner_short_plan import add_selection
-
-            await add_selection(db, short_week, "px_jav", plan_note.id)
         existing_plan_note_task = (
             await db.execute(
                 select(Task)

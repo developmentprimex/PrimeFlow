@@ -119,6 +119,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 | Mira Host → Soniox live | Discord Host mund të dërgojë tekstin e finalizuar nga `stt-rt-v6` te OpenAI Realtime. Kontrollo ndarjen e folësit sipas Discord, pritjen dhe vazhdimin me zë, konfirmimet e propozimeve, lidhjet te Takimet dhe Mira → Shënimet, PX Notes, Task Details dhe raportet që lexojnë detyrat e takimit. Provo kthimin te OpenAI nëse Soniox refuzon lidhjen. |
 | Raporte / email / eksporte | Reports, 1H SHTYPI Today, 1H SHTYPI Tomorrow, 1H Reports, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT, PX JAV Kontrolli, Weekly Planning Check, Kontrolli ditor RLZ, Print Preview, Print, Email, Exports, History |
 | Përdorues dhe përgjegjës | Users, My View, Department Views, Finance View, Projects, PX Notes, PX JAV, Common View, Weekly Planner, Monthly Planner, Meeting Scheduler, Reports |
+| Filtri “All users” i departamentit | Development, Graphic Design dhe Product Content ndajnë zgjedhësin me disa persona te All dhe Internal Notes. Kontrollo detyrat me përgjegjës të përbashkët, taskat ndërmjet departamenteve, Print dhe përzgjedhjen e përdoruesve te Excel-i ditor. Një person hap Daily Report personal. My View përdor përdoruesin e kyçur, ndërsa Finance ka filtër më vete. |
 | Renditja e departamenteve | Menyja Departments, Weekly Planner, Weekly Planner Short, Monthly Planner, Common View, Admin Tasks, Realization, filtrat që lexojnë `/departments`, përzgjedhësit e takimeve/projekteve te regjistrimet, Weekly Planning Check dhe Excel, 1H SHTYPI Today/Tomorrow, M1/M2/M3 |
 | GA PERSONAL - grupet dhe filtrat | Pamja ditore dhe javore e GA PERSONAL, filtri i grupeve dhe etiketat e tabelave; klasifikimi i eventeve ndahet përmes `frontend/src/lib/ga-personal-week.ts`, përfshirë eventet e vjetra të volejbollit. Të dhënat e modulit mbeten të ndara nga detyrat dhe raportet e kompanisë. |
 
@@ -1560,6 +1561,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   lidhjes e përfshin detyrën në Short pa ndryshuar afatin ose përgjegjësit
   e saj. Kontrollo detyrat e përzgjedhura më parë dhe shënimin PX JAV që
   bashkëjeton me detyrën e krijuar prej tij.
+  “Create Task” në PX JAV e përfshin si parazgjedhje detyrën në Short edhe pa
+  simbol dhe ruan intervalin Nga/Deri për çdo përgjegjës gjatë krijimit.
+  Kontrollo që shënimi i konvertuar të mbetet në PX JAV dhe PX Notes, si dhe
+  që intervali të shfaqet në tabelën Short, Print, Excel dhe PNG.
   PX JAV dhe gjetjet e pikës 8 në Short kanë të njëjtin redaktues të
   planifikimit dhe listë me shumë përgjegjës. Përzgjedhësi i përbashkët tregon
   inicialet edhe në listën e hapur. Kontrollo kërkimin me iniciale dhe emër,
@@ -1618,7 +1623,13 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Detyrat aktive me kodin `CLIENT_URGENT` (`!!!`) shfaqen automatikisht
   nga java kur hyn në fuqi simboli dhe në javët pasuese derisa detyra të
   mbyllet ose simboli të hiqet. Për shenjat pa datë efektive përdoret data e
-  krijimit. Start date dhe Due date nuk kufizojnë përfshirjen automatike.
+  krijimit. Weekly Planner Short fsheh detyrat deri në ditën lokale të Start Date,
+  edhe kur janë shtuar manualisht, kanë interval të ruajtur, simbol urgjent,
+  tregues `08:00` ose afat të rëndësishëm, dhe edhe kur hapet një javë e ardhshme.
+  Kontrollo tabelën, “Detyrat aktuale”, kërkimin, detyrat e projekteve te pika 2,
+  detyrat personale te pika 18, lidhjet në agjendë, konfirmimin dhe eksportet e Short.
+  Kur arrin data e nisjes, detyra mund të shfaqet me intervalin e ruajtur.
+  Due date nuk kufizon përfshirjen automatike nga simboli urgjent.
   Kontrollo simbolin e vetëm dhe atë të kombinuar, javët pas afatit, mbylljen,
   heqjen e simbolit, kopjet kur detyra është zgjedhur dhe ruajtjen e vendosjes.
   Shënimet e hapura PX JAV me `!!!` dhe person të caktuar te `KUSH` përfshihen
@@ -2419,8 +2430,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   të shënimit, edhe pa detyra të lidhura. Seanca, Historia e klientit, numëruesit
   e listës dhe filtrimi i shënimeve Done përdorin këtë fushë. Statuset e detyrave
   normale/PX Notes nuk ndryshohen dhe nuk përcaktojnë statusin e shënimit.
-  Kolona DATA / DATE e `NotesTable` tregon `note.occurrence_date` të seancës
-  së origjinës te detaji i takimit, faqja e përbashkët dhe Historia e klientit.
+  Kolona DATA E SEANCËS / SESSION DATE e `NotesTable` tregon
+  `note.occurrence_date` të seancës së origjinës, me datën `note.created_at`
+  poshtë saj sipas zonës kohore të PrimeFlow. E shfaqin detaji i takimit,
+  faqja e përbashkët dhe Historia e klientit.
   Kontrollo edhe pikat e bartura nga seancat e mëparshme dhe lidhjet e regjistrimit.
   `meeting-notes.ts` / `NotesTable` përdoren te seanca dhe Historia e klientit;
   `StatusLegend` përdoret edhe te lista. Lista ka `CountChip`, seanca numëruesit
@@ -2473,8 +2486,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Kjo fushë krijimi është vetëm te seanca e takimit, jo te Historia e klientit.
   Tabela e seancës shfaq shënime manuale dhe nga regjistrimi. Për takimet me
   faqe të përbashkët, historiku i plotë hapet nga ajo faqe dhe lidhjet e seancave
-  hapin pikat e trajtuara në datën përkatëse. Takimet pa faqe të përbashkët kanë
-  opsionin “Shfaq edhe të mbyllurat” në shiritin e regjistrimit.
+  hapin pikat e trajtuara në datën përkatëse. Filtri “Pikat e takimit” te
+  detaji, faqja e përbashkët dhe Historia e klientit shfaq të gjitha, vetëm
+  të hapurat ose vetëm të mbyllurat. Pika është e mbyllur kur ka `is_closed`
+  ose statusin `DONE`. Zgjedhjet TODO, IN PROGRESS, WFE/WAITING dhe DONE
+  përputhen me statusin e ruajtur të pikës. Filtri respekton seancën e zgjedhur
+  dhe, në Historinë e klientit, periudhën dhe burimin.
 - Në të njëjtën tabelë, KUSH ndryshohet me përzgjedhje personi dhe AFATI shkruhet
   manualisht (`DDMMYYYY` ose `DD.MM.YYYY`), me Ruaj/Anulo dhe validim date.
   API-ja merr datën ISO; bosh e heq afatin. PATCH ndryshon vetëm `assignee_user_id` ose `due_date`

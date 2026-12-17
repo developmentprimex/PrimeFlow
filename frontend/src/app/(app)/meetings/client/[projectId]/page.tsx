@@ -7,8 +7,9 @@ import { recordingKindLabel } from "@/lib/recording-types"
 import { useParams } from "next/navigation"
 import { Mic } from "lucide-react"
 import { useAuth } from "@/lib/auth"
-import { clock, dmy, isoDate, KIND_LABEL, readError, type MeetingKind, type MeetingNote } from "@/lib/meeting-notes"
+import { clock, dmy, isoDate, KIND_LABEL, matchesMeetingPointStatus, readError, type MeetingKind, type MeetingNote, type MeetingPointStatusFilter } from "@/lib/meeting-notes"
 import { NotesTable } from "@/components/meeting-notes/notes-table"
+import { PointStatusFilter } from "@/components/meeting-notes/point-status-filter"
 import { StatusLegend } from "@/components/meeting-notes/status-legend"
 import { useUsersMap } from "@/components/meeting-notes/use-lookups"
 import { RelatedRecordingStatus } from "@/components/meeting-recordings/related-recording-status"
@@ -32,6 +33,7 @@ export default function ClientHistoryPage() {
   const users = useUsersMap()
   const [period, setPeriod] = React.useState<Period>("month")
   const [source, setSource] = React.useState<Source>("all")
+  const [pointStatus, setPointStatus] = React.useState<MeetingPointStatusFilter>("all")
   const [data, setData] = React.useState<History | null>(null)
   const english = Boolean(data?.meetings.length && data.meetings.every((meeting) => meeting.kind === "EXTERNAL"))
   const t = meetingTranslator(english)
@@ -61,7 +63,8 @@ export default function ClientHistoryPage() {
   }))
 
   const all = data?.sessions.flatMap((s) => s.notes) ?? []
-  const pass = (note: MeetingNote) => source === "all" || (source === "recording" ? note.source === "RECORDING" : note.source === "MANUAL")
+  const pass = (note: MeetingNote) => matchesMeetingPointStatus(note, pointStatus)
+    && (source === "all" || note.source === (source === "recording" ? "RECORDING" : "MANUAL"))
   const shown = all.filter(pass)
   const showRecordings = source !== "manual"
   const hasVisibleRecordings = showRecordings && data?.sessions.some((s) => s.recordings.length > 0)
@@ -100,6 +103,7 @@ export default function ClientHistoryPage() {
           <button key={key} type="button" aria-pressed={source === key} onClick={() => setSource(key)}
             className={`h-8 rounded-full border px-3 text-[13px] font-medium ${source === key ? key === "recording" ? "border-violet-600 bg-violet-100 text-violet-800" : "border-neutral-900 bg-muted" : "bg-white"}`}>{t(label)} <span className="opacity-70">{n}</span></button>)}
       </div>
+      <PointStatusFilter english={english} value={pointStatus} onChange={setPointStatus} />
     </div>
 
     <div className="flex flex-wrap gap-1">{chips.map(([label, n, cls]) => <span key={label} className={`border px-2 py-1 text-xs font-bold ${cls}`}>{label} {n}</span>)}</div>
@@ -121,7 +125,9 @@ export default function ClientHistoryPage() {
           {notes.length > 0 && <NotesTable notes={notes} kind={s.meeting.kind} users={users} onChanged={replaceNote} onRemoved={removeNote} onTasksChanged={() => void load()} />}
         </section>
       })}
-      {!shown.length && !hasVisibleRecordings && <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">{t("Nuk ka shënime për këtë periudhë.")}</p>}
+      {!shown.length && !hasVisibleRecordings && <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">
+        {t(pointStatus === "all" ? "Nuk ka shënime për këtë periudhë." : "Nuk ka pika që përputhen me filtrin.")}
+      </p>}
     </div>}
     <StatusLegend english={english} />
   </div>

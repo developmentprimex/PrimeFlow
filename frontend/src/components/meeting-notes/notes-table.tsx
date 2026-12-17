@@ -8,6 +8,7 @@ import { recordingKindLabel } from "@/lib/recording-types"
 import { Mic, Pencil, PenLine, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/lib/auth"
+import { taskDateKey } from "@/lib/task-calendar-date"
 import { cn } from "@/lib/utils"
 import {
   clock, dmy, noteCellClass, noteColumns, parseMeetingNoteDueDate, PICKABLE_STATUSES, readError, STATUS_STYLE, userInitials, userName,
@@ -219,7 +220,7 @@ export function NotesTable({
           <tr>
             <th className={`${th} w-12`}>{cols.nr}</th>
             <th className={`${th} w-[96px]`}>{cols.source}</th>
-            <th className={`${th} w-[104px]`} title={t("Data e seancës")}>{cols.date}</th>
+            <th className={`${th} w-[104px] uppercase`}>{t("Data e seancës")}</th>
             <th className={th}>{cols.note}</th>
             <th className={`${th} w-[24%]`}>{cols.answer}</th>
             <th className={`${th} w-[160px]`}>{cols.owner}</th>
@@ -232,11 +233,16 @@ export function NotesTable({
         <tbody>
           {notes.map((note, index) => {
             const checked = selected?.has(note.id) ?? false
+            const createdDate = taskDateKey(note.created_at)
             return <tr key={note.id} id={renderNoteContext || renderAnswerDetails ? `note-${note.id}` : undefined} className={checked ? "outline outline-2 -outline-offset-2 outline-blue-600" : "hover:bg-muted/40 target:outline target:outline-2 target:-outline-offset-2 target:outline-blue-600"}>
               <td className={`${td} font-bold tabular-nums text-muted-foreground`}>{index + 1}</td>
               <td className={`${td} ${note.source === "RECORDING" ? "bg-violet-50" : ""}`}><SourceCell note={note} users={users} english={english} recordingHref={recordingHref} /></td>
               <td className={`${td} whitespace-nowrap tabular-nums`}>
                 <time dateTime={note.occurrence_date}>{dmy(note.occurrence_date)}</time>
+                {createdDate && <div className="mt-1 text-xs text-muted-foreground">
+                  <span className="block">{t(note.source === "RECORDING" ? "Krijuar më" : "Shkruar më")}</span>
+                  <time dateTime={createdDate}>{dmy(createdDate)}</time>
+                </div>}
               </td>
               <td className={cn(td, "whitespace-pre-wrap break-words", renderAnswerDetails && "align-top", noteCellClass(note))}>
                 {onChanged ? <NoteTextCell english={english} key={`${note.id}:content:${note.content}`} note={note} field="content" onChanged={onChanged} /> : note.content}

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
+from fastapi import HTTPException
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
@@ -156,6 +157,36 @@ class TestAllTasksReportExport(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sheet.cell(6, headers.index("USER") + 1).value, "HS")
             if delivery:
                 self.assertEqual(sheet.cell(6, headers.index("DORËZUAR?") + 1).value, delivery)
+
+    async def test_daily_excel_combines_only_the_selected_department_members(self):
+        from app.api.routers import exports
+
+        day = date(2026, 12, 2)
+        department = SimpleNamespace(id=uuid4(), name="Development")
+        members = [
+            SimpleNamespace(id=uuid4(), full_name="Hana Spahiu", username="hs"),
+            SimpleNamespace(id=uuid4(), full_name="Elsa Ferati", username="ef"),
+        ]
+        user = SimpleNamespace(role=UserRole.STAFF, department_id=department.id, full_name="Test User", username="test")
+        member_result = SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: members))
+        department_result = SimpleNamespace(scalar_one_or_none=lambda: department)
+        db = SimpleNamespace(execute=AsyncMock(side_effect=[member_result, department_result, member_result]))
+        row = ["", "PRJK", "1H", "AM", "DEV", "Task", "", "TODO", "-", "-", "", "", "T", "", ""]
+        ids = [member.id for member in members]
+        with patch.object(exports, "_daily_report_rows_for_user", new=AsyncMock(return_value=[row])) as build_rows:
+            response = await exports.export_daily_report_xlsx(day, department_id=department.id, user_ids=ids,
+                                                              db=db, user=user)
+            self.assertEqual([call.kwargs["user_id"] for call in build_rows.await_args_list], ids)
+            with self.assertRaises(HTTPException) as error:
+                await exports.export_daily_report_xlsx(day, department_id=department.id, user_ids=[*ids, uuid4()],
+                                                      db=db, user=user)
+            self.assertEqual(error.exception.status_code, 403)
+            self.assertEqual(build_rows.await_count, 2)
+        workbook = load_workbook(io.BytesIO(b"".join([chunk async for chunk in response.body_iterator])))
+        sheet = workbook.active
+        self.assertIn("Users: Hana Spahiu, Elsa Ferati", [cell.value for cell in sheet["A"]])
+        user_column = [cell.value for cell in sheet[5]].index("USER") + 1
+        self.assertEqual([sheet.cell(row, user_column).value for row in (6, 7)], ["HS", "EF"])
 
 
 from tests.report_attendance_fixtures import present_report_population

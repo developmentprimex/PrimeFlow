@@ -12,6 +12,7 @@ import re
 import textwrap
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.encoders import jsonable_encoder
@@ -4922,7 +4923,13 @@ async def export_daily_report_xlsx(
     all_open: bool = False,
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
+    user_ids: Annotated[list[uuid.UUID] | None, Query()] = None,
 ):
+    selected_user_ids = set(user_ids or [])
+    if selected_user_ids:
+        if user_id is not None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Choose user_id or user_ids")
+        all_users = True
     if department_id is not None:
         ensure_department_access(user, department_id)
     elif not _has_global_report_scope(user):
@@ -4946,13 +4953,16 @@ async def export_daily_report_xlsx(
     if all_users:
         if department_id is None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="department_id is required")
+        members = select(User).where(User.work_staff_filter(), User.department_id == department_id)
+        if selected_user_ids:
+            members = members.where(User.id.in_(selected_user_ids))
         users_for_export = (
             await db.execute(
-                select(User).where(User.work_staff_filter())
-                .where(User.department_id == department_id)
-                .order_by(User.full_name, User.username)
+                members.order_by(User.full_name, User.username)
             )
         ).scalars().all()
+        if selected_user_ids and len(users_for_export) != len(selected_user_ids):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Selected users must belong to the department")
     else:
         users_for_export = [target_user] if target_user is not None else []
 
@@ -4962,7 +4972,7 @@ async def export_daily_report_xlsx(
             day=day,
             department_id=department_id,
             user_id=member.id,
-            include_cross_department_assigned=not all_users,
+            include_cross_department_assigned=not all_users or bool(selected_user_ids),
             all_open=all_open,
             include_delivery=not all_open,
         )
@@ -5032,7 +5042,10 @@ async def export_daily_report_xlsx(
         department = (await db.execute(Department.work_select().where(Department.id == department_id))).scalar_one_or_none()
         department_label = department.name if department else ""
     ws.cell(row=dept_row, column=1, value=f"Department: {department_label or '-'}")
-    if all_users:
+    if selected_user_ids:
+        member_names = ", ".join(member.full_name or member.username or "-" for member in users_for_export)
+        ws.cell(row=user_row, column=1, value=f"Users: {member_names}")
+    elif all_users:
         ws.cell(row=user_row, column=1, value="Users: All users")
     else:
         ws.cell(row=user_row, column=1, value=f"User: {users_for_export[0].full_name or users_for_export[0].username or '-'}")

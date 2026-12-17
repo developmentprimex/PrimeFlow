@@ -344,8 +344,8 @@ function ExternalMeetingSidebar({ shared, outside }: {
 
 const taskPageSize = 100
 
-function CurrentTaskList({ owner, apiFetch, week, days, planned, busy, readOnly, onDrag, onPlace }: {
-  owner: UserLookup; apiFetch: ApiFetch; week: string; days: string[]; planned: Set<string>; busy: boolean; readOnly: boolean
+function CurrentTaskList({ owner, apiFetch, week, today, days, planned, busy, readOnly, onDrag, onPlace }: {
+  owner: UserLookup; apiFetch: ApiFetch; week: string; today: string; days: string[]; planned: Set<string>; busy: boolean; readOnly: boolean
   onDrag: (target: DragTarget | null) => void
   onPlace: (target: SidebarTask, slot: Slot) => void
 }) {
@@ -353,23 +353,30 @@ function CurrentTaskList({ owner, apiFetch, week, days, planned, busy, readOnly,
   const [retry, setRetry] = useState(0)
 
   useEffect(() => {
-    const controller = new AbortController()
-    async function loadTasks() {
+    let controller: AbortController | undefined
+    async function loadTasks(signal: AbortSignal) {
       const tasks = new Map<string, CurrentTask>()
-      for (let offset = 0; !controller.signal.aborted; offset += taskPageSize) {
+      for (let offset = 0; !signal.aborted; offset += taskPageSize) {
         const response = await apiFetch(
-          `${root(week)}/current-tasks/${owner.id}?limit=${taskPageSize}&offset=${offset}`, { signal: controller.signal },
+          `${root(week)}/current-tasks/${owner.id}?limit=${taskPageSize}&offset=${offset}`, { signal },
         )
         if (!response.ok) throw new Error()
         const items = await response.json() as CurrentTask[]
         for (const task of items) tasks.set(task.id, task)
         if (items.length < taskPageSize) break
       }
-      if (!controller.signal.aborted) setResult([...tasks.values()])
+      if (!signal.aborted) setResult([...tasks.values()])
     }
-    void loadTasks().catch(() => { if (!controller.signal.aborted) setResult("error") })
-    return () => controller.abort()
-  }, [apiFetch, owner.id, retry, week])
+    function refresh() {
+      controller?.abort()
+      controller = new AbortController()
+      const { signal } = controller
+      void loadTasks(signal).catch(() => { if (!signal.aborted) setResult("error") })
+    }
+    refresh()
+    window.addEventListener("focus", refresh)
+    return () => { controller?.abort(); window.removeEventListener("focus", refresh) }
+  }, [apiFetch, owner.id, retry, week, today])
 
   return (
     <>
@@ -751,9 +758,10 @@ export function ShortTaskPicker({ week, linking = false, busy = false, revision 
   )
 }
 
-export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onPxJavPlaced, confirmations, canManage, onConfirmation,
+export function WeeklyPlannerShortPlan({ week, today, externalMeetings, pxJavNotes, onPxJavPlaced, confirmations, canManage, onConfirmation,
   selectionRevision }: {
   week: string
+  today: string
   externalMeetings?: ShortExternalMeeting[] | "error"
   pxJavNotes?: SidebarNote[] | "error"
   onPxJavPlaced: (id: string) => Promise<void>
@@ -860,7 +868,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
     void load()
     window.addEventListener("focus", load)
     return () => { controller.abort(); window.removeEventListener("focus", load) }
-  }, [apiFetch, week, revision, selectionRevision])
+  }, [apiFetch, week, today, revision, selectionRevision])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -1609,7 +1617,7 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
                 ))}
               </select>
             </div>
-            {pickedOwner && <CurrentTaskList key={pickedOwner.id} apiFetch={apiFetch} owner={pickedOwner} week={week}
+            {pickedOwner && <CurrentTaskList key={pickedOwner.id} apiFetch={apiFetch} owner={pickedOwner} week={week} today={today}
               days={days} planned={plannedTaskIds} busy={pending !== null}
               readOnly={departmentReadOnly(pickedOwner.department_id)} onDrag={markDrag}
               onPlace={(target, slot) => void placeCurrentTask(target, slot)} />}

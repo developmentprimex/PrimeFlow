@@ -98,6 +98,59 @@ for (const { slug, name, code } of [
   { slug: "project-content-manager", name: "Project Content Manager", code: "PCM" },
   { slug: "finance", name: "Finance", code: "FIN" },
 ]) {
+  if (slug !== "finance") {
+    test(`${slug} filters the task list and Excel by two selected people`, async ({ page }) => {
+      const { tasks } = await fixture(page)
+      tasks[0].title = "Task for first owner"
+      tasks[1].title = "Task for second owner"
+      const otherOwner = { ...owners[0], id: "88888888-8888-4888-8888-888888888888", full_name: "Other owner" }
+      await page.route(/\/api\/users(?:\/lookup)?(?:\?|$)/, (route) =>
+        route.fulfill({ json: [...owners, otherOwner] }))
+      await page.route(/\/api\/tasks(?:\?|$)/, (route) => route.fulfill({ json: [...tasks, {
+        ...tasks[0], id: "77777777-7777-4777-8777-777777777777", title: "Task for other owner",
+        assigned_to: otherOwner.id, assignees: [otherOwner],
+      }] }))
+      await page.route("**/api/departments", (route) => route.fulfill({ json: [{ ...department, name, code }] }))
+      await page.route(/\/api\/reports\/daily\?/, (route) => {
+        const subject = new URL(route.request().url()).searchParams.get("user_id")
+        return route.fulfill({ json: {
+          day: "2026-11-30", system_today: [], system_overdue: [], tasks_overdue: [],
+          tasks_today: tasks.filter((task) => task.assigned_to === subject).map((task) => ({ task })),
+        } })
+      })
+      await page.route(/\/api\/exports\/daily-report\.xlsx\?/, (route) => route.fulfill({
+        body: "export",
+        contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers: { "Content-Disposition": 'attachment; filename="daily-report.xlsx"' },
+      }))
+      await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+      await page.goto(`/departments/${slug}?view=department`)
+
+      const otherTask = page.getByText("Task for other owner", { exact: true }).first()
+      await expect(otherTask).toBeVisible()
+      await page.getByRole("button", { name: "Filter by person: All users", exact: true }).click()
+      const first = page.getByRole("menuitemcheckbox", { name: owners[0].full_name, exact: true })
+      const second = page.getByRole("menuitemcheckbox", { name: owners[1].full_name, exact: true })
+      await first.click()
+      await expect(first).toHaveAttribute("aria-checked", "true")
+      await second.click()
+      await expect(second).toHaveAttribute("aria-checked", "true")
+      await page.keyboard.press("Escape")
+      await expect(page.getByText("Task for first owner", { exact: true }).first()).toBeVisible()
+      await expect(page.getByText("Task for second owner", { exact: true }).first()).toBeVisible()
+      await expect(otherTask).toHaveCount(0)
+      await expect(page.getByText("Users: First Owner, Second Owner", { exact: true })).toBeAttached()
+
+      const exportRequest = page.waitForRequest((request) => request.url().includes("/exports/daily-report.xlsx?"))
+      await page.getByRole("button", { name: "Export Excel", exact: true }).first().click()
+      expect(new URL((await exportRequest).url()).searchParams.getAll("user_ids")).toEqual(owners.map((owner) => owner.id))
+      await page.getByRole("button", { name: "Filter by person: 2 selected", exact: true }).click()
+      await page.getByRole("menuitemcheckbox", { name: "All users", exact: true }).click()
+      await page.keyboard.press("Escape")
+      await expect(otherTask).toBeVisible()
+    })
+  }
+
   test(`${slug} hides the edit action on system task rows`, async ({ page }) => {
     const { tasks } = await fixture(page)
     tasks[0].title = "EM IT: 08:00 FW: Shared task"
@@ -143,8 +196,14 @@ for (const { slug, name, code } of [
     await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
     await page.goto(`/departments/${slug}?view=department`)
     const selectorLabel = slug === "finance" ? "All people" : "All users"
-    await page.getByRole("combobox").filter({ hasText: selectorLabel }).first().click()
-    await page.getByRole("option", { name: owners[1].full_name, exact: true }).click()
+    if (slug === "finance") {
+      await page.getByRole("combobox").filter({ hasText: selectorLabel }).first().click()
+      await page.getByRole("option", { name: owners[1].full_name, exact: true }).click()
+    } else {
+      await page.getByRole("button", { name: "Filter by person: All users", exact: true }).click()
+      await page.getByRole("menuitemcheckbox", { name: owners[1].full_name, exact: true }).click()
+      await page.keyboard.press("Escape")
+    }
 
     const table = page.locator("table.daily-report-table:visible").first()
     const editName = slug === "finance" ? "Edit" : "Edit task"
@@ -1514,6 +1573,40 @@ async function pxJavCommentFixture(page: Page) {
   return { note, writes }
 }
 
+test("PX JAV keeps the source row when creating a task without a marker in Short", async ({ page }) => {
+  const { note, writes } = await pxJavCommentFixture(page)
+  Object.assign(note, { planning_brief: { kush_user_ids: [owners[0].id] } })
+  const week = "2027-01-04"
+  await page.route("**/api/tasks", (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    note.is_converted_to_task = true
+    return route.fulfill({ json: { ...route.request().postDataJSON(), id: taskIds[0] } })
+  })
+  await page.goto("/next-week-plan")
+  await page.getByRole("combobox").filter({ hasText: "All Tasks/Notes" }).click()
+  await page.getByRole("option", { name: "Notes", exact: true }).click()
+  await page.getByRole("button", { name: "Create Task", exact: true }).click()
+
+  const dialog = page.getByRole("dialog", { name: "Create Task from Note" })
+  await expect(dialog.getByRole("checkbox", { name: "Përfshije në planin Short" })).toBeChecked()
+  await dialog.getByLabel("Java", { exact: true }).fill(week)
+  await dialog.getByRole("combobox", { name: "Nga", exact: true }).selectOption("2027-01-05-pm")
+  await dialog.getByRole("combobox", { name: "Deri më", exact: true }).selectOption("2027-01-07-am")
+  const creation = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/api/tasks"))
+  await dialog.getByRole("button", { name: "Create task", exact: true }).click()
+
+  expect((await creation).postDataJSON()).toMatchObject({
+    plan_note_origin_id: note.id,
+    one_h_marker: null,
+    weekly_planner_short_week: week,
+    weekly_planner_short_interval: {
+      day: "2027-01-05", period: "pm", through: { day: "2027-01-07", period: "am" },
+    },
+  })
+  await expect(page.getByRole("row").filter({ hasText: note.content }).getByText("Task Created")).toBeVisible()
+  expect(writes).toEqual([])
+})
+
 test("PX JAV keeps a comment draft editable under search and after a failed save", async ({ page }) => {
   const { note, writes } = await pxJavCommentFixture(page)
   await page.goto("/next-week-plan")
@@ -1540,6 +1633,46 @@ test("PX JAV keeps a comment draft editable under search and after a failed save
   expect(writes).toEqual([{ comment: updatedComment }, { comment: updatedComment }])
   await search.fill(updatedComment.split("\n")[1])
   await expect(comment).toHaveValue(updatedComment)
+})
+
+test("Weekly Planner Short agenda hides tasks until their Start Date", async ({ page }) => {
+  await fixture(page)
+  await page.clock.setFixedTime(new Date("2026-12-15T22:59:00Z"))
+  const week = "2026-12-14"
+  const projectId = "77777777-7777-4777-8777-777777777777"
+  const deferredStart = "2026-12-15T23:00:00Z"
+  await page.route(`**/api/weekly-planner-short/${week}`, route => route.fulfill({
+    json: { questions: Array.from({ length: 18 }, (_, index) => `Point ${index + 1}`), points: [], comments: [], department_confirmations: {} },
+  }))
+  await page.route("**/api/common-view?**", route => route.fulfill({ json: {
+    guardrails: { truncated: {} },
+    items: { priority: [{ id: `priority:${projectId}:${week}`, project: "Projekt prove", date: week }], personal: [
+      { task_id: taskIds[0], title: "Detyrë për sot", date: week, start_date: week,
+        is_personal_task: false, status: "WAITING_CONFIRMATION", confirmation_owner: "KA" },
+      { task_id: taskIds[1], title: "Detyrë e shtyrë", date: "2026-12-16", start_date: deferredStart,
+        is_personal_task: false, status: "WAITING_CONFIRMATION", confirmation_owner: "KA" },
+    ] },
+  } }))
+  await page.route(`**/api/tasks?project_id=${projectId}&include_done=false`, route => route.fulfill({ json: [
+    { id: taskIds[0], title: "Punë projekti e nisur", start_date: week },
+    { id: taskIds[1], title: "Punë projekti e shtyrë", start_date: deferredStart },
+  ] }))
+
+  await page.goto(`/weekly-planner-short?tab=agenda&week=${week}`)
+  const point = page.getByRole("row").filter({ has: page.getByText("Point 18", { exact: true }) })
+  await expect(point.getByRole("link", { name: "Detyrë për sot" })).toBeVisible()
+  await expect(point.getByRole("link", { name: "Detyrë e shtyrë" })).toHaveCount(0)
+
+  await page.getByRole("button", { name: "Projekt prove", exact: true }).click()
+  const project = page.getByRole("dialog", { name: "Projekt prove" })
+  await expect(project.getByRole("link", { name: "Punë projekti e nisur" })).toBeVisible()
+  await expect(project.getByRole("link", { name: "Punë projekti e shtyrë" })).toHaveCount(0)
+
+  await page.clock.setFixedTime(new Date(deferredStart))
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+  await expect(project.getByRole("link", { name: "Punë projekti e shtyrë" })).toBeVisible()
+  await project.getByRole("button", { name: "Close", exact: true }).click()
+  await expect(point.getByRole("link", { name: "Detyrë e shtyrë" })).toBeVisible()
 })
 
 test("Weekly Planner Short point 8 keeps the comment after a failed save", async ({ page }) => {
