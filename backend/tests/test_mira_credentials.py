@@ -198,7 +198,7 @@ class CredentialIsolationTests(unittest.IsolatedAsyncioTestCase):
             seen.append(request.headers['Authorization'])
             return httpx.Response(200, json={'text': 'Po.'} if len(seen) == 1 else answer(
                 '{"summary": "Raporti.", "decisions": [], "actions": []}'))
-        with self.provider(transport, MIRA_NOTES_OPENAI_API_KEY=None):
+        with self.provider(transport, MIRA_NOTES_OPENAI_API_KEY=None, SONIOX_API_KEY=None):
             self.assertEqual(await recording.transcribe(wav_bytes(tone(2, 8000)), 'sq'), 'Po.')
             result = await recording.analyze_meeting('Staff', [{'text': 'Po.', 'start_seconds': 0, 'duration_seconds': 2}],
                 meeting_day=date(2026, 10, 29))
