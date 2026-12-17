@@ -358,6 +358,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   veprimet “YES” dhe “Close”. Excel përdor tekstin e raportit.
   Development M1, M2 dhe M3 përjashtojnë `EM INFO PX` nga përgjigjet e PX Notes
   në Department View, My View dhe Export Excel.
+  Në të dyja pamjet, `+` te titulli kërkon tekstin origjinal të emailit
+  nga `/ga-notes/{id}/email`. Për shënimet pa tekst origjinal, paneli tregon
+  detajet e ruajtura dhe lidhjen e emailit kur është e disponueshme.
 
 - Development → Meetings → M2 përdor të njëjtën checklistë në Department
   View, My View dhe Excel-in e takimeve të brendshme. Hapja e një pike e shënon

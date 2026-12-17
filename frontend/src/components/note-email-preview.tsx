@@ -90,13 +90,17 @@ export function OriginalEmailLink({ sourceUrl }: { sourceUrl?: string }) {
   )
 }
 
-export function EmailNoteDisclosure({ title, subtitle, children, sourceUrl, kind, outlookUrl, hideIcon = false }: {
+export function EmailNoteDisclosure({ title, subtitle, children, sourceUrl, kind, outlookUrl, hideIcon = false, onOpenChange }: {
   title: string; children: React.ReactNode; sourceUrl?: string; kind?: ReturnType<typeof emailSubjectKind>
-  outlookUrl?: string; subtitle?: string; hideIcon?: boolean
+  outlookUrl?: string; subtitle?: string; hideIcon?: boolean; onOpenChange?: (open: boolean) => void
 }) {
   const [expanded, setExpanded] = React.useState(false)
   return (
-    <details className="min-w-0 whitespace-normal" onToggle={event => setExpanded(event.currentTarget.open)}>
+    <details className="min-w-0 whitespace-normal" onToggle={event => {
+      const open = event.currentTarget.open
+      setExpanded(open)
+      onOpenChange?.(open)
+    }}>
       <summary className="group flex cursor-pointer list-none items-start justify-between gap-2 rounded [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 [&::-webkit-details-marker]:hidden">
         <EmailNoteTitle title={title} kind={kind} subtitle={subtitle} hideIcon={hideIcon} />
         <span

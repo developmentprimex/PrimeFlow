@@ -7,7 +7,7 @@ import { toast } from "sonner"
 
 import { DiscordAttachmentFiles, type DiscordAttachmentFile } from "@/components/discord-reply-files"
 import { ReportPxNoteActions, useResolvedReportNotes } from "@/components/report-px-note-actions"
-import { EmailNoteDisclosure, EmailNoteTitle, emailNoteTitleKind, emailSubjectKind } from "@/components/note-email-preview"
+import { EmailNoteDisclosure, emailNoteTitleKind, emailSubjectKind, splitManualEmailNote } from "@/components/note-email-preview"
 import { MorningReorganization, REORGANIZATION_SECTION } from "@/components/morning-reorganization"
 import type { ReorganizationReason } from "@/components/report-reorganization-reasons"
 import { useConfirm } from "@/components/providers/confirm-dialog-provider"
@@ -21,6 +21,7 @@ import { useAuth } from "@/lib/auth"
 import { formatTimeLabel } from "@/lib/calendar-meeting-time"
 import { formatDateDMY } from "@/lib/dates"
 import { personInitials } from "@/lib/person-initials"
+import type { GaNote, NoteEmailPreview } from "@/lib/types"
 import {
   internalMeetingLegendTone,
   internalMeetingRelation,
@@ -323,6 +324,68 @@ function meetingAppearance(meeting: M1Meeting) {
   }
 }
 
+function DevelopmentNoteEmail({ id, heading, title }: { id: string; heading: string; title: string }) {
+  const { apiFetch } = useAuth()
+  const [state, setState] = useState<
+    { status: "idle" | "loading" | "error" } | { status: "ready"; email: Partial<NoteEmailPreview> & { body?: string } }
+  >({ status: "idle" })
+  const email = state.status === "ready" ? state.email : undefined
+
+  async function loadEmail() {
+    setState({ status: "loading" })
+    const notePath = `/ga-notes/${id}`
+    try {
+      const response = await apiFetch(`${notePath}/email`, { cache: "no-store" })
+      if (response.ok) {
+        setState({ status: "ready", email: await response.json() })
+        return
+      }
+      if (response.status === 404) {
+        const noteResponse = await apiFetch(notePath, { cache: "no-store" })
+        if (noteResponse.ok) {
+          const note: GaNote = await noteResponse.json()
+          const manual = splitManualEmailNote(note.content)
+          setState({ status: "ready", email: note.email_preview ?? {
+            summary: manual?.body ?? note.content, original_email_url: manual?.sourceUrl,
+          } })
+          return
+        }
+      }
+      setState({ status: "error" })
+    } catch {
+      setState({ status: "error" })
+    }
+  }
+
+  return (
+    <EmailNoteDisclosure
+      title={heading}
+      kind={emailNoteTitleKind(heading) ?? emailSubjectKind(email?.subject || title.split(" · ")[1] || "")}
+      sourceUrl={email?.original_email_url}
+      onOpenChange={open => { if (open && state.status === "idle") void loadEmail() }}
+    >
+      {state.status === "idle" || state.status === "loading" ? <span role="status">Duke ngarkuar emailin…</span> : null}
+      {state.status === "error" ? (
+        <div role="status">
+          Emaili nuk u ngarkua. <button type="button" className="font-medium underline" onClick={() => void loadEmail()}>Provo përsëri</button>
+        </div>
+      ) : null}
+      {email ? (
+        <>
+          {email.subject ? <p><strong>Subjekti</strong> {email.subject}</p> : null}
+          {email.sender ? <p><strong>Dërguesi</strong> {email.sender}</p> : null}
+          {email.body ? <p className="mt-2">{email.body}</p> : (
+            <>
+              <p className="mt-2">{email.body === "" ? "Ky email nuk ka tekst." : "Teksti i plotë i emailit nuk është ruajtur."}</p>
+              {email.summary ? <p className="mt-2">{email.summary}</p> : null}
+            </>
+          )}
+        </>
+      ) : null}
+    </EmailNoteDisclosure>
+  )
+}
+
 export function DevelopmentMeetingAnswer({
   discussDiscordPost, reactingId,
   section, canUpdateMeetingStatus, pending, savingNote, updateNote, savingMeeting, updateMeetingStatus, resolveNote,
@@ -430,7 +493,7 @@ export function DevelopmentMeetingAnswer({
                   <span className="sr-only">{row.task_status_labels.join(", ")}. </span>
                 ) : null}
                 {row.email_heading ? (
-                  <EmailNoteTitle title={row.email_heading} kind={emailNoteTitleKind(row.email_heading) ?? emailSubjectKind(row.title.split(" · ")[1] ?? "")} />
+                  <DevelopmentNoteEmail id={row.id} heading={row.email_heading} title={row.title} />
                 ) : isEmailMessage ? (
                   <EmailNoteDisclosure title={row.title} subtitle={row.detail} sourceUrl={row.href} kind={emailSubjectKind(row.title)}>
                     {row.email_body || "Ky email nuk ka tekst."}

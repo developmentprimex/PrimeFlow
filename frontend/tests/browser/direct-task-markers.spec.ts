@@ -377,6 +377,60 @@ test("Development saves M1 and M2 reorganization answers separately and shows th
   await expect(form).toHaveCount(0)
 })
 
+test("Development opens the complete email only when its note is expanded", async ({ page }) => {
+  await fixture(page)
+  const items = ["M1", "M2", "M3"].map(day => ({
+    id: `notes-${day}`, day, item_type: "CHECKBOX", position: 0, is_checked: true, title: "PX NOTES",
+  }))
+  const heading = "EM IT: 08:00 PROJECT"
+  const manualHeading = "EM HF: 08:00 MANUAL"
+  const originalUrl = "https://outlook.office.com/mail/inbox/id/example"
+  let requests = 0
+  await page.route("**/api/reports/daily?*", route => route.fulfill({ status: 404, json: {} }))
+  await page.route(/\/api\/checklists\?group_key=development_internal_meetings/, route => route.fulfill({
+    json: [{ id: "development-checklist", items }],
+  }))
+  await page.route(/\/api\/checklist-items\?checklist_id=development-checklist/, route => route.fulfill({ json: items }))
+  await page.route(/\/api\/departments\/development\/m[123]$/, route => {
+    const slot = new URL(route.request().url()).pathname.split("/").at(-1)!.toUpperCase()
+    return route.fulfill({ json: {
+      date: "2026-12-17", item_sections: { [`notes-${slot}`]: "notes" }, sections: [{
+        key: "notes", title: "PX Notes", message: null, rows: [
+          { id: "imported", title: `${heading} · Project subject`, email_heading: heading, detail: "" },
+          { id: "manual", title: manualHeading, email_heading: manualHeading, detail: "" },
+        ],
+      }],
+    } })
+  })
+  await page.route("**/api/ga-notes/imported/email", route => {
+    requests++
+    return route.fulfill({ json: { subject: "Project subject", sender: "Project owner", body: "Full original email", original_email_url: originalUrl } })
+  })
+  await page.route("**/api/ga-notes/manual/email", route => route.fulfill({ status: 404, json: {} }))
+  await page.route("**/api/ga-notes/manual", route => route.fulfill({ json: { content: `${manualHeading}\nSaved manual note` } }))
+
+  for (const [index, slot] of ["M1", "M2", "M3"].entries()) {
+    const view = slot === "M2" ? "department" : "mine&daily=full"
+    await page.goto(`/departments/development?tab=meetings&view=${view}`)
+    await page.getByRole("button", { name: slot, exact: true }).click()
+    await page.locator("summary").filter({ hasText: "PX NOTES" }).click()
+    await page.locator("summary").filter({ hasText: "Email-et (2)" }).click()
+
+    const imported = page.locator("summary").filter({ hasText: heading })
+    await expect(imported).toBeVisible()
+    expect(requests).toBe(index)
+    await imported.click()
+    await expect(page.getByText("Full original email")).toBeVisible()
+    await expect(page.getByRole("link", { name: "Hap emailin origjinal" })).toHaveAttribute("href", originalUrl)
+    await imported.press("Enter")
+    await expect(page.getByText("Full original email")).toBeHidden()
+
+    await page.locator("summary").filter({ hasText: manualHeading }).click()
+    await expect(page.getByText("Saved manual note")).toBeVisible()
+  }
+  expect(requests).toBe(3)
+})
+
 async function chooseSymbols(page: Page, id: string, waitForSave = true) {
   const editor = page.locator(`[data-task-marker-id="${id}"]:visible`).first()
   await editor.getByRole("button", { name: "Task symbols (maximum 2)", exact: true }).click()
