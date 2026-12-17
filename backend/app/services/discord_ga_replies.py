@@ -81,17 +81,25 @@ def validate_evidence(value, ga_id, now):
         raise HTTPException(422, "Mesazh jashtë intervalit të burimit.")
 
 
-def requests_with_replies(messages, ga_id):
+def _reply_author_ids(evidence):
+    ga_id = evidence["ga_user_id"]
+    additional_id = settings.DISCORD_GA_ADDITIONAL_REPLY_USER_ID
+    return {ga_id, additional_id} if additional_id else {ga_id}
+
+
+def requests_with_replies(messages, ga_id, *, additional_id=None):
     """One explicitly addressed message = one request, even with several questions."""
+    ga_ids = {ga_id, additional_id} if additional_id else {ga_id}
     by_id = {m["id"]: m for m in messages}
     requests = {}
     for m in by_id.values():
         text = re.sub(r"<@!?\d+>", "", m["content"]).strip()
-        if (m["author_id"] != ga_id and m["mentions_ga"] and not m.get("reference_id")
+        mentions_ga = m["mentions_ga"] or (additional_id and additional_id in re.findall(r"<@!?(\d+)>", m["content"]))
+        if (m["author_id"] not in ga_ids and mentions_ga and not m.get("reference_id")
                 and not m.get("thread_root_id") and (text or m.get("attachments"))):
             requests[m["id"]] = {**m, "reply_id": None}
     for m in sorted(by_id.values(), key=lambda item: int(item["id"])):
-        if m["author_id"] != ga_id or not (m["content"].strip() or m.get("attachments")):
+        if m["author_id"] not in ga_ids or not (m["content"].strip() or m.get("attachments")):
             continue
         parent = m.get("thread_root_id") or m.get("reference_id")
         seen = {m["id"]}
@@ -115,7 +123,9 @@ def _message_time(message):
 
 
 def _linked_reply_ids(evidence):
-    rows = requests_with_replies(evidence["messages"], evidence["ga_user_id"])
+    rows = requests_with_replies(
+        evidence["messages"], evidence["ga_user_id"], additional_id=settings.DISCORD_GA_ADDITIONAL_REPLY_USER_ID,
+    )
     return [row["reply_id"] for row in rows if row["reply_id"]]
 
 
@@ -123,10 +133,11 @@ def _ga_message_rows(evidence, reply_ids, *, include_context=True, initials_by_u
     from app.services.meetings_report import _initials
 
     messages = {message["id"]: message for message in evidence["messages"]}
+    ga_ids = _reply_author_ids(evidence)
     rows = []
     for reply_id in dict.fromkeys(reply_ids):
         reply = messages.get(reply_id)
-        if not reply or reply["author_id"] != evidence["ga_user_id"]:
+        if not reply or reply["author_id"] not in ga_ids:
             continue
         text = _without_links(reply["content"])
         attachments = reply.get("attachments", 0) if include_details else 0
@@ -159,9 +170,10 @@ def _ga_message_rows(evidence, reply_ids, *, include_context=True, initials_by_u
 
 def _included_message_ids(evidence, report_day, reply_ids):
     linked_ids = _linked_reply_ids(evidence) if reply_ids is None else reply_ids
+    ga_ids = _reply_author_ids(evidence)
     daily_ids = {
         message["id"] for message in evidence["messages"]
-        if message["author_id"] == evidence["ga_user_id"]
+        if message["author_id"] in ga_ids
         and _message_time(message).astimezone(report_timezone()).date() == report_day
         and (reply_ids is None or not (message.get("reference_id") or message.get("thread_root_id")))
     }
@@ -223,8 +235,9 @@ def render_summary(evidence, captured_at, now, *, day=None, reply_ids=None, init
         return UNAVAILABLE
     if window:
         start, cutoff = window
+        ga_ids = _reply_author_ids(evidence)
         message_ids = sorted({message["id"] for message in evidence["messages"]
-                              if message["author_id"] == evidence["ga_user_id"]
+                              if message["author_id"] in ga_ids
                               and start <= _message_time(message) <= cutoff}, key=int)
         linked_ids = []
     else:
@@ -246,9 +259,10 @@ async def _recipient_initials(db, evidence):
     from app.services.meetings_report import _initials
 
     authors_by_id = {message["id"]: message["author_id"] for message in evidence["messages"]}
+    ga_ids = _reply_author_ids(evidence)
     recipient_ids = {
         authors_by_id[parent]
-        for message in evidence["messages"] if message["author_id"] == evidence["ga_user_id"]
+        for message in evidence["messages"] if message["author_id"] in ga_ids
         if (parent := message.get("reference_id") or message.get("thread_root_id")) in authors_by_id
     }
     if not recipient_ids:
@@ -314,10 +328,11 @@ async def summary_for_day(db, day, *, report=None, generated_at=None):
 async def attachment_links_for_report(db, day, report, cutoff, message_id):
     snapshot = await _snapshot_for_day(db, day)
     evidence = snapshot.evidence if snapshot else {}
+    ga_ids = _reply_author_ids(evidence) if snapshot else set()
     start, end = _report_window(day, report, cutoff)
     message = next((item for item in evidence.get("messages", [])
                     if item["id"] == message_id and item.get("attachments")
-                    and item["author_id"] == evidence["ga_user_id"]
+                    and item["author_id"] in ga_ids
                     and start <= _message_time(item) <= end), None)
     if not message:
         raise HTTPException(404, "Mesazhi me bashkëngjitje nuk gjendet në këtë raport.")

@@ -233,6 +233,8 @@ class Settings(BaseSettings):
     DISCORD_GUILD_ID: str | None = None
     DISCORD_CATEGORY_ID: str | None = None
     DISCORD_GA_REPLIES_CHANNEL_ID: str = "1572160944358953042"
+    # Gane NEW is a second author for M1/M2 replies.
+    DISCORD_GA_ADDITIONAL_REPLY_USER_ID: str | None = Field(default="1542857493657550870", pattern=r"^[0-9]{17,20}$")
     DISCORD_MEETING_VOICE_CHANNEL_ID: str | None = None
     # Voice channel of the 1H slot meetings; slot reminders link to it.
     DISCORD_1H_VOICE_CHANNEL_ID: str | None = "1493866120338477119"
