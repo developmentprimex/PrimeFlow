@@ -62,6 +62,8 @@ def test_m3_live_answers_and_excel_share_the_development_checklist():
         patch("app.services.development_m3.datetime") as clock,
         patch("app.services.development_m3.load_blue_notes", new=AsyncMock(return_value=[
             ("note-id", ["1", "NO", "Shënim për diskutim", "DP", "08:00"]),
+            ("info-id", ["2", "NO", "EM INFO PX: 08:00 POROSI", "-", "08:05"]),
+            ("it-id", ["3", "NO", "EM IT: 08:00 PROJEKTI", "-", "08:06"]),
         ])) as notes,
         patch("app.services.development_m3.load_development_common_view", new=AsyncMock(
             side_effect=[first_week, SimpleNamespace(leave=[leave])],
@@ -74,6 +76,7 @@ def test_m3_live_answers_and_excel_share_the_development_checklist():
     notes.assert_awaited_once_with(db, created_before=now)
     assert list(report["item_sections"].values()) == ["notes", "leave", "delivery", "internal", "external"]
     sections = {section["key"]: section["rows"] for section in report["sections"]}
+    assert [row["id"] for row in sections["notes"]] == ["note-id", "it-id"]
     assert [row["labels"][0] for row in sections["leave"]] == ["27.11.2026", "30.11.2026"]
     assert [row["title"] for row in sections["delivery"]] == ["Dokumenti M3", "Dokumenti M2/3"]
     assert report["item_titles"] == {
@@ -109,4 +112,6 @@ def test_m3_live_answers_and_excel_share_the_development_checklist():
     internal = rows.index((5, INTERNAL_MEETINGS_TITLE, None))
     assert rows[internal + 2][1].startswith("Takim i Finance\n")
     assert any(str(row[1]).startswith("Shënim për diskutim") for row in rows)
+    assert any(str(row[1]).startswith("EM IT: 08:00 PROJEKTI") for row in rows)
+    assert all("EM INFO PX" not in str(row[1]) for row in rows)
     assert any(str(row[1]).startswith("Klienti\n") and "Anuluar" in row[1] for row in rows)

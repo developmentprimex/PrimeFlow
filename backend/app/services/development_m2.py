@@ -16,7 +16,7 @@ from app.models.user import User
 from app.services.after_break_report import load_blue_notes, load_new_email_mailboxes
 from app.services.development_discord_notes import attach_development_discord_notes
 from app.services.development_m1 import (
-    DEVELOPMENT_CHECKLIST_KEY, _task_answer, development_note_answer, select_development_report_tasks,
+    DEVELOPMENT_CHECKLIST_KEY, _task_answer, development_note_answers, select_development_report_tasks,
 )
 from app.services.m2_reporting_points import DELIVERY_MARKERS, is_m2_delivery_task
 from app.services.meetings_report import _effective_task_assignee_ids
@@ -122,14 +122,15 @@ async def build_development_m2(db, user, *, checklist_items=None):
         sections.append(await _email_section(db, day, cutoff))
     if "notes" in active_sections:
         notes = await load_blue_notes(db, created_from=start, created_before=cutoff) if cutoff >= start else []
+        note_rows = development_note_answers(notes)
         sections.append({
             "key": "notes",
             "title": "PX Notes të reja",
             "rows": [{
-                **development_note_answer(note_id, values),
-                "href": f"/ga-ka-notes#ga-note-content-{note_id}",
-            } for note_id, values in notes],
-            "message": None if notes else "S’ka PX Notes të reja të padiskutuara në këtë interval.",
+                **note,
+                "href": f"/ga-ka-notes#ga-note-content-{note['id']}",
+            } for note in note_rows],
+            "message": None if note_rows else "S’ka PX Notes të reja të padiskutuara në këtë interval.",
         })
     if "delivery" in active_sections:
         sections.append({

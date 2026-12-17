@@ -110,6 +110,7 @@ def test_m1_shows_company_external_meetings_and_development_internal_meetings_wi
                 ("note-id", ["1", "NO", "Shënim", "DP", "08:00"]),
                 ("email-id", ["2", "NO", "EM IT: 08:00 PURIS · Puris follow-up · Sender", "-", "09:02"]),
                 ("legacy-id", ["3", "NO", "EM: GMAIL: Inbox subject Dërguesi: Sender Original body", "-", "09:07"]),
+                ("info-id", ["4", "NO", "EM INFO PX: 08:00 POROSI", "-", "09:10"]),
             ]
         )),
     ):

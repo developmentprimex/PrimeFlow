@@ -356,6 +356,8 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Në Development M1, shënimet nga email-et mblidhen nën “Email-et” me grup
   fillimisht të mbyllur. Rreshtat e hapur shfaqin titullin e shkurtër dhe
   veprimet “YES” dhe “Close”. Excel përdor tekstin e raportit.
+  Development M1, M2 dhe M3 përjashtojnë `EM INFO PX` nga përgjigjet e PX Notes
+  në Department View, My View dhe Export Excel.
 
 - Development → Meetings → M2 përdor të njëjtën checklistë në Department
   View, My View dhe Excel-in e takimeve të brendshme. Hapja e një pike e shënon
@@ -2910,6 +2912,11 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   e detyrës. Zgjedhësi në tabelën Daily Report vazhdon të përdorë datën e raportit.
   Kontrollo caktimin, heqjen dhe anulimin në My View dhe në pamjen e departamentit,
   si edhe pasqyrimin te Common View, 1H SHTYPI Sot/Nesër, 1H Reports dhe M1/M2/M3.
+
+- Daily Report i Development, Graphic Design, Product Content dhe Finance
+  shfaq slotin e detyrës 1H/R1 nga PX Notes kur data e raportit s'ka slot
+  të caktuar. Caktimi personal dhe sloti i datës kanë përparësi. Kontrollo
+  edhe printimin e Daily Report në pamjet ku shfaqet kolona e slotit.
 
 - Knowledge PX → Prompts hap formularin Create Task të PX Notes përmes
   `taskFor`. Titulli i marrë nga shënimi kalon në tekst të thjeshtë para

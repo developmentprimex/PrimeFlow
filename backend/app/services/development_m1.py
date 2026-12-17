@@ -35,6 +35,7 @@ from app.services.task_title_rules import title_has_eight_am_indicator
 
 
 DEVELOPMENT_CHECKLIST_KEY = "development_internal_meetings"
+INFO_PX_EMAIL_PREFIX = re.compile(r"^EM(?:\s*:\s*|\s+)INFO\s+PX\s*[:-]", re.I)
 KA_GENT_TITLE = "Çfarë kemi me KA / Gentin sot?"
 M1_TOPICS = (
     ("ka_gent", r"cfare kemi me ka\s*/\s*gentin"),
@@ -133,13 +134,17 @@ def _task_answer(group, assignees, people_by_id, day):
     }
 
 
-def development_note_answer(note_id, values):
-    _, _, content, author, created = values
-    note = {"id": note_id, "title": content, "detail": " · ".join(filter(None, (author, created))), "color": "#E0F2FE"}
-    if is_email_note_content(content):
-        # The report preview appends the subject and sender after the saved title.
-        note["email_heading"] = content.partition(" · ")[0].partition(" Dërguesi:")[0]
-    return note
+def development_note_answers(notes):
+    rows = []
+    for note_id, (_, _, content, author, created) in notes:
+        if INFO_PX_EMAIL_PREFIX.match(content.lstrip()):
+            continue
+        row = {"id": note_id, "title": content, "detail": " · ".join(filter(None, (author, created))), "color": "#E0F2FE"}
+        if is_email_note_content(content):
+            # The report preview appends the subject and sender after the saved title.
+            row["email_heading"] = content.partition(" · ")[0].partition(" Dërguesi:")[0]
+        rows.append(row)
+    return rows
 
 
 def development_m1_item_sections(items):
@@ -330,7 +335,7 @@ async def build_development_m1(db, user, *, checklist_items=None):
         if is_physical:
             physical.setdefault(identity, []).append(task)
 
-    notes = [development_note_answer(note_id, values) for note_id, values in await load_blue_notes(db, created_before=now)]
+    notes = development_note_answers(await load_blue_notes(db, created_before=now))
     sections = [
         ("attendance", "Vonesa, mungesa dhe pushime", attendance, "Ndryshimet e planit diskutohen në takim."),
         ("external", "Takime externe", external, None),

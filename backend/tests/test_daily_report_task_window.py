@@ -36,6 +36,34 @@ def test_daily_report_task_includes_px_jav_source_for_inline_edits():
     assert payload["plan_note_origin_id"] == str(note_id)
 
 
+def test_daily_report_uses_px_note_task_slot_when_the_date_has_no_override():
+    from app.api.routers.reports import _daily_report_slot
+
+    day = date(2026, 12, 8)
+    task = Task(id=uuid4(), ga_note_origin_id=uuid4(), is_1h_report=True, one_h_report_slot="11:00")
+
+    assert _daily_report_slot(task, day, {}) == "11:00"
+    assert _daily_report_slot(task, day, {task.id: "14:20"}) == "14:20"
+    task.one_h_report_slot = None
+    assert _daily_report_slot(task, day, {}) is None
+
+
+def test_daily_report_preserves_date_specific_slots_for_other_tasks():
+    from app.api.routers.reports import _daily_report_slot
+    from app.services.meeting_system_tasks import TAK_INT_ONE_H_TASK_KINDS
+
+    day = date(2026, 12, 8)
+    task = Task(id=uuid4(), is_1h_report=True, one_h_report_slot="11:00")
+
+    assert _daily_report_slot(task, day, {}) is None
+    assert _daily_report_slot(task, day, {task.id: "14:20"}) == "14:20"
+
+    task.meeting_system_task_kind = next(iter(TAK_INT_ONE_H_TASK_KINDS))
+    task.meeting_occurrence_date = day
+    assert _daily_report_slot(task, day, {}) == "11:00"
+    assert _daily_report_slot(task, date(2026, 12, 9), {}) is None
+
+
 def test_regular_task_query_keeps_the_same_day_and_overdue_rows():
     from app.api.routers.reports import _regular_daily_task_window
 

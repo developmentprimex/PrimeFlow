@@ -75,6 +75,7 @@ def test_development_m2_uses_existing_questions_for_live_answers_and_excel():
         read_notes.return_value = [
             ("note", ["1", "NO", "Shënim i ri", "DP", "10:35"]),
             ("mail-note", ["2", "NO", "EM IT: 08:00 PROJEKTI · Subjekti · Dërguesi", "-", "10:40"]),
+            ("info-note", ["3", "NO", "EM INFO PX: 08:00 POROSI", "-", "10:45"]),
         ]
         read_delivery.return_value = [{"id": "task", "title": "Dorëzo projektin", "detail": "", "marker": "M2"}]
         read_discord.return_value = {"rows": [{
@@ -100,10 +101,12 @@ def test_development_m2_uses_existing_questions_for_live_answers_and_excel():
     assert email["href"] == "https://outlook.office.com/mail/inbox/id/test"
     assert email["email_review"] == {"is_discussed": True, "is_closed": True}
     note_rows = next(section["rows"] for section in report["sections"] if section["key"] == "notes")
+    assert [row["id"] for row in note_rows] == ["note", "mail-note"]
     assert "email_heading" not in note_rows[0]
     assert note_rows[1]["email_heading"] == "EM IT: 08:00 PROJEKTI"
     sheet = load_workbook(io.BytesIO(data)).active
     rows = list(sheet.values)
+    assert all("EM INFO PX" not in str(row[1]) for row in rows)
     notes_title = report["item_titles"][str(items[1].id)]
     questions = {row[1]: index for index, row in enumerate(rows) if row[0] in range(1, 6)}
     assert rows[questions[titles[0]]][2] == "✓"

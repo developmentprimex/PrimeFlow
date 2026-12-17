@@ -372,6 +372,15 @@ def _regular_daily_task_window(day: date):
     )
 
 
+def _daily_report_slot(task: Task, day: date, slots_by_task: dict[uuid.UUID, str]) -> str | None:
+    if task.ga_note_origin_id is not None and (task.is_1h_report or task.is_r1):
+        return slots_by_task.get(task.id, task.one_h_report_slot)
+    # TAK INT 1H keeps its meeting slot on the occurrence day after rollover.
+    if task.meeting_system_task_kind in TAK_INT_ONE_H_TASK_KINDS and task.meeting_occurrence_date == day:
+        return slots_by_task.get(task.id, task.one_h_report_slot)
+    return slots_by_task.get(task.id)
+
+
 @router.get("/daily", response_model=DailyReportResponse)
 async def daily_report(
     day: date,
@@ -448,15 +457,6 @@ async def daily_report(
             )
         ).all()
         one_h_slot_map = {task_id: slot for task_id, slot in rows}
-        # TAK INT 1H tasks take their slot from the meeting, so the 16:00 rollover must not blank it
-        # on the slot day itself. On any other day the slot stays empty.
-        for t in tasks:
-            if (
-                t.meeting_system_task_kind in TAK_INT_ONE_H_TASK_KINDS
-                and t.one_h_report_slot
-                and t.meeting_occurrence_date == day
-            ):
-                one_h_slot_map.setdefault(t.id, t.one_h_report_slot)
 
     assignee_ids_by_task: dict[uuid.UUID, set[uuid.UUID]] = {tid: set() for tid in task_ids}
     if task_ids:
@@ -488,7 +488,7 @@ async def daily_report(
     def report_task(task: Task) -> TaskOut:
         dto = _task_to_out(
             task, assignee_out_map.get(task.id, []), user_comment=comment_map.get(task.id),
-            one_h_report_slot=one_h_slot_map.get(task.id), marker_report_date=day,
+            one_h_report_slot=_daily_report_slot(task, day, one_h_slot_map), marker_report_date=day,
         )
         return apply_personal_choices(dto, choices, user_id or task.assigned_to, task)
 

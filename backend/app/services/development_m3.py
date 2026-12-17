@@ -15,7 +15,7 @@ from app.services.after_break_report import load_blue_notes
 from app.services.development_discord_notes import attach_development_discord_notes
 from app.services.daily_realization_events import semantic_local_day
 from app.services.development_m1 import (
-    DEVELOPMENT_CHECKLIST_KEY, _task_answer, development_meeting_rows, development_note_answer,
+    DEVELOPMENT_CHECKLIST_KEY, _task_answer, development_meeting_rows, development_note_answers,
     load_development_common_view, select_development_report_tasks,
 )
 from app.services.meetings_report import _effective_task_assignee_ids, next_working_day
@@ -116,10 +116,8 @@ async def build_development_m3(db, user, *, checklist_items=None):
             sections.append({"key": key, "title": title, "rows": rows, "message": None if rows else empty_message})
 
     if "notes" in active_sections:
-        notes = await load_blue_notes(db, created_before=now)
-        add_section("notes", "PX Notes të padiskutuara", [
-            development_note_answer(note_id, values) for note_id, values in notes
-        ], "S’ka PX Notes të padiskutuara.")
+        notes = development_note_answers(await load_blue_notes(db, created_before=now))
+        add_section("notes", "PX Notes të padiskutuara", notes, "S’ka PX Notes të padiskutuara.")
 
     if active_sections & {"leave", "delivery"}:
         people = (await db.scalars(select(User).where(User.work_staff_filter()))).all()
