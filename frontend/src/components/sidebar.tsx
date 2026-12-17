@@ -142,6 +142,7 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/skills", label: "Matrica e Aftësive", icon: BrainCircuit },
       { href: "/annual-leave-requests", label: "Kërkesat për pushim vjetor", icon: CalendarCheck },
+      { href: "/annual-leave-balances", label: "Pushimi vjetor i stafit", icon: FileSpreadsheet },
     ],
   },
   {
@@ -406,10 +407,11 @@ export function Sidebar({ role }: { role: UserRole }) {
             ? resolvedProjectRoute
             : null
 
-  const canViewItem = React.useCallback(
-    (item: NavItem) => !item.roles || item.roles.includes(role),
-    [role]
-  )
+  const canViewStaffLeave = role === "ADMIN" || ["laurent.hoxha", "laurent", "diellza.veliu"].includes(user?.username?.toLowerCase() ?? "")
+  const canViewItem = React.useCallback((item: NavItem) => {
+    if (item.href === "/annual-leave-balances") return canViewStaffLeave
+    return !item.roles || item.roles.includes(role)
+  }, [role, canViewStaffLeave])
 
   const isItemActive = React.useCallback(
     (item: NavItem) => {

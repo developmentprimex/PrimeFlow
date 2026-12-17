@@ -21,7 +21,9 @@ from app.models.department import Department
 from app.models.enums import CommonApprovalStatus, CommonCategory, NotificationType
 from app.models.notification import Notification
 from app.models.user import User
-from app.schemas.annual_leave_request import AnnualLeaveCreate, AnnualLeaveDecision, AnnualLeaveInbox, AnnualLeaveOut
+from app.schemas.annual_leave_request import (
+    AnnualLeaveCreate, AnnualLeaveDecision, AnnualLeaveInbox, AnnualLeaveOut, StaffLeaveReport,
+)
 from app.services.audit import add_audit_log
 from app.services.department_order import canonical_department_code
 from app.services.notifications import add_notification, publish_notification
@@ -157,6 +159,18 @@ def _staff():
     return select(User).where(User.is_active.is_(True), User.work_staff_filter()).order_by(User.full_name, User.id)
 
 
+@router.get("/balances", response_model=list[StaffLeaveReport])
+async def list_staff_balances(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if not _manage_balances(user):
+        raise HTTPException(403, "Nuk ke qasje te pushimi vjetor i stafit.")
+    staff = (await db.scalars(_staff())).all()
+    balances = await load_balances(db, {person.id for person in staff}, include_report=True)
+    return [StaffLeaveReport(id=p.id, name=p.full_name, username=p.username, balance=balances.get(p.id)) for p in staff]
+
+
 @router.post("/balances/import")
 async def import_balances(
     file: UploadFile,
@@ -182,7 +196,9 @@ async def import_balances(
         for row in rows:
             matches = names.get(name_key(row["name"]), [])
             row["user_id"] = matches[0] if len(matches) == 1 else None
-        return {"as_of": period, "rows": rows}
+        return {"as_of": period, "rows": [
+            {key: value for key, value in row.items() if key != "report_details"} for row in rows
+        ]}
 
     try:
         mapping = TypeAdapter(dict[int, uuid.UUID]).validate_json(assignments)
@@ -211,6 +227,8 @@ async def import_balances(
             db=db, actor_user_id=user.id, entity_type="annual_leave_balance", entity_id=uid,
             action="imported", after={"as_of": period.isoformat()},
         )
+        previous_details = balance.report_details if balance.as_of == period else None
+        balance.report_details = {**(previous_details or {}), **row["report_details"]} or None
         balance.days, balance.as_of = row["days"], period
     await db.commit()
     return {"count": len(ids)}
@@ -218,6 +236,7 @@ async def import_balances(
 
 @router.get("", response_model=AnnualLeaveInbox)
 async def list_requests(
+    include_staff: bool = True,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> AnnualLeaveInbox:
@@ -228,7 +247,7 @@ async def list_requests(
             AnnualLeaveRequest.reviewer_user_id == user.id,
         )).order_by(AnnualLeaveRequest.number.desc())
     )).all()
-    staff = (await db.scalars(_staff())).all() if _manage_balances(user) else None
+    staff = (await db.scalars(_staff())).all() if include_staff and _manage_balances(user) else None
     balances = await load_balances(db, {user.id, *(person.id for person in staff or [])})
     return AnnualLeaveInbox(
         balance=balances.get(user.id),

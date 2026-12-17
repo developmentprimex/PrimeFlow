@@ -4,10 +4,13 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useAuth } from "@/lib/auth"
 
 export type Balance = { as_of: string; days: number; used: number; remaining: number }
-export type Employee = { id: string; name: string; username: string | null; balance: Balance | null }
+type ReportValue = string | number | boolean | null
+type StaffReportBalance = Balance & { report_details: Record<string, ReportValue> | null }
+export type Employee = { id: string; name: string; username: string | null; balance: StaffReportBalance | null }
 type Preview = {
   file: File
   as_of: string
@@ -17,6 +20,32 @@ type Preview = {
 const format = (value: number) => Number(value).toFixed(2).replace(".", ",")
 const date = (value: string) => value.split("-").reverse().join(".")
 const label = (person: Employee) => person.name + (person.username ? " · " + person.username : "")
+
+const reportColumns = [
+  { key: "employment_start_date", title: "Data e fillimit të punës", kind: "date" },
+  { key: "overtime_hours", title: "Orët plus" },
+  { key: "overtime_days", title: "Orët plus / ditë" },
+  { key: "added_leave", title: "PV i shtuar" },
+  { key: "calculation_days", title: "Ditë për llogaritje" },
+  { key: "used_leave_days", title: "Ditë të shfrytëzuara PV" },
+  { key: "used_overtime_days", title: "Ditë të shfrytëzuara orë" },
+  { key: "sick_leave", title: "Pushim mjekësor" },
+  { key: "unpaid_leave", title: "Pushim pa pagesë" },
+  { key: "maternity_leave", title: "Pushim i lehonisë" },
+  { key: "paternity_leave", title: "Pushim i atësisë" },
+  { key: "marriage_leave", title: "Pushim martese" },
+  { key: "bereavement_leave", title: "Rast vdekje" },
+  { key: "verbal_written_warning", title: "Vërejtje me gojë / me shkrim", kind: "text" },
+  { key: "verbal_warning", title: "Vërejtje me gojë", kind: "text" },
+]
+
+function formatReportValue(value: ReportValue | undefined, kind?: string) {
+  if (value == null) return "—"
+  if (typeof value === "boolean") return value ? "Po" : "Jo"
+  if (typeof value === "number") return format(value)
+  if (kind === "date" && /^\d{4}-\d{2}-\d{2}$/.test(value)) return date(value)
+  return value
+}
 
 export function PersonalBalance({ balance }: { balance: Balance | null }) {
   return (
@@ -65,13 +94,13 @@ export function StaffBalances({ staff, reload }: { staff: Employee[]; reload: ()
   return (
     <Card>
       <CardHeader className="flex flex-wrap items-center justify-between gap-3">
-        <CardTitle>Pushimi vjetor i stafit</CardTitle>
+        {preview && <CardTitle>Kontrolli i importit</CardTitle>}
         <input hidden ref={input} type="file" accept=".xlsx" onChange={event => {
           const file = event.target.files?.[0]
           event.target.value = ""
           if (file) void upload(file)
         }} />
-        {!preview && <Button variant="outline" disabled={busy} onClick={() => input.current?.click()}>
+        {!preview && <Button className="ml-auto" variant="outline" disabled={busy} onClick={() => input.current?.click()}>
           {busy ? "Duke lexuar…" : "Importo Excel"}
         </Button>}
       </CardHeader>
@@ -109,21 +138,43 @@ export function StaffBalances({ staff, reload }: { staff: Employee[]; reload: ()
             <Button variant="outline" disabled={busy} onClick={() => setPreview(null)}>Anulo</Button>
           </div>
         </> : <>
-          <p className="text-muted-foreground">PV pas raportit përfshin edhe pushimet e ardhshme të miratuara. Një ditë pune llogaritet me 8 orë, pa fundjavat dhe festat PX.</p>
-          <div className="overflow-auto">
-            <table className="w-full whitespace-nowrap text-right tabular-nums [&_td]:py-2 [&_th]:pb-2 [&_tr]:border-b [&_th]:pl-4">
-              <thead><tr><th className="text-left">Punonjësi</th><th>Data e raportit</th><th>Ditë në Excel</th><th>PV pas raportit</th><th>Ditë të mbetura</th></tr></thead>
-              <tbody>{staff.map(({ id, balance, ...person }) => (
-                <tr key={id}>
-                  <td className="text-left">{person.name} <span className="text-muted-foreground">{person.username}</span></td>
+          <p className="text-muted-foreground">Gjendja totale vjen nga Excel-i. Ditët e mbetura llogariten duke zbritur PV pas raportit, përfshirë pushimet e ardhshme të miratuara. Një ditë pune llogaritet me 8 orë, pa fundjavat dhe festat PX.</p>
+          <Table aria-label="Pushimi vjetor i stafit" containerClassName="rounded-md border" className="tabular-nums [&_td]:px-3 [&_th]:px-3">
+            <TableHeader className="bg-muted/60 text-xs uppercase tracking-wide [&_th]:font-semibold">
+              <TableRow>
+                <TableHead scope="col" className="sticky left-0 z-10 w-12 min-w-12 bg-muted text-center">Nr.</TableHead>
+                <TableHead scope="col" className="sticky left-12 z-10 bg-muted">Punonjësi</TableHead>
+                <TableHead scope="col">Emri i përdoruesit</TableHead>
+                <TableHead scope="col" className="text-right">Data e raportit</TableHead>
+                {reportColumns.map(({ key, title, kind }) => (
+                  <TableHead key={key} scope="col" className={kind === "text" ? undefined : "text-right"}>{title}</TableHead>
+                ))}
+                <TableHead scope="col" className="text-right">Gjendja totale</TableHead>
+                <TableHead scope="col" className="text-right">PV pas raportit</TableHead>
+                <TableHead scope="col" className="text-right">Ditë të mbetura</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {staff.map(({ id, name, username, balance }, index) => (
+                <TableRow key={id} className="group">
+                  <TableCell className="sticky left-0 w-12 min-w-12 bg-background text-center text-muted-foreground group-hover:bg-muted">{index + 1}</TableCell>
+                  <TableCell className="sticky left-12 bg-background font-medium group-hover:bg-muted">{name}</TableCell>
+                  <TableCell className="text-muted-foreground">{username ?? "—"}</TableCell>
                   {balance ? <>
-                    <td>{date(balance.as_of)}</td><td>{format(balance.days)}</td><td>{format(balance.used)}</td>
-                    <td className="font-semibold">{format(balance.remaining)}</td>
-                  </> : <td colSpan={4} className="text-muted-foreground">Pa bilanc</td>}
-                </tr>
-              ))}</tbody>
-            </table>
-          </div>
+                    <TableCell className="text-right">{date(balance.as_of)}</TableCell>
+                    {reportColumns.map(({ key, kind }) => (
+                      <TableCell key={key} className={kind === "text" ? "min-w-32 max-w-64 whitespace-normal wrap-break-word" : "text-right"}>
+                        {formatReportValue(balance.report_details?.[key], kind)}
+                      </TableCell>
+                    ))}
+                    <TableCell className="text-right">{format(balance.days)}</TableCell>
+                    <TableCell className="text-right">{format(balance.used)}</TableCell>
+                    <TableCell className="text-right font-semibold">{format(balance.remaining)}</TableCell>
+                  </> : <TableCell colSpan={reportColumns.length + 4} className="text-muted-foreground">Pa bilanc</TableCell>}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         </>}
       </CardContent>
     </Card>

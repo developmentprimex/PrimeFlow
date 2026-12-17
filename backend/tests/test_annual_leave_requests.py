@@ -5,7 +5,7 @@ import unittest
 import uuid
 from io import BytesIO
 from openpyxl import Workbook
-from datetime import date
+from datetime import date, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -60,6 +60,7 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(engine.dispose)
         migration = migration_scripts().get_revision("0253_annual_leave_requests").module
         balances = migration_scripts().get_revision("0254_annual_leave_balances").module
+        report_details = migration_scripts().get_revision("0255_annual_leave_report_details").module
 
         def upgrade(connection):
             connection.execute(text("CREATE TABLE tasks (id uuid PRIMARY KEY)"))
@@ -69,6 +70,8 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
                 migration.upgrade()
             with patch.object(balances, "op", Operations(MigrationContext.configure(connection))):
                 balances.upgrade()
+            with patch.object(report_details, "op", Operations(MigrationContext.configure(connection))):
+                report_details.upgrade()
 
         async with engine.begin() as connection:
             await connection.execute(text(f"CREATE SCHEMA {schema}"))
@@ -162,6 +165,55 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(balance, {"days": 3.75, "used": 1, "remaining": 2.75, "as_of": "2026-10-31"})
         staff = (await self.call("administrator")).json()["staff"]
         self.assertEqual(next(p for p in staff if p["id"] == uid)["balance"], balance)
+
+    async def test_staff_report_import_and_access(self):
+        uid = str(self.users["developer"].id)
+        columns = [
+            ("Data e fillimit të punës", datetime(2023, 5, 10), "employment_start_date", "2023-05-10"),
+            ("Orët plus", timedelta(hours=28, minutes=30), "overtime_hours", 28.5),
+            ("Orët plus / Ditë", 3.56, "overtime_days", 3.56),
+            ("PV I shtuar", 4, "added_leave", 4),
+            ("Ditë për llogaritje", 5, "calculation_days", 5),
+            ("Ditë të shfrytëzuara PV", 6, "used_leave_days", 6),
+            ("Ditë të shfrytëzuara Orë", 7, "used_overtime_days", 7),
+            ("Pushim Mjekësor", 8, "sick_leave", 8),
+            ("Pushim PaPag.", 0, "unpaid_leave", 0),
+            ("Pushim I Lehonisë", 10, "maternity_leave", 10),
+            ("Pushim I Atërisë", 11, "paternity_leave", 11),
+            ("Pushim Martese", 12, "marriage_leave", 12),
+            ("Rast Vdekje", None, "bereavement_leave", None),
+            ("Verjetje me goje me shkrim", "Me shkrim", "verbal_written_warning", "Me shkrim"),
+            ("Vërejtje me gojë", "Me gojë", "verbal_warning", "Me gojë"),
+        ]
+
+        async def save(end, fields):
+            book = Workbook()
+            book.active.append([f"Periudha 01.10.2026 - {end}"])
+            book.active.append(["Emri dhe Mbiemri", "Gjendja totale", None, *[field[0] for field in fields], "Gjendja totale"])
+            book.active.append(["Developer", 99, None, *[field[1] for field in fields], 3.75])
+            stream = BytesIO()
+            book.save(stream)
+            response = await self.call("laurent.hoxha", "POST", "/balances/import", files={"file": ("PX.xlsx", stream.getvalue())},
+                                       data={"assignments": '{"3":"' + uid + '"}'})
+            self.assertEqual(response.status_code, 200, response.text)
+
+        async def fetch_balance():
+            response = await self.call("diellza.veliu", path="/balances")
+            self.assertEqual(response.status_code, 200, response.text)
+            return next(p["balance"] for p in response.json() if p["id"] == uid)
+
+        await save("31.10.2026", columns)
+        expected = {key: expected for _, _, key, expected in columns}
+        self.assertEqual((await fetch_balance())["report_details"], expected)
+        self.assertEqual((await fetch_balance())["days"], 3.75)
+        for username in ("developer", "other.manager"):
+            self.assertEqual((await self.call(username, path="/balances")).status_code, 403)
+        self.assertIsNone((await self.call("administrator", path="?include_staff=false")).json()["staff"])
+        self.assertNotIn("report_details", (await self.call("developer")).json()["balance"])
+        await save("31.10.2026", [])
+        self.assertEqual((await fetch_balance())["report_details"], expected)
+        await save("30.11.2026", [])
+        self.assertIsNone((await fetch_balance())["report_details"])
 
     async def test_routes_requests_and_limits_decisions_to_the_department_reviewer(self):
         dates = {"start_date": "2027-01-04", "end_date": "2027-01-06", "return_date": "2027-01-07"}
