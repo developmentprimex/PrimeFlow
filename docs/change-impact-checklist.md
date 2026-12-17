@@ -2041,6 +2041,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   të cilin e lexojnë My View, M2 Post-Break, M2 PIKAT dhe seksionet përkatëse
   të M3. Përgjigjja PM ruhet veçmas. PO ruhet me një klikim dhe JO kërkon
   arsyen dhe komentin. Kontrollo që PO të ruajë sqarimin AM ekzistues.
+  Karta PM në Discord M2 lexon rreshtin e parë jo bosh të titullit të
+  detyrës. Kontrollo një titull me tre iniciale dhe një pikë të kryer në
+  rreshtin pas tij. M2 PIKAT dhe M2 Post-Break kanë formatimin e tyre.
   M2 Post-Break përfshin edhe shënimet e mëparshme nga Discord. Ndryshimet
   manuale ruhen për secilën fushë në draftin
   e M2 Post-Break dhe kanë përparësi gjatë rifreskimit dhe rigjenerimit.

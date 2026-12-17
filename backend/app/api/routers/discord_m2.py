@@ -117,12 +117,13 @@ async def collect_questions(db: AsyncSession, *, now: datetime, only_user_id: uu
     pm_ids = {uuid.UUID(row["task_id"]) for kind, row in candidates if kind == "continuation"}
     web_choices = await pm.daily_answers(db, day, pm_ids) if pm_ids else {}
     ids = {uuid.UUID(row['task_id']) for _, row in candidates}
-    task_rows = (await db.execute(select(Task.id, Task.assigned_to, Task.status, Task.pause_periods).where(
+    task_rows = (await db.execute(select(Task.id, Task.assigned_to, Task.status, Task.pause_periods, Task.title).where(
         Task.id.in_(ids), Task.is_active.is_(True)))).all() if ids else []
-    owners = {task_id: {owner} if owner else set() for task_id, owner, _, _ in task_rows}
-    unavailable = {task_id for task_id, _, status, pauses in task_rows
+    owners = {task_id: {owner} if owner else set() for task_id, owner, _, _, _ in task_rows}
+    titles = {task_id: title for task_id, _, _, _, title in task_rows if task_id in pm_ids}
+    unavailable = {task_id for task_id, _, status, pauses, _ in task_rows
                    if is_wfe(status) or question_is_paused(status, pauses, day)}
-    done = {task_id for task_id, _, status, _ in task_rows if str(getattr(status, 'value', status)) == 'DONE'}
+    done = {task_id for task_id, _, status, _, _ in task_rows if str(getattr(status, 'value', status)) == 'DONE'}
     if ids:
         for task_id, owner in (await db.execute(select(TaskAssignee.task_id, TaskAssignee.user_id).where(TaskAssignee.task_id.in_(ids)))).all():
             if task_id in owners:
@@ -150,14 +151,18 @@ async def collect_questions(db: AsyncSession, *, now: datetime, only_user_id: uu
                 continue
             if not manual and question and (question.answered_at or question.sent_at or question.lease_until > now):
                 continue
+            if kind == 'continuation':
+                snapshot = {**snapshot, 'title': service.continuation_title(
+                    titles[task_id], is_system_task=bool(snapshot.get('is_system_task')))}
             if question is None:
                 question = Question(link_id=link.id, task_id=task_id, day=day, kind=kind,
                                     context_key=key, snapshot=snapshot, lease_until=now)
                 db.add(question)
                 await db.flush()
                 existing[(link.id, kind, key)] = question
-            if manual:
+            if manual or kind == 'continuation':
                 question.snapshot = snapshot
+            if manual:
                 jobs.append(question_payload(question, link))
             elif len(jobs) < 50:
                 question.lease_until = now + timedelta(minutes=2)

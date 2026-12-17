@@ -111,6 +111,23 @@ class M2DatabaseTests(unittest.IsolatedAsyncioTestCase):
         return api.ContinuePM(**self.actor.model_dump(), **{
             'request_id': '123456', **fields})
 
+    async def test_pm_card_uses_task_heading_instead_of_completed_point(self):
+        heading = 'EF/RA/OH: FRG SHTO TICKET'
+        point = 'EF: DERGO EMAIL LEIF'
+        async with self.sessions() as db:
+            task = await db.get(Task, self.task_id)
+            task.title = f'EF/RA/OH: FRG [[added]]SHTO TICKET[[/added]]\n[[done]][[added]]{point}[[/added]][[/done]]'
+            task.finish_period = 'PM'
+            await db.commit()
+        self.data = {'pm_continuation': [{'task_id': str(self.task_id), 'title': point, 'status': 'TODO'}]}
+
+        jobs = await self.claim()
+
+        self.assertEqual([(job['kind'], job['snapshot']['title']) for job in jobs], [('continuation', heading)])
+        async with self.sessions() as db:
+            report = await db.scalar(select(M2ReportingPointsReport))
+            self.assertEqual(report.data['pm_continuation'][0]['title'], point)
+
     async def test_delivery_comment_does_not_confirm_delivery_and_survives_yes(self):
         self.data = {'delivery': [{'task_id': str(self.task_id), 'title': 'System task', 'status': 'TODO'}]}
         qid = uuid.UUID((await self.claim())[0]['id'])

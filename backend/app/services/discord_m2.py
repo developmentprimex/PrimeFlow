@@ -9,7 +9,9 @@ from app.services.daily_realization_explanation import reason_requires_comment
 from app.services.daily_m2_continuation import validate_pm_explanation
 from app.services.primeflow_report import report_timezone
 from app.services.discord_task_status import is_wfe
+from app.services.note_markup import parse_marked_note_content
 from app.services.task_pause import is_paused_report_task
+from app.services.task_title_rules import normalize_email_task_title, task_title_heading
 
 KINDS = {"unfinished": "Detyrë AM / 08:00 / Deadline e pakryer",
          "postponed": "Pse u shty detyra?", "progress": "Progresi me GA / F / personalisht",
@@ -27,6 +29,11 @@ def context_key(kind: str, row: dict) -> str:
     # Dates bind a reply to the actual postponement, not a later move.
     fields = ("task_id", "postponement_kind", "old_start_date", "old_due_date", "start_date", "due_date", "last_move_at") if kind == "postponed" else ("task_id",)
     return hashlib.sha256(json.dumps([kind, *[row.get(field) for field in fields]], default=str).encode()).hexdigest()
+
+
+def continuation_title(title: str | None, *, is_system_task: bool = False) -> str:
+    heading = task_title_heading(parse_marked_note_content(title).text)
+    return normalize_email_task_title(heading, is_system_task=is_system_task) or "-"
 
 
 def question_rows(data: dict) -> list[tuple[str, dict]]:
