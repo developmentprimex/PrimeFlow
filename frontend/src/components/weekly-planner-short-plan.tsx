@@ -44,6 +44,7 @@ type ShortTask = {
     products_by_day?: Record<string, [number, number]> | null
     planner_products?: Record<string, ProductMetrics & { department_name: string; project_type?: string | null }>
     user_id: string | null; name: string | null; task_id: string; due_date: string | null; status: string
+    completed_day?: string | null
     created_at?: string | null; is_system?: boolean
     urgent?: boolean; automatic?: boolean; eight_am?: boolean; is_deadline_important?: boolean; deadline_slot?: SlotRange | null
     one_h_marker?: Task["one_h_marker"]; one_h_marker_by_ga?: boolean; one_h_marker_comment?: string | null
@@ -211,6 +212,8 @@ function arrangeWeek(week: string, cards: ShortTask[], roster: UserLookup[], dep
   const manual = new Map<string, { column: string; range: SlotRange; entry: PlacedTask }[]>()
   for (const task of cards) {
     for (const assignment of task.assignments) {
+      const completedDay = assignment.completed_day
+      if (completedDay && completedDay < week) continue
       const planned: SlotRange = task.placement?.overrides[assignmentKey(assignment)] ?? assignment.deadline_slot ?? { day: week, period: "am" }
       const owner = assignment.user_id
       const range = owner ? avoidLeave(planned, slots, (slot) => leaveCells.has(meetingCell(slot.day, slot.period, owner))) : planned
@@ -238,9 +241,11 @@ function arrangeWeek(week: string, cards: ShortTask[], roster: UserLookup[], dep
     const rows: DayRow[] = days.map((date) => {
       const row: DayRow = { day: date, periods: { am: new Map(), pm: new Map() } }
       for (const item of manual.get(department) ?? []) {
+        const assignment = item.entry.assignments[0]
+        if (assignment.completed_day && date > assignment.completed_day) continue
         for (const period of periods) {
           if (!slotIsIncluded(item.range, { day: date, period })) continue
-          const key = assignmentKey(item.entry.assignments[0])
+          const key = assignmentKey(assignment)
           const firstDay = firstDayByAssignment.get(key) ?? date
           firstDayByAssignment.set(key, firstDay)
           const entry = { ...item.entry, repeated: !item.entry.task.is_note && date > firstDay }
@@ -1383,14 +1388,6 @@ export function WeeklyPlannerShortPlan({ week, externalMeetings, pxJavNotes, onP
           </Button>}
         </div>
       </div>
-      {!readOnly && <p className="text-sm text-muted-foreground">
-        Pa orar në Short, detyrat 08:00 dhe DEADLINE shfaqen në ditën e afatit dhe kalojnë të hënën AM në javët pasuese derisa të mbyllen.
-        Detyrat e tjera pa orar shfaqen të hënën AM.
-        Tërhiq “Shto interval” për një vendosje tjetër dhe zgjate nga këndi blu.
-      </p>}
-      {confirmations && <p className="text-sm text-muted-foreground">
-        Konfirmo secilin departament veçmas. Intervalet e departamenteve të konfirmuara shfaqen në Weekly Planner me etiketën “Nga Short”.
-      </p>}
       {loading && <p role="status" className="text-sm text-muted-foreground">Duke ngarkuar planin…</p>}
       {failed && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
         Plani nuk u ngarkua.<Button type="button" size="sm" variant="outline" onClick={() => setRevision((value) => value + 1)}>Provo përsëri</Button>

@@ -92,6 +92,18 @@ type CommonViewTasks = {
 }
 
 const dateFormat = new Intl.DateTimeFormat("sq-AL", { dateStyle: "medium", timeZone: "UTC" })
+const weekNavButtonClass = "h-auto flex-col gap-0.5 px-2 py-1.5"
+const weekNavDateClass = "text-xs font-normal tabular-nums text-muted-foreground"
+
+function formatShortDate(date: string) {
+  const [, month, day] = date.split("-")
+  return `${day}.${month}`
+}
+
+function formatShortWeek(week: string) {
+  return `${formatShortDate(week)}–${formatShortDate(shiftDate(week, 4))}`
+}
+
 const timestampFormat = new Intl.DateTimeFormat("sq-AL", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Budapest" })
 const commentTimestampFormat = new Intl.DateTimeFormat("sq-AL", {
   day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Europe/Budapest",
@@ -1186,6 +1198,8 @@ function WeeklyPlannerShort() {
   const requestedTab = searchParams.get("tab")
   const tab = requestedTab ?? (legacyPlanLink ? "plan" : "agenda")
   const week = requestedWeek ?? defaultShortWeek()
+  const previousWeek = shiftDate(week, -7)
+  const nextWeek = shiftDate(week, 7)
   const thursday = shiftDate(week, -4)
   const month = calendarMonth ?? thursday.slice(0, 7)
   const monthStart = `${month}-01`
@@ -1212,13 +1226,21 @@ function WeeklyPlannerShort() {
     <section className="@container min-w-0 space-y-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-semibold">Weekly Planner Short</h1>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => setWeek(shiftDate(week, -7))}>Java e kaluar</Button>
-          <Button type="button" variant="outline" size="sm" aria-label="Zgjidh të enjten e planifikimit"
-            aria-haspopup="dialog" onClick={() => setCalendarMonth(thursday.slice(0, 7))}>
-            Enjte, {thursday.split("-").reverse().join(".")}
+        <div className="grid max-w-full grid-cols-3 gap-2">
+          <Button variant="outline" size="sm" className={weekNavButtonClass} onClick={() => setWeek(previousWeek)}>
+            <span>Java e kaluar</span>
+            <span className={weekNavDateClass}>{formatShortWeek(previousWeek)}</span>
           </Button>
-          <Button variant="outline" size="sm" onClick={() => setWeek(shiftDate(week, 7))}>Java tjetër</Button>
+          <Button type="button" variant="outline" size="sm"
+            className={`${weekNavButtonClass} whitespace-normal border-sky-300 bg-sky-50 text-sky-950 hover:bg-sky-100 hover:text-sky-950 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-100 dark:hover:bg-sky-900 dark:hover:text-sky-100`}
+            aria-haspopup="dialog" onClick={() => setCalendarMonth(thursday.slice(0, 7))}>
+            <span className="text-xs font-normal">Takimi · Enjte, {formatShortDate(thursday)}</span>
+            <span className="font-semibold tabular-nums">Plani · {formatShortWeek(week)}</span>
+          </Button>
+          <Button variant="outline" size="sm" className={weekNavButtonClass} onClick={() => setWeek(nextWeek)}>
+            <span>Java tjetër</span>
+            <span className={weekNavDateClass}>{formatShortWeek(nextWeek)}</span>
+          </Button>
         </div>
       </header>
       <Dialog open={calendarMonth !== null} onOpenChange={(open) => { if (!open) setCalendarMonth(null) }}>
@@ -1249,13 +1271,10 @@ function WeeklyPlannerShort() {
         </DialogContent>
       </Dialog>
       <Tabs value={tab === "plan" ? "plan" : "agenda"} onValueChange={setTab} className="min-w-0 gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <TabsList aria-label="Pamjet e Weekly Planner Short">
-            <TabsTrigger value="agenda">Pyetjet dhe vendimet</TabsTrigger>
-            <TabsTrigger value="plan">Plani i javës</TabsTrigger>
-          </TabsList>
-          <p className="text-sm text-muted-foreground">Java pas së enjtes · {dateFormat.format(dateObject(week))} – {dateFormat.format(dateObject(shiftDate(week, 4)))}</p>
-        </div>
+        <TabsList aria-label="Pamjet e Weekly Planner Short">
+          <TabsTrigger value="agenda">Pyetjet dhe vendimet</TabsTrigger>
+          <TabsTrigger value="plan">Plani i javës</TabsTrigger>
+        </TabsList>
         <WeekContent key={week} week={week} apiFetch={apiFetch} user={user} />
       </Tabs>
     </section>

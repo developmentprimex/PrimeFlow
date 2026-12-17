@@ -1503,6 +1503,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   gjetjeve, PX Notes, diktimi i detyrave dhe raportet kanë rrjedhat e tyre.
   Çdo përdorues i autentikuar mund ta lexojë kolonën dhe të komentojë.
   Skedat “Pyetjet dhe vendimet” dhe “Plani i javës” përdorin të njëjtën javë.
+  Për detyrat e kryera me datë mbylljeje, intervalet shfaqen deri në atë ditë
+  përfshirë. Intervalet e ruajtura mbeten në plan. Kontrollo ekranin, Print,
+  Excel, PNG, parapamjen dhe intervalet “Nga Short” në Weekly Planner.
   Lidhjet nga Mira dhe Discord hapin pyetjet. “Hap planin” nga PX JAV, lidhjet
   nga Weekly Planner dhe kthimi nga PX Notes hapin skedën e planit.
   Filtri “Departamenti” në krye kufizon tabelën dhe listën e personave

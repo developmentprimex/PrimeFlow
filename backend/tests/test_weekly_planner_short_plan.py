@@ -522,6 +522,39 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             await confirm_week(week, db, user)
             self.assertEqual(await short_slots(preview=False), expected)
 
+    async def test_short_intervals_end_on_the_local_completion_day(self):
+        week = date(2026, 12, 14)
+        tuesday = week + timedelta(days=1)
+        friday = week + timedelta(days=4)
+        zone = ZoneInfo(settings.APP_TIMEZONE)
+        async with self.sessions() as db:
+            user = await db.get(User, self.uid)
+            task = Task(title="Detyrë e planifikuar", assigned_to=self.uid, department_id=self.did,
+                        start_date=datetime(2026, 12, 14, 8, tzinfo=zone),
+                        due_date=datetime(2026, 12, 18, 17, tzinfo=zone))
+            db.add(task)
+            await db.commit()
+            await place_task(week, task.id, PlaceTaskInput(day=week, period="am", user_id=self.uid), db, user)
+            await move_assignment(week, "task", task.id, MoveAssignment(
+                task_id=task.id, user_id=self.uid, day=week, period="am",
+                through=Slot(day=friday, period="pm"),
+            ), db, user)
+            await confirm_week(week, db, user)
+
+            task.status = "DONE"
+            task.completed_at = datetime.combine(tuesday, datetime.min.time(), zone).astimezone(timezone.utc)
+            await db.commit()
+
+            card, = await get_plan(week, db, user)
+            self.assertEqual(card.assignments[0].completed_day, tuesday)
+            self.assertEqual(card.placement.overrides[f"{task.id}:{self.uid}"].through, Slot(day=friday, period="pm"))
+
+            expected = {(day, period) for day in (week, tuesday) for period in ("am", "pm")}
+            for preview in (False, True):
+                assignments = await saved_assignments_by_user_day(db, week, {self.uid}, include_draft=preview)
+                self.assertEqual({(day, entry.period) for (_, day), entries in assignments.items()
+                                  for entry in entries if entry.task_id == task.id}, expected)
+
     async def test_cell_note_is_visible_in_px_notes_and_convertible_after_rescheduling(self):
         week = date(2026, 12, 14)
         first = Slot(day=week + timedelta(days=1), period="pm")
