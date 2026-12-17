@@ -144,6 +144,21 @@ class VoiceProviderTests(unittest.IsolatedAsyncioTestCase):
             data=call.call_args.kwargs['data'];self.assertEqual(data['model'],'gpt-transcribe')
             self.assertIn('shqip',data['prompt']);self.assertNotIn('language',data)
 
+    async def test_soniox_transcribes_discord_audio_and_falls_back_once_on_failure(self):
+        soniox = AsyncMock(side_effect=[{'text': 'Po, e kryjmë.'}, ValueError('meeting_provider_failed')])
+        openai = AsyncMock(return_value={'text': 'E kryjmë sot.'})
+        audio = wav(b'\x20\x10\x20\x10' * 4800)
+        with patch.object(settings, 'SONIOX_API_KEY', 'soniox-test'), \
+                patch.object(provider.soniox_transcription, 'transcribe', soniox), \
+                patch.object(provider, 'request', openai):
+            self.assertEqual(await provider.transcribe_segment(audio, use_soniox=True), 'Po, e kryjmë.')
+            openai.assert_not_awaited()
+            self.assertEqual(await provider.transcribe_segment(audio, use_soniox=True), 'E kryjmë sot.')
+        self.assertEqual(soniox.await_args.args, (audio,))
+        self.assertEqual(soniox.await_args.kwargs['language_hint'], 'sq')
+        self.assertEqual(openai.await_count, 1)
+        self.assertLess(provider.SONIOX_SEGMENT_TIMEOUT + provider.TRANSCRIBE_TIMEOUT + 10, 90)
+
     async def test_summary_is_text_only_and_retains_speaker_references(self):
         response={'output':[{'type':'message','content':[{'type':'output_text','text':'Vendimet\nKontrollo.'}]}]}
         with patch.object(provider,'request',AsyncMock(return_value=response)) as call:

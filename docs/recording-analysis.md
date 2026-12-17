@@ -295,7 +295,9 @@ Set `SONIOX_API_KEY` in the backend worker environment and restart the recording
 
 Soniox receives each existing audio segment through its private Files API. The worker polls the asynchronous job, reads its transcript, and attempts to delete the job and uploaded audio. The project’s existing segment boundaries still drive citations and playback. To transcribe an older recording again, use the existing reprocessing action.
 
-For live Discord Mira Host sessions, set `MIRA_HOST_SONIOX_ENABLED=true` alongside `SONIOX_API_KEY` in the Discord bot environment and restart that bot. The key also needs **Speech-to-text, real-time** permission. Soniox `stt-rt-v6` transcribes speech and OpenAI Realtime generates Mira’s spoken answer and calls the existing tools. If the Soniox connection fails, that voice session switches its audio input back to OpenAI. The separate Discord recorder continues to use its own transcription configuration.
+The same backend `SONIOX_API_KEY` activates `stt-async-v6` for the scheduled Discord Mira 1H recorder and Mira Zhvillim. Each segment retains its Discord speaker and playback interval. If Soniox fails, the backend makes one OpenAI attempt within the upload deadline.
+
+For live Discord Mira Host sessions, set `MIRA_HOST_SONIOX_ENABLED=true` alongside `SONIOX_API_KEY` in the Discord bot environment and restart that bot. The key also needs **Speech-to-text, real-time** permission. Soniox `stt-rt-v6` transcribes speech and OpenAI Realtime generates Mira’s spoken answer and calls the existing tools. If the Soniox connection fails, that voice session switches its audio input back to OpenAI.
 
 ## Quality changes (2026-10-20)
 

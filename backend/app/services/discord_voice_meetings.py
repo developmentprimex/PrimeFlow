@@ -256,6 +256,10 @@ async def store_note(db, row, user):
     row.saved_note_id, row.saved_at, row.status = note.id, now(), 'SAVED'
 
 
+def uses_soniox_transcription(row):
+    return row.recorder == 'ai_agent' or (row.recorder == 'primary' and row.request_id.startswith('auto1h-'))
+
+
 async def receive_segment(db, session_id, payload, audio):
     from app.services import discord_voice_openai as provider
     provider.validate_wav(audio)
@@ -284,7 +288,7 @@ async def receive_segment(db, session_id, payload, audio):
     lease=uuid.uuid4();segment.lease_token=lease;segment.lease_until=now()+timedelta(seconds=120)
     await db.commit()
     try:
-        transcript=await provider.transcribe_segment(audio);error=None
+        transcript=await provider.transcribe_segment(audio, use_soniox=uses_soniox_transcription(row));error=None
     except ValueError as exc:
         # Keep OpenAI's HTTP status (e.g. transcription_failed:429) for Mira diagnostics.
         status=getattr(exc,'status',None)
