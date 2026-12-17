@@ -401,9 +401,10 @@ class MiraHost:
             # Each attempt has its own process; events of an earlier one are ignored by on_worker.
             process = HostProcess(lambda message, number=attempt: self.on_worker(session, message, number))
             session["process"] = process
+            soniox = {"soniox_api_key": settings.SONIOX_API_KEY} if settings.MIRA_HOST_SONIOX_ENABLED and settings.SONIOX_API_KEY else {}
             await process.start(guild_id=str(guild.id), channel_id=str(voice.id), token=settings.MIRA_HOST_BOT_TOKEN,
                                 client_secret=started["client_secret"], model=started["model"], toolsets=started.get("toolsets", {}),
-                                instructions_by_phase=started.get("instructions_by_phase", {}))
+                                instructions_by_phase=started.get("instructions_by_phase", {}), **soniox)
             waiters = [asyncio.create_task(session["ready"].wait()), asyncio.create_task(session["failed"].wait()),
                        asyncio.create_task(session["closed"].wait())]
             await asyncio.wait(waiters, timeout=70, return_when=asyncio.FIRST_COMPLETED)
@@ -932,6 +933,8 @@ class MiraHost:
                     session["turn_started"] += datetime.now(tz()) - max(since, session["turn_started"])
         elif kind == "proposal_played":
             session.setdefault("proposal_acks", {})[message.get("token")] = message.get("played_at")
+        elif kind == "log" and message.get("event") == "soniox_live_fallback":
+            log.warning("MIRA_HOST Soniox live transcription fell back to OpenAI: %s", message.get("code"))
         elif kind in ("interrupted", "process_exit", "stopped"):
             if kind == "interrupted":
                 session["reason"] = f"interrupted:{message.get('reason')}"[:100]

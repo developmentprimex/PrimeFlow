@@ -6,6 +6,8 @@ import wave
 from datetime import date
 from unittest.mock import AsyncMock, patch
 
+import httpx
+
 
 def wav_bytes(samples):
     audio = io.BytesIO()
@@ -31,6 +33,54 @@ def action(**overrides):
 
 
 class RecordingAnalysisProviderTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        from app.config import settings
+
+        key = patch.object(settings, 'SONIOX_API_KEY', None)
+        key.start()
+        self.addCleanup(key.stop)
+
+    async def test_soniox_transcribes_albanian_and_cleans_up_remote_resources(self):
+        from app.services import recording_analysis_provider as provider, soniox_transcription
+
+        file_id = '84c32fc6-4fb5-4e7a-b656-b5ec70493753'
+        job_id = '19b6d61d-02db-4c25-bc71-b4094dc310c8'
+        calls = []
+        audio = wav_bytes(tone(3, 8000))
+
+        def respond(request):
+            self.assertEqual(request.headers['Authorization'], 'Bearer test-key')
+            calls.append((request.method, request.url.path))
+            if request.url.path == '/v1/files':
+                self.assertIn(audio, request.content)
+                return httpx.Response(201, json={'id': file_id})
+            if request.url.path == '/v1/transcriptions':
+                options = json.loads(request.content)
+                self.assertEqual(options['model'], 'stt-async-v6')
+                self.assertEqual(options['file_id'], file_id)
+                self.assertEqual(options['language_hints'], ['sq'])
+                self.assertIn('PrimeFlow', options['context'])
+                return httpx.Response(201, json={'id': job_id, 'status': 'queued'})
+            if request.method == 'DELETE':
+                return httpx.Response(204)
+            if request.url.path.endswith('/transcript'):
+                return httpx.Response(200, json={'text': 'Po, e kryjmë sot.'})
+            return httpx.Response(200, json={'status': 'completed'})
+
+        client = httpx.AsyncClient(base_url=soniox_transcription.BASE_URL,
+            headers={'Authorization': 'Bearer test-key'}, transport=httpx.MockTransport(respond))
+        with patch.object(provider.settings, 'SONIOX_API_KEY', 'test-key'), \
+                patch.object(soniox_transcription.httpx, 'AsyncClient', return_value=client), \
+                patch.object(soniox_transcription, 'POLL_INTERVAL', 0), \
+                patch.object(provider, 'request', new=AsyncMock()) as openai:
+            self.assertEqual(await provider.transcribe(audio, 'sq', vocabulary=['PrimeFlow']), 'Po, e kryjmë sot.')
+        openai.assert_not_awaited()
+        self.assertEqual(calls, [
+            ('POST', '/v1/files'), ('POST', '/v1/transcriptions'),
+            ('GET', f'/v1/transcriptions/{job_id}'), ('GET', f'/v1/transcriptions/{job_id}/transcript'),
+            ('DELETE', f'/v1/transcriptions/{job_id}'), ('DELETE', f'/v1/files/{file_id}'),
+        ])
+
     async def test_transcript_review_uses_both_listens_and_context_without_accepting_a_summary(self):
         from app.services.recording_analysis_provider import refine_transcript
 

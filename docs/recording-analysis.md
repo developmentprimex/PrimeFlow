@@ -289,6 +289,14 @@ frontend/src/components/meeting-recordings/analysis-panel.tsx
 frontend/tests/browser/recording-analysis.spec.ts
 ```
 
+## Soniox transcription for recordings
+
+Set `SONIOX_API_KEY` in the backend worker environment and restart the recording analysis worker. The key needs **Speech-to-text, async → Write** and **Files → Write** in the Soniox project. The worker uses `stt-async-v6` for new transcription requests, including the second listen. If the key is absent, the worker uses the configured OpenAI transcription model.
+
+Soniox receives each existing audio segment through its private Files API. The worker polls the asynchronous job, reads its transcript, and attempts to delete the job and uploaded audio. The project’s existing segment boundaries still drive citations and playback. To transcribe an older recording again, use the existing reprocessing action.
+
+For live Discord Mira Host sessions, set `MIRA_HOST_SONIOX_ENABLED=true` alongside `SONIOX_API_KEY` in the Discord bot environment and restart that bot. The key also needs **Speech-to-text, real-time** permission. Soniox `stt-rt-v6` transcribes speech and OpenAI Realtime generates Mira’s spoken answer and calls the existing tools. If the Soniox connection fails, that voice session switches its audio input back to OpenAI. The separate Discord recorder continues to use its own transcription configuration.
+
 ## Quality changes (2026-10-20)
 
 - Transcription uses `RECORDING_TRANSCRIBE_MODEL` (default `gpt-transcribe`) for every

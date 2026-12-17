@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     RECORDING_TIMING_MODEL_CACHE: str = "private-data/alignment-pilot/model-cache"
     RECORDING_ANALYSIS_MODEL: str = "gpt-6-luna"
     RECORDING_TRANSCRIBE_MODEL: str = "gpt-transcribe"
+    # When configured, recorded audio is transcribed by Soniox instead.
+    SONIOX_API_KEY: str | None = None
     # Sends the chosen language code to the transcription API; disable if a model rejects it.
     RECORDING_TRANSCRIBE_LANGUAGE_HINT: bool = True
     # Product and client terms added to transcription prompts, next to staff and department names.
@@ -206,6 +208,7 @@ class Settings(BaseSettings):
     # Dedicated roles fail closed; they never borrow the general AI credential.
     MIRA_NOTES_OPENAI_API_KEY: str | None = None
     MIRA_HOST_OPENAI_API_KEY: str | None = None
+    MIRA_HOST_SONIOX_ENABLED: bool = False
     KUJTESA_OPENAI_API_KEY: str | None = None
     VOICE_ASSISTANT_MODEL: str = "gpt-realtime-2.1"
     VOICE_ASSISTANT_VOICE: str = "marin"
