@@ -44,7 +44,7 @@ class CredentialIsolationTests(unittest.IsolatedAsyncioTestCase):
             seen.append(request.headers['Authorization'])
             body = {'text': 'Po.'} if request.url.path.endswith('transcriptions') else answer('{"operations": []}')
             return httpx.Response(200, json=body)
-        with self.provider(transport):
+        with self.provider(transport, SONIOX_API_KEY=None):
             self.assertEqual(await notes.transcribe_segment(wav()), 'Po.')
             self.assertEqual(await notes.extract_memory_operations('Staff', [{'text': 'Po.'}],
                 meeting_date=date(2026, 10, 29), memory={'items': []}), [])

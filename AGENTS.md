@@ -31,6 +31,13 @@ Për ndryshime funksionale ose vizuale në aplikacion, lexo pjesën përkatëse 
 
 - Identifiko kategorinë e ndryshimit dhe faqet, API-të, raportet dhe eksportet që
   e përdorin të njëjtën të dhënë ose sjellje. Verifiko varësitë në kodin aktual.
+- Para implementimit, kërko edhe variantet e të njëjtit funksion që kanë kod ose
+  konfigurim të veçantë. Përfshi botët, mënyrat e nisjes dhe proceset në sfond
+  kur lidhen me kërkesën. Emërtoji dhe pyet për shtrirjen sapo t'i verifikosh,
+  edhe kur ndryshimi në njërin variant nuk përhapet te të tjerët. Për një model
+  transkriptimi në Discord, kontrollo veçmas Mira Host, Mira 1H, Mira Zhvillim,
+  `/takimi`, Mira Javor Short dhe Mira Takime Interne. Kontrollo edhe
+  Regjistrimet dhe Mira Desktop kur kërkesa mbulon transkriptimin e takimeve.
 - Për çdo ndryshim funksional ose vizual në aplikacion, njofto përdoruesin për
   faqet dhe raportet e tjera të prekura, pasi të verifikosh lidhjet në kod dhe
   para përgjigjes përfundimtare. Kjo vlen edhe për ngjyra, CSS, filtra, etiketa

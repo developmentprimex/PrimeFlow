@@ -200,7 +200,7 @@ def validate_wav(data):
     except (wave.Error, EOFError):raise ValueError('invalid_audio_format') from None
 
 
-async def transcribe_segment(wav, *, use_soniox: bool = False):
+async def transcribe_segment(wav):
     pcm=validate_wav(wav)
     if not any(pcm): return ''
     # Discord may end a speaker stream after a single 20 ms packet. The
@@ -215,7 +215,7 @@ async def transcribe_segment(wav, *, use_soniox: bool = False):
     prompt = await mira_prompts.text('transcription')
     openai_payload = {'data': {'model': settings.DISCORD_MEETING_TRANSCRIBE_MODEL, 'prompt': prompt},
                       'files': {'file': ('meeting.wav', wav, 'audio/wav')}}
-    if use_soniox and settings.SONIOX_API_KEY:
+    if settings.SONIOX_API_KEY:
         try:
             body = await soniox_transcription.transcribe(wav, api_key=settings.SONIOX_API_KEY,
                 context=prompt, language_hint='sq', timeout=SONIOX_SEGMENT_TIMEOUT)

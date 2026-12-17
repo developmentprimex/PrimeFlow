@@ -15,6 +15,9 @@ def wav(pcm=b'\x20\x10\x20\x10'*480):
     return f.getvalue()
 
 class VoiceProviderTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.enterContext(patch.object(settings, 'SONIOX_API_KEY', None))
+
     async def test_quick_summary_has_five_sections_and_keeps_empty_decisions(self):
         from datetime import datetime, timezone
         quick = dict.fromkeys(provider.QUICK_SECTIONS, [])
@@ -151,9 +154,9 @@ class VoiceProviderTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(settings, 'SONIOX_API_KEY', 'soniox-test'), \
                 patch.object(provider.soniox_transcription, 'transcribe', soniox), \
                 patch.object(provider, 'request', openai):
-            self.assertEqual(await provider.transcribe_segment(audio, use_soniox=True), 'Po, e kryjmë.')
+            self.assertEqual(await provider.transcribe_segment(audio), 'Po, e kryjmë.')
             openai.assert_not_awaited()
-            self.assertEqual(await provider.transcribe_segment(audio, use_soniox=True), 'E kryjmë sot.')
+            self.assertEqual(await provider.transcribe_segment(audio), 'E kryjmë sot.')
         self.assertEqual(soniox.await_args.args, (audio,))
         self.assertEqual(soniox.await_args.kwargs['language_hint'], 'sq')
         self.assertEqual(openai.await_count, 1)
