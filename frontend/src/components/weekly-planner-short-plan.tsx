@@ -554,7 +554,7 @@ function ShortCard({ entry, products, busy, onRemove, showOwner = false,
     : weeklyPlannerStatusClasses(status)
   return (
     <li className={cn("relative min-w-0 rounded border px-1.5 py-0.5 text-xs", color, moveTarget && "cursor-grab",
-      entry.repeated && "[&_.short-task-text]:text-[#9ca3af]! [&_span]:text-[#9ca3af]!")}
+      entry.repeated && "text-[#9ca3af]! [&_*]:text-[#9ca3af]! [&_[data-task-marker-id]]:grayscale")}
       draggable={Boolean(moveTarget) && !busy}
       onDragStart={(event) => {
         if (!moveTarget || busy) { event.preventDefault(); return }
@@ -565,7 +565,7 @@ function ShortCard({ entry, products, busy, onRemove, showOwner = false,
       onDragEnd={onDragEnd}>
       <div className="space-y-0.5">
         <div className="flex items-start justify-between gap-1">
-          <Link draggable={false} className="short-task-text min-w-0 text-sm font-bold leading-tight [overflow-wrap:anywhere] hover:underline" title={heading}
+          <Link draggable={false} className="min-w-0 text-sm font-bold leading-tight [overflow-wrap:anywhere] hover:underline" title={heading}
             href={isPxNote ? noteHref : task.is_note ? `/next-week-plan#ga-note-content-${task.reference_id}` : `/tasks/${taskId}`}>
             {task.is_note && isEmailNoteText(heading) ? <EmailNoteTitle title={heading} kind={emailNoteTitleKind(heading)} /> : heading}
             {isPxNote && noteSchedule && <span className="ml-1 text-xs font-normal">· {noteSchedule}</span>}
@@ -583,7 +583,7 @@ function ShortCard({ entry, products, busy, onRemove, showOwner = false,
           </Link>}
           {flags.map(([enabled, label, style]) => enabled && <span key={label}
             className={cn("rounded-full border px-1 text-[10px] font-medium", style)}>{label}</span>)}
-          {products && <span className="short-task-text whitespace-nowrap rounded bg-black/10 px-1.5 py-0.5 text-xs font-semibold tabular-nums">{products}</span>}
+          {products && <span className="whitespace-nowrap rounded bg-black/10 px-1.5 py-0.5 text-xs font-semibold tabular-nums">{products}</span>}
           <TaskOneHMarkerEditor taskId={task.is_note ? undefined : taskId}
             noteId={task.is_note ? task.reference_id : undefined} noteSource={isPxNote ? "ga-notes" : "plan-notes"}
             marker={markerAssignment?.one_h_marker} markerByGa={markerAssignment?.one_h_marker_by_ga}
@@ -670,7 +670,7 @@ function ShortCard({ entry, products, busy, onRemove, showOwner = false,
             <li key={assignmentKey(entry)} className="flex flex-wrap gap-x-1.5">
               {showOwner && (entry.task_id === taskId ? <span>{entry.name ?? "Pa përgjegjës"}</span>
                 : <Link className="underline underline-offset-2" href={`/tasks/${entry.task_id}`}>{entry.name ?? "Pa përgjegjës"}</Link>)}
-              <span className="short-task-text">{entry.due_date ? `Afati ${dateFormat.format(new Date(entry.due_date))}` : "Pa afat"}</span>
+              <span>{entry.due_date ? `Afati ${dateFormat.format(new Date(entry.due_date))}` : "Pa afat"}</span>
               {task.is_note
                 ? <span>· {isPxNote ? "PX Notes" : "PX JAV"}</span>
                 : <span className="sr-only">{statusLabels[displayedStatus] ?? displayedStatus}</span>}
@@ -690,7 +690,7 @@ function ShortCard({ entry, products, busy, onRemove, showOwner = false,
             onDragStart({ ...moveTarget, fill: true })
           }}
           onDragEnd={(event) => { event.stopPropagation(); onDragEnd() }}>
-          <span className="size-2.5 rounded-[1px] border border-white bg-blue-700" />
+          <span className={cn("size-2.5 rounded-[1px] border border-white", entry.repeated ? "bg-[#9ca3af]" : "bg-blue-700")} />
         </span>
       )}
     </li>

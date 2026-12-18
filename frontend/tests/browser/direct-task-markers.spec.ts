@@ -861,8 +861,8 @@ test("Weekly Planner Short shows daily project quantities per owner and falls ba
 
 test("Weekly Planner Short shades later days per owner in the table and outputs", async ({ page }) => {
   await fixture(page)
-  const week = "2026-12-14"
-  const tuesday = "2026-12-15"
+  const week = "2026-12-21"
+  const tuesday = "2026-12-22"
   const task_id = taskIds[0]
   const title = "Repeated catalog check"
   await page.route(`**/api/weekly-planner-short/${week}`, route =>
@@ -881,9 +881,19 @@ test("Weekly Planner Short shades later days per owner in the table and outputs"
   await page.goto(`/weekly-planner-short?tab=plan&week=${week}`)
   const tasks = page.getByRole("link", { name: title, exact: true })
   await expect(tasks).toHaveCount(4)
-  for (const [index, opacity] of ["1", "1", "0.7", "1"].entries()) {
-    await expect(tasks.nth(index)).toHaveCSS("opacity", opacity)
+  const muted = "rgb(156, 163, 175)"
+  for (const index of [0, 1, 3]) {
+    await expect(tasks.nth(index)).not.toHaveCSS("color", muted)
   }
+  await expect(tasks.nth(2)).toHaveCSS("color", muted)
+  const repeated = tasks.nth(2).locator("xpath=ancestor::li[1]")
+  for (const name of ["Ndrysho llojin e detyrës", "Cakto edhe te një person tjetër", "Shto interval", "Hiqe nga kjo qelizë"]) {
+    const control = repeated.getByRole("button", { name: `${name}: ${title}` })
+    await expect(control).toBeEnabled()
+    await expect(control).toHaveCSS("color", muted)
+  }
+  await expect(repeated.locator("[data-task-marker-id]")).toHaveCSS("filter", "grayscale(1)")
+  await expect(repeated.getByRole("button", { name: `Shto interval: ${title}` }).locator("svg")).toHaveCSS("color", muted)
 
   await page.evaluate(() => {
     window.open = () => {
@@ -905,7 +915,7 @@ test("Weekly Planner Short shades later days per owner in the table and outputs"
   await page.getByRole("button", { name: "Print", exact: true }).click()
   const printed = page.frameLocator('iframe[title="Short print fixture"]').locator("td p").filter({ hasText: title })
   await expect(printed).toHaveCount(4)
-  for (const [index, color] of ["rgb(0, 0, 0)", "rgb(0, 0, 0)", "rgb(82, 82, 91)", "rgb(0, 0, 0)"].entries()) {
+  for (const [index, color] of ["rgb(0, 0, 0)", "rgb(0, 0, 0)", muted, "rgb(0, 0, 0)"].entries()) {
     await expect(printed.nth(index)).toHaveCSS("color", color)
   }
 
@@ -915,12 +925,12 @@ test("Weekly Planner Short shades later days per owner in the table and outputs"
   ])
   const rows = excel.postDataJSON().sections[0].rows as { cells: { text: string; text_color?: string }[][] }[]
   const exported = rows.flatMap(row => row.cells.flat()).filter(item => item.text.includes(title))
-  expect(exported.map(item => item.text_color)).toEqual([undefined, undefined, "52525B", undefined])
+  expect(exported.map(item => item.text_color)).toEqual([undefined, undefined, "9CA3AF", undefined])
 
   await page.getByRole("combobox", { name: "Departamenti" }).click()
   await page.getByRole("option", { name: department.name, exact: true }).click()
   await page.getByRole("button", { name: "PNG", exact: true }).click()
-  await expect(page.locator("body")).toHaveAttribute("data-short-png-task-colors", "#111827,#111827,#52525b,#111827")
+  await expect(page.locator("body")).toHaveAttribute("data-short-png-task-colors", "#111827,#111827,#9ca3af,#111827")
 })
 
 test("Common View Short filters both workweeks and the weekly print", async ({ page }) => {
