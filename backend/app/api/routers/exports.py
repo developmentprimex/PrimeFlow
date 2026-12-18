@@ -4241,6 +4241,17 @@ async def export_checklist_xlsx(
         "!!! SELLING POINT 1: 5 JAHRE GARANTIE (FIKSE)",
         "!!! TO SELLING POINTS & BESONDERE MERKMALE - WE SHOULD CREATE SAME DESCRIPTIONS FOR PRODUCTS THAT ARE IDENTICAL EXCEPT FOR COLOR.",
     ]
+    if format == "mst" and include_mst_original:
+        otto_rule = next(
+            (
+                item.description
+                for item in items
+                if item.title == "RREGULLA" and item.keyword == "OTTO PRODUKT CODE"
+            ),
+            None,
+        )
+        if otto_rule:
+            mst_intro_lines.append(_strip_checklist_inline_style(otto_rule))
 
     assignee_initials: dict[uuid.UUID, str] = {}
     if format == "mst" and items:

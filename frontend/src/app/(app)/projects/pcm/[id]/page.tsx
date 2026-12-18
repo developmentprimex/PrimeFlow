@@ -321,8 +321,12 @@ function normalizeMstChecklistRows(rows: MstChecklistRow[]): MstChecklistRow[] {
     shembull: row.shembull || "",
     kategoria: row.kategoria || "",
     original: row.original || "",
-    incl: row.incl || "DV, DM",
+    incl: row.incl ?? "DV, DM",
   }))
+}
+
+function isMstOttoRule(item: ChecklistItem) {
+  return item.title === "RREGULLA" && item.keyword === "OTTO PRODUKT CODE"
 }
 
 function checklistItemsToMstTemplateRows(items: ChecklistItem[]): MstChecklistRow[] {
@@ -340,7 +344,7 @@ function checklistItemsToMstTemplateRows(items: ChecklistItem[]): MstChecklistRo
         pershkrimi: item.description || "",
         kategoria: item.category || "",
         original: item.original || "",
-        incl: item.owner || "DV, DM",
+        incl: item.owner || (isMstOttoRule(item) ? "" : "DV, DM"),
       }))
   )
 }
@@ -5535,6 +5539,7 @@ export default function PcmProjectPage() {
     const activeMstChecklistItems = isMstTemplateEditor
       ? (mstTemplateChecklist?.items || []).filter((item) => item.item_type === "CHECKBOX" && item.path && item.title)
       : mstChecklistItems
+    const mstOttoRule = !isTtProject && activeMstChecklistItems.find(isMstOttoRule)
 
     const mstChecklistRows = activeMstChecklistItems
       .map((item, index) => {
@@ -7080,6 +7085,7 @@ export default function PcmProjectPage() {
                       <div>!!! PER PRODUKTE TE NJEJTA ME DIMENSIONE TE NDRYSHME, TE VENDOSEN TE GJITHA DIMENSIONET TEK SELLING POINT GENERAL: Maße (B/H/T in cm): 220/240/280 x 46 x 45 cm.</div>
                       <div>!!! SELLING POINT 1: 5 JAHRE GARANTIE (FIKSE)</div>
                       <div>!!! TO SELLING POINTS & BESONDERE MERKMALE - WE SHOULD CREATE SAME DESCRIPTIONS FOR PRODUCTS THAT ARE IDENTICAL EXCEPT FOR COLOR.</div>
+                      {mstOttoRule && <div>{stripChecklistInlineStyleTokens(mstOttoRule.description)}</div>}
                     </div>
                     <div
                       ref={mstChecklistScrollRef}

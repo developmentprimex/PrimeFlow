@@ -1816,6 +1816,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   kufizuar. Checklistat e projektit/detyrës ruajnë kontrollin e departamentit.
   Ndryshimi i lejes së eksportit nuk ndryshon lejet e redaktimit të shablloneve
   dhe nuk shton butona eksporti në faqe që nuk e përdorin këtë endpoint.
+  Te Product Checklist i MST, përshkrimi i rreshtit `RREGULLA` me fjalën kyçe
+  `OTTO PRODUKT CODE` shfaqet edhe sipër tabelës dhe në eksportin Excel.
+  Kontrollo të dyja paraqitjet kur redaktohet ky rresht.
 
 - Butoni i zgjerimit të titullit (`CollapsibleTaskTitle`) rreshtohet në skajin
   e kolonës për My View te Development, Graphic Design dhe Product Content
