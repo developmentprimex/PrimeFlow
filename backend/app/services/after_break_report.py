@@ -5,6 +5,7 @@ from app.services.report_reorganization_reasons import (
 )
 
 from app.services.task_pause import task_title_with_pause
+from app.services.claude_report_label import append_claude_source, report_claude_title
 
 from app.services.report_attendance import filter_task_context, filter_report_sections
 from app.services.common_leave import special_leave_roster
@@ -313,7 +314,7 @@ def _unfinished_priority_task_rows(
     cutoff: datetime,
     timezone: ZoneInfo,
     department_codes: dict[Any, str] | None = None,
-    *, include_task_id: bool = False, include_morning_progress: bool = False,
+    *, include_task_id: bool = False, include_morning_progress: bool = False, show_claude_source: bool = True,
     follow_up_task_ids: set[str] | None = None,
 ) -> list[list[str]]:
     """Due-today morning work, with planned priority progress in M2 Post-Break."""
@@ -376,7 +377,10 @@ def _unfinished_priority_task_rows(
             status,
             task_type,
             _m3_task_type_label(task),
-            task_title_with_pause(_display_title(task.title, marked=True), getattr(task, "pause_periods", None), report_day),
+            task_title_with_pause(
+                append_claude_source(_display_title(task.title, marked=True), show_claude_source and getattr(task, "from_claude", False)),
+                getattr(task, "pause_periods", None), report_day,
+            ),
             "SOT" if due_day == report_day else due_day.strftime("%d.%m.%Y"),
         ] + ([progress] if include_morning_progress else []) + ([str(task.id)] if include_task_id else [])
         for index, (task, due_day, task_type, status, progress) in enumerate(selected, start=1)
@@ -436,7 +440,7 @@ def _done_am_task_rows(
             _m3_department_label(task, department_codes),
             _m3_am_pm_label(task),
             _m3_task_type_label(task),
-            _display_title(task.title, marked=True),
+            report_claude_title(task, _display_title(task.title, marked=True)),
         ]
         for index, (task, _completed_at) in enumerate(done_am, start=1)
     ]
@@ -509,7 +513,7 @@ def _waiting_client_task_rows(
             entry_day_label(task),
             _m3_am_pm_label(task),
             _m3_task_type_label(task),
-            _display_title(task.title, marked=True),
+            report_claude_title(task, _display_title(task.title, marked=True)),
         ]
         for index, task in enumerate(waiting, start=1)
     ]
@@ -542,6 +546,7 @@ async def build_unfinished_priority_task_rows(
         department_codes,
         include_task_id=True,
         include_morning_progress=include_morning_progress,
+        show_claude_source=not include_task_id,
     )
     if include_task_id:
         return rows
@@ -1191,7 +1196,7 @@ async def _personal_section(
                 ),
                 _m3_department_label(task, department_codes),
                 _m3_am_pm_label(task),
-                _title(task),
+                report_claude_title(task, _title(task)),
             ]
             for index, task in enumerate(ordered, start=1)
         ]
@@ -1234,7 +1239,7 @@ def order_blue_notes_table(body: str) -> str:
 
 async def load_blue_notes(
     db: AsyncSession, *, created_before: datetime | None = None, created_from: datetime | None = None,
-    compact_email: bool = True,
+    compact_email: bool = True, show_claude_source: bool = False, include_source_metadata: bool = False,
 ) -> list[tuple[str, list[str]]]:
     """All eligible PX Notes that have not yet been discussed."""
     statement = (
@@ -1287,9 +1292,13 @@ async def load_blue_notes(
         (str(note.id), [
             str(index),
             "YES" if note.is_discussed else "NO",
-            email_preview_text(preview) if compact_email and (preview := email_preview(note)) else _note_text(note.content),
+            append_claude_source(
+                email_preview_text(preview) if compact_email and (preview := email_preview(note)) else _note_text(note.content),
+                show_claude_source and bool(getattr(note, "from_claude", False)),
+            ),
             _initials(names.get(note.created_by)),
             _local_time(note.created_at),
+            *(["claude" if getattr(note, "from_claude", False) else ""] if include_source_metadata else []),
         ])
         for index, note in enumerate(ordered, start=1)
     ]
@@ -1564,7 +1573,7 @@ async def build_after_break_report_sections(db: AsyncSession, report_day: date) 
     section_2 = await _personal_section(
         db, tasks, names, assignee_ids_by_task, report_day, department_codes=department_codes
     )
-    blue_notes = await load_blue_notes(db)
+    blue_notes = await load_blue_notes(db, show_claude_source=True)
     section_3 = _ascii_table("NOTES", BLUE_NOTE_COLUMNS, [values for _, values in blue_notes])
     ga_section, hv_section = await _m3_finance_ga_sections(db, tasks, names, report_day, include_ga_bz=True)
 

@@ -43,7 +43,9 @@ from app.models.weekly_planner_short import WeeklyPlannerShortSelection, WeeklyP
 from app.schemas.task import TaskCreate, TaskRemoveFromDayRequest
 from app.services.m1_reporting_points import select_sections
 from app.services.weekly_planner_short_confirmation import week_pause_periods
-from app.services.weekly_planner_short_plan import MoveAssignment, Slot, SlotRange, note_slot_date, saved_assignments_by_user_day
+from app.services.weekly_planner_short_plan import (
+    Assignment, MoveAssignment, ShortTask, Slot, SlotRange, note_slot_date, saved_assignments_by_user_day,
+)
 from app.services.task_pause import pause_until_on_day
 
 
@@ -93,6 +95,27 @@ class ShortPauseTests(unittest.TestCase):
         self.assertEqual(pause_until_on_day(periods, thursday), thursday)
         self.assertEqual(pause_until_on_day(periods, friday), friday)
         self.assertIn(manual, periods)
+
+
+class ShortAssignmentSourceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_preview_keeps_the_source_of_each_grouped_task(self):
+        week = date(2026, 12, 14)
+        owner, claude_id, manual_id = (uuid.uuid4() for _ in range(3))
+        card = ShortTask(
+            kind="task", reference_id=claude_id, task_id=claude_id, title="Titulli", from_claude=True,
+            project_id=None, project_title=None, department_id=None, is_bllok=False,
+            is_r1=False, is_1h_report=False, is_deadline_important=False,
+            assignments=[
+                Assignment(user_id=owner, name="Owner", department_id=None, task_id=task_id,
+                           due_date=None, status="TODO", from_claude=(task_id == claude_id))
+                for task_id in (claude_id, manual_id)
+            ],
+        )
+        with patch("app.services.weekly_planner_short_plan.cards_for_week", AsyncMock(return_value=[card])):
+            rows = await saved_assignments_by_user_day(AsyncMock(), week, {owner}, include_draft=True)
+
+        assignments = {row.task_id: row.from_claude for entries in rows.values() for row in entries}
+        self.assertEqual(assignments, {claude_id: True, manual_id: False})
 
 
 @unittest.skipUnless(os.environ.get("VOICE_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
@@ -403,7 +426,7 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
         async with self.sessions() as db:
             user = await db.get(User, self.uid)
             planned = Task(title="08:00 Detyrë e planifikuar", start_date=start, due_date=friday_due,
-                           assigned_to=self.uid, department_id=self.did)
+                           assigned_to=self.uid, department_id=self.did, from_claude=True)
             automatic_only = Task(title="Afat automatik", due_date=friday_due, is_deadline_important=True,
                                   assigned_to=self.uid, department_id=self.did)
             db.add_all([planned, automatic_only])
@@ -437,11 +460,13 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             slots = await weekly_slots()
             self.assertEqual(slots, preview)
             self.assertEqual(slots[friday_due.date(), "am"].task_id, automatic_only.id)
+            self.assertFalse(slots[friday_due.date(), "am"].from_claude)
             self.assertTrue(slots[friday_due.date(), "am"].is_deadline_important)
             self.assertEqual(slots[tuesday, "pm"].daily_status, "IN_PROGRESS")
             self.assertEqual(slots[wednesday, "pm"].daily_status, "WAITING_CLIENT")
             self.assertEqual(slots[thursday, "am"].daily_status, "WAITING_CLIENT")
             for entry in (value for value in slots.values() if value.task_id != automatic_only.id):
+                self.assertTrue(entry.from_claude)
                 self.assertEqual((entry.task_id, entry.title, entry.due_date, entry.eight_am),
                                  (planned.id, planned.title, friday_due, True))
             self.assertEqual(await weekly_slots(include_short=False), {})

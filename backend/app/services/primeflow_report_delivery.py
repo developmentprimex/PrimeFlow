@@ -243,6 +243,7 @@ async def load_undiscussed_notes(*, show_full_mira_notes: bool = False) -> list[
             continue
         notes.append(ReportUndiscussedNote(
             content=content,
+            from_claude=bool(getattr(note, "from_claude", False)),
             author=(full_name or username or email or "-"),
             created_at=note.created_at,
             note_id=str(note.id),

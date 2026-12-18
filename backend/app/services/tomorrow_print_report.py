@@ -44,6 +44,7 @@ from app.services.primeflow_report import GmailService, PrimeFlowClient, REPORT_
 from app.services.personal_task_owner import personal_task_owner
 from app.services.one_h_ga_summary import build_ga_summary, ga_task_categories, summary_html, summary_text, TITLE as GA_SUMMARY_TITLE
 from app.services.note_markup import parse_marked_note_content
+from app.services.claude_report_label import append_claude_source, claude_source_badge
 from app.services.report_rich_text import mark_wrapped_title_lines, marked_note_runs, project_title_strikes
 from app.services.task_title_rules import normalize_email_task_title, title_has_eight_am_indicator
 from app.services.tomorrow_closing_sections import (
@@ -672,7 +673,9 @@ def _is_system_task_item(item: dict[str, Any]) -> bool:
     )
 
 
-def _task_title(item: dict[str, Any], *, personal: bool, marked: bool = False) -> str:
+def _task_title(
+    item: dict[str, Any], *, personal: bool, marked: bool = False, show_source: bool = True,
+) -> str:
     source = str(item.get("title") or "")
     plain = parse_marked_note_content(source).text if "[done]]" in source.lower() else source
     title = _report_text(_first_line(plain))
@@ -690,7 +693,8 @@ def _task_title(item: dict[str, Any], *, personal: bool, marked: bool = False) -
     if marked and plain != source:
         title = project_title_strikes(title, source, first_line_only=True)
     owners = _assignees(item) if not personal else []
-    return (f"{'/'.join(owners)}: {title}" if owners else title) + status_label
+    title = (f"{'/'.join(owners)}: {title}" if owners else title) + status_label
+    return append_claude_source(title, show_source and bool(item.get("from_claude")))
 
 
 def _is_email_task_title(value: str) -> bool:
@@ -1104,14 +1108,14 @@ def render_marked_tomorrow_tasks(payload: dict[str, Any], target_date: date) -> 
     lines = [border, f"| {' | '.join(columns)} |", border]
     for label, items, personal in marked_rows:
         for item in items:
-            title = _task_title(item, personal=personal).replace("|", "¦")
+            title = _task_title(item, personal=personal, show_source=False).replace("|", "¦")
             status = _task_status(item)
             status_label = "WFC INT" if status == "WAITING_CONFIRMATION" else status
             symbol = _task_marker_text_token(item) or "-"
             comment = " ".join(_task_marker_comment(item).split()).replace("|", "¦") or "-"
             lines.append(f"| {' '.join(label.splitlines())} | {status_label} | {symbol} | {title} | {comment} |")
     lines.append(border)
-    return "\n".join(lines), _html_table(marked_rows, report_date=target_date)
+    return "\n".join(lines), _html_table(marked_rows, report_date=target_date, show_claude_source=False)
 
 
 def _meeting_status(item: dict[str, Any]) -> str:
@@ -1536,6 +1540,7 @@ def _html_table(
     missing_one_h_at_16_with_blocked_initials: list[str] | None = None,
     project_covered_by_slot: dict[str, list[str]] | None = None,
     personal_covered_by_slot: dict[str, list[str]] | None = None,
+    show_claude_source: bool = True,
 ) -> str:
     header = "MEETING" if meeting else "TASK"
     label_header = "LLOJI" if meeting else "LLOJI DHE SLOTI"
@@ -1625,7 +1630,8 @@ def _html_table(
                         title_style = f"{cell_style};{row_divider_style};border-bottom:0;padding-bottom:2px"
                         date_style = f"{cell_style};border-top:0;padding-top:0;vertical-align:bottom;height:25px"
                         badges, date_badges = _task_badges_html(item, report_date)
-                        title = _task_title(item, personal=personal, marked=True)
+                        title = _task_title(item, personal=personal, marked=True, show_source=False)
+                        source_badge = claude_source_badge(show_claude_source and bool(item.get("from_claude")))
                         title_html = _task_title_html(title, red_background=color == DEADLINE_COLOR)
                         task_number = item_index + (chunk_index * 6) + 1
                         task_id = html.escape(str(item.get("task_id") or item.get("taskId") or ""), quote=True)
@@ -1667,7 +1673,7 @@ def _html_table(
                         )
                         task_text_html = (
                             f'{_task_email_icon_html(title)}<span data-task-title-text="true" style="{TASK_TITLE_TEXT_STYLE}">'
-                            f'{task_number}. {title_html}</span>'
+                            f'{task_number}. {title_html}</span>{source_badge}'
                         )
                         title_cells.append(
                             f'<td{task_attr}{background} style="{title_style}">{badges}{comment_html}{task_text_html}</td>'
@@ -1697,7 +1703,7 @@ def _html_table(
                 value = (
                     f"{_meeting_title(item, meeting_type=meeting_type)} {str(item.get('time') or '').strip()}".strip()
                     if meeting
-                    else _task_title(item, personal=personal, marked=True)
+                    else _task_title(item, personal=personal, marked=True, show_source=False)
                 )
                 if meeting:
                     color = meeting_report_color(item, meeting_type=meeting_type)
@@ -1719,7 +1725,8 @@ def _html_table(
                     else _task_title_html(value, red_background=color == DEADLINE_COLOR)
                 )
                 icon = "" if meeting else _task_email_icon_html(value)
-                task_content = f'{badges}{icon}{item_index + (chunk_index * 6) + 1}. {title_html}'
+                source_badge = claude_source_badge(not meeting and show_claude_source and bool(item.get("from_claude")))
+                task_content = f'{badges}{icon}{item_index + (chunk_index * 6) + 1}. {title_html}{source_badge}'
                 cells.append(
                     f'<td{background} style="{cell_style}">{task_content}</td>'
                 )

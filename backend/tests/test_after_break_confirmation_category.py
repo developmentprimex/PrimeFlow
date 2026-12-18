@@ -251,6 +251,7 @@ class NewSystemTaskRowsTests(unittest.IsolatedAsyncioTestCase):
     async def test_px_note_rows_include_all_and_only_undiscussed_notes(self) -> None:
         included = SimpleNamespace(
             id="included", content="Created before the former M2 window", is_discussed=False,
+            from_claude=True,
             created_by=None, created_at=datetime(2026, 8, 11, 9, 0), updated_at=None,
         )
         discussed = SimpleNamespace(
@@ -284,6 +285,9 @@ class NewSystemTaskRowsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0][1], "NO")
         self.assertIn("Created before the former M2 window", rows[0][2])
+        self.assertNotIn("Nga Claude", rows[0][2])
+        _, shtypi_values = (await load_blue_notes(FakeDb(), show_claude_source=True))[0]
+        self.assertIn("[Nga Claude]", shtypi_values[2])
 
     async def test_new_system_tasks_include_department_and_finish_period(self) -> None:
         template = SimpleNamespace(

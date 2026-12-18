@@ -14,6 +14,7 @@ import { TaskOneHMarkerFromLabel } from "@/components/task-one-h-marker"
 import { getPlainMarkedText, renderMarkedNoteContent } from "@/lib/note-markup"
 import { DiscordDeliveryTable, reportDate, reportTime, ReportingTaskTable } from "@/components/m3-reporting-points-view"
 import type { DeliverySlot, TaskRow as GaTaskRow } from "@/components/m3-reporting-points-view"
+import { ClaudeSourceBadge } from "@/components/claude-source-badge"
 import { MorningReorganization, REORGANIZATION_SECTION } from "@/components/morning-reorganization"
 
 export { reportDate, reportTime }
@@ -21,7 +22,7 @@ export type ManualKey = "reorganization" | "reorganization_form"
 export type ManualAnswers = Partial<Record<ManualKey, string>>
 
 type AttendanceRow = { id: string; person: string; note?: string | null; from?: string; to?: string; start?: string; until?: string }
-type NoteRow = { id: string; source?: string; author?: string; content: string; created_at: string; email_preview?: EmailPreview }
+type NoteRow = { id: string; source?: string; author?: string; content: string; created_at: string; email_preview?: EmailPreview; from_claude?: boolean }
 function PointNote({ note }: { note: NoteRow }) {
   if (note.email_preview) return <NoteEmailPreview email={note.email_preview} />
   const email = splitManualEmailNote(note.content)
@@ -32,7 +33,7 @@ function PointNote({ note }: { note: NoteRow }) {
     {content}<EmailNoteKind kind={emailNoteTitleKind(note.content)} />
   </div></div>
 }
-type TaskRow = { id: string; is_paused?: boolean; pause_label?: string; title: string; status: string; created_at: string; start_date?: string | null; assignees?: string; department?: string; am_pm?: string; task_type?: string; marker?: string; planned_for?: string }
+type TaskRow = { id: string; is_paused?: boolean; pause_label?: string; title: string; status: string; created_at: string; start_date?: string | null; assignees?: string; department?: string; am_pm?: string; task_type?: string; marker?: string; planned_for?: string; from_claude?: boolean }
 export type ReportingPointsReport = {
   id: string; report_date: string; subject: string; status: string
   manual_answers: ManualAnswers
@@ -94,7 +95,7 @@ function GaTaskGrid({ name, rows }: { name: string; rows: GaTaskRow[] }) {
       id: row.task_id,
       fill: row.deadline_important ? "#dc2626" : STATUS_COLORS[row.status] || "#ffffff",
       cells: [index + 1, row.assignees || "—", row.department || "—", row.project || "—", row.am_pm || "—",
-        row.task_type || "—", <TaskOneHMarkerFromLabel key="marker" label={row.marker} />, <strong key="title">{row.title}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}</strong>]
+        row.task_type || "—", <TaskOneHMarkerFromLabel key="marker" label={row.marker} />, <strong key="title">{row.title}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}{row.from_claude && <> <ClaudeSourceBadge /></>}</strong>]
         .map((cell, column) => <span key={column} style={{ color: row.is_paused ? "inherit" : row.deadline_important ? "white" : "black" }}>{cell}</span>),
     }))} />
 }
@@ -108,12 +109,13 @@ function Created({ rows, kind, onNoteResolved }: { rows: NoteRow[] | TaskRow[]; 
       index + 1, <strong key="author">{noteAuthorInitials((row as NoteRow).author)}</strong>,
       <div key="note" className="whitespace-pre-wrap">
         <ReportNoteCell text={<PointNote note={row as NoteRow} />} noteId={(row as NoteRow).source === "PX Notes" ? row.id : undefined} onNoteResolved={onNoteResolved} />
+        {row.from_claude && <ClaudeSourceBadge />}
       </div>,
       `${reportDate(row.created_at)} ${reportTime(row.created_at)}`,
     ] : [
       index + 1, (row as TaskRow).assignees || "—", (row as TaskRow).department || "—",
       (row as TaskRow).am_pm || "—", (row as TaskRow).task_type || "—",
-      <strong key="task">{taskTitle((row as TaskRow).title)}{(row as TaskRow).is_paused && <TaskPauseBadge reportLabel={(row as TaskRow).pause_label} />}</strong>,
+      <strong key="task">{taskTitle((row as TaskRow).title)}{(row as TaskRow).is_paused && <TaskPauseBadge reportLabel={(row as TaskRow).pause_label} />}{row.from_claude && <> <ClaudeSourceBadge /></>}</strong>,
       <TaskOneHMarkerFromLabel key="marker" label={(row as TaskRow).marker} />,
       (row as TaskRow).planned_for || "—",
       `${reportDate(row.created_at)} ${reportTime(row.created_at)}`,

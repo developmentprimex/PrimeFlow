@@ -34,6 +34,7 @@ class WeeklyTableProjectTaskEntry(BaseModel):
     """A task within a project entry in the weekly table"""
     task_id: uuid.UUID
     task_title: str
+    from_claude: bool = False
     phase: str | None = None
     status: TaskStatus = TaskStatus.TODO
     # Optional per-day status override (driven by task_daily_progress).
@@ -77,6 +78,7 @@ class WeeklyTableTaskEntry(BaseModel):
     """A task entry (for system/fast tasks) in the weekly table"""
     task_id: uuid.UUID | None = None
     title: str
+    from_claude: bool = False
     status: TaskStatus = TaskStatus.TODO
     # Optional per-day status override (driven by task_daily_progress).
     daily_status: TaskStatus | None = None
@@ -102,6 +104,7 @@ class WeeklyTableTaskEntry(BaseModel):
 class WeeklyTableShortAssignment(BaseModel):
     task_id: uuid.UUID
     title: str
+    from_claude: bool = False
     period: Literal["am", "pm"]
     project_id: uuid.UUID | None
     due_date: datetime | None

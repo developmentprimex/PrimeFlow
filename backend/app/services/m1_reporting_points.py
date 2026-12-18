@@ -6,6 +6,7 @@ from app.services.report_reorganization_reasons import (
 )
 
 from app.services.task_pause import TASK_PAUSE_BACKGROUND, TASK_PAUSE_FOREGROUND, TASK_PAUSE_LABEL, pause_label_on_day
+from app.services.claude_report_label import CLAUDE_SOURCE_TOKEN, append_claude_source, claude_source_badge
 from app.services.report_attendance import filter_points_payload, filter_report_sections, load_report_attendance
 
 import asyncio
@@ -190,6 +191,7 @@ def select_sections(entries, ga_notes, _plan_notes, tasks, day: date, *, now: da
             email = email_preview(note)
             data["notes"].append({"id": str(note.id), "source": "PX Notes",
                                   "content": email_preview_text(email) if email else note.content,
+                                  "from_claude": bool(getattr(note, "from_claude", False)),
                                   **({"email_preview": email} if email else {}),
                                   "author": (getattr(author, "full_name", None) or getattr(author, "username", None)
                                              or getattr(author, "email", None) or "-"),
@@ -197,6 +199,7 @@ def select_sections(entries, ga_notes, _plan_notes, tasks, day: date, *, now: da
     for task in tasks:
         if task_start <= _local(task.created_at) <= cutoff:
             data["tasks"].append({"id": str(task.id), "title": task.title,
+                                  "from_claude": bool(getattr(task, "from_claude", False)),
                                   "status": str(getattr(task.status, "value", task.status)),
                                   "is_paused": bool(pause_label := pause_label_on_day(getattr(task, "pause_periods", None), day)),
                                   "pause_label": pause_label,
@@ -534,6 +537,11 @@ def _table_rows(report: dict, key: str) -> list[list[dict]]:
         if key == "notes" and ((preview := row.get("email_preview")) or is_email_note_content(row.get("content"))):
             note_cell = rendered[-1][2]
             note_cell["email_kind"] = email_note_kind(note_cell["text"], (preview or {}).get("subject", ""))
+        if key in {"notes", "tasks"} and row.get("from_claude"):
+            cell = rendered[-1][2 if key == "notes" else 5]
+            cell["text"] = append_claude_source(cell["text"], True)
+            if cell.get("runs"):
+                cell["runs"] = [*cell["runs"], {"text": f" {CLAUDE_SOURCE_TOKEN}"}]
     return rendered
 
 
@@ -620,7 +628,9 @@ def render_html(report: dict) -> str:
         if cell.get("delivery"):
             return m3.delivery_details_html(cell["delivery"])
         rendered = runs_html(cell["runs"]) if cell.get("runs") else html.escape(cell["text"]).replace("\n", "<br>")
-        return email_note_html(cell["text"], rendered, is_email=True, kind=cell["email_kind"]) if "email_kind" in cell else rendered
+        if "email_kind" in cell:
+            rendered = email_note_html(cell["text"], rendered, is_email=True, kind=cell["email_kind"])
+        return rendered.replace(CLAUDE_SOURCE_TOKEN, claude_source_badge(True))
 
     parts = ["<!doctype html><html><head><meta charset='utf-8'></head><body style='font-family:Arial,sans-serif;color:#0f172a'>"]
     for block in export_blocks(report):

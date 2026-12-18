@@ -44,6 +44,7 @@ class TaskOut(BaseModel):
     created_by: uuid.UUID | None = None
     ga_note_origin_id: uuid.UUID | None = None
     mira_dictation_source: str | None = None
+    from_claude: bool = False
     plan_note_origin_id: uuid.UUID | None = None
     planning_brief: PxJavPlanningBrief | None = None
     question_origin_id: uuid.UUID | None = None
@@ -103,6 +104,7 @@ class GaNoteTaskSummaryOut(BaseModel):
     confirmation_assignee_id: uuid.UUID | None = None
     assignees: list[TaskAssigneeOut] = Field(default_factory=list)
     ga_note_origin_id: uuid.UUID | None = None
+    from_claude: bool = False
     plan_note_origin_id: uuid.UUID | None = None
     status: TaskStatus
     pause_until: date | None = None

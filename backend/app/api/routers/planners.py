@@ -2846,6 +2846,7 @@ async def _build_weekly_table(db, week_start_date, dept_stmt, department_id, inc
                     entry = WeeklyTableTaskEntry(
                         task_id=system_task.id,
                         title=tmpl.title,
+                        from_claude=bool(getattr(system_task, "from_claude", False)),
                         status=task_status,
                         is_paused=bool(pause_label := pause_label_on_day(system_task.pause_periods, day_date)),
                         pause_label=pause_label,
@@ -2903,6 +2904,7 @@ async def _build_weekly_table(db, week_start_date, dept_stmt, department_id, inc
                         entry = WeeklyTableTaskEntry(
                             task_id=task.id,
                             title=task.title,
+                            from_claude=bool(getattr(task, "from_claude", False)),
                             status=TaskStatus(task.status) if task.status else TaskStatus.TODO,
                             is_paused=bool(pause_label := pause_label_on_day(task.pause_periods, day_date)),
                             pause_label=pause_label,
@@ -3020,6 +3022,7 @@ async def _build_weekly_table(db, week_start_date, dept_stmt, department_id, inc
                                 is_paused=bool(pause_label := pause_label_on_day(t.pause_periods, day_date)),
                                 pause_label=pause_label,
                                 task_title=t.title,
+                                from_claude=bool(getattr(t, "from_claude", False)),
                                 phase=t.phase,
                                 status=TaskStatus(t.status) if t.status else TaskStatus.TODO,
                                 daily_status=daily_status_value,
@@ -3093,6 +3096,7 @@ async def _build_weekly_table(db, week_start_date, dept_stmt, department_id, inc
                                 is_paused=bool(pause_label := pause_label_on_day(t.pause_periods, day_date)),
                                 pause_label=pause_label,
                                 task_title=t.title,
+                                from_claude=bool(getattr(t, "from_claude", False)),
                                 phase=t.phase,
                                 status=TaskStatus(t.status) if t.status else TaskStatus.TODO,
                                 daily_status=daily_status_value,

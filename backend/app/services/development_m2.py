@@ -121,7 +121,7 @@ async def build_development_m2(db, user, *, checklist_items=None):
     if "emails" in active_sections:
         sections.append(await _email_section(db, day, cutoff))
     if "notes" in active_sections:
-        notes = await load_blue_notes(db, created_from=start, created_before=cutoff) if cutoff >= start else []
+        notes = await load_blue_notes(db, created_from=start, created_before=cutoff, include_source_metadata=True) if cutoff >= start else []
         note_rows = development_note_answers(notes)
         sections.append({
             "key": "notes",

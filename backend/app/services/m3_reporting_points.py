@@ -33,6 +33,7 @@ from app.services.daily_realization_events import semantic_local_day, postponeme
 from app.services.daily_realization_live import build_live_daily_realization
 from app.services.daily_realization_metrics import combine_daily_metrics
 from app.services.daily_rlz_compliance import REASON_LABELS
+from app.services.claude_report_label import CLAUDE_SOURCE_TOKEN, append_claude_source, claude_source_badge
 from app.services.meetings_report import (
     _clean_task_title, _initials, _m3_am_pm_label, _m3_department_label,
     _m3_task_type_label, _task_owners, apply_weekly_planner_task_order,
@@ -154,6 +155,7 @@ def select_task_sections(tasks: list[Any], events: list[Any], day: date, *, post
         status = str(getattr(task.status, "value", task.status)).upper()
         is_system = bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None))
         base = {"task_id": str(task.id), "title": _clean_task_title(task.title, is_system_task=is_system), "status": status,
+                "from_claude": bool(getattr(task, "from_claude", False)),
                 "am_pm": _m3_am_pm_label(task), "task_type": _m3_task_type_label(task),
                 "progress": task.progress_percentage or 0,
                 "is_paused": bool(pause_label := pause_label_on_day(getattr(task, "pause_periods", None), day)),
@@ -657,6 +659,7 @@ def effective_task_comment(row: dict, report: dict, prefix: str) -> str:
 
 def _report_task_title(row: dict) -> str:
     title = _clean_task_title(row.get("title"), is_system_task=True)
+    title = append_claude_source(title, bool(row.get("from_claude")))
     return f"{title} {row.get('pause_label') or TASK_PAUSE_LABEL}" if row.get("is_paused") else title
 
 
@@ -812,6 +815,7 @@ def render_html(report: dict) -> str:
                             value = _render_table_cell_html("TITULLI", report_table_value(row, column, index, kind))
                         if row_color == "#ffffff":
                             value = value.replace("color:#DC2626;", "color:#ffffff;")
+                        value = value.replace(CLAUDE_SOURCE_TOKEN, claude_source_badge(True))
                         value = f"<div style='white-space:normal;overflow-wrap:anywhere'>{value}</div>"
                     elif column in {"from", "to"} and kind == "start_due":
                         first, second = value.split("<br>", 1)

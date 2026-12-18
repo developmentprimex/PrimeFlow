@@ -22,6 +22,7 @@ import { formatTimeLabel } from "@/lib/calendar-meeting-time"
 import { formatDateDMY } from "@/lib/dates"
 import { personInitials } from "@/lib/person-initials"
 import type { GaNote, NoteEmailPreview } from "@/lib/types"
+import { ClaudeSourceBadge } from "@/components/claude-source-badge"
 import {
   internalMeetingLegendTone,
   internalMeetingRelation,
@@ -71,6 +72,7 @@ type DevelopmentMeetingReport = {
       id: string
       title: string
       detail: string
+      from_claude?: boolean
       email_heading?: string
       email_body?: string
       email_review?: { is_discussed: boolean; is_closed: boolean }
@@ -589,6 +591,7 @@ export function DevelopmentMeetingAnswer({
                   </span>
                 )}
               </div>
+              {row.from_claude && <div className="mt-1"><ClaudeSourceBadge /></div>}
               {row.task_assignees?.length ? (
                 <div className="mt-1 flex flex-wrap gap-1">
                   {row.task_assignees.map((name) => (

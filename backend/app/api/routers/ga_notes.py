@@ -7,6 +7,7 @@ import tempfile
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Annotated
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
@@ -22,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.background import BackgroundTask
 
 from app.api.access import ensure_department_access
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, is_claude_request
 from app.db import get_db
 from app.models.ga_note import GaNote
 from app.models.weekly_planner_short import WeeklyPlannerShortSelection
@@ -151,6 +152,7 @@ def _note_out(note: GaNote) -> GaNoteOut:
         from_mira=bool(note.__dict__.get("from_mira", False) or note.__dict__.get("from_mira_desktop", False)),
         mira_shared_to_px=bool(note.mira_shared_to_px),
         mira_dictation_source=note.mira_dictation_source,
+        from_claude=bool(note.from_claude),
         from_meeting=bool(note.__dict__.get("from_meeting", False)),
     )
 
@@ -446,8 +448,10 @@ async def create_ga_note(
     payload: GaNoteCreate,
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
+    via_claude: Annotated[bool, Depends(is_claude_request)] = False,
 ) -> GaNoteOut:
     note = await build_ga_note(db, user, payload)
+    note.from_claude = via_claude
     await db.commit()
     await db.refresh(note)
     return _note_out(note)

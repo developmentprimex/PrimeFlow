@@ -133,8 +133,12 @@ def compact_report_note_html(html: str, emails: dict[str, dict[str, str]]) -> st
             cells = row.find_all("td", recursive=False)
             if len(cells) > note_column and (email := emails.get(cells[0].get_text(strip=True))):
                 rendered = email_note_html(email["title"], escape(email_preview_text(email)), subject=email.get("subject", ""), is_email=True)
-                cells[note_column].clear()
-                cells[note_column].extend(BeautifulSoup(rendered, "html.parser").contents)
+                note_cell = cells[note_column]
+                badge = note_cell.select_one("[data-claude-source]")
+                note_cell.clear()
+                note_cell.extend(BeautifulSoup(rendered, "html.parser").contents)
+                if badge is not None:
+                    note_cell.append(badge)
     return str(document)
 
 

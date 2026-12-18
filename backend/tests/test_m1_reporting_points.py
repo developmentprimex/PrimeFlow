@@ -32,17 +32,21 @@ def test_email_note_marker_survives_html_word_png_and_excel():
         "data": {"notes": [
             {"source": "PX Notes", "content": title, "email_preview": {"title": title, "subject": "RE: Porosia"}},
             {"source": "PX Notes", "content": "Shënim i zakonshëm"},
+            {"source": "PX Notes", "content": "Shënim nga asistenti", "from_claude": True},
         ]},
     }
     html = BeautifulSoup(service.render_html(report), "html.parser")
     marker, = html.select('[role="img"][aria-label="Email"]')
     assert marker.parent.get_text("|", strip=True) == f"{EMAIL_NOTE_ICON}|{title}|Reply"
+    claude_cell, = [cell for cell in html.select("td") if "Nga Claude" in cell.get_text()]
+    assert "Shënim nga asistenti" in claude_cell.get_text()
     attachments = {filename.rsplit(".", 1)[-1]: data for filename, data, _ in service.report_attachments(report)}
     doc = Document(BytesIO(attachments["docx"]))
     assert any(f"{EMAIL_NOTE_ICON}\n{title}\nReply" in cell.text
                for table in doc.tables for row in table.rows for cell in row.cells)
     sheet = load_workbook(BytesIO(attachments["xlsx"]), rich_text=True).worksheets[0]
     assert any(str(cell.value) == f"{EMAIL_NOTE_ICON}\n{title}\nReply" for row in sheet for cell in row)
+    assert any(str(cell.value) == "Shënim nga asistenti [Nga Claude]" for row in sheet for cell in row)
     image = Image.open(BytesIO(attachments["png"]))
     assert any(color == tuple(bytes.fromhex(EMAIL_NOTE_COLOR[1:])) for _, color in image.getcolors(image.width * image.height))
 

@@ -25,6 +25,8 @@ import { TaskGroupMarkerEditor } from "@/components/task-group-marker-editor"
 import { updateTaskMarkersInTree, useTaskMarkerUpdates } from "@/lib/task-marker-updates"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { miraDictationLabel } from "@/lib/mira"
+import { ClaudeSourceBadge } from "@/components/claude-source-badge"
+import { claudeSourcePrintBadge, claudeSourceSuffix } from "@/lib/task-source"
 import { MeetingDetailsDialog } from "@/components/meeting-details-dialog"
 import { useAuth } from "@/lib/auth"
 import { COMMON_VIEW_AGGREGATE_ENABLED } from "@/lib/config"
@@ -499,6 +501,7 @@ type FastTaskItemMeta = ProductMetrics & {
   oneHMarkerByGa?: boolean
   oneHMarkerComment?: string | null
   mira_dictation_source?: string | null
+  from_claude?: boolean
   isDeadlineImportant?: boolean
   dueDate?: string | null
   startDate?: string | null
@@ -1043,6 +1046,7 @@ type SwimlaneCell = {
   oneHMarkerByGa?: boolean
   oneHMarkerComment?: string | null
   mira_dictation_source?: string | null
+  from_claude?: boolean
   isDeadlineImportant?: boolean
   dueDate?: string | null
   startDate?: string | null
@@ -5821,7 +5825,7 @@ export default function CommonViewPage() {
                   ? `${taskNumber}. ${escapePrintHtml(title)}`
                   : `${taskBadges}${markerComment}${emailTaskHeading(title)
                     ? `<span role="img" aria-label="Email" style="${EMAIL_TASK_ICON_STYLE}">${EMAIL_NOTE_GLYPH}</span>`
-                    : ""}<span class="print-task-title">${taskNumber}. ${commonPrintTitleHtml(title)}</span>`
+                    : ""}<span class="print-task-title">${taskNumber}. ${commonPrintTitleHtml(title)}</span>${claudeSourcePrintBadge((item as PrintTask).from_claude)}`
                 return `<td class="${isMeetingTable ? "print-meeting-cell" : `print-task-cell${startToday ? " has-start-today" : ""}`}"><div>${content}</div>${isMeetingTable ? "" : printTaskDatesHtml(item as PrintTask)}</td>`
               }).join("")
               const rowHeaders =
@@ -6203,7 +6207,7 @@ export default function CommonViewPage() {
       if (shortWeek && rowId === "priority") {
         const projectRow = weekTableRows.find(({ row }) => row.id === "shortProject")
         return (projectRow?.dayEntries[iso] as OneHItem[] | undefined ?? []).map((entry, index) =>
-          [`${index + 1}. ${exportTaskTitle(entry.title)}${assigneesSuffix(entry)}`,
+          [`${index + 1}. ${exportTaskTitle(entry.title)}${claudeSourceSuffix(entry.from_claude)}${assigneesSuffix(entry)}`,
             productsForTask(entry, iso)].filter(Boolean).join(" · ")
         )
       }
@@ -6211,7 +6215,7 @@ export default function CommonViewPage() {
       if (!dayData) return []
       if (rowId === "waitingConfirmation") {
         return dayData.waitingConfirmation.map((entry, index) =>
-          `${index + 1}. [${confirmationAssigneeLabel(entry)}] ${exportTaskTitle(entry.title)}${assigneesSuffix(entry)}${productSuffix(entry, iso)}`
+          `${index + 1}. [${confirmationAssigneeLabel(entry)}] ${exportTaskTitle(entry.title)}${claudeSourceSuffix(entry.from_claude)}${assigneesSuffix(entry)}${productSuffix(entry, iso)}`
         )
       }
       const entries =
@@ -6275,12 +6279,12 @@ export default function CommonViewPage() {
       }
       if (rowId === "waitingClient" || rowId === "paused") {
         return (entries as FastTaskEntry[]).map(
-          (e, idx: number) => `${markerCommentPrefix(e)}${idx + 1}. ${exportTaskTitle(e.title)}${e.pauseLabel ? ` ${e.pauseLabel}` : ""}${assigneesSuffix(e)}${productSuffix(e, iso)}`
+          (e, idx: number) => `${markerCommentPrefix(e)}${idx + 1}. ${exportTaskTitle(e.title)}${claudeSourceSuffix(e.from_claude)}${e.pauseLabel ? ` ${e.pauseLabel}` : ""}${assigneesSuffix(e)}${productSuffix(e, iso)}`
         )
       }
       if (rowId === "blocked") {
         return (entries as BlockedItem[]).map(
-          (e) => `${markerCommentPrefix(e)}${getFastTaskDisplayNumber(entries as FastTaskEntry[], e)}. ${exportTaskTitle(e.title)}${assigneesSuffix(e)}${productSuffix(e, iso)}`
+          (e) => `${markerCommentPrefix(e)}${getFastTaskDisplayNumber(entries as FastTaskEntry[], e)}. ${exportTaskTitle(e.title)}${claudeSourceSuffix(e.from_claude)}${assigneesSuffix(e)}${productSuffix(e, iso)}`
         )
       }
       if (isOneHSlotRowId(rowId) || rowId === "r1") {
@@ -6294,14 +6298,14 @@ export default function CommonViewPage() {
                     ? `(${getOneHMarkerLabel((e as OneHItem).oneHMarker)})`
                     : `[${getOneHMarkerLabel((e as OneHItem).oneHMarker)}]`} `
                 : ""
-            }${exportTaskTitle(e.title)}${assigneesSuffix(e)}${productSuffix(e, iso)}`
+            }${exportTaskTitle(e.title)}${claudeSourceSuffix(e.from_claude)}${assigneesSuffix(e)}${productSuffix(e, iso)}`
         )
       }
       if (isPersonalRowId(rowId)) {
         return (entries as PersonalItem[]).map(
           (e) => `${markerCommentPrefix(e)}${getFastTaskDisplayNumber(entries as FastTaskEntry[], e)}. `
             + `[${getCommonTaskPeriodLabel(e.finishPeriod)}] ${isWaitingConfirmationTask(e) ? "[WFC INT] " : ""}`
-            + `${exportTaskTitle(e.title)}${assigneesSuffix(e)}${productSuffix(e, iso)}`
+            + `${exportTaskTitle(e.title)}${claudeSourceSuffix(e.from_claude)}${assigneesSuffix(e)}${productSuffix(e, iso)}`
         )
       }
       if (rowId === "external") {
@@ -8626,6 +8630,7 @@ export default function CommonViewPage() {
       pauseLabel: x.pauseLabel,
       isDeadlineImportant: x.isDeadlineImportant,
       mira_dictation_source: x.mira_dictation_source,
+      from_claude: x.from_claude,
       dueDate: x.dueDate,
       startDate: x.startDate,
       createdAt: x.createdAt,
@@ -8656,6 +8661,7 @@ export default function CommonViewPage() {
       pauseLabel: x.pauseLabel,
       isDeadlineImportant: x.isDeadlineImportant,
       mira_dictation_source: x.mira_dictation_source,
+      from_claude: x.from_claude,
       dueDate: x.dueDate,
       startDate: x.startDate,
       createdAt: x.createdAt,
@@ -8688,6 +8694,7 @@ export default function CommonViewPage() {
         pauseLabel: x.pauseLabel,
         isDeadlineImportant: x.isDeadlineImportant,
         mira_dictation_source: x.mira_dictation_source,
+        from_claude: x.from_claude,
         dueDate: x.dueDate,
         startDate: x.startDate,
         createdAt: x.createdAt,
@@ -8798,6 +8805,7 @@ export default function CommonViewPage() {
       pauseLabel: x.pauseLabel,
       isDeadlineImportant: x.isDeadlineImportant,
       mira_dictation_source: x.mira_dictation_source,
+      from_claude: x.from_claude,
       dueDate: x.dueDate,
       startDate: x.startDate,
       createdAt: x.createdAt,
@@ -8883,6 +8891,7 @@ export default function CommonViewPage() {
       pauseLabel: entry.pauseLabel,
       isDeadlineImportant: entry.isDeadlineImportant,
       mira_dictation_source: entry.mira_dictation_source,
+      from_claude: entry.from_claude,
       dueDate: entry.dueDate,
       startDate: entry.startDate,
       createdAt: entry.createdAt,
@@ -9654,6 +9663,7 @@ export default function CommonViewPage() {
                               ? commonPrintPersonalTaskTitle(item)
                               : commonPrintTaskTitle(item)
                           )}
+                          {item.from_claude && <> <ClaudeSourceBadge /></>}
                         </div>
                         <div className="single-day-print-task-dates">
                           {formatFastTaskCardDate(item.startDate || item.entryDate) ? (
@@ -17301,6 +17311,7 @@ export default function CommonViewPage() {
                                       {renderWfcText(commonPrintTaskTitle(e))}
                                     </span>
                                     {e.mira_dictation_source && <span className="text-xs text-muted-foreground">{miraDictationLabel(e.mira_dictation_source)}</span>}
+                                    {e.from_claude && <ClaudeSourceBadge />}
                                     {renderTaskProducts(e, iso)}
                                   </span>
                                 </span>
@@ -17373,7 +17384,7 @@ export default function CommonViewPage() {
                                   {renderCommonTaskStatusIndicator(e)}
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
-                                    <span><EmailTaskMarker title={getPlainMarkedText(e.title)} />{renderWfcText(commonPrintTitleLine(e.title))}</span>
+                                    <span><EmailTaskMarker title={getPlainMarkedText(e.title)} />{renderWfcText(commonPrintTitleLine(e.title))}{e.from_claude && <> <ClaudeSourceBadge /></>}</span>
                                     {renderTaskProducts(e, iso)}
                                   </span>
                                 </span>
@@ -17422,7 +17433,7 @@ export default function CommonViewPage() {
                                   {renderCommonTaskStatusIndicator(e, true)}
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
-                                    <span className="week-table-personal-task-title"><EmailTaskMarker title={getPlainMarkedText(e.title)} />{renderWfcText(commonPrintTitleLine(e.title))}</span>
+                                    <span className="week-table-personal-task-title"><EmailTaskMarker title={getPlainMarkedText(e.title)} />{renderWfcText(commonPrintTitleLine(e.title))}{e.from_claude && <> <ClaudeSourceBadge /></>}</span>
                                     {renderTaskProducts(e, iso)}
                                   </span>
                                 </span>
@@ -18198,6 +18209,7 @@ export default function CommonViewPage() {
                                     <div className="swimlane-title">
                                       {renderTaskProducts(cell, cell.entryDate || "")}
                                       {cell.mira_dictation_source && <span className="block text-xs text-muted-foreground">{miraDictationLabel(cell.mira_dictation_source)}</span>}
+                                      {cell.from_claude && <ClaudeSourceBadge />}
                                       {cell.isPaused && (
                                         <div className={hidePauseDetails ? "contents swimlane-pause-badge-collapsed" : "contents"}>
                                           <TaskPauseBadge reportLabel={cell.pauseLabel} />

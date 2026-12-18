@@ -62,6 +62,52 @@ test("the meeting list opens Desktop notes and sharing persists", async ({ page 
   await expect(page.getByRole("link", { name: "Shfaqet në PX Notes" })).toBeVisible()
 })
 
+test("PX Notes displays and filters Claude provenance in the table and print", async ({ page }) => {
+  await shell(page)
+  await page.route("**/api/marker-comments?*", route => route.fulfill({ json: { items: [] } }))
+  const date = new Date().toISOString()
+  const fixture = { status: "OPEN", note_type: "GA", created_at: date, updated_at: date, attachments: [] }
+  await page.route(/\/api\/ga-notes(?:\?.*)?$/, route => route.fulfill({
+    json: [
+      { ...fixture, id: "claude-note", content: "KRIJUAR NGA CLAUDE\nPërmbajtja", from_claude: true },
+      { ...fixture, id: "manual-note", content: "KRIJUAR ME DORË", from_claude: false },
+    ],
+  }))
+  await page.goto("/ga-ka-notes")
+  const claudeRow = page.getByRole("row").filter({ hasText: "KRIJUAR NGA CLAUDE" })
+  await expect(claudeRow.getByText("Nga Claude", { exact: true })).toBeVisible()
+  await expect(claudeRow.locator('[data-slot="badge"]').getByText("Nga Claude", { exact: true })).toBeVisible()
+  const manualRow = page.getByRole("row").filter({ hasText: "KRIJUAR ME DORË" })
+  await expect(manualRow).toBeVisible()
+  await expect(manualRow.getByText("Nga Claude", { exact: true })).toHaveCount(0)
+
+  await page.getByRole("combobox", { name: "Burimi" }).click()
+  await page.getByRole("option", { name: "Nga Claude" }).click()
+  await expect(claudeRow).toBeVisible()
+  await expect(manualRow).toHaveCount(0)
+
+  await page.evaluate(() => {
+    window.open = () => {
+      const printOutput = document.createElement("template")
+      printOutput.id = "test-print-output"
+      document.body.append(printOutput)
+      return {
+        document: {
+          write: (markup: string) => { printOutput.innerHTML = markup },
+          close: () => {},
+        },
+        print: () => {},
+        close: () => {},
+      } as unknown as Window
+    }
+  })
+  await page.getByRole("button", { name: "Print", exact: true }).click()
+  const printed = await page.locator("#test-print-output").evaluate((node: HTMLTemplateElement) => node.content.textContent)
+  expect(printed).toContain("Nga Claude")
+  expect(printed).toContain("KRIJUAR NGA CLAUDE")
+  expect(printed).not.toContain("KRIJUAR ME DORË")
+})
+
 test("meeting dates appear once in the list and in meeting details", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await shell(page)

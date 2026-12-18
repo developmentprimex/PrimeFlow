@@ -4,6 +4,8 @@ import { formatTaskProducts } from "@/lib/weekly-planner-task-products"
 
 import { compareDepartments } from "@/lib/department-name"
 import * as React from "react"
+import { ClaudeSourceBadge } from "@/components/claude-source-badge"
+import { claudeSourcePrintBadge } from "@/lib/task-source"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
 import { editableTaskPause, taskPausePayload, type TaskPauseRange } from "@/lib/task-pause"
 import { AddToWeeklyShortButton } from "@/components/weekly-planner-short-plan"
@@ -63,6 +65,7 @@ import { dateObject } from "@/lib/weekly-planner-short-date"
 import { taskDateKey as budapestTaskDateKey, taskDatePeriod, taskPeriodDate, type TaskDatePeriod } from "@/lib/task-calendar-date"
 
 type WeeklyTableProjectTaskEntry = {
+  from_claude?: boolean
   task_id: string
   task_title: string
   phase?: string | null
@@ -103,6 +106,7 @@ type WeeklyTableProjectEntry = {
 }
 
 type WeeklyTableTaskEntry = {
+  from_claude?: boolean
   task_id: string | null
   title: string
   status?: string | null
@@ -127,6 +131,7 @@ type WeeklyTableTaskEntry = {
 }
 
 type WeeklyTableShortAssignment = {
+  from_claude?: boolean
   task_id: string
   title: string
   period: "am" | "pm"
@@ -2832,7 +2837,7 @@ export default function WeeklyPlannerPage() {
             systemTasks.forEach((task, taskIndex) => {
               const statusClass = getPrintTaskStatusClass(task, dayIso)
               const repeatedTaskClass = getPrintRepeatedTaskClassName(departmentId, user.user_id, task, dayIso)
-              html += `<div class="task-item ${statusClass} ${repeatedTaskClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${escapeHtml(getPlannerTaskDisplayTitle(task))}${buildPrintPauseBadge(task.is_paused, task.pause_label)}${buildPrintNewBadge(task.created_at)}</div>`
+              html += `<div class="task-item ${statusClass} ${repeatedTaskClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${escapeHtml(getPlannerTaskDisplayTitle(task))}${claudeSourcePrintBadge(task.from_claude)}${buildPrintPauseBadge(task.is_paused, task.pause_label)}${buildPrintNewBadge(task.created_at)}</div>`
             })
             html += `</div>`
           } else {
@@ -2862,7 +2867,7 @@ export default function WeeklyPlannerPage() {
             fastTasks.forEach((task, taskIndex) => {
               const statusClass = getPrintTaskStatusClass(task, dayIso)
               const repeatedTaskClass = getPrintRepeatedTaskClassName(departmentId, user.user_id, task, dayIso)
-              html += `<div class="task-item ${statusClass} ${repeatedTaskClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${escapeHtml(getPlannerTaskDisplayTitle(task))}`
+              html += `<div class="task-item ${statusClass} ${repeatedTaskClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${escapeHtml(getPlannerTaskDisplayTitle(task))}${claudeSourcePrintBadge(task.from_claude)}`
               const badge = getFastTaskBadge({ ...task, day_date: dayIso })
               if (badge) {
                 html += ` <span class="badge ${buildBadgeClass(badge.label)}">${badge.label}</span>`
@@ -2917,7 +2922,7 @@ export default function WeeklyPlannerPage() {
                 const statusClass = getPrintTaskStatusClass(task, dayIso)
                 const repeatedTaskClass = getPrintRepeatedTaskClassName(departmentId, user.user_id, task, dayIso)
                 const taskNumber = `${projectIndex + 1}.${taskIndex + 1}`
-                html += `<div class="task-item ${statusClass} ${repeatedTaskClass}">${taskNumber}. ${buildPrintTaskMarker(task)}${escapeHtml(getPlannerTaskDisplayTitle(task))}`
+                html += `<div class="task-item ${statusClass} ${repeatedTaskClass}">${taskNumber}. ${buildPrintTaskMarker(task)}${escapeHtml(getPlannerTaskDisplayTitle(task))}${claudeSourcePrintBadge(task.from_claude)}`
                 const productLabel = formatTaskProducts(task, project, departmentName)
                 if (productLabel) {
                   html += ` <span class="products">${productLabel}</span>`
@@ -2961,7 +2966,7 @@ export default function WeeklyPlannerPage() {
           fastTasks.forEach((task, taskIndex) => {
             const statusClass = getPrintTaskStatusClass(task, dayIso)
             const repeatedTaskClass = getPrintRepeatedTaskClassName(departmentId, user.user_id, task, dayIso)
-            html += `<div class="task-item ${statusClass} ${repeatedTaskClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${escapeHtml(getPlannerTaskDisplayTitle(task))}`
+            html += `<div class="task-item ${statusClass} ${repeatedTaskClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${escapeHtml(getPlannerTaskDisplayTitle(task))}${claudeSourcePrintBadge(task.from_claude)}`
             const badge = getFastTaskBadge({ ...task, day_date: dayIso })
             if (badge) {
               html += ` <span class="badge ${buildBadgeClass(badge.label)}">${badge.label}</span>`
@@ -3002,7 +3007,7 @@ export default function WeeklyPlannerPage() {
             systemTasks.forEach((task, taskIndex) => {
               const statusClass = getPrintTaskStatusClass(task, dayIso)
               const repeatedTaskClass = getPrintRepeatedTaskClassName(departmentId, user.user_id, task, dayIso)
-              html += `<div class="task-item ${statusClass} ${repeatedTaskClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${escapeHtml(getPlannerTaskDisplayTitle(task))}${buildPrintPauseBadge(task.is_paused, task.pause_label)}${buildPrintNewBadge(task.created_at)}</div>`
+              html += `<div class="task-item ${statusClass} ${repeatedTaskClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${escapeHtml(getPlannerTaskDisplayTitle(task))}${claudeSourcePrintBadge(task.from_claude)}${buildPrintPauseBadge(task.is_paused, task.pause_label)}${buildPrintNewBadge(task.created_at)}</div>`
             })
             html += `</div>`
           } else {
@@ -3032,7 +3037,7 @@ export default function WeeklyPlannerPage() {
             fastTasks.forEach((task, taskIndex) => {
               const statusClass = getPrintTaskStatusClass(task, dayIso)
               const repeatedTaskClass = getPrintRepeatedTaskClassName(departmentId, user.user_id, task, dayIso)
-              html += `<div class="task-item ${statusClass} ${repeatedTaskClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${escapeHtml(getPlannerTaskDisplayTitle(task))}`
+              html += `<div class="task-item ${statusClass} ${repeatedTaskClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${escapeHtml(getPlannerTaskDisplayTitle(task))}${claudeSourcePrintBadge(task.from_claude)}`
               const badge = getFastTaskBadge({ ...task, day_date: dayIso })
               if (badge) {
                 html += ` <span class="badge ${buildBadgeClass(badge.label)}">${badge.label}</span>`
@@ -3080,7 +3085,7 @@ export default function WeeklyPlannerPage() {
                 const statusClass = getPrintTaskStatusClass(task, dayIso)
                 const repeatedTaskClass = getPrintRepeatedTaskClassName(departmentId, user.user_id, task, dayIso)
                 const taskNumber = `${projectIndex + 1}.${taskIndex + 1}`
-                html += `<div class="task-item ${statusClass} ${repeatedTaskClass}">${taskNumber}. ${buildPrintTaskMarker(task)}${escapeHtml(getPlannerTaskDisplayTitle(task))}`
+                html += `<div class="task-item ${statusClass} ${repeatedTaskClass}">${taskNumber}. ${buildPrintTaskMarker(task)}${escapeHtml(getPlannerTaskDisplayTitle(task))}${claudeSourcePrintBadge(task.from_claude)}`
                 const productLabel = formatTaskProducts(task, project, departmentName)
                 if (productLabel) {
                   html += ` <span class="products">${productLabel}</span>`
@@ -3124,7 +3129,7 @@ export default function WeeklyPlannerPage() {
           fastTasks.forEach((task, taskIndex) => {
             const statusClass = getPrintTaskStatusClass(task, dayIso)
             const repeatedTaskClass = getPrintRepeatedTaskClassName(departmentId, user.user_id, task, dayIso)
-            html += `<div class="task-item ${statusClass} ${repeatedTaskClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${escapeHtml(getPlannerTaskDisplayTitle(task))}`
+            html += `<div class="task-item ${statusClass} ${repeatedTaskClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${escapeHtml(getPlannerTaskDisplayTitle(task))}${claudeSourcePrintBadge(task.from_claude)}`
             const badge = getFastTaskBadge({ ...task, day_date: dayIso })
             if (badge) {
               html += ` <span class="badge ${buildBadgeClass(badge.label)}">${badge.label}</span>`
@@ -3777,6 +3782,7 @@ export default function WeeklyPlannerPage() {
           </div>
         </div>
 
+        {task.from_claude && <ClaudeSourceBadge />}
         {note?.content ? (
           <div className={`mt-2 rounded-md border border-blue-100 bg-blue-50 px-2 py-1 text-xs text-blue-900 ${emailTitle ? "" : "line-clamp-2"}`}>
             {emailTitle
@@ -4851,7 +4857,7 @@ export default function WeeklyPlannerPage() {
                                 ].join(" ")}>
                                   <div className="flex items-start justify-between gap-1">
                                     <Link href={`/tasks/${entry.task_id}`} className="min-w-0 break-words font-semibold hover:underline">
-                                      {title}
+                                      {title}{entry.from_claude && <> <ClaudeSourceBadge /></>}
                                     </Link>
                                     {canRemoveSlot(entry.task_id) && <button type="button"
                                       aria-label={`Hiqe ${title} nga ${timeSlot.toUpperCase()} më ${dayDate}`}
@@ -4979,7 +4985,7 @@ export default function WeeklyPlannerPage() {
                                                     ].join(" ")}
                                                     title={`${taskNumber}. ${displayTitle}`}
                                                   >
-                                                    {taskNumber}. {displayTitle}
+                                                    {taskNumber}. {displayTitle}{task.from_claude && <> <ClaudeSourceBadge /></>}
                                                     </button>
                                                     {taskPlanDetails(task.task_id, displayTitle)}
                                                   </span>
@@ -5072,7 +5078,7 @@ export default function WeeklyPlannerPage() {
                                               ].join(" ")}
                                               title={`${idx + 1}. ${displayTitle}`}
                                             >
-                                              {idx + 1}. {displayTitle}
+                                              {idx + 1}. {displayTitle}{task.from_claude && <> <ClaudeSourceBadge /></>}
                                               </button>
                                               {taskPlanDetails(task.task_id, displayTitle)}
                                             </span>
@@ -5147,7 +5153,7 @@ export default function WeeklyPlannerPage() {
                                           ].join(" ")}
                                           title={`${idx + 1}. ${displayTitle}`}
                                         >
-                                          {idx + 1}. {displayTitle}
+                                          {idx + 1}. {displayTitle}{task.from_claude && <> <ClaudeSourceBadge /></>}
                                           </button>
                                           {taskPlanDetails(task.task_id, displayTitle)}
                                         </span>

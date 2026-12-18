@@ -30,6 +30,7 @@ from app.services.email_recipients import is_blocked_recipient
 from app.services.common_leave import SPECIAL_LEAVE_TITLE, special_leave_rows
 from app.services.one_h_ga_summary import GaTaskCounts, build_ga_summary, summary_html, summary_text, TITLE as GA_SUMMARY_TITLE
 from app.services.px_note_email import EMAIL_NOTE_ICON, draw_email_note_icon, email_note_html, email_note_kind, email_note_lines, format_email_note_docx, is_email_note_content
+from app.services.claude_report_label import append_claude_source, claude_source_badge
 from app.services.morning_task_follow_up import (
     FOLLOW_UP_BY_SLOT, is_open_follow_up, local_task_day, report_follow_up_groups, task_row_groups,
 )
@@ -145,6 +146,7 @@ class ReportTask(BaseModel):
     follow_up_comment: str = ""
     due_date: date | None = None
     planned_slot: str | None = None
+    from_claude: bool = False
 
     @property
     def planned_slot_label(self) -> str:
@@ -157,13 +159,13 @@ class ReportTask(BaseModel):
             return "SOT"
         return self.due_date.strftime("%d.%m.%Y") if self.due_date else "—"
 
-    def display_title(self) -> tuple[str, list[str]]:
+    def display_title(self, *, show_source: bool = True) -> tuple[str, list[str]]:
         heading, details = split_task_display(self.title)
         if self.is_paused:
             heading = f"{heading} {self.pause_label or TASK_PAUSE_LABEL}".strip()
         elif self.status == "PAUSED":
             heading = f"{heading} [STOPPED]".strip()
-        return heading, details
+        return append_claude_source(heading, show_source and self.from_claude), details
 
 
 def one_h_marker_symbol(value: Any) -> str:
@@ -196,6 +198,7 @@ class ReportReminderQuestion(BaseModel):
 
 class ReportUndiscussedNote(BaseModel):
     content: str
+    from_claude: bool = False
     author: str = "-"
     created_at: datetime | None = None
     note_id: str | None = Field(default=None, exclude=True)
@@ -706,6 +709,7 @@ def _document_section(
                 follow_up_comment=(follow_up_comments or {}).get(task_id, ""),
                 due_date=local_task_day(task.get("due_date")) if follow_up_comments is not None else None,
                 planned_slot=(_slot(task) or "") if title == OTHER_SLOT_ACTIVITY_TITLE else None,
+                from_claude=bool(task.get("from_claude")),
             ))
         employees.append(ReportEmployee(
             name=employee_initials(employee),
@@ -1067,7 +1071,7 @@ def render_plain_text(document: ReportDocument) -> str:
         note_lines = [UNDISCUSSED_NOTES_SECTION_TITLE, "NR | NOTE | KUSH | DATA"]
         for index, note in enumerate(document.undiscussed_notes, 1):
             created = note.created_at.astimezone(report_timezone()).strftime("%d.%m %H:%M") if note.created_at else "-"
-            note_lines.append(f"{index} | {note.content} | {note.author} | {created}")
+            note_lines.append(f"{index} | {append_claude_source(note.content, note.from_claude)} | {note.author} | {created}")
         blocks.append("\n".join(note_lines))
     if document.staff_discord_interval:
         table = [" | ".join(document.staff_discord_columns)]
@@ -1234,7 +1238,7 @@ def render_html(
             for task in employee.tasks:
                 number += 1
                 background, _, accent = STATUS_COLORS["PAUSED" if task.is_paused else task.status]
-                heading, detail_lines = task.display_title()
+                heading, detail_lines = task.display_title(show_source=False)
                 details = "".join(
                     detail_row(marked_html(item, task.marked_title)) for item in detail_lines
                 )
@@ -1274,7 +1278,7 @@ def render_html(
                     f'{due_date_cell}'
                     f'<td{title_cell} bgcolor="{background}" style="padding:9px;border:1px solid {accent};font-family:Arial,sans-serif;{wrap_title}">'
                     f'{planned_slot_badge(task)}'
-                    f'<div style="font-size:14px;font-weight:700;color:{title_color};">{marker_badge(task.one_h_marker)}{marked_html(heading or task.title, task.marked_title)}</div>{details}'
+                    f'<div style="font-size:14px;font-weight:700;color:{title_color};">{marker_badge(task.one_h_marker)}{marked_html(heading or task.title, task.marked_title)}{claude_source_badge(task.from_claude)}</div>{details}'
                     f"</td>{follow_up_cells}</tr>"
                 )
         if not rows:
@@ -1306,6 +1310,7 @@ def render_html(
         for index, note in enumerate(notes, 1):
             created = note.created_at.astimezone(report_timezone()).strftime("%d.%m %H:%M") if note.created_at else "-"
             content_html = email_note_html(note.content, html.escape(note.content).replace(chr(10), "<br>"))
+            content_html += claude_source_badge(note.from_claude)
             rows.append(
                 '<tr bgcolor="#dbeafe" style="background-color:#dbeafe;">'
                 f'<td bgcolor="#dbeafe" style="background-color:#dbeafe;padding:8px;border:1px solid #93c5fd;text-align:center;font-family:Arial,sans-serif;vertical-align:top;">{index}</td>'
@@ -1549,7 +1554,7 @@ def render_html(
             )
             for task in employee.tasks:
                 background, _, accent = STATUS_COLORS["PAUSED" if task.is_paused else task.status]
-                heading, detail_lines = task.display_title()
+                heading, detail_lines = task.display_title(show_source=False)
                 detail_html = "".join(
                     detail_row(marked_html(item, task.marked_title)) for item in detail_lines
                 )
@@ -1562,7 +1567,7 @@ def render_html(
                     task_card(
                         background,
                         accent,
-                        marker_badge(task.one_h_marker) + marked_html(heading or task.title, task.marked_title),
+                        marker_badge(task.one_h_marker) + marked_html(heading or task.title, task.marked_title) + claude_source_badge(task.from_claude),
                         detail_html,
                         task,
                     )
@@ -1812,7 +1817,7 @@ def render_docx(document: ReportDocument) -> bytes:
         for index, note in enumerate(document.undiscussed_notes, 1):
             cells = table.add_row().cells
             created = note.created_at.astimezone(report_timezone()).strftime("%d.%m %H:%M") if note.created_at else "-"
-            for cell, value in zip(cells, (str(index), note.content, note.author, created)):
+            for cell, value in zip(cells, (str(index), append_claude_source(note.content, note.from_claude), note.author, created)):
                 cell.text = value
                 for run in cell.paragraphs[0].runs:
                     run.font.size = Pt(9)
@@ -2011,7 +2016,7 @@ def render_png(document: ReportDocument) -> bytes:
         )
         + sum(
             3 + sum(
-                (5 + bool(task.planned_slot_label) + len(textwrap.wrap(task.title, 85)) + len(wrap_description(task.description, 90))
+                (5 + bool(task.planned_slot_label) + bool(task.from_claude) + len(textwrap.wrap(task.title, 85)) + len(wrap_description(task.description, 90))
                  + (3 + len(wrap_description(task.title, 36)) + len(wrap_description(task.description, 36))
                     + len(wrap_description(task.follow_up_comment, 35)) if section.morning_follow_up else 0))
                 for task in employee.tasks
@@ -2019,7 +2024,9 @@ def render_png(document: ReportDocument) -> bytes:
             for section in document.sections
             for employee in section.employees
         )
-        + sum(2 + len(email_note_lines(note.content, textwrap.wrap(note.content, 68))) for note in document.undiscussed_notes)
+        + sum(2 + len(email_note_lines(note.content, textwrap.wrap(
+            append_claude_source(note.content, note.from_claude), 68,
+        ))) for note in document.undiscussed_notes)
     )
     height = max(650, 140 + estimated_lines * 30)
     image = Image.new("RGB", (width, height), "white")
@@ -2170,7 +2177,8 @@ def render_png(document: ReportDocument) -> bytes:
             draw.text((x + 7, y + 7), label, fill="#0f172a", font=bold)
         y += header_height
         for index, note in enumerate(document.undiscussed_notes, 1):
-            note_lines = email_note_lines(note.content, textwrap.wrap(note.content, 68) or [""])
+            note_text = append_claude_source(note.content, note.from_claude)
+            note_lines = email_note_lines(note.content, textwrap.wrap(note_text, 68) or [""])
             row_height = max(32, 26 * len(note_lines))
             draw.rectangle((table_left, y, table_right, y + row_height), fill="#ffffff", outline="#cbd5e1", width=1)
             for x in columns[1:-1]:

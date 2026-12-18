@@ -2,6 +2,8 @@
 
 import * as React from "react"
 
+import { ClaudeSourceBadge } from "@/components/claude-source-badge"
+import { claudeSourcePrintBadge } from "@/lib/task-source"
 import { useAuth } from "@/lib/auth"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -68,6 +70,7 @@ type SnapshotVersion = {
 }
 
 type SnapshotTaskEntry = {
+  from_claude?: boolean
   task_id: string | null
   task_title?: string
   title?: string
@@ -634,7 +637,7 @@ function SnapshotDepartmentTable({ snapshot }: { snapshot: SnapshotData }) {
                               />
                               <span className={["min-w-0 flex-1 break-words font-semibold", titleColorClass].join(" ")}>
                                 <TaskMarkerComment comment={task.one_h_marker_comment} />
-                                {projectIndex + 1}.{taskIndex + 1}. {task.task_title || task.title || "-"}
+                                {projectIndex + 1}.{taskIndex + 1}. {task.task_title || task.title || "-"}{task.from_claude && <> <ClaudeSourceBadge /></>}
                               </span>
                               <div className="flex items-center gap-1">
                                 {isNew ? (
@@ -697,7 +700,7 @@ function SnapshotDepartmentTable({ snapshot }: { snapshot: SnapshotData }) {
                           />
                           <span className={["min-w-0 flex-1 break-words font-semibold", titleColorClass].join(" ")}>
                             <TaskMarkerComment comment={task.one_h_marker_comment} />
-                            {idx + 1}. {task.title || task.task_title || "-"}
+                            {idx + 1}. {task.title || task.task_title || "-"}{task.from_claude && <> <ClaudeSourceBadge /></>}
                           </span>
                           <div className="flex items-center gap-1">
                             {isNew ? (
@@ -752,7 +755,7 @@ function SnapshotDepartmentTable({ snapshot }: { snapshot: SnapshotData }) {
                           />
                           <span className={["min-w-0 flex-1 break-words font-semibold", titleColorClass].join(" ")}>
                             <TaskMarkerComment comment={task.one_h_marker_comment} />
-                            {idx + 1}. {task.title || task.task_title || "-"}
+                            {idx + 1}. {task.title || task.task_title || "-"}{task.from_claude && <> <ClaudeSourceBadge /></>}
                           </span>
                           <div className="flex items-center gap-1">
                             {isNew ? (
@@ -1364,7 +1367,7 @@ export function WeeklyPlannerSnapshotsView({
               project.tasks.forEach((task, taskIndex) => {
                 const statusClass = getPrintTaskStatusClass(task, dayIso)
                 const taskNumber = `${projectIndex + 1}.${taskIndex + 1}`
-                html += `<div class="task-item ${statusClass}">${taskNumber}. ${buildPrintTaskMarker(task)}${getTaskDisplayTitle(task)}`
+                html += `<div class="task-item ${statusClass}">${taskNumber}. ${buildPrintTaskMarker(task)}${getTaskDisplayTitle(task)}${claudeSourcePrintBadge(task.from_claude)}`
                 if (task.daily_products) {
                   html += ` <span class="products">${task.daily_products} pcs</span>`
                 }
@@ -1382,7 +1385,7 @@ export function WeeklyPlannerSnapshotsView({
             html += `<div style="margin-top: 1px; font-size: 4pt; color: #1e40af;"><strong>System Tasks:</strong>`
             systemTasks.forEach((task, taskIndex) => {
               const statusClass = getPrintTaskStatusClass(task, dayIso)
-              html += `<div class="task-item ${statusClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${getTaskDisplayTitle(task)}`
+              html += `<div class="task-item ${statusClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${getTaskDisplayTitle(task)}${claudeSourcePrintBadge(task.from_claude)}`
               const badge = getTaskStatusBadge(task)
               if (badge) {
                 html += ` <span class="badge ${buildBadgeClass(badge.label)}">${badge.label}</span>`
@@ -1410,7 +1413,7 @@ export function WeeklyPlannerSnapshotsView({
           html += `<div style="font-size: 4pt; color: #0f172a;">`
           fastTasks.forEach((task, taskIndex) => {
             const statusClass = getPrintTaskStatusClass(task, dayIso)
-            html += `<div class="task-item ${statusClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${getTaskDisplayTitle(task)}`
+            html += `<div class="task-item ${statusClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${getTaskDisplayTitle(task)}${claudeSourcePrintBadge(task.from_claude)}`
             const badge = getFastTaskBadge(task)
             if (badge) {
               html += ` <span class="badge ${buildBadgeClass(badge.label)}">${badge.label}</span>`
@@ -1443,7 +1446,7 @@ export function WeeklyPlannerSnapshotsView({
               project.tasks.forEach((task, taskIndex) => {
                 const statusClass = getPrintTaskStatusClass(task, dayIso)
                 const taskNumber = `${projectIndex + 1}.${taskIndex + 1}`
-                html += `<div class="task-item ${statusClass}">${taskNumber}. ${buildPrintTaskMarker(task)}${getTaskDisplayTitle(task)}`
+                html += `<div class="task-item ${statusClass}">${taskNumber}. ${buildPrintTaskMarker(task)}${getTaskDisplayTitle(task)}${claudeSourcePrintBadge(task.from_claude)}`
                 if (task.daily_products) {
                   html += ` <span class="products">${task.daily_products} pcs</span>`
                 }
@@ -1461,7 +1464,7 @@ export function WeeklyPlannerSnapshotsView({
             html += `<div style="margin-top: 1px; font-size: 4pt; color: #1e40af;"><strong>System Tasks:</strong>`
             systemTasks.forEach((task, taskIndex) => {
               const statusClass = getPrintTaskStatusClass(task, dayIso)
-              html += `<div class="task-item ${statusClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${getTaskDisplayTitle(task)}`
+              html += `<div class="task-item ${statusClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${getTaskDisplayTitle(task)}${claudeSourcePrintBadge(task.from_claude)}`
               const badge = getTaskStatusBadge(task)
               if (badge) {
                 html += ` <span class="badge ${buildBadgeClass(badge.label)}">${badge.label}</span>`
@@ -1489,7 +1492,7 @@ export function WeeklyPlannerSnapshotsView({
           html += `<div style="font-size: 4pt; color: #0f172a;">`
           fastTasks.forEach((task, taskIndex) => {
             const statusClass = getPrintTaskStatusClass(task, dayIso)
-            html += `<div class="task-item ${statusClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${getTaskDisplayTitle(task)}`
+            html += `<div class="task-item ${statusClass}">${taskIndex + 1}. ${buildPrintTaskMarker(task)}${getTaskDisplayTitle(task)}${claudeSourcePrintBadge(task.from_claude)}`
             const badge = getFastTaskBadge(task)
             if (badge) {
               html += ` <span class="badge ${buildBadgeClass(badge.label)}">${badge.label}</span>`

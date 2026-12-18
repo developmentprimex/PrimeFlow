@@ -32,6 +32,8 @@ import { BoldOnlyEditor } from "@/components/bold-only-editor"
 import { TaskSkillField } from "@/components/task-skill-field"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { miraDictationLabel } from "@/lib/mira"
+import { CLAUDE_SOURCE_LABEL } from "@/lib/task-source"
+import { ClaudeSourceBadge } from "@/components/claude-source-badge"
 import { addInsertedTextRange, adjustTextRangesForTextChange, getPlainMarkedText, hasNewNoteContent, NEW_NOTE_TEMPLATE, normalizeAddedRanges, normalizeTextRanges, serializeMarkedNoteContent, toggleDoneRange } from "@/lib/note-markup"
 import { useNewNoteDraft } from "@/lib/use-new-note-draft"
 import { TeamMarkerCommentsButton } from "@/components/team-marker-comments-button"
@@ -194,6 +196,7 @@ type NoteTaskInfo = {
   assignees: TaskAssignee[]
   description: string | null
   taskId: string | null
+  fromClaude: boolean
   taskDepartmentId: string | null
   taskProjectId: string | null
   taskStatus: string | null
@@ -567,12 +570,18 @@ function getNoteMarkClass(isDone: boolean, isAdded: boolean) {
   return ""
 }
 
-function renderMarkedNoteContent(content?: string | null, showStrikeTimestamps = false, commentLines: string[] = []) {
+function renderMarkedNoteContent(
+  content?: string | null, showStrikeTimestamps = false, commentLines: string[] = [], sourceLabel?: string,
+) {
   if (!content) return "-"
   const parsed = parseMarkedNoteContentWithProgress(content)
   const display = projectNoteComments(parsed.text, commentLines)
-  return renderNoteContentWithRanges(display.text, display.displayRanges(parsed.doneRanges), display.displayRanges(parsed.addedRanges), showStrikeTimestamps)
+  return renderNoteContentWithRanges(
+    display.text, display.displayRanges(parsed.doneRanges), display.displayRanges(parsed.addedRanges),
+    showStrikeTimestamps, sourceLabel,
+  )
 }
+
 
 // Mira notes start with their date and title, then a blank line before the notes.
 function miraNoteTitle(content?: string | null) {
@@ -758,7 +767,8 @@ function renderNoteContentWithRanges(
   content: string,
   doneRanges: TextMarkRange[],
   addedRanges: TextMarkRange[] = [],
-  showStrikeTimestamps = false
+  showStrikeTimestamps = false,
+  sourceLabel?: string,
 ) {
   if (!content) return "-"
   const lines = splitSegmentsByNewline(buildMarkedSegments(content, doneRanges, addedRanges))
@@ -831,6 +841,13 @@ function renderNoteContentWithRanges(
     index += 1
   }
 
+  if (sourceLabel) {
+    blocks.splice(1, 0, (
+      <div key="note-source" data-note-source-label className="my-1 select-none">
+        <ClaudeSourceBadge label={sourceLabel} />
+      </div>
+    ))
+  }
   return blocks.length > 0 ? blocks : content
 }
 
@@ -1127,6 +1144,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   }, [searchParams])
   // Opened from the iPhone home screen icon: skip the banner so the note box is first.
   const quickMode = searchParams.get("quick") === "1"
+  const claudePreview = process.env.NODE_ENV === "development" && searchParams.get("preview") === "claude"
   const deepLinkTaskStateRef = React.useRef<"idle" | "open" | "done">("idle")
   const [notes, setNotes] = React.useState<GaNotesTableNote[]>(() => {
     const initialNote = editorNote ?? reportTaskNote
@@ -1156,6 +1174,10 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   const [noteType] = React.useState<NoteType>("GA")
   const [priority] = React.useState<NotePriority>("NONE")
   const [loading, setLoading] = React.useState(false)
+  React.useEffect(() => {
+    if (!claudePreview || loading) return
+    document.getElementById("px-notes-claude-preview")?.scrollIntoView({ block: "center" })
+  }, [claudePreview, loading])
   const notesRequestIdRef = React.useRef(0)
   const notesRequestInFlightRef = React.useRef(false)
   const [posting, setPosting] = React.useState(false)
@@ -1174,6 +1196,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   const [contentFilter, setContentFilter] = React.useState<ContentFilter>("all")
   const [oneHMarkerFilter, setOneHMarkerFilter] = React.useState<OneHMarkerFilter>("all")
   const [searchQuery, setSearchQuery] = React.useState("")
+  const [sourceFilter, setSourceFilter] = React.useState("all")
   const deferredSearchQuery = React.useDeferredValue(searchQuery)
   const [notesRenderLimit, setNotesRenderLimit] = React.useState(INITIAL_NOTES_RENDER_LIMIT)
   const [renderingPrintTable, setRenderingPrintTable] = React.useState(false)
@@ -1663,6 +1686,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         assignees: mergeAssignees(existing?.assignees ?? [], assignees),
         description: existing?.description ?? t.description ?? null,
         taskId: existing?.taskId ?? t.id,
+        fromClaude: Boolean(existing?.fromClaude || t.from_claude),
         taskDepartmentId: existing?.taskDepartmentId ?? t.department_id ?? null,
         taskProjectId: existing?.taskProjectId ?? t.project_id ?? null,
         taskStatus: existing?.taskStatus ?? t.status ?? null,
@@ -2333,8 +2357,13 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     beforeSelection.selectNodeContents(container)
     beforeSelection.setEnd(range.startContainer, range.startOffset)
 
-    const start = beforeSelection.toString().length
-    const end = start + range.toString().length
+    const noteTextLength = (selectedRange: Range) => {
+      const fragment = selectedRange.cloneContents()
+      fragment.querySelector("[data-note-source-label]")?.remove()
+      return fragment.textContent?.length ?? 0
+    }
+    const start = noteTextLength(beforeSelection)
+    const end = start + noteTextLength(range)
     const noteStart = display.toNote(start)
     const noteEnd = display.toNote(end)
     return noteStart < noteEnd ? completeLineRange(parsed.text, noteStart, noteEnd) : null
@@ -2940,8 +2969,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
       if (projectId !== "NONE") {
         qs.set("project_id", projectId)
       }
-      // Note: You'll need to create a backend endpoint /exports/ga-notes.xlsx
-      // For now, using a placeholder - adjust the endpoint as needed
+      if (sourceFilter === "claude") qs.set("from_claude", "true")
       const res = await apiFetch(`/exports/ga-notes.xlsx?${qs.toString()}`)
       if (!res.ok) {
         toast.error("Failed to export report")
@@ -3222,6 +3250,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
 
       const searchHaystack = [
         parseMarkedNoteContent(note.content).text,
+        (note.from_claude || taskInfo?.fromClaude) && CLAUDE_SOURCE_LABEL,
         taskInfo?.description,
         note.note_type,
         note.status,
@@ -3257,6 +3286,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
       .filter(matchesTaskStatusFilter)
       .filter(matchesContentFilter)
       .filter(matchesOneHMarkerFilter)
+      .filter((note) => sourceFilter === "all" || note.from_claude || noteTaskInfo.get(note.id)?.fromClaude)
       .filter(matchesSearchQuery)
       .sort((a, b) => {
         // First, sort by status: open notes first, closed notes last
@@ -3277,7 +3307,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         return bCreated - aCreated
       })
     return sorted
-  }, [notes, rangeFilter, taskStatusFilter, contentFilter, oneHMarkerFilter, deferredSearchQuery, noteTaskInfo, users, departments, projects])
+  }, [notes, rangeFilter, taskStatusFilter, contentFilter, oneHMarkerFilter, sourceFilter, deferredSearchQuery, noteTaskInfo, users, departments, projects])
 
   const visibleNotes = React.useMemo(() => {
     if (assigneeFilter === "all") return notesMatchingExistingFilters
@@ -4358,6 +4388,17 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                 </SelectContent>
               </Select>
             </div>
+            <div className="min-w-0">
+              <Select value={sourceFilter} onValueChange={setSourceFilter}>
+                <SelectTrigger aria-label="Burimi" className="h-9 w-full min-w-0 sm:w-auto">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Të gjitha burimet</SelectItem>
+                  <SelectItem value="claude">{CLAUDE_SOURCE_LABEL}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
             <div className="col-span-2 min-w-0 space-y-1">
               <Input
                 value={searchQuery}
@@ -4629,10 +4670,10 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
           </div>
           {loading ? (
             <div className="text-sm text-muted-foreground">Loading notes...</div>
-          ) : notes.length === 0 ? (
+          ) : notes.length === 0 && !claudePreview ? (
             <div className="text-sm text-muted-foreground">No notes yet.</div>
-          ) : !renderingPrintTable && assigneeFilter !== "all" && visibleNotes.length === 0 ? (
-            <div className="text-sm text-muted-foreground">No tasks match the selected filters.</div>
+          ) : !renderingPrintTable && (assigneeFilter !== "all" || sourceFilter !== "all") && visibleNotes.length === 0 ? (
+            <div className="text-sm text-muted-foreground">No notes match the selected filters.</div>
           ) : (
             <div
               className="notes-table-container rounded-md border-2 border-slate-700 max-h-[75vh] overflow-x-auto overflow-y-auto relative bg-white w-full"
@@ -4664,6 +4705,43 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                     </tr>
                   </thead>
                   <tbody>
+                  {claudePreview && !renderingPrintTable && (
+                    <>
+                      <tr id="px-notes-claude-preview">
+                        <td className="border border-slate-600 p-2 text-xs text-muted-foreground">—</td>
+                        <td className="border border-slate-600 bg-sky-200 p-2 text-sm">
+                          {renderMarkedNoteContent("PROVË · SHËNIM I RI\nPërgatit listën e materialeve.", false, [], CLAUDE_SOURCE_LABEL)}
+                        </td>
+                        <td colSpan={12} className="border border-slate-600 p-2 text-xs text-muted-foreground">Pamje prove · Shënim i ri</td>
+                      </tr>
+                      <tr>
+                        <td className="border border-slate-600 p-2 text-xs text-muted-foreground">—</td>
+                        <td className="border border-slate-600 bg-pink-200 p-2 text-sm">
+                          {renderMarkedNoteContent("PROVË · DETYRË E RE\nPërgatit ofertën për klientin.", false, [], CLAUDE_SOURCE_LABEL)}
+                        </td>
+                        <td className="border border-slate-600 p-2 text-xs text-muted-foreground">Pamje prove · Detyrë e krijuar nga Claude</td>
+                        <td colSpan={7} className="border border-slate-600" />
+                        <td className="border border-slate-600 p-2 text-center align-bottom">
+                          <Badge variant="outline" className="h-7 rounded-full border-purple-200 bg-purple-50 px-1.5 text-[10px] text-purple-700">Task Created</Badge>
+                        </td>
+                        <td colSpan={3} className="border border-slate-600" />
+                      </tr>
+                      <tr>
+                        <td className="border border-slate-600 p-2 text-xs text-muted-foreground">—</td>
+                        <td className="border border-slate-600 bg-pink-200 p-2 text-sm">
+                          <div>PROVË · DETYRË EKZISTUESE</div>
+                          <ol className="mt-1 list-inside list-decimal space-y-1">
+                            <li className="px-2 py-1">Përgatit listën e materialeve.</li>
+                            <li className="rounded-r-md border-l-4 border-sky-500 bg-sky-100 py-1 pl-1 pr-2 font-medium text-sky-950 marker:font-semibold">
+                              Kontrollo ofertën.
+                              <div className="ml-5 mt-1 font-normal"><ClaudeSourceBadge label="Shtuar nga Claude" /></div>
+                            </li>
+                          </ol>
+                        </td>
+                        <td colSpan={12} className="border border-slate-600 p-2 text-xs text-muted-foreground">Pamje prove · Pikë e shtuar brenda detyrës</td>
+                      </tr>
+                    </>
+                  )}
                   {(renderingPrintTable ? notesMatchingExistingFilters : renderedNotes).map((note, idx) => {
                     const isPxJavNote = note.source === "PX_JAV"
                     const creator = note.created_by ? userMap.get(note.created_by) : null
@@ -4730,6 +4808,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                     const canCreateTask = !isPxJavNote && !isClosed && (!hasProject || isDevLinked)
                     const showManualOnly = hasProject && !isDevLinked
                     const dictationSource = miraDictationLabel(note.mira_dictation_source)
+                    const claudeSource = note.from_claude || taskInfo?.fromClaude ? CLAUDE_SOURCE_LABEL : undefined
                     const shenimiCellClass = isClosed
                       ? "bg-slate-300 opacity-70"
                       : hasTask
@@ -4803,6 +4882,11 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                 {miraCollapsed && commentLines.length > 0 && (
                                   <div className="w-full whitespace-pre-wrap">{commentLines.join("\n")}</div>
                                 )}
+                                {miraCollapsed && claudeSource && (
+                                  <div className="w-full">
+                                    <ClaudeSourceBadge label={claudeSource} />
+                                  </div>
+                                )}
                                 {showMobileDeptBadge || assignees.length > 0 ? (
                                   <span className="sm:hidden inline-flex items-center gap-1 mr-1">
                                     {showMobileDeptBadge ? (
@@ -4855,11 +4939,16 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                       ) : null)}
                                       {note.email_preview ? <NoteEmailPreview email={note.email_preview} outlookClassic hideIcon /> : manualEmail
                                         ? <EmailNoteDisclosure title={manualEmail.title} sourceUrl={manualEmail.sourceUrl} kind={manualEmail.kind} hideIcon>{renderMarkedNoteContent(manualEmail.body, canViewStrikeTimestamps)}</EmailNoteDisclosure>
-                                        : renderMarkedNoteContent(note.content, canViewStrikeTimestamps, commentLines)}
+                                        : renderMarkedNoteContent(note.content, canViewStrikeTimestamps, commentLines, claudeSource)}
                                       {(note.email_preview || manualEmail) && commentLines.length > 0 && (
                                         <div className="whitespace-pre-wrap">{commentLines.join("\n")}</div>
                                       )}
                                       {dictationSource && <span className="mt-1 block text-xs text-muted-foreground">{dictationSource}</span>}
+                                      {(note.email_preview || manualEmail) && claudeSource && (
+                                        <div className="mt-1">
+                                          <ClaudeSourceBadge label={claudeSource} />
+                                        </div>
+                                      )}
                                     </div>
                                     {plannedAssigneeId && <span title="Weekly Planner Short"
                                       className="mt-1 inline-flex items-center rounded-full border border-sky-300 bg-sky-50 px-1.5 text-[10px] font-semibold text-sky-900">Nga plani javor Short</span>}
@@ -5202,7 +5291,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                         </td>
                         <td className="border border-slate-600 p-2 align-middle whitespace-nowrap min-w-[70px] w-[70px] max-w-[70px]" style={{ verticalAlign: 'bottom' }}>
                           <div className="flex justify-center">
-                            {dictationSource && taskInfo?.taskId ? (
+                            {(dictationSource || claudeSource) && taskInfo?.taskId ? (
                               <Link href={`/tasks/${taskInfo.taskId}`} className="inline-flex h-7 items-center rounded-md border border-purple-200 bg-purple-50 px-1.5 text-center text-[10px] text-purple-700 hover:underline">
                                 Task Created
                               </Link>

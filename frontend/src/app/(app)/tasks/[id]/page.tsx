@@ -23,6 +23,7 @@ import { TaskOneHMarkerEditor } from "@/components/task-one-h-marker-editor"
 import { useTaskMarkerUpdates, type TaskMarkerUpdate } from "@/lib/task-marker-updates"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { miraDictationLabel } from "@/lib/mira"
+import { CLAUDE_SOURCE_LABEL } from "@/lib/task-source"
 import { PromptLinkButton } from "@/components/knowledge/prompt-link"
 import { clearDepartmentBootstrapCacheByPrefix } from "@/lib/department-bootstrap-cache"
 import { formatDateDMY, normalizeDueDateInput, toDateInputValue } from "@/lib/dates"
@@ -982,6 +983,7 @@ export default function TaskDetailsPage() {
                   {task.is_bllok ? <Badge variant="secondary">BLLOK</Badge> : null}
                   {task.is_1h_report ? <Badge variant="secondary">1H</Badge> : null}
                   {task.mira_dictation_source ? <Badge variant="outline">{miraDictationLabel(task.mira_dictation_source)}</Badge> : null}
+                  {task.from_claude && <Badge variant="outline">{CLAUDE_SOURCE_LABEL}</Badge>}
                   {task.is_r1 ? <Badge variant="secondary">R1</Badge> : null}
                   {task.is_personal ? <Badge variant="secondary">P</Badge> : null}
                   {!task.is_bllok && !task.is_1h_report && !task.is_r1 && !task.is_personal ? (

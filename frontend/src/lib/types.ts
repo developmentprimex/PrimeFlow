@@ -355,6 +355,7 @@ export interface Task {
   ga_note_origin_id?: string | null
   question_origin_id?: string | null
   mira_dictation_source?: "1h" | "ai_agent" | null
+  from_claude?: boolean
   plan_note_origin_id?: string | null
   planning_brief?: PxJavPlanningBrief | null
   system_template_origin_id?: string | null
@@ -652,6 +653,7 @@ export interface GaNote {
   from_meeting?: boolean
   mira_shared_to_px?: boolean
   mira_dictation_source?: "1h" | "ai_agent" | null
+  from_claude?: boolean
 }
 
 export interface PlanNote {

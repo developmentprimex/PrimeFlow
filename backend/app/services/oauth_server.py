@@ -23,6 +23,10 @@ SUPPORTED_SCOPE = "primeflow"
 KNOWLEDGE_SCOPE = "knowledge.read"
 KNOWN_SCOPES = {SUPPORTED_SCOPE, KNOWLEDGE_SCOPE}
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
+CLAUDE_REDIRECT_URIS = frozenset({
+    "https://claude.ai/api/mcp/auth_callback",
+    "https://claude.com/api/mcp/auth_callback",
+})
 # Gemini custom apps call back on Google's hosts with a per-connection last segment.
 PERSISTENT_REFRESH_HOSTS = {
     "oauth-redirect.googleusercontent.com",
@@ -77,6 +81,11 @@ def redirect_is_listed(uri: str, configured: str | None) -> bool:
             if _CALLBACK_SEGMENT.fullmatch(uri[len(entry) - 1:]):
                 return True
     return False
+
+
+def is_claude_client(redirect_uris: list[str] | None) -> bool:
+    """Identify clients whose authorization codes can only be sent to Claude."""
+    return bool(redirect_uris) and CLAUDE_REDIRECT_URIS.issuperset(redirect_uris)
 
 
 def keeps_refresh_token(redirect_uris: list[str] | None) -> bool:

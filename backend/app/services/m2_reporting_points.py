@@ -27,6 +27,7 @@ from app.services.m3_reporting_points import planned_for_report_day
 from app.services.meetings_report import _clean_task_title, _m3_am_pm_label, _m3_task_type_label
 from app.services.morning_report import REORGANIZATION_TITLE, normalize_morning_reorganization_body
 from app.services.note_markup import parse_marked_note_content
+from app.services.claude_report_label import CLAUDE_SOURCE_TOKEN, append_claude_source, claude_source_badge
 from app.services.personal_task_owner import personal_task_owner
 from app.services.meetings_report_scheduler import normalize_recipients
 from app.services.primeflow_report import GmailService, report_timezone
@@ -145,6 +146,7 @@ def select_task_sections(tasks, events, day: date, *, personal_titles: dict | No
             continue
         row = {
             "task_id": str(task.id), "title": title,
+            "from_claude": bool(getattr(task, "from_claude", False)),
             "status": status, "progress": task.progress_percentage or 0,
             "is_paused": bool(pause_label := pause_label_on_day(getattr(task, "pause_periods", None), day)),
             "pause_label": pause_label,
@@ -188,6 +190,9 @@ async def build_task_data(db: AsyncSession, day: date, *, include_discord_mornin
         })
     def sections(tasks, events, report_day):
         result = select_task_sections(tasks, events, report_day, personal_titles=personal_titles)
+        claude_ids = {str(task.id) for task in tasks if getattr(task, "from_claude", False)}
+        for row in unfinished:
+            row["from_claude"] = row["task_id"] in claude_ids
         result["unfinished_priority"] = unfinished
         if include_discord_morning:
             result["unfinished_priority"] = [
@@ -339,6 +344,7 @@ def table_value(report, row, column, index, movement, section=""):
         return text or empty
     if not movement and column == "title":
         title = row.get("title") or "-"
+        title = append_claude_source(title, bool(row.get("from_claude")))
         return f"{title} {row.get('pause_label') or TASK_PAUSE_LABEL}" if row.get("is_paused") else title
     if column == "marker":
         return row.get("marker") or "-"
@@ -436,7 +442,7 @@ def render_html(report):
                 if cell.get("divider"):
                     first, _, last = cell["text"].partition("\n")
                     value = f"<div style='border-bottom:2px solid #000;padding-bottom:3px;margin-bottom:3px'>{escaped(first)}</div>{escaped(last)}"
-                return f"<td style='{style}'>{value}</td>"
+                return f"<td style='{style}'>{value.replace(CLAUDE_SOURCE_TOKEN, claude_source_badge(True))}</td>"
             rows = "".join("<tr>" + "".join(render_cell(cell) for cell in row) + "</tr>" for row in block["rows"])
             parts.append(f"<table width='100%' cellspacing='0' style='border-collapse:collapse;font-size:12px'><thead><tr>{header}</tr></thead><tbody>{rows}</tbody></table>")
     return "".join(parts) + "</body></html>"

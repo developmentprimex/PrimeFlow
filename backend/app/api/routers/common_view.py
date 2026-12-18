@@ -1017,6 +1017,7 @@ async def _build_common_view(
             confirmation_owner = _ka_genti_confirmation_owner(active_confirmer)
             confirmation_fields = {
                 "mira_dictation_source": getattr(t, "mira_dictation_source", None),
+                "from_claude": bool(getattr(t, "from_claude", False)),
                 "confirmation_assignee_id": str(t.confirmation_assignee_id) if t.confirmation_assignee_id else None,
                 "confirmation_owner": confirmation_owner,
                 "is_system_task": is_system_task,
