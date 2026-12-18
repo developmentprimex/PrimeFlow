@@ -1626,12 +1626,13 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Detyrat aktive me kodin `CLIENT_URGENT` (`!!!`) shfaqen automatikisht
   nga java kur hyn në fuqi simboli dhe në javët pasuese derisa detyra të
   mbyllet ose simboli të hiqet. Për shenjat pa datë efektive përdoret data e
-  krijimit. Tabela e planit Short përfshin detyrat e zgjedhura manualisht dhe
-  detyrat që plotësojnë rregullat automatike edhe para datës së nisjes. Kontrollo
-  intervalin e ruajtur, zhvendosjen, konfirmimin, Print, Excel dhe PNG.
-  Kontrollo që detyrat me datë nisjeje të ardhshme të jenë të disponueshme edhe
-  te “Detyrat aktuale”, kërkimi, detyrat e projekteve te pika 2, detyrat personale
-  te pika 18 dhe lidhjet në agjendë, sipas rregullave përkatëse të këtyre listave.
+  krijimit. Nga java që nis më 28 dhjetor 2026, detyrat me datë nisjeje pas së
+  premtes së javës së zgjedhur përjashtohen nga tabela, “Detyrat aktuale”,
+  kërkimi dhe agjenda e Short. Detyrat që Short përfshin sipas rregullave
+  ekzistuese marrin orarin lokal të nisjes si vendosje fillestare kur data bie
+  brenda javës. Intervalet e ruajtura kanë përparësi. Kontrollo zhvendosjen,
+  konfirmimin, parapamjen në Weekly Planner, Print, Excel dhe PNG. Për javën
+  21–25 dhjetor dhe javët më të hershme përdoret sjellja ekzistuese.
   Due date nuk kufizon përfshirjen automatike nga simboli urgjent.
   Kontrollo simbolin e vetëm dhe atë të kombinuar, javët pas afatit, mbylljen,
   heqjen e simbolit, kopjet kur detyra është zgjedhur dhe ruajtjen e vendosjes.

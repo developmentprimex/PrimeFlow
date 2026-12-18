@@ -26,7 +26,7 @@ import { getPlainMarkedText } from "@/lib/note-markup"
 import { personInitials } from "@/lib/person-initials"
 import { isPxJavCommentDeferred, pxJavReviewWeek } from "@/lib/px-jav-planning"
 import { taskDateKey } from "@/lib/task-calendar-date"
-import { dateObject, defaultShortWeek, monday, shiftDate } from "@/lib/weekly-planner-short-date"
+import { dateObject, defaultShortWeek, monday, shiftDate, shortStartDatePlanningFrom, startsByShortWeekEnd } from "@/lib/weekly-planner-short-date"
 import type { Meeting, MeetingOccurrenceStatus, PlanNote, Task, User, UserLookup } from "@/lib/types"
 import { fetchUsersLookupCached } from "@/lib/users-cache"
 
@@ -83,6 +83,7 @@ type CommonViewTasks = {
       date: string
       description?: string | null
       due_date?: string | null
+      start_date?: string | null
       status?: string
       is_personal_task?: boolean
       confirmation_owner?: string | null
@@ -291,6 +292,7 @@ async function commonViewFindings(apiFetch: ApiFetch, week: string): Promise<Fin
   const personal = new Map<string, Finding>()
   for (const entry of data.items.personal) {
     if (entry.date < week || entry.date > friday || ["WAITING_CLIENT", "WFE", "WAITINGCLIENT", "WAITING_FOR_CLIENT"].includes(entry.status ?? "")) continue
+    if (!startsByShortWeekEnd(entry.start_date, week)) continue
     const group = entry.is_personal_task === false && entry.status === "WAITING_CONFIRMATION"
       ? entry.confirmation_owner
       : getPersonalTaskGroup(entry)
@@ -502,7 +504,7 @@ function FindingList({ items, previewCount }: { items: Finding[]; previewCount: 
   )
 }
 
-function ProjectTasks({ project, apiFetch }: { project: Finding; apiFetch: ApiFetch }) {
+function ProjectTasks({ project, apiFetch, week }: { project: Finding; apiFetch: ApiFetch; week: string }) {
   const [tasks, setTasks] = useState<Task[] | "error" | null>(null)
   const [retry, setRetry] = useState(0)
   useEffect(() => {
@@ -515,6 +517,8 @@ function ProjectTasks({ project, apiFetch }: { project: Finding; apiFetch: ApiFe
     return () => controller.abort()
   }, [apiFetch, project.id, retry])
 
+  const weekTasks = Array.isArray(tasks) ? tasks.filter((task) => startsByShortWeekEnd(task.start_date, week)) : []
+
   return (
     <>
       {tasks === null && <p role="status" className="text-sm text-muted-foreground">Duke ngarkuar detyrat…</p>}
@@ -522,9 +526,9 @@ function ProjectTasks({ project, apiFetch }: { project: Finding; apiFetch: ApiFe
         <p role="alert" className="text-sm text-destructive">Detyrat nuk u ngarkuan.</p>
         <Button variant="outline" size="sm" onClick={() => { setTasks(null); setRetry((value) => value + 1) }}>Provo përsëri</Button>
       </div>}
-      {Array.isArray(tasks) && (tasks.length ? (
+      {Array.isArray(tasks) && (weekTasks.length ? (
         <ul className="divide-y rounded-lg border">
-          {tasks.map((task) => {
+          {weekTasks.map((task) => {
             const { label } = findingText(task.title, "Detyrë pa titull")
             const assignees = (task.assignees ?? []).map((person) => person.full_name || person.username || person.email).filter(Boolean)
             const due = taskDateKey(task.due_date)
@@ -544,7 +548,7 @@ function ProjectTasks({ project, apiFetch }: { project: Finding; apiFetch: ApiFe
   )
 }
 
-function ProjectFindings({ items, apiFetch }: { items: Finding[]; apiFetch: ApiFetch }) {
+function ProjectFindings({ items, apiFetch, week }: { items: Finding[]; apiFetch: ApiFetch; week: string }) {
   const [project, setProject] = useState<Finding | null>(null)
   const trigger = useRef<HTMLButtonElement | null>(null)
   return (
@@ -566,7 +570,7 @@ function ProjectFindings({ items, apiFetch }: { items: Finding[]; apiFetch: ApiF
             <DialogTitle className="[overflow-wrap:anywhere]">{project.label}</DialogTitle>
             <DialogDescription>Detyrat e hapura të projektit</DialogDescription>
           </DialogHeader>
-          <ProjectTasks key={project.id} project={project} apiFetch={apiFetch} />
+          <ProjectTasks key={project.id} project={project} apiFetch={apiFetch} week={week} />
           {project.href && <div><Button asChild size="sm" variant="outline"><Link href={project.href}>Hap projektin</Link></Button></div>}
         </DialogContent>
       </Dialog>}
@@ -611,8 +615,10 @@ function PointDecision({ point, canDecide, path, week, apiFetch, onSaved }: {
   }
 
   const linkedTask = canDecide ? draft : saved
-  const taskLink = linkedTask.task_id && <Link className="underline underline-offset-2 [overflow-wrap:anywhere]"
-    href={`/tasks/${linkedTask.task_id}`}>{getPlainMarkedText(linkedTask.task_title || "Hap detyrën")}</Link>
+  const legacyWeek = week < shortStartDatePlanningFrom
+  const linkedTitle = legacyWeek || linkedTask.task_id !== point.task_id ? linkedTask.task_title : point.task_title
+  const taskLink = linkedTask.task_id && (legacyWeek || linkedTitle) && <Link className="underline underline-offset-2 [overflow-wrap:anywhere]"
+    href={`/tasks/${linkedTask.task_id}`}>{getPlainMarkedText(linkedTitle || "Hap detyrën")}</Link>
 
   return canDecide ? (
     <form onSubmit={saveDecision}>
@@ -858,7 +864,7 @@ function PointRow({ entries, result, canDecide, path, week, apiFetch, meetingLis
           <>
             {fallback && <p className="mb-1.5 text-xs text-muted-foreground" title="Kalendari Microsoft nuk u ngarkua">Burimi · {fallback.source}</p>}
             {findings === "error" ? <span role="status" className="text-destructive">{point.point === 1 ? "Kalendari nuk u ngarkua." : "Për kontroll · Burimi nuk u ngarkua."}</span> :
-              findings?.length ? point.point === 2 ? <ProjectFindings items={findings} apiFetch={apiFetch} /> : [8, 9, 18].includes(point.point) ? (
+              findings?.length ? point.point === 2 ? <ProjectFindings items={findings} apiFetch={apiFetch} week={week} /> : [8, 9, 18].includes(point.point) ? (
                 <ul className="divide-y">{findings.map((item) => <ExpandableFinding key={item.id} item={item} noteActions={noteActions} />)}</ul>
               ) : <FindingList items={findings} previewCount={point.point === 1 ? 1 : 3} /> :
               <span className="text-muted-foreground">{

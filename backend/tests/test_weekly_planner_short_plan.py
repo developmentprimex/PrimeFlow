@@ -750,6 +750,55 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual({task.id for task in tasks}, {planned.id, urgent.id})
             self.assertEqual((await get_week(week, db, user)).points[0].task_title, planned.title)
 
+    async def test_start_date_scopes_short_to_the_selected_week_and_saved_moves_win(self):
+        week = date(2026, 12, 28)
+        protected_week = week - timedelta(days=7)
+        zone = ZoneInfo(settings.APP_TIMEZONE)
+        friday = week + timedelta(days=4)
+        starts_friday = datetime(2027, 1, 1, 13, tzinfo=zone)
+        starts_after_week = datetime(2027, 1, 2, tzinfo=zone)
+        async with self.sessions() as db:
+            user = await db.get(User, self.uid)
+            urgent = Task(title="Urgjente", start_date=starts_friday, due_date=starts_friday,
+                          one_h_marker="CLIENT_URGENT", one_h_marker_date=protected_week,
+                          assigned_to=self.uid, department_id=self.did)
+            later = Task(title="Urgjente më vonë", start_date=starts_after_week, one_h_marker="CLIENT_URGENT",
+                         one_h_marker_date=protected_week, assigned_to=self.uid, department_id=self.did)
+            ordinary = Task(title="Detyrë e zakonshme", start_date=starts_friday, assigned_to=self.uid,
+                            department_id=self.did)
+            db.add_all([urgent, later, ordinary])
+            await db.commit()
+
+            legacy_cards = await get_plan(protected_week, db, user)
+            self.assertEqual({card.task_id for card in legacy_cards}, {urgent.id, later.id})
+            self.assertTrue(all(entry.start_slot is None for card in legacy_cards for entry in card.assignments))
+            await save_point(protected_week, 3, PointInput(task_id=later.id), db, user)
+            self.assertEqual((await get_week(protected_week, db, user)).points[0].task_title, later.title)
+
+            card, = await get_plan(week, db, user)
+            self.assertEqual(card.task_id, urgent.id)
+            self.assertEqual(card.assignments[0].start_slot, SlotRange(day=friday, period="pm"))
+            tasks = await current_tasks(week, self.uid, db, user)
+            self.assertEqual({task.id for task in tasks}, {urgent.id, ordinary.id})
+            candidates = await task_candidates(week, db, user, include_selected=True)
+            self.assertEqual({card.task_id for card in candidates}, {urgent.id, ordinary.id})
+            with self.assertRaises(HTTPException) as error:
+                await include_task(week, later.id, db, user)
+            self.assertEqual(error.exception.status_code, 404)
+            point = await save_point(week, 3, PointInput(task_id=urgent.id), db, user)
+            self.assertEqual(point.task_title, urgent.title)
+
+            preview = await saved_assignments_by_user_day(db, week, {self.uid}, include_draft=True)
+            self.assertEqual(preview[self.uid, friday][0].period, "pm")
+            moved = await move_assignment(week, "task", urgent.id, MoveAssignment(
+                task_id=urgent.id, user_id=self.uid, day=week, period="am", source=card.assignments[0].start_slot,
+            ), db, user)
+            saved, = await get_plan(week, db, user)
+            self.assertEqual(saved.placement, moved)
+            preview = await saved_assignments_by_user_day(db, week, {self.uid}, include_draft=True)
+            self.assertEqual(set(preview), {(self.uid, week)})
+            self.assertEqual(preview[self.uid, week][0].period, "am")
+
     async def test_urgent_tasks_appear_without_duplicate_and_keep_short_position(self):
         week = date(2026, 11, 30)
         start = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)

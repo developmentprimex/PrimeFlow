@@ -1,5 +1,12 @@
 import { taskDateKey } from "./task-calendar-date"
 
+export const shortStartDatePlanningFrom = "2026-12-28"
+
+export function startsByShortWeekEnd(startDate: string | null | undefined, week: string) {
+  const start = taskDateKey(startDate)
+  return week < shortStartDatePlanningFrom || !start || start < shiftDate(week, 5)
+}
+
 export function dateObject(day: string) {
   return new Date(`${day}T00:00:00Z`)
 }
