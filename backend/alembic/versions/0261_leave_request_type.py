@@ -3,8 +3,8 @@
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0259_leave_request_type"
-down_revision = "0258_common_leave_type"
+revision = "0261_leave_request_type"
+down_revision = "0260_common_leave_type"
 branch_labels = None
 depends_on = None
 

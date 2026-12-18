@@ -111,8 +111,8 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
         report_details = migration_scripts().get_revision("0255_annual_leave_report_details").module
         rules = migration_scripts().get_revision("0256_annual_leave_rules").module
         policy = migration_scripts().get_revision("0257_pv_employment_start_date").module
-        leave_types = migration_scripts().get_revision("0258_common_leave_type").module
-        request_type = migration_scripts().get_revision("0259_leave_request_type").module
+        leave_types = migration_scripts().get_revision("0260_common_leave_type").module
+        request_type = migration_scripts().get_revision("0261_leave_request_type").module
 
         def upgrade(connection):
             connection.execute(text("CREATE TABLE tasks (id uuid PRIMARY KEY)"))
