@@ -1669,6 +1669,37 @@ test("Weekly Planner Short agenda shows planned tasks before their Start Date", 
   await expect(project.getByRole("link", { name: "Punë projekti e shtyrë" })).toBeVisible()
 })
 
+test("Weekly Planner Short agenda uses the selected workweek for Start Date", async ({ page }) => {
+  await fixture(page)
+  await page.clock.setFixedTime(new Date("2026-12-18T10:00:00Z"))
+  const week = "2026-12-28"
+  const projectId = "77777777-7777-4777-8777-777777777777"
+  const tasks = [
+    { id: taskIds[0], title: "Detyrë e së premtes", start_date: "2027-01-01T12:00:00Z" },
+    { id: taskIds[1], title: "Detyrë pas javës", start_date: "2027-01-01T23:00:00Z" },
+  ]
+  await page.route(`**/api/weekly-planner-short/${week}`, route => route.fulfill({
+    json: { questions: Array.from({ length: 18 }, (_, index) => `Point ${index + 1}`), points: [], comments: [], department_confirmations: {} },
+  }))
+  await page.route("**/api/common-view?**", route => route.fulfill({ json: {
+    guardrails: { truncated: {} },
+    items: { priority: [{ id: `priority:${projectId}:${week}`, project: "Projekt prove", date: week }],
+      personal: tasks.map(({ id, title, start_date }) => ({ task_id: id, title, start_date, date: week,
+        is_personal_task: false, status: "WAITING_CONFIRMATION", confirmation_owner: "KA" })),
+    },
+  } }))
+  await page.route(`**/api/tasks?project_id=${projectId}&include_done=false`, route => route.fulfill({ json: tasks }))
+
+  await page.goto(`/weekly-planner-short?tab=agenda&week=${week}`)
+  const point = page.getByRole("row").filter({ has: page.getByText("Point 18", { exact: true }) })
+  await expect(point.getByRole("link", { name: tasks[0].title })).toBeVisible()
+  await expect(point.getByRole("link", { name: tasks[1].title })).toHaveCount(0)
+  await page.getByRole("button", { name: "Projekt prove", exact: true }).click()
+  const project = page.getByRole("dialog", { name: "Projekt prove" })
+  await expect(project.getByRole("link", { name: tasks[0].title })).toBeVisible()
+  await expect(project.getByRole("link", { name: tasks[1].title })).toHaveCount(0)
+})
+
 test("Weekly Planner Short point 8 keeps the comment after a failed save", async ({ page }) => {
   const { note, writes } = await pxJavCommentFixture(page)
   const week = "2026-12-14"

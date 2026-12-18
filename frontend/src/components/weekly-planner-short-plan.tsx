@@ -46,7 +46,8 @@ type ShortTask = {
     user_id: string | null; name: string | null; task_id: string; due_date: string | null; status: string
     completed_day?: string | null
     created_at?: string | null; is_system?: boolean
-    urgent?: boolean; automatic?: boolean; eight_am?: boolean; is_deadline_important?: boolean; deadline_slot?: SlotRange | null
+    urgent?: boolean; automatic?: boolean; eight_am?: boolean; is_deadline_important?: boolean
+    start_slot?: SlotRange | null; deadline_slot?: SlotRange | null
     one_h_marker?: Task["one_h_marker"]; one_h_marker_by_ga?: boolean; one_h_marker_comment?: string | null
   })[]
   is_bllok: boolean
@@ -214,7 +215,8 @@ function arrangeWeek(week: string, cards: ShortTask[], roster: UserLookup[], dep
     for (const assignment of task.assignments) {
       const completedDay = assignment.completed_day
       if (completedDay && completedDay < week) continue
-      const planned: SlotRange = task.placement?.overrides[assignmentKey(assignment)] ?? assignment.deadline_slot ?? { day: week, period: "am" }
+      const planned: SlotRange = task.placement?.overrides[assignmentKey(assignment)] ?? assignment.start_slot
+        ?? assignment.deadline_slot ?? { day: week, period: "am" }
       const owner = assignment.user_id
       const range = owner ? avoidLeave(planned, slots, (slot) => leaveCells.has(meetingCell(slot.day, slot.period, owner))) : planned
       const ranges = range ? contiguousRanges(slots, range) : []

@@ -161,7 +161,7 @@ async def task_candidates(
     include_selected: bool = False,
 ):
     selected = [] if include_selected else await plan.read_selections(db, week_start)
-    return await plan.candidates(db, q, selected)
+    return await plan.candidates(db, q, selected, week_start)
 
 
 @router.get("/{week_start}/current-tasks/{user_id}", response_model=list[plan.CurrentTask])
@@ -173,7 +173,7 @@ async def current_tasks(
     limit: Annotated[int, Query(ge=1, le=100)] = 40,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    rows = await db.execute(plan.active_tasks_for(user_id).order_by(Task.updated_at.desc(), Task.id).offset(offset).limit(limit))
+    rows = await db.execute(plan.active_tasks_for(user_id, week_start).order_by(Task.updated_at.desc(), Task.id).offset(offset).limit(limit))
     return [plan.CurrentTask(id=row.id, title=row.title) for row in rows]
 
 
@@ -185,7 +185,9 @@ async def include_task(
     user: Annotated[User, Depends(get_current_user)],
     default_monday: bool = False,
 ):
-    task = await db.scalar(select(Task).where(Task.id == task_id, Task.is_active.is_(True), Task.work_staff_filter()))
+    task = await db.scalar(select(Task).where(
+        Task.id == task_id, Task.is_active.is_(True), Task.work_staff_filter(), plan.task_starts_by_week_end(week_start),
+    ))
     if task is None:
         raise HTTPException(404, "Detyra nuk u gjet.")
     reference = await plan.task_reference_for_week(db, week_start, task)
@@ -206,7 +208,7 @@ async def place_task(
         raise HTTPException(422, "Zgjidh një ditë pune brenda javës.")
     await plan.require_draft(db, week_start, user_ids=[payload.user_id])
     task = await db.scalar(select(Task).where(
-        Task.id.in_(plan.active_tasks_for(payload.user_id).with_only_columns(Task.id).where(Task.id == task_id)),
+        Task.id.in_(plan.active_tasks_for(payload.user_id, week_start).with_only_columns(Task.id).where(Task.id == task_id)),
     ))
     if task is None:
         raise HTTPException(404, "Detyra aktive nuk u gjet.")
@@ -233,7 +235,7 @@ async def place_task(
         placement.assignment_keys = []
     if placement.assignment_keys is not None and key not in placement.assignment_keys:
         placement.assignment_keys.append(key)
-    current = placement.overrides.get(key) or plan.deadline_slot(task, week_start)
+    current = placement.overrides.get(key) or plan.start_slot(task, week_start) or plan.deadline_slot(task, week_start)
     placement.overrides[key] = plan.update_slot_range(week_start, current, slot) if payload.append and current else slot
     row.placement = placement.model_dump(mode="json")
     await db.commit()
@@ -533,7 +535,7 @@ async def move_assignment(
         if row is None:
             raise HTTPException(409, "Plani u ndryshua ndërkohë. Provo përsëri.")
         placement = plan.Placement.model_validate(row.placement or {})
-    current = placement.overrides.get(key) or assignment.deadline_slot or plan.SlotRange(day=week_start, period="am")
+    current = placement.overrides.get(key) or plan.initial_entry_range(assignment, week_start)
     if payload.remove_slot:
         slot = plan.Slot(day=payload.day, period=payload.period)
         if current.includes(slot):
@@ -595,7 +597,9 @@ async def get_week(
     points = await db.scalars(select(WeeklyPlannerShortPoint).where(WeeklyPlannerShortPoint.week_start == week_start))
     points = points.all()
     task_ids = {point.task_id for point in points if point.task_id is not None}
-    titles = dict((await db.execute(select(Task.id, Task.title).where(Task.id.in_(task_ids)))).all()) if task_ids else {}
+    titles = dict((await db.execute(select(Task.id, Task.title).where(
+        Task.id.in_(task_ids), plan.task_starts_by_week_end(week_start),
+    ))).all()) if task_ids else {}
     week = await db.get(WeeklyPlannerShortWeek, week_start)
     comments = await db.scalars(
         select(WeeklyPlannerShortComment)
@@ -709,6 +713,7 @@ async def save_point(
     if task_id and task_id != (previous.task_id if previous else None):
         task = await db.scalar(select(Task).where(
             Task.id == task_id, Task.is_active.is_(True), Task.work_staff_filter(), *plan.manual_task_filters(),
+            plan.task_starts_by_week_end(week_start),
         ))
         if task is None:
             raise HTTPException(404, "Detyra nuk u gjet.")
@@ -717,8 +722,10 @@ async def save_point(
     query = insert(WeeklyPlannerShortPoint).values(week_start=week_start, point=point, **values)
     await db.execute(query.on_conflict_do_update(index_elements=["week_start", "point"], set_=values))
     await db.commit()
+    cutoff = plan.start_date_cutoff(week_start)
+    visible = task and (cutoff is None or task.start_date is None or task.start_date < cutoff)
     return PointOut(point=point, decision=payload.decision, owner=payload.owner or None, due_date=payload.due_date,
-                    task_id=task_id, task_title=task.title if task else None)
+                    task_id=task_id, task_title=task.title if visible else None)
 
 
 @router.post("/{week_start}/points/{point}/comments", response_model=CommentOut, status_code=201)
