@@ -1,4 +1,5 @@
 import { useRef, useState } from "react"
+import { Pencil } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
@@ -82,9 +83,11 @@ export function PersonalBalance({ balance }: { balance: Balance | null }) {
 
 export function StaffBalances({ staff, reload }: { staff: Employee[]; reload: () => Promise<void> }) {
   const { apiFetch, user } = useAuth()
+  const canEdit = user?.role === "ADMIN" || user?.role === "MANAGER"
   const input = useRef<HTMLInputElement>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
   const [busy, setBusy] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [editing, setEditing] = useState<Employee | null>(null)
   const [startDate, setStartDate] = useState("")
   const [dateError, setDateError] = useState("")
@@ -92,6 +95,25 @@ export function StaffBalances({ staff, reload }: { staff: Employee[]; reload: ()
   const chosen = preview?.rows.filter(row => row.user_id) ?? []
   const duplicate = new Set(chosen.map(row => row.user_id)).size !== chosen.length
   const unresolved = preview?.rows.some(row => row.user_id === null)
+
+  async function exportExcel() {
+    setExporting(true)
+    try {
+      const response = await apiFetch("/annual-leave-requests/balances/export", { cache: "no-store" })
+      if (!response.ok) throw new Error()
+      const filename = response.headers.get("Content-Disposition")?.match(/filename\*=UTF-8''([^;]+)/i)?.[1]
+      const url = URL.createObjectURL(await response.blob())
+      const link = document.createElement("a")
+      link.href = url
+      link.download = filename ? decodeURIComponent(filename) : "PUSHIMI_VJETOR_I_STAFIT.xlsx"
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch {
+      toast.error("Eksporti Excel dështoi.")
+    } finally {
+      setExporting(false)
+    }
+  }
 
   async function saveHours() {
     if (!hourEdit || busy) return
@@ -135,12 +157,13 @@ export function StaffBalances({ staff, reload }: { staff: Employee[]; reload: ()
         </form>
       )
     }
-    if (user?.role !== "ADMIN") return value == null ? null : formatReportValue(value)
+    if (!canEdit) return value == null ? null : formatReportValue(value)
     return (
       <Button variant="ghost" size="sm" disabled={busy || hourEdit !== null} aria-label={`Redakto ${accessibleLabel}`}
         title={manual !== undefined ? "Vlerë manuale" : undefined}
         onClick={() => setHourEdit({ id: person.id, field, value: value == null ? "" : String(value) })}>
         {formatReportValue(value)}
+        <Pencil aria-hidden="true" className="size-3.5 text-muted-foreground" />
       </Button>
     )
   }
@@ -198,9 +221,17 @@ export function StaffBalances({ staff, reload }: { staff: Employee[]; reload: ()
           event.target.value = ""
           if (file) void upload(file)
         }} />
-        {!preview && <Button className="ml-auto" variant="outline" disabled={busy} onClick={() => input.current?.click()}>
-          {busy ? "Duke lexuar…" : "Importo Excel"}
-        </Button>}
+        {!preview && (
+          <div className="ml-auto flex flex-wrap gap-2">
+            <Button variant="outline" disabled={busy} onClick={() => input.current?.click()}>
+              {busy ? "Duke lexuar…" : "Importo Excel"}
+            </Button>
+            <Button variant="outline" disabled={busy || exporting || hourEdit !== null}
+              onClick={() => void exportExcel()}>
+              {exporting ? "Duke eksportuar…" : "Eksporto Excel"}
+            </Button>
+          </div>
+        )}
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
         {preview ? <>
@@ -273,13 +304,14 @@ export function StaffBalances({ staff, reload }: { staff: Employee[]; reload: ()
                   {reportColumns.map(({ key, kind }) => (
                     <TableCell key={key} className="text-right">
                       {key === "employment_start_date" ? (
-                        user?.role === "ADMIN" ? (
+                        canEdit ? (
                           <Button variant="ghost" size="sm" aria-label={`Data e fillimit të punës për ${name}`} onClick={() => {
                             setDateError("")
                             setStartDate(employment_start_date ?? "")
                             setEditing(person)
                           }}>
                             {employment_start_date ? date(employment_start_date) : "Vendos datën"}
+                            <Pencil aria-hidden="true" className="size-3.5 text-muted-foreground" />
                           </Button>
                         ) : formatReportValue(employment_start_date, kind)
                       ) : key === "overtime_hours" || key === "overtime_days" ? (

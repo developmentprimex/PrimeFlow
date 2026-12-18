@@ -446,6 +446,8 @@ def standardize_workbook(
     missing_headers: dict[str, dict[str, str]] | None = None,
     description: str | None = None,
     generated_at: datetime | None = None,
+    *,
+    preserve_data_values: bool = False,
 ) -> tuple[bytes, str, dict[str, Any]]:
     clean_initials = re.sub(r"[^0-9A-Za-zÀ-ž]", "", initials).upper()[:10]
     if not clean_initials:
@@ -512,7 +514,7 @@ def standardize_workbook(
         numeric_columns: dict[int, tuple[bool, bool]] = {
             source_col: _is_numeric_column(source_sheet, sheet_analysis, source_col)
             for source_col in range(first_col, last_col + 1)
-        }
+        } if not preserve_data_values else {}
 
         target_sheet.merge_cells(start_row=3, start_column=1, end_row=3, end_column=target_last_col)
         title_cell = target_sheet.cell(3, 1, title)
@@ -550,13 +552,20 @@ def standardize_workbook(
                 target_col = (source_col - first_col + 1) + (1 if add_nr else 0)
                 source_cell = source_sheet.cell(source_row, source_col)
                 target_cell = target_sheet.cell(target_row, target_col)
-                _copy_value(source_cell, target_cell)
+                if preserve_data_values:
+                    target_cell.value = source_cell.value
+                    target_cell.data_type = source_cell.data_type
+                    target_cell.number_format = source_cell.number_format
+                else:
+                    _copy_value(source_cell, target_cell)
                 if source_row == sheet_analysis.source_header_row:
                     header_value = source_headers[source_col - first_col]
                     normalized = _normalize(header_value)
                     target_cell.value = ABBREVIATIONS.get(normalized, header_value.upper())
                     if _text(target_cell.value) != _text(source_cell.value):
                         abbreviation_changes.append(target_cell.coordinate)
+                    continue
+                if preserve_data_values:
                     continue
                 is_numeric, _ = numeric_columns[source_col]
                 if is_numeric and not (isinstance(target_cell.value, str) and target_cell.value.startswith("=")):
@@ -731,7 +740,7 @@ def standardize_workbook(
     for worksheet in target_workbook.worksheets:
         for row in worksheet.iter_rows():
             for cell in row:
-                if not isinstance(cell.value, str) or not cell.value.startswith("="):
+                if cell.data_type != "f" or not isinstance(cell.value, str) or not cell.value.startswith("="):
                     continue
                 formula = cell.value
                 for source_name, target_name in sheet_name_map.items():

@@ -52,6 +52,7 @@ export default function AnnualLeaveRulesPage() {
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState("")
   const isAdmin = user?.role === "ADMIN"
+  const canView = isAdmin || user?.role === "MANAGER"
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoadError(false)
@@ -67,9 +68,9 @@ export default function AnnualLeaveRulesPage() {
 
   useEffect(() => {
     const controller = new AbortController()
-    if (isAdmin) void load(controller.signal)
+    if (canView) void load(controller.signal)
     return () => controller.abort()
-  }, [isAdmin, load, user?.id])
+  }, [canView, load, user?.id])
 
   function openEditor(rule?: Rule) {
     setSaveError("")
@@ -118,9 +119,9 @@ export default function AnnualLeaveRulesPage() {
         <h1 id="pv-rules-heading" className="text-2xl font-semibold tracking-tight">Rregullat e PV-së</h1>
         {isAdmin && rules && <Button onClick={() => openEditor()}>Shto rregull</Button>}
       </div>
-      {user && !isAdmin && <p role="alert" className="text-sm">Vetëm administratorët mund të menaxhojnë rregullat e PV-së.</p>}
-      {isAdmin && <>
-        <p className="text-sm text-muted-foreground">PrimeFlow llogarit PV-në automatikisht nga data e fillimit të punës, raporti dhe PV-të e miratuara. Rregullat e redaktueshme më poshtë ruhen si dokumentim.</p>
+      {user && !canView && <p role="alert" className="text-sm">Rregullat e PV-së janë të disponueshme për administratorët dhe menaxherët.</p>}
+      {canView && <>
+        <p className="text-sm text-muted-foreground">PrimeFlow llogarit PV-në automatikisht nga data e fillimit të punës, raporti dhe PV-të e miratuara. Rregullat më poshtë ruhen si dokumentim.</p>
         {!rules && !loadError && <p role="status" className="text-sm">Duke ngarkuar…</p>}
         {loadError && (
           <div role="alert" className="flex items-center gap-3 text-sm">
@@ -139,11 +140,11 @@ export default function AnnualLeaveRulesPage() {
                 <TableHead scope="col" className="w-12 min-w-12 text-center">Nr.</TableHead>
                 <TableHead scope="col">Rregulli</TableHead>
                 <TableHead scope="col">Përditësuar</TableHead>
-                <TableHead scope="col" className="text-right">Veprimet</TableHead>
+                {isAdmin && <TableHead scope="col" className="text-right">Veprimet</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rules.length === 0 && <TableRow><TableCell colSpan={4} className="py-4 text-muted-foreground">Ende s’ka rregulla të ruajtura.</TableCell></TableRow>}
+              {rules.length === 0 && <TableRow><TableCell colSpan={isAdmin ? 4 : 3} className="py-4 text-muted-foreground">Ende s’ka rregulla të ruajtura.</TableCell></TableRow>}
               {rules.map((rule, index) => (
                 <TableRow key={rule.id}>
                   <TableCell className="text-center text-muted-foreground">{index + 1}</TableCell>
@@ -153,9 +154,9 @@ export default function AnnualLeaveRulesPage() {
                     {rule.description && <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{rule.description}</p>}
                   </TableCell>
                   <TableCell>{updatedDate.format(new Date(rule.updated_at))}</TableCell>
-                  <TableCell className="text-right">
+                  {isAdmin && <TableCell className="text-right">
                     <Button variant="outline" size="sm" onClick={() => openEditor(rule)} aria-label={`Edito ${rule.title}`}>Edito</Button>
-                  </TableCell>
+                  </TableCell>}
                 </TableRow>
               ))}
             </TableBody>

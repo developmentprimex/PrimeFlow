@@ -4,7 +4,7 @@ import os
 import unittest
 import uuid
 from io import BytesIO
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
@@ -206,11 +206,11 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
         uid = str(self.users["developer"].id)
         path = f"/balances/{uid}/hours"
         edit = {"field": "overtime_hours", "value": "2.50"}
-        denied = await self.call("laurent.hoxha", "PUT", path, json=edit)
+        denied = await self.call("other.manager", "PUT", path, json=edit)
         self.assertEqual(denied.status_code, 403, denied.text)
         expected = dict(overtime_hours=2.5, overtime_days=0.31, compensated_hours=0, unpaid_hours=1.25)
         for field, value in expected.items():
-            response = await self.call("administrator", "PUT", path, json={"field": field, "value": value})
+            response = await self.call("laurent.hoxha", "PUT", path, json={"field": field, "value": value})
             self.assertEqual(response.status_code, 204, response.text)
         for field, value in (("days", 3), ("overtime_hours", "2.554"), ("unpaid_hours", -1)):
             response = await self.call("administrator", "PUT", path, json={"field": field, "value": value})
@@ -230,12 +230,41 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await staff_row())["leave_hour_overrides"], expected)
         self.assertIsNone((await self.call("developer")).json()["balance"])
 
-    async def test_admin_can_list_create_and_edit_rule_drafts(self):
+    async def test_staff_export_matches_manual_values_and_px_excel_standard(self):
+        forbidden = await self.call("developer", path="/balances/export")
+        self.assertEqual(forbidden.status_code, 403)
+        uid = self.users["developer"].id
+        start = await self.call("laurent.hoxha", "PUT", f"/balances/{uid}/employment-start",
+                                json={"employment_start_date": "2025-01-15"})
+        self.assertEqual(start.status_code, 204)
+        edit = await self.call("administrator", "PUT", f"/balances/{uid}/hours",
+                               json={"field": "overtime_hours", "value": "0"})
+        self.assertEqual(edit.status_code, 204)
+        exported = await self.call("laurent.hoxha", path="/balances/export")
+        self.assertEqual(exported.status_code, 200, exported.text)
+        self.assertIn("PUSHIMI_VJETOR_I_STAFIT_", exported.headers["content-disposition"])
+        workbook = load_workbook(BytesIO(exported.content))
+        sheet = workbook.active
+        self.assertEqual(sheet["A3"].value, "PUSHIMI VJETOR I STAFIT")
+        self.assertEqual(sheet["A3"].font.sz, 16)
+        self.assertEqual(sheet.freeze_panes, "C7")
+        self.assertEqual(sheet.print_title_rows, "$6:$6")
+        self.assertEqual(sheet["A6"].border.top.style, "medium")
+        self.assertEqual(sheet["B7"].border.left.style, "thin")
+        headers = {cell.value: cell.column for cell in sheet[6]}
+        self.assertEqual(list(headers)[-1], "DITË TË MBETURA")
+        self.assertFalse(any("VËREJTJE" in title for title in headers))
+        row = next(row for row in sheet.iter_rows(min_row=7) if row[1].value == "Developer")
+        self.assertEqual(row[headers["ORËT PLUS"] - 1].value, 0)
+        self.assertEqual(row[headers["DATA E FILLIMIT TË PUNËS"] - 1].value.date(), date(2025, 1, 15))
+
+    async def test_managers_can_read_rules_and_only_admins_can_write(self):
         path = "/rules"
         rule = {"title": "Pragu i punësimit", "kind": "eligibility"}
         for role in ("developer", "laurent.hoxha"):
-            self.assertEqual((await self.call(role, path=path)).status_code, 403)
             self.assertEqual((await self.call(role, "POST", path, json=rule)).status_code, 403)
+        self.assertEqual((await self.call("developer", path=path)).status_code, 403)
+        self.assertEqual((await self.call("other.manager", "POST", path, json=rule)).status_code, 403)
         self.assertEqual((await self.call("administrator", path=path)).json(), [])
         self.assertEqual((await self.call("administrator", "POST", path, json={**rule, "title": "  "})).status_code, 422)
         self.assertEqual((await self.call("administrator", "POST", path, json={**rule, "monthly_days": "1.67"})).status_code, 422)
@@ -245,10 +274,15 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
         rule_path = path + "/" + created.json()["id"]
         edited = {**rule, "threshold_months": 6}
         self.assertEqual((await self.call("laurent.hoxha", "PUT", rule_path, json=edited)).status_code, 403)
+        self.assertEqual((await self.call("other.manager", "PUT", rule_path, json=edited)).status_code, 403)
         updated = await self.call("administrator", "PUT", rule_path, json=edited)
         self.assertEqual(updated.status_code, 200, updated.text)
         self.assertEqual(updated.json()["threshold_months"], 6)
         self.assertEqual((await self.call("administrator", path=path)).json(), [updated.json()])
+        for username in ("laurent.hoxha", "other.manager"):
+            listed = await self.call(username, path=path)
+            self.assertEqual(listed.status_code, 200, listed.text)
+            self.assertEqual(listed.json(), [updated.json()])
 
         monthly = {"title": "Shtesa mujore", "kind": "monthly_accrual", "monthly_days": "1.67"}
         result = await self.call("administrator", "POST", path, json=monthly)

@@ -4,6 +4,7 @@ import logging
 import uuid
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Response, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
@@ -12,13 +13,14 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, undefer
 
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import get_current_user, require_admin, require_manager_or_admin
 from app.db import get_db
 from app.models.annual_leave_request import AnnualLeaveBalance, AnnualLeaveRequest, AnnualLeaveRule, AnnualLeaveSettlement
 from app.models.enums import UserRole
 from app.services.annual_leave_balances import (
     REQUEST_NOTICE_DAYS, employment_start, load_balances, local_today, name_key, read_report, settled_minutes,
 )
+from app.services.annual_leave_export import staff_leave_workbook
 from app.models.common_entry import CommonEntry
 from app.models.department import Department
 from app.models.enums import CommonApprovalStatus, CommonCategory, NotificationType
@@ -31,6 +33,7 @@ from app.schemas.annual_leave_request import (
 )
 from app.services.audit import add_audit_log
 from app.services.department_order import canonical_department_code
+from app.services.excel_standardizer import initials_from_user
 from app.services.notifications import add_notification, publish_notification
 
 
@@ -179,7 +182,7 @@ def _earliest_request_date():
 
 
 @router.get("/rules", response_model=list[AnnualLeaveRuleOut])
-async def list_rules(db: AsyncSession = Depends(get_db), _: User = Depends(require_admin)):
+async def list_rules(db: AsyncSession = Depends(get_db), _: User = Depends(require_manager_or_admin)):
     return (await db.scalars(select(AnnualLeaveRule).order_by(AnnualLeaveRule.title, AnnualLeaveRule.id))).all()
 
 
@@ -240,11 +243,28 @@ async def list_staff_balances(
     ]
 
 
+@router.get("/balances/export")
+async def export_staff_balances(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> Response:
+    staff = await list_staff_balances(db=db, user=user)
+    initials = initials_from_user(user.full_name, user.username, user.email) or "PX"
+    content, filename = await run_in_threadpool(staff_leave_workbook, staff, initials)
+    return Response(
+        content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+                 "Access-Control-Expose-Headers": "Content-Disposition", "Cache-Control": "no-store"},
+    )
+
+
 @router.put("/balances/{staff_id}/employment-start", status_code=204, response_class=Response)
 async def update_employment_start(
     staff_id: uuid.UUID, payload: EmploymentStartInput,
-    db: AsyncSession = Depends(get_db), user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db), user: User = Depends(require_manager_or_admin),
 ) -> Response:
+    if not _manage_balances(user):
+        raise HTTPException(403, "Nuk ke qasje për redaktimin e pushimit vjetor të stafit.")
     person = await db.scalar(_staff().where(User.id == staff_id).with_for_update())
     if person is None:
         raise HTTPException(404, "Punonjësi nuk u gjet.")
@@ -261,8 +281,10 @@ async def update_employment_start(
 @router.put("/balances/{staff_id}/hours", status_code=204, response_class=Response)
 async def update_staff_leave_hours(
     staff_id: uuid.UUID, payload: LeaveHourOverrideInput,
-    db: AsyncSession = Depends(get_db), user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db), user: User = Depends(require_manager_or_admin),
 ) -> Response:
+    if not _manage_balances(user):
+        raise HTTPException(403, "Nuk ke qasje për redaktimin e pushimit vjetor të stafit.")
     person = await db.scalar(
         _staff().where(User.id == staff_id).options(undefer(User.leave_hour_overrides)).with_for_update()
     )
