@@ -1820,6 +1820,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Te Product Checklist i MST, përshkrimi i rreshtit `RREGULLA` me fjalën kyçe
   `OTTO PRODUKT CODE` shfaqet edhe sipër tabelës dhe në eksportin Excel.
   Kontrollo të dyja paraqitjet kur redaktohet ky rresht.
+  Në shabllonet dhe checklistat e projekteve MST dhe TT, `No` është
+  pozicioni në të gjithë tabelën Product. Kontrollo shtimin dhe zhvendosjen
+  midis rreshtave me `PATH` të ndryshëm dhe renditjen në eksportin Excel.
 
 - Butoni i zgjerimit të titullit (`CollapsibleTaskTitle`) rreshtohet në skajin
   e kolonës për My View te Development, Graphic Design dhe Product Content

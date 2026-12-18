@@ -19,7 +19,7 @@ from app.models.checklist import Checklist
 from app.models.checklist_item import ChecklistItem, ChecklistItemAssignee
 from app.models.project_phase_checklist_item import ProjectPhaseChecklistItem
 from app.models.project import Project
-from app.services.project_classification import has_mst_identity
+from app.services.project_classification import has_mst_identity, is_mst_or_tt_project
 from app.models.project_member import ProjectMember
 from app.models.task import Task
 from app.models.user import User
@@ -40,6 +40,7 @@ router = APIRouter()
 MST_PRODUCT_TEMPLATE_GROUP_KEY = "MST_PRODUCT_CHECKLIST_TEMPLATE"
 TT_PRODUCT_TEMPLATE_GROUP_KEY = "TT_PRODUCT_CHECKLIST_TEMPLATE"
 PRODUCT_TEMPLATE_GROUP_KEYS = {MST_PRODUCT_TEMPLATE_GROUP_KEY, TT_PRODUCT_TEMPLATE_GROUP_KEY}
+PRODUCT_CHECKLIST_EXCLUDED_PATHS = ("PLANNING", "FINALIZATION", "MEETINGS", "VS_VL_PLANNING")
 
 PROJECT_ACCEPTANCE_PATH = "project acceptance"
 GA_DV_MEETING_PATH = "ga/dv meeting"
@@ -1314,22 +1315,54 @@ async def _reorder_checklist_item(
     db: AsyncSession,
     item: ChecklistItem,
     requested_position: int,
+    *,
+    across_product_template: bool = False,
+    product_project_id: uuid.UUID | None = None,
+    product_order: list[uuid.UUID] | None = None,
 ) -> None:
     """Move an item to a 1-based display position and normalize sibling positions."""
     if item.checklist_id is None:
         item.position = max(1, requested_position)
         return
 
-    path_filter = ChecklistItem.path.is_(None) if item.path is None else ChecklistItem.path == item.path
+    scope = ChecklistItem.checklist_id == item.checklist_id
+    if across_product_template or product_project_id is not None:
+        if product_project_id is not None:
+            lock = select(Project.id).where(Project.id == product_project_id)
+            scope = ChecklistItem.checklist_id.in_(
+                select(Checklist.id).where(Checklist.project_id == product_project_id)
+            )
+        else:
+            lock = select(Checklist.id).where(Checklist.id == item.checklist_id)
+        await db.execute(lock.with_for_update(key_share=True))
+        await db.refresh(item, attribute_names=["position"])
+        row_filters = (
+            ChecklistItem.item_type == ChecklistItemType.CHECKBOX,
+            ChecklistItem.path != "",
+            ChecklistItem.title != "",
+        )
+        if product_project_id is not None:
+            row_filters += (ChecklistItem.path.not_in(PRODUCT_CHECKLIST_EXCLUDED_PATHS),)
+    else:
+        path_filter = ChecklistItem.path.is_(None) if item.path is None else ChecklistItem.path == item.path
+        row_filters = (path_filter,)
     siblings = (
         await db.execute(
             select(ChecklistItem)
-            .where(ChecklistItem.checklist_id == item.checklist_id, path_filter)
+            .where(scope, *row_filters)
             .order_by(ChecklistItem.position, ChecklistItem.id)
         )
     ).scalars().all()
 
     ordered = [sibling for sibling in siblings if sibling.id != item.id]
+    if (
+        (across_product_template or product_project_id is not None)
+        and product_order is not None
+        and len({sibling.position for sibling in siblings}) != len(siblings)
+    ):
+        # Older project rows can share positions. Preserve the order shown before this edit.
+        previous_rank = {item_id: index for index, item_id in enumerate(product_order)}
+        ordered.sort(key=lambda sibling: previous_rank.get(sibling.id, len(previous_rank)))
     insert_index = max(0, min(requested_position - 1, len(ordered)))
     ordered.insert(insert_index, item)
 
@@ -1415,6 +1448,7 @@ class ChecklistItemCreateWithProject(BaseModel):
     checklist_title: str | None = None
     item_type: ChecklistItemType | None = None
     position: int | None = None
+    product_order: list[uuid.UUID] | None = None
     path: str | None = None
     keyword: str | None = None
     description: str | None = None
@@ -1638,7 +1672,20 @@ async def create_checklist_item(
     db.add(item)
     await db.flush()
     if create_payload.position is not None:
-        await _reorder_checklist_item(db, item, create_payload.position)
+        product_project_id = (
+            project.id
+            if payload.project_id is not None
+            and payload.product_order is not None
+            and is_mst_or_tt_project(project)
+            and item.path not in PRODUCT_CHECKLIST_EXCLUDED_PATHS
+            else None
+        )
+        await _reorder_checklist_item(
+            db, item, create_payload.position,
+            across_product_template=checklist.group_key in PRODUCT_TEMPLATE_GROUP_KEYS,
+            product_project_id=product_project_id,
+            product_order=payload.product_order,
+        )
 
     # Add assignees
     if create_payload.assignee_user_ids:
@@ -1729,6 +1776,7 @@ async def update_checklist_item(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Checklist item not found")
 
     previous_title = item.title
+    project = None
     checklist = None
 
     if item.checklist_id is not None:
@@ -1803,7 +1851,20 @@ async def update_checklist_item(
     if payload.item_type is not None:
         item.item_type = payload.item_type
     if payload.position is not None:
-        await _reorder_checklist_item(db, item, payload.position)
+        product_project_id = (
+            project.id
+            if project is not None
+            and payload.product_order is not None
+            and is_mst_or_tt_project(project)
+            and item.path not in PRODUCT_CHECKLIST_EXCLUDED_PATHS
+            else None
+        )
+        await _reorder_checklist_item(
+            db, item, payload.position,
+            across_product_template=bool(checklist and checklist.group_key in PRODUCT_TEMPLATE_GROUP_KEYS),
+            product_project_id=product_project_id,
+            product_order=payload.product_order,
+        )
     if payload.path is not None:
         item.path = payload.path
     if payload.keyword is not None:
@@ -1880,6 +1941,7 @@ async def update_checklist_item(
 @router.delete("/{item_id}", status_code=status.HTTP_200_OK)
 async def delete_checklist_item(
     item_id: uuid.UUID,
+    product_table: bool = False,
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
 ) -> dict:
@@ -1973,6 +2035,20 @@ async def delete_checklist_item(
         title=deleted_title,
         action="delete",
     )
+    if deleted_checklist and (
+        deleted_checklist.group_key in PRODUCT_TEMPLATE_GROUP_KEYS
+        or (product_table and deleted_checklist.project_id is not None and item.path not in PRODUCT_CHECKLIST_EXCLUDED_PATHS)
+    ):
+        lock = (
+            select(Project.id).where(Project.id == deleted_checklist.project_id)
+            if deleted_checklist.project_id is not None
+            else select(Checklist.id).where(Checklist.id == deleted_checklist_id)
+        )
+        await db.execute(lock.with_for_update(key_share=True))
+        await db.delete(item)
+        await db.commit()
+        return {"ok": True}
+
     await db.delete(item)
     # Keep numbering contiguous.
     # Use retry mechanism to handle deadlocks from concurrent deletions
