@@ -18,6 +18,12 @@ import { PersonalBalance, type Balance } from "./balances"
 
 type RequestStatus = "pending" | "approved" | "rejected"
 type Decision = Exclude<RequestStatus, "pending">
+type Settlement = {
+  day: string
+  actual_start: string | null
+  actual_end: string | null
+  overtime_minutes: number
+}
 
 type LeaveRequest = {
   id: string
@@ -36,12 +42,14 @@ type LeaveRequest = {
   decision_note: string | null
   decided_at: string | null
   created_at: string
+  settlements: Settlement[]
 }
 
 type Inbox = {
   balance: Balance | null
   reviewer_name: string | null
   submission_block: string | null
+  earliest_start_date: string
   can_review: boolean
   requests: LeaveRequest[]
 }
@@ -80,6 +88,93 @@ async function readError(response: Response, fallback: string) {
     return body.detail[0].msg.replace(/^Value error, /, "")
   }
   return fallback
+}
+
+function LeaveSettlement({ request, canEdit, onSave }: {
+  request: LeaveRequest
+  canEdit: boolean
+  onSave: (settlement: Settlement) => void
+}) {
+  const { apiFetch } = useAuth()
+  const [day, setDay] = useState(request.start_date)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const current = request.settlements?.find(item => item.day === day)
+  const timed = request.start_time !== null
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    const fields = new FormData(event.currentTarget)
+    setBusy(true)
+    setError("")
+    try {
+      const response = await apiFetch(`/annual-leave-requests/${request.id}/settlements/${day}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          actual_start: fields.get("actual_start") || null,
+          actual_end: fields.get("actual_end") || null,
+          overtime_minutes: Number(fields.get("overtime_minutes") || 0),
+        }),
+      })
+      if (!response.ok) throw new Error(await readError(response, "Barazimi nuk u ruajt."))
+      onSave(await response.json())
+      toast.success("Barazimi u ruajt.")
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Barazimi nuk u ruajt.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section aria-label="Barazimi i mungesës" className="space-y-3 border-t pt-3 text-sm">
+      {request.settlements?.length > 0 && (
+        <ul className="space-y-1">
+          {request.settlements.map(item => (
+            <li key={item.day}>
+              {formatDate(item.day)} · {item.actual_start && item.actual_end
+                ? `${item.actual_start.slice(0, 5)}–${item.actual_end.slice(0, 5)}`
+                : "Gjithë ditën"} · {item.overtime_minutes} min të kompensuara
+            </li>
+          ))}
+        </ul>
+      )}
+      {canEdit && (
+        <form key={day + JSON.stringify(current)} className="space-y-3" onSubmit={save}>
+          <div className="space-y-2">
+            <Label htmlFor="leave-settlement-day">Data e barazimit</Label>
+            <Input id="leave-settlement-day" type="date" min={request.start_date} max={request.end_date}
+              value={day} disabled={busy} required onChange={event => {
+                setError("")
+                setDay(event.target.value)
+              }} />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <Label htmlFor="leave-actual-start">Dalja faktike</Label>
+              <Input id="leave-actual-start" name="actual_start" type="time" required={timed} disabled={busy}
+                defaultValue={current?.actual_start?.slice(0, 5) ?? request.start_time?.slice(0, 5)} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="leave-actual-end">Kthimi faktik</Label>
+              <Input id="leave-actual-end" name="actual_end" type="time" required={timed} disabled={busy}
+                defaultValue={current?.actual_end?.slice(0, 5) ?? request.end_time?.slice(0, 5)} />
+            </div>
+          </div>
+          {!timed && <p className="text-muted-foreground">Për mungesë gjithëditore, lëri orët bosh.</p>}
+          <div className="space-y-2">
+            <Label htmlFor="leave-overtime-minutes">Minuta të kompensuara nga orët plus</Label>
+            <Input id="leave-overtime-minutes" name="overtime_minutes" type="number" min={0} max={480}
+              disabled={busy} defaultValue={current?.overtime_minutes ?? 0} />
+          </div>
+          {error && <p role="alert" className="text-destructive">{error}</p>}
+          <Button type="submit" disabled={busy || !day}>Ruaj barazimin</Button>
+        </form>
+      )}
+    </section>
+  )
 }
 
 function RequestList({
@@ -248,10 +343,11 @@ export default function AnnualLeaveRequestsPage() {
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div className="space-y-2">
                       <Label htmlFor="leave-start">{duration === "hours" ? "Data" : "Data e fillimit"}</Label>
-                      <Input id="leave-start" name="start_date" type="date" required value={startDate} onChange={(event) => {
+                      <Input id="leave-start" name="start_date" type="date" required min={inbox.earliest_start_date} value={startDate} onChange={(event) => {
                         setStartDate(event.target.value)
                         if (endDate && endDate < event.target.value) setEndDate("")
                       }} />
+                      <p className="text-xs text-muted-foreground">Kërkesa bëhet të paktën 3 ditë kalendarike përpara.</p>
                     </div>
                     {duration === "full-day" ? (
                       <div className="space-y-2">
@@ -326,6 +422,17 @@ export default function AnnualLeaveRequestsPage() {
                 <><dt>Shënimi i vendimit</dt><dd className="whitespace-pre-wrap break-words">{selected.decision_note}</dd></>
               ) : null}
             </dl>
+            {selected.status === "approved" && (selected.requester_user_id !== user?.id || selected.settlements?.length > 0) && (
+              <LeaveSettlement key={selected.id} request={selected} canEdit={selected.requester_user_id !== user?.id}
+                onSave={settlement => {
+                  setSelected({
+                    ...selected,
+                    settlements: [...(selected.settlements ?? []).filter(item => item.day !== settlement.day), settlement]
+                      .sort((a, b) => a.day.localeCompare(b.day)),
+                  })
+                  void load()
+                }} />
+            )}
             {canDecide ? (
               <>
                 <div className="space-y-2">

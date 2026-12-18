@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timezone
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Response, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import func, or_, select
@@ -13,9 +14,11 @@ from sqlalchemy.orm import aliased
 
 from app.api.deps import get_current_user, require_admin
 from app.db import get_db
-from app.models.annual_leave_request import AnnualLeaveBalance, AnnualLeaveRequest, AnnualLeaveRule
+from app.models.annual_leave_request import AnnualLeaveBalance, AnnualLeaveRequest, AnnualLeaveRule, AnnualLeaveSettlement
 from app.models.enums import UserRole
-from app.services.annual_leave_balances import load_balances, name_key, read_report
+from app.services.annual_leave_balances import (
+    REQUEST_NOTICE_DAYS, employment_start, load_balances, local_today, name_key, read_report, settled_minutes,
+)
 from app.models.common_entry import CommonEntry
 from app.models.department import Department
 from app.models.enums import CommonApprovalStatus, CommonCategory, NotificationType
@@ -23,7 +26,8 @@ from app.models.notification import Notification
 from app.models.user import User
 from app.schemas.annual_leave_request import (
     AnnualLeaveCreate, AnnualLeaveDecision, AnnualLeaveInbox, AnnualLeaveOut,
-    AnnualLeaveRuleInput, AnnualLeaveRuleOut, StaffLeaveReport,
+    AnnualLeaveRuleInput, AnnualLeaveRuleOut, AnnualLeaveSettlementInput, AnnualLeaveSettlementOut,
+    EmploymentStartInput, StaffLeaveReport,
 )
 from app.services.audit import add_audit_log
 from app.services.department_order import canonical_department_code
@@ -77,6 +81,7 @@ async def _submission_route(
 
 def _to_out(
     request: AnnualLeaveRequest, requester_name: str, reviewer_name: str, department_name: str,
+    settlements: list[AnnualLeaveSettlement] | None = None,
 ) -> AnnualLeaveOut:
     return AnnualLeaveOut(
         id=request.id,
@@ -95,6 +100,7 @@ def _to_out(
         decision_note=request.decision_note,
         decided_at=request.decided_at,
         created_at=request.created_at,
+        settlements=[AnnualLeaveSettlementOut.model_validate(item) for item in settlements or []],
     )
 
 
@@ -106,9 +112,7 @@ async def _commit_and_notify(db: AsyncSession, notification: Notification) -> No
         logger.exception("Could not deliver the annual leave notification in real time")
 
 
-async def _record_common_leave(
-    db: AsyncSession, request: AnnualLeaveRequest, requester_name: str,
-) -> CommonEntry:
+def _common_leave_description(request: AnnualLeaveRequest) -> str:
     if request.start_date == request.end_date:
         period = f"Date: {request.start_date}"
     else:
@@ -116,10 +120,12 @@ async def _record_common_leave(
     hours = "(Full day)"
     if request.start_time is not None and request.end_time is not None:
         hours = f"({request.start_time:%H:%M} - {request.end_time:%H:%M})"
-    description = f"{period} {hours}"
+    return f"{period} {hours}"
 
+
+async def _find_common_leave(db: AsyncSession, request: AnnualLeaveRequest, description: str):
     # Common View can already contain the same period from manual entry.
-    entry = await db.scalar(
+    return await db.scalar(
         select(CommonEntry).where(
             CommonEntry.category == CommonCategory.annual_leave,
             CommonEntry.entry_date == request.start_date,
@@ -134,6 +140,11 @@ async def _record_common_leave(
             CommonEntry.created_at,
         ).limit(1).with_for_update()
     )
+
+
+async def _record_common_leave(db: AsyncSession, request: AnnualLeaveRequest, requester_name: str) -> CommonEntry:
+    description = _common_leave_description(request)
+    entry = await _find_common_leave(db, request, description)
     if entry is None:
         entry = CommonEntry(
             category=CommonCategory.annual_leave,
@@ -158,6 +169,10 @@ def _manage_balances(user):
 
 def _staff():
     return select(User).where(User.is_active.is_(True), User.work_staff_filter()).order_by(User.full_name, User.id)
+
+
+def _earliest_request_date():
+    return local_today() + timedelta(days=REQUEST_NOTICE_DAYS)
 
 
 @router.get("/rules", response_model=list[AnnualLeaveRuleOut])
@@ -210,7 +225,33 @@ async def list_staff_balances(
         raise HTTPException(403, "Nuk ke qasje te pushimi vjetor i stafit.")
     staff = (await db.scalars(_staff())).all()
     balances = await load_balances(db, {person.id for person in staff}, include_report=True)
-    return [StaffLeaveReport(id=p.id, name=p.full_name, username=p.username, balance=balances.get(p.id)) for p in staff]
+    return [
+        StaffLeaveReport(
+            id=p.id, name=p.full_name, username=p.username, balance=balances.get(p.id),
+            employment_start_date=employment_start(
+                p.employment_start_date, (balances.get(p.id) or {}).get("report_details"),
+            ),
+        )
+        for p in staff
+    ]
+
+
+@router.put("/balances/{staff_id}/employment-start", status_code=204, response_class=Response)
+async def update_employment_start(
+    staff_id: uuid.UUID, payload: EmploymentStartInput,
+    db: AsyncSession = Depends(get_db), user: User = Depends(require_admin),
+) -> Response:
+    person = await db.scalar(_staff().where(User.id == staff_id).with_for_update())
+    if person is None:
+        raise HTTPException(404, "Punonjësi nuk u gjet.")
+    if person.employment_start_date != payload.employment_start_date:
+        add_audit_log(
+            db=db, actor_user_id=user.id, entity_type="annual_leave_balance", entity_id=staff_id,
+            action="employment_start_updated", after=payload.model_dump(mode="json"),
+        )
+        person.employment_start_date = payload.employment_start_date
+        await db.commit()
+    return Response(status_code=204)
 
 
 @router.post("/balances/import")
@@ -249,8 +290,8 @@ async def import_balances(
     ids = set(mapping.values())
     if not ids or len(ids) != len(mapping) or not mapping.keys() <= {row["row"] for row in rows}:
         raise HTTPException(422, "Zgjidh të paktën një llogari dhe mos e përsërit.")
-    staff = await db.scalars(_staff().where(User.id.in_(ids)).with_for_update())
-    if {person.id for person in staff} != ids:
+    staff = {person.id: person for person in await db.scalars(_staff().where(User.id.in_(ids)).with_for_update())}
+    if staff.keys() != ids:
         raise HTTPException(409, "Lista e stafit ka ndryshuar. Rifresko faqen.")
     existing = {b.user_id: b for b in await db.scalars(
         select(AnnualLeaveBalance).where(AnnualLeaveBalance.user_id.in_(ids))
@@ -265,6 +306,10 @@ async def import_balances(
             db.add(balance)
         elif balance.as_of > period:
             raise HTTPException(409, f"Rreshti {row['row']} ka një bilanc më të ri në sistem.")
+        if staff[uid].employment_start_date is None:
+            staff[uid].employment_start_date = (
+                employment_start(None, row["report_details"]) or employment_start(None, balance.report_details)
+            )
         add_audit_log(
             db=db, actor_user_id=user.id, entity_type="annual_leave_balance", entity_id=uid,
             action="imported", after={"as_of": period.isoformat()},
@@ -291,17 +336,26 @@ async def list_requests(
     )).all()
     staff = (await db.scalars(_staff())).all() if include_staff and _manage_balances(user) else None
     balances = await load_balances(db, {user.id, *(person.id for person in staff or [])})
+    settlements = defaultdict(list)
+    if rows:
+        for item in await db.scalars(
+            select(AnnualLeaveSettlement)
+            .where(AnnualLeaveSettlement.request_id.in_([row[0].id for row in rows]))
+            .order_by(AnnualLeaveSettlement.day)
+        ):
+            settlements[item.request_id].append(item)
     return AnnualLeaveInbox(
         balance=balances.get(user.id),
         staff=[dict(id=p.id, name=p.full_name, username=p.username, balance=balances.get(p.id))
                for p in staff] if staff is not None else None,
         reviewer_name=assigned_reviewer.full_name if assigned_reviewer else None,
         submission_block=submission_block,
+        earliest_start_date=_earliest_request_date(),
         can_review=(
             (user.username or "").lower() in REVIEWER_USERNAMES
             or any(row[0].reviewer_user_id == user.id for row in rows)
         ),
-        requests=[_to_out(*row) for row in rows],
+        requests=[_to_out(*row, settlements=settlements[row[0].id]) for row in rows],
     )
 
 
@@ -318,6 +372,8 @@ async def create_request(
     department, assigned_reviewer, submission_block = await _submission_route(db, user)
     if department is None or assigned_reviewer is None:
         raise HTTPException(409, submission_block)
+    if payload.start_date < _earliest_request_date():
+        raise HTTPException(422, "Kërkesa duhet të bëhet të paktën 3 ditë kalendarike përpara.")
 
     requests = select(AnnualLeaveRequest.id).where(
         AnnualLeaveRequest.requester_user_id == user.id,
@@ -385,6 +441,7 @@ async def decide_request(
     common_entry = None
     if request.status == CommonApprovalStatus.approved:
         common_entry = await _record_common_leave(db, request, requester_name)
+        request.common_entry_id = common_entry.id
     add_audit_log(
         db=db, actor_user_id=user.id, entity_type="annual_leave_request", entity_id=request.id,
         action=payload.status.value,
@@ -399,3 +456,51 @@ async def decide_request(
     )
     await _commit_and_notify(db, notification)
     return _to_out(request, requester_name, reviewer_name, department_name)
+
+
+@router.put("/{request_id}/settlements/{day}", response_model=AnnualLeaveSettlementOut)
+async def record_settlement(
+    request_id: uuid.UUID, day: date, payload: AnnualLeaveSettlementInput,
+    db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user),
+):
+    request = await db.scalar(select(AnnualLeaveRequest).where(
+        AnnualLeaveRequest.id == request_id, AnnualLeaveRequest.reviewer_user_id == user.id,
+        AnnualLeaveRequest.requester_user_id != user.id,
+    ).with_for_update())
+    if request is None:
+        raise HTTPException(404, "Kërkesa nuk u gjet.")
+    if request.status != CommonApprovalStatus.approved:
+        raise HTTPException(409, "Barazimi bëhet pas miratimit.")
+    if not request.start_date <= day <= min(request.end_date, local_today()) or day.weekday() >= 5:
+        raise HTTPException(422, "Zgjidh një ditë pune të kaluar ose të sotme brenda kërkesës.")
+    holiday = await db.scalar(select(CommonEntry.id).where(
+        CommonEntry.category == CommonCategory.px_holiday,
+        CommonEntry.approval_status == CommonApprovalStatus.approved, CommonEntry.entry_date == day,
+    ).limit(1))
+    if holiday:
+        raise HTTPException(422, "Kjo ditë është festë PX.")
+    if request.start_time is not None and payload.actual_start is None:
+        raise HTTPException(422, "Për kërkesat me orë plotëso orët faktike.")
+    if payload.overtime_minutes > settled_minutes(payload.actual_start, payload.actual_end, request.end_time):
+        raise HTTPException(422, "Minutat e kompensuara nuk mund ta kalojnë mungesën e llogaritur.")
+    if request.common_entry_id is None:
+        entry = await _find_common_leave(db, request, _common_leave_description(request))
+        if entry is None or entry.approval_status != CommonApprovalStatus.approved:
+            raise HTTPException(409, "Regjistrimi i miratuar në Common View nuk u gjet.")
+        request.common_entry_id = entry.id
+    settlement = await db.get(AnnualLeaveSettlement, (request_id, day))
+    fields = payload.model_dump()
+    if settlement and all(getattr(settlement, field) == value for field, value in fields.items()):
+        return AnnualLeaveSettlementOut.model_validate(settlement)
+    if settlement is None:
+        settlement = AnnualLeaveSettlement(request_id=request_id, day=day)
+        db.add(settlement)
+    for field, value in fields.items():
+        setattr(settlement, field, value)
+    add_audit_log(
+        db=db, actor_user_id=user.id, entity_type="annual_leave_request", entity_id=request.id,
+        action="settled", after={"day": day.isoformat(), **payload.model_dump(mode="json")},
+    )
+    result = AnnualLeaveSettlementOut.model_validate(settlement)
+    await db.commit()
+    return result

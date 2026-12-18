@@ -45,8 +45,15 @@ type MeetingStatus = "" | "held" | "canceled"
 type NoteAction = "close" | "discuss"
 type NoteUpdate = { id: string; action: NoteAction }
 
+type FragmentoActivity = {
+  date: string
+  orders: ("NEW" | "EMAILED" | "CONFIRMED" | "CANCELLED")[]
+  claims: ("electrical" | "cabinets" | "other")[][]
+}
+
 type DevelopmentMeetingReport = {
   date: string
+  fragmento?: FragmentoActivity | null
   cutoff?: string
   item_sections: Record<string, string>
   item_titles?: Record<string, string>
@@ -83,6 +90,50 @@ type DevelopmentMeetingReport = {
       interval?: string
     }
   }[]
+}
+
+const orderStatusLabels = { NEW: "E re", EMAILED: "Dërguar", CONFIRMED: "Konfirmuar", CANCELLED: "Anuluar" }
+const issueLabels = { electrical: "Pajisje elektrike", cabinets: "Dollapë", other: "Tjetër" }
+
+export function DevelopmentFragmentoRows({ activity }: { activity: FragmentoActivity }) {
+  const groups = [
+    {
+      title: "FRG · Porositë",
+      column: "Statusi i porosisë",
+      rows: activity.orders.map(status => orderStatusLabels[status]),
+    },
+    {
+      title: "ASC · Reklamimet",
+      column: "Kategoria e problemit",
+      rows: activity.claims.map(categories => categories.map(category => issueLabels[category]).join(", ") || "—"),
+    },
+  ]
+
+  return (
+    <div className="mt-2 space-y-3">
+      {groups.filter(group => group.rows.length > 0).map(group => (
+        <div key={group.title} className="overflow-x-auto rounded-md border border-slate-200">
+          <table className="w-full text-left text-xs">
+            <caption className="px-2 py-2 text-left font-medium">{group.title} · {formatDateDMY(activity.date)}</caption>
+            <thead className="bg-slate-50 text-muted-foreground">
+              <tr>
+                <th scope="col" className="w-14 px-2 py-1.5 font-medium">Nr.</th>
+                <th scope="col" className="px-2 py-1.5 font-medium">{group.column}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {group.rows.map((row, index) => (
+                <tr key={index} className="border-t border-slate-200">
+                  <td className="px-2 py-2">{index + 1}</td>
+                  <td className="px-2 py-2">{row}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
+    </div>
+  )
 }
 
 export function useDevelopmentMeetingReport(slot: "M1" | "M2" | "M3", enabled: boolean) {
