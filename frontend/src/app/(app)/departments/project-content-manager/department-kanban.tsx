@@ -20,6 +20,8 @@ import { TaskOneHMarkerEditor } from "@/components/task-one-h-marker-editor"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { MyViewMarkerScope } from "@/components/marker-comments-context"
 import { miraDictationLabel } from "@/lib/mira"
+import { ClaudeSourceBadge } from "@/components/claude-source-badge"
+import { DailyReportClaudePreviewRows, DailyReportClaudePreviewTable } from "@/components/daily-report-claude-preview"
 import { TaskOneHMarkerLegend } from "@/components/task-one-h-marker-legend"
 import { useVisibleRefresh } from "@/lib/use-visible-refresh"
 import { useActiveDepartmentUsers } from "@/lib/use-active-department-users"
@@ -1354,6 +1356,7 @@ export default function DepartmentKanban() {
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const { activeTab, setActiveTab, viewMode, setViewMode } = departmentViewNavigation(searchParams, TABS)
+  const claudePreview = process.env.NODE_ENV === "development" && viewMode === "mine" && searchParams.get("preview") === "claude"
   const returnToTasks = `${pathname}?tab=no-project`
   const [department, setDepartment] = React.useState<Department | null>(null)
   const [departments, setDepartments] = React.useState<Department[]>([])
@@ -2247,6 +2250,7 @@ export default function DepartmentKanban() {
             {title}
             {isTaskPausedOnDay(task, selectedAllReportIso) && <TaskPauseBadge reportLabel={taskPauseLabelOnDay(task, selectedAllReportIso)} />}
             {task.mira_dictation_source && <span className="block text-xs text-muted-foreground">{miraDictationLabel(task.mira_dictation_source)}</span>}
+            {task.from_claude && <div className="mt-0.5"><ClaudeSourceBadge /></div>}
           </>
         }}
       />
@@ -7175,6 +7179,7 @@ export default function DepartmentKanban() {
                   users={users}
                   reportDateIso={selectedAllReportIso}
                 />
+                {claudePreview && <DailyReportClaudePreviewTable />}
                 <div
                   ref={dailyReportScrollRef}
                   className={`mt-3 ${showFullDailyReportTable ? "max-h-none overflow-x-auto overflow-y-visible" : "max-h-[320px] overflow-x-auto overflow-y-auto"} ${isDraggingDailyReport ? "cursor-grabbing" : "cursor-grab"
@@ -7224,6 +7229,7 @@ export default function DepartmentKanban() {
                       </tr>
                     </thead>
                     <tbody>
+                      {claudePreview && <DailyReportClaudePreviewRows columnsAfterTitle={showDeliveryColumn ? 9 : 8} />}
                       {dailyUserReportFilteredEntries.length ? (
                         dailyUserReportFilteredEntries.map(({ id: rowId, row }, index) => {
                           const { taskId } = row

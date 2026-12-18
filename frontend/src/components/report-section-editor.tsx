@@ -7,7 +7,9 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { DiscordReplyFiles, type DiscordReplyReport } from "@/components/discord-reply-files"
+import { ClaudeSourceBadge } from "@/components/claude-source-badge"
 import { renderMarkedNoteContent } from "@/lib/note-markup"
+import { CLAUDE_SOURCE_LABEL } from "@/lib/task-source"
 
 type EditorTableBlock = { headerIndex: number; rowIndexes: number[]; endIndex: number }
 
@@ -997,7 +999,9 @@ export function ReportSectionPreview({
                     {collapsed ? <td colSpan={visible.cells.length} className="border-b border-slate-200" /> : visible.cells.map((cell, cellIndex) => {
                       const header = normalizeHeader(visible.headers[cellIndex] || headers[cellIndex] || "")
                       const narrow = isNarrowTableHeader(header)
-                      const displayedCell = previewTableCell(cell, header)
+                      const sourceToken = `[${CLAUDE_SOURCE_LABEL}]`
+                      const fromClaude = (header === "TITLE" || header === "NOTE") && cell.includes(sourceToken)
+                      const displayedCell = previewTableCell(fromClaude ? cell.replace(sourceToken, "") : cell, header)
                       const customCell = renderCell?.(row.label, visible.cells[0]?.trim() ?? "", header, displayedCell)
                       const stackedDate = displayedCell.includes("\n")
                       const meetingFrame = highlightedMeeting
@@ -1059,6 +1063,7 @@ export function ReportSectionPreview({
                               ? <DiscordReplyFiles key={`${discordReplyReport.date}:${displayedCell}`} value={displayedCell} report={discordReplyReport} />
                               : renderPreviewTableCell(displayedCell, header, eightAmTask && tone === "bg-red-600 text-white")
                           ))}
+                          {fromClaude && <> <ClaudeSourceBadge /></>}
                         </td>
                       )
                     })}

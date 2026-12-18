@@ -44,6 +44,7 @@ class Task(Base):
     )
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
     ga_note_origin_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("ga_notes.id"))
+    from_claude: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     mira_dictation_source: Mapped[str | None] = column_property(
         select(GaNote.mira_dictation_source)
         .where(GaNote.id == ga_note_origin_id)

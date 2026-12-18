@@ -40,6 +40,23 @@ from app.services.primeflow_report_delivery import (
 
 
 class PrimeFlowReportTests(unittest.TestCase):
+    def test_report_labels_claude_tasks_and_undiscussed_notes(self) -> None:
+        day = date(2026, 12, 16)
+        task = {
+            "date": day.isoformat(), "one_h_report_slot": "10:00", "person": "Tester",
+            "status": "TODO", "title": "Claude task", "from_claude": True,
+        }
+        document = build_report_document(
+            {"items": {"oneH": [task, {**task, "title": "Manual task", "from_claude": False}]}},
+            day, "10:00", undiscussed_notes=[ReportUndiscussedNote(content="Claude note", from_claude=True)],
+        )
+        self.assertEqual(render_html(document).count("Nga Claude"), 2)
+        self.assertIn("Claude task [Nga Claude]", render_plain_text(document))
+        self.assertIn("Claude note [Nga Claude]", render_plain_text(document))
+        self.assertNotIn("Manual task [Nga Claude]", render_plain_text(document))
+        with zipfile.ZipFile(io.BytesIO(render_docx(document))) as word:
+            self.assertEqual(word.read("word/document.xml").count(b"Nga Claude"), 2)
+
     def test_mira_notes_are_excluded_from_reports_even_with_full_notes_enabled(self) -> None:
         title = "1H 820/10/11/1150/1420/16 · 22.10.2026 14:18"
         summary = title + "\r\n\r\n**Përmbledhja:**\r\nFull Mira summary must stay in PX Notes."

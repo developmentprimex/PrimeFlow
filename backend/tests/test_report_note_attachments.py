@@ -13,11 +13,13 @@ from app.schemas.ga_note import GaNoteUpdate
 from app.schemas.task import TaskCreate
 from app.services import after_break_report, morning_report
 from app.services.m1_reporting_points import _newest_notes_first, _px_notes_only
-from app.services.meetings_report import _section_report_table_rows
+from app.services.meetings_report import _render_section_body_html, _section_report_table_rows
 from app.services.morning_report import SECTION_TITLES, _notes_section
 from app.services.primeflow_report import ReportDocument
 from app.services.px_note_email import email_preview, manual_original_email_url
-from app.services.report_note_attachments import NOTE_REFERENCES, match_note_rows, section_note_attachments, section_note_controls
+from app.services.report_note_attachments import (
+    NOTE_REFERENCES, compact_report_note_html, match_note_rows, section_note_attachments, section_note_controls,
+)
 
 
 class ReportNoteAttachmentsTests(IsolatedAsyncioTestCase):
@@ -200,6 +202,13 @@ class ReportNoteAttachmentsTests(IsolatedAsyncioTestCase):
         db.execute.return_value = SimpleNamespace(one_or_none=lambda: (note, "Complete source"))
         requested = await get_ga_note_email(note_id, response, db, SimpleNamespace())
         assert requested["body"] == "Complete source"
+
+    def test_compact_email_keeps_the_claude_badge(self):
+        section = _notes_section([["1", "NO", "EM IT: 08:00 POROSIA [Nga Claude]", "-", "10:00"]])
+        html = _render_section_body_html(section)
+        assert 'data-claude-source="true"' in html
+        compact = compact_report_note_html(html, {"1": {"title": "EM IT: 08:00 POROSIA", "subject": "Porosia"}})
+        assert 'data-claude-source="true"' in compact
 
     def test_email_title_keeps_the_received_time_and_named_project(self):
         note = SimpleNamespace(

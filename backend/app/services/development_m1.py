@@ -62,7 +62,7 @@ TASK_STYLES = {
 
 def select_development_report_tasks(department_id, team_ids):
     return select(Task).options(load_only(
-        Task.id, Task.title, Task.description, Task.project_id, Task.assigned_to, Task.created_by,
+        Task.id, Task.title, Task.description, Task.project_id, Task.assigned_to, Task.created_by, Task.from_claude,
         Task.ga_note_origin_id, Task.plan_note_origin_id, Task.fast_task_group_id,
         Task.system_template_origin_id, Task.system_task_slot_id, Task.origin_run_at,
         Task.meeting_origin_id, Task.meeting_occurrence_date, Task.meeting_system_task_kind,
@@ -126,6 +126,7 @@ def _task_answer(group, assignees, people_by_id, day):
     is_system = bool(task.system_template_origin_id or task.system_task_slot_id)
     return {
         "id": str(task.id), "title": _clean_task_title(task.title, is_system_task=is_system),
+        "from_claude": any(getattr(copy, "from_claude", False) for copy in group),
         "detail": "\n".join(descriptions), "task_assignees": owners,
         "href": f"/tasks/{task.id}", "labels": list(labels), "color": color, "border": border,
         "task_status_labels": list(status_labels),
@@ -136,10 +137,11 @@ def _task_answer(group, assignees, people_by_id, day):
 
 def development_note_answers(notes):
     rows = []
-    for note_id, (_, _, content, author, created) in notes:
+    for note_id, (_, _, content, author, created, *source) in notes:
         if INFO_PX_EMAIL_PREFIX.match(content.lstrip()):
             continue
         row = {"id": note_id, "title": content, "detail": " · ".join(filter(None, (author, created))), "color": "#E0F2FE"}
+        row["from_claude"] = source == ["claude"]
         if is_email_note_content(content):
             # The report preview appends the subject and sender after the saved title.
             row["email_heading"] = content.partition(" · ")[0].partition(" Dërguesi:")[0]
@@ -335,7 +337,7 @@ async def build_development_m1(db, user, *, checklist_items=None):
         if is_physical:
             physical.setdefault(identity, []).append(task)
 
-    notes = development_note_answers(await load_blue_notes(db, created_before=now))
+    notes = development_note_answers(await load_blue_notes(db, created_before=now, include_source_metadata=True))
     sections = [
         ("attendance", "Vonesa, mungesa dhe pushime", attendance, "Ndryshimet e planit diskutohen në takim."),
         ("external", "Takime externe", external, None),

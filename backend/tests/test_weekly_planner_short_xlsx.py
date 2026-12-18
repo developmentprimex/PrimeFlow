@@ -16,7 +16,7 @@ def test_short_workbook_keeps_slots_departments_and_plain_text():
                 "columns": ["Elsa", "Rinesa"],
                 "rows": [
                     {"day": "E hënë", "period": "AM", "cells": [
-                        [{"text": "Projekt"}, {"text": "=Detyrë\n1H", "fill": "FFFF00"}],
+                        [{"text": "Projekt"}, {"text": "=Detyrë\n1H", "fill": "FFFF00", "from_claude": True}],
                         [{"text": "PV/FEST", "fill": "E2E8F0"}],
                     ]},
                     {"day": "E hënë", "period": "PM", "cells": [[], [{"text": "Shënim PX JAV"}]]},
@@ -37,7 +37,8 @@ def test_short_workbook_keeps_slots_departments_and_plain_text():
     ws = workbook["Development"]
     assert ws["A2"].value == "Development · Draft"
     assert [ws["B4"].value, ws["B6"].value] == ["AM", "PM"]
-    assert ws["C5"].value == "=Detyrë\n1H"
+    assert ws["C4"].value == "Projekt"
+    assert ws["C5"].value == "=Detyrë [Nga Claude]\n1H"
     assert ws["C5"].data_type == "s"
     assert ws["C5"].fill.fgColor.rgb == "FFFFFF00"
     assert ws["D4"].value == "PV/FEST"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from app.services.task_pause import task_title_with_pause
+from app.services.claude_report_label import append_claude_source
 
 from app.services.report_attendance import LEAVE_TABLE_COLUMNS, filter_task_context, filter_report_sections
 
@@ -812,7 +813,7 @@ def _ga_hv_dv_task_rows(
                 due_day=planned_end,
                 mode=tyo_mode,
             ),
-            task_title_with_pause(_display_title(task.title, marked=True), getattr(task, "pause_periods", None), report_day),
+            task_title_with_pause(append_claude_source(_display_title(task.title, marked=True), bool(getattr(task, "from_claude", False))), getattr(task, "pause_periods", None), report_day),
         ])
     return rows
 
@@ -1101,7 +1102,7 @@ async def _load_symbol_comments(
             str(index), _task_owners(task, names, {task.id: owners}, show_all_assignees=True),
             _m3_department_label(task, department_codes), _m3_am_pm_label(task), _m3_task_type_label(task),
             _normalize_report_status(task.status), one_h_marker_label(event.marker) or "-",
-            _strip_status_markers(title).replace("|", "｜"),
+            append_claude_source(_strip_status_markers(title).replace("|", "｜"), bool(getattr(task, "from_claude", False))),
             TECHNICAL_TAG.sub("", _strip_status_markers(event.comment)).replace("|", "｜"),
             event.created_at.astimezone(tz).strftime("%d.%m.%Y %H:%M"),
         ])
@@ -1400,7 +1401,7 @@ async def build_morning_report_sections(
     }
     leave_user_sort_keys = await weekly_planner_user_sort_keys(db, leave_user_ids, department_codes)
 
-    blue_notes = await load_blue_notes(db)
+    blue_notes = await load_blue_notes(db, show_claude_source=True)
     note_rows = [values for _, values in blue_notes]
     all_participant_ids = await _all_participant_user_ids(db)
     task_tables, feedback_rows = await _ga_hv_dv_task_section(

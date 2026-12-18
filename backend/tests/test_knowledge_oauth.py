@@ -226,7 +226,7 @@ class KnowledgeOAuthTests(unittest.IsolatedAsyncioTestCase):
             id=self.user.id, email="assistant@example.test", is_active=True,
             role=SimpleNamespace(value="admin"), department_id=None,
         )
-        self.returns(self.oauth_grant(resource=ASSISTANT, scope="primeflow"), assistant)
+        self.returns(self.oauth_grant(resource=ASSISTANT, scope="primeflow"), assistant, self.client)
         with patch("app.api.routers.oauth.create_access_token", return_value="mock-assistant-jwt") as mint:
             response = await self.http.post(
                 "/api/oauth/internal/session",

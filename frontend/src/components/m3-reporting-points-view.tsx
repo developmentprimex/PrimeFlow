@@ -1,5 +1,6 @@
 "use client"
 
+import { ClaudeSourceBadge } from "@/components/claude-source-badge"
 import { ReorganizationReasonSummary, ReportReorganizationReasons, useReorganizationReasons, type ReorganizationReason } from "@/components/report-reorganization-reasons"
 import { titleHasEightAmIndicator } from "@/lib/task-title-rules"
 import { ReportProposalForTask } from "@/components/mira/report-proposals"
@@ -26,6 +27,7 @@ type RealizationDepartment = {
   comment_key?: string; manager_comment?: string
 }
 export type TaskRow = {
+  from_claude?: boolean
   id?: string
   task_id: string
   title: string
@@ -173,7 +175,7 @@ function TaskGrid({ rows, kind, movement, manualComments }: { rows: TaskRow[]; k
         disabled={manualComments.disabled} maxLength={10000} rows={1} autoResize className="min-h-9 bg-white text-black" placeholder="Shëno komentin."
         onChange={(event) => manualComments.onAnswerChange(key, event.target.value)} />
     }
-    if (column.key === "title") return <div className="w-full whitespace-normal break-words font-medium">{row.marker ? <strong className={`mr-1 text-sm font-black ${!row.is_paused && (row.deadline_important || row.category?.includes("Deadline Important")) ? "text-white" : "text-red-600"}`} data-task-symbol="true">{row.marker}</strong> : null}{taskTitle(row.title)}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}
+    if (column.key === "title") return <div className="w-full whitespace-normal break-words font-medium">{row.marker ? <strong className={`mr-1 text-sm font-black ${!row.is_paused && (row.deadline_important || row.category?.includes("Deadline Important")) ? "text-white" : "text-red-600"}`} data-task-symbol="true">{row.marker}</strong> : null}{taskTitle(row.title)}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}{row.from_claude && <> <ClaudeSourceBadge /></>}
       {row.mira_source_url && <Link href={row.mira_source_url} className="ml-1 underline">Burimi · Mira</Link>}
       {(kind === "untouched" || kind === "same_day") && <ReportProposalForTask taskId={row.task_id} />}</div>
     if (column.key === "from" || column.key === "to") return dateRange(row, column.key === "to", movement)
@@ -331,7 +333,7 @@ function DeliveryPoint({ rows, answers, disabled, onAnswerChange, slot }: TaskMa
         return <tr key={row.task_id} style={{ background: row.deadline_important ? "#dc2626" : STATUS_COLORS[row.status] || "white", color: row.deadline_important ? "white" : "black" }}>
           <td className="w-px whitespace-nowrap border p-2 align-top">{index + 1}</td>
           {columns.map(([field]) => <td key={field} className={`w-px whitespace-nowrap border p-2 align-top${field === "marker" ? " font-bold" : ""}`}>{String(row[field] || "—")}</td>)}
-          <td className="min-w-[280px] border p-2 align-top">{row.title}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}</td>
+          <td className="min-w-[280px] border p-2 align-top">{row.title}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}{row.from_claude && <> <ClaudeSourceBadge /></>}</td>
           <td className="w-px whitespace-nowrap border px-1 py-2 align-top"><select aria-label={`PO/JO për ${row.title}`} value={choice} disabled={disabled}
             className={`w-14 rounded border px-1 py-2 ${choice === "PO" ? "border-green-700 bg-green-600 font-bold text-white" : choice === "JO" ? "border-red-800 bg-red-600 font-bold text-white" : "bg-white text-black"}`} onChange={(event) => onAnswerChange(choiceKey, event.target.value)}>
             <option value="">—</option><option value="PO">PO</option><option value="JO">JO</option>

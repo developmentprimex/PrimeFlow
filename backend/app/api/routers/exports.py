@@ -74,6 +74,7 @@ from app.services.daily_report_logic import (
 )
 from app.services.ga_time_table import get_ga_time_table_rows, get_ga_time_table_tasks
 from app.services.development_m1 import DEVELOPMENT_CHECKLIST_KEY, build_development_m1
+from app.services.claude_report_label import append_claude_source
 from app.services.meeting_palette import meeting_block_title, meeting_report_tone
 from app.services.development_reorganization import read_development_reorganization
 from app.services.report_reorganization_reasons import append_reorganization_summary, load_reorganization_reasons
@@ -698,7 +699,7 @@ def _planner_cell_items(
         project_title = project.project_title or ""
         for task in project.tasks or []:
             task_title = task.task_title or ""
-            task_name = task_title
+            task_name = append_claude_source(task_title, bool(getattr(task, "from_claude", False)))
             total_products = getattr(task, "total_products", None)
             completed_products = getattr(task, "completed_products", None)
             if total_products is None:
@@ -742,7 +743,7 @@ def _planner_cell_items(
             task_num += 1
 
     for task in system_tasks:
-        title = task.title or ""
+        title = append_claude_source(task.title or "", bool(getattr(task, "from_claude", False)))
         if title:
             items.append(
                 {
@@ -766,7 +767,7 @@ def _planner_cell_items(
 
     if include_fast:
         for task in fast_tasks:
-            label = task.title or ""
+            label = append_claude_source(task.title or "", bool(getattr(task, "from_claude", False)))
             badge = _fast_task_badge(task)
             if badge:
                 label = f"{label} [{badge}]"
@@ -4032,7 +4033,7 @@ async def export_department_internal_meetings_xlsx(
                         "Diskutuar" if email_review.get("is_discussed") else None,
                         "Closed" if email_review.get("is_closed") else None,
                     )))
-                    row_title = row["title"]
+                    row_title = append_claude_source(row["title"], bool(row.get("from_claude")))
                     if meeting := row.get("meeting"):
                         row_title = meeting_block_title(
                             row_title, meeting_report_tone(meeting, meeting_type=meeting["type"]),
@@ -7535,6 +7536,7 @@ async def export_ga_notes_xlsx(
     project_id: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
+    from_claude: bool = False,
 ):
     """Export PX Notes, including task-linked PX JAV notes, to Excel."""
     from datetime import timedelta
@@ -7616,10 +7618,13 @@ async def export_ga_notes_xlsx(
         assignees_map = {u.id: u for u in assignee_users}
 
     note_task_info: dict[uuid.UUID, dict[str, object]] = {}
+    claude_task_note_ids: set[uuid.UUID] = set()
     for task in tasks:
         origin_id = task.ga_note_origin_id or task.plan_note_origin_id
         if not origin_id:
             continue
+        if task.is_active and task.from_claude:
+            claude_task_note_ids.add(origin_id)
         info = note_task_info.setdefault(
             origin_id,
             {"assignee_ids": set(), "statuses": [], "has_task": True},
@@ -7717,6 +7722,9 @@ async def export_ga_notes_xlsx(
         "UNKNOWN": PatternFill(start_color="FFFBEB", end_color="FFFBEB", fill_type="solid"),
     }
     
+    if from_claude:
+        notes = [note for note in notes if getattr(note, "from_claude", False) or note.id in claude_task_note_ids]
+
     for idx, note in enumerate(notes, start=1):
         creator_initials = get_user_initials(note.created_by)
         dept_abbrev = get_department_abbrev(note.department_id) if note.department_id else "-"
@@ -7749,6 +7757,8 @@ async def export_ga_notes_xlsx(
         note_content = meeting_note_heading(note.content) if note.from_mira and not note.from_mira_desktop else note.content
         content = email_preview_text(email) if email else (_strip_html(note_content) if note_content else "")
         content = append_mira_dictation_label(content, getattr(note, "mira_dictation_source", None))
+        if getattr(note, "from_claude", False) or note.id in claude_task_note_ids:
+            content = "\n".join(filter(None, (content, "Nga Claude")))
         if email or is_email_note_content(note_content):
             content = email_note_xlsx(content, email_note_kind(content, email.get("subject", "") if email else ""))
 

@@ -73,7 +73,7 @@ def test_m3_live_answers_and_excel_share_the_development_checklist():
         report = asyncio.run(build_development_m3(db, staff, checklist_items=items))
 
     assert common_view.await_args_list == [call(db, friday), call(db, monday)]
-    notes.assert_awaited_once_with(db, created_before=now)
+    notes.assert_awaited_once_with(db, created_before=now, include_source_metadata=True)
     assert list(report["item_sections"].values()) == ["notes", "leave", "delivery", "internal", "external"]
     sections = {section["key"]: section["rows"] for section in report["sections"]}
     assert [row["id"] for row in sections["notes"]] == ["note-id", "it-id"]

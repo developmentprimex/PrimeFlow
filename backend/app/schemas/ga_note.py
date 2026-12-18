@@ -49,6 +49,7 @@ class GaNoteOut(BaseModel):
     from_meeting: bool = False
     mira_shared_to_px: bool = False
     mira_dictation_source: str | None = None
+    from_claude: bool = False
     weekly_short_assignee_id: uuid.UUID | None = None
 
 

@@ -142,6 +142,7 @@ async def load_morning_task_rows(db, day, *, frozen_task_ids=(), include_open_ov
         rows.append({
             "id": f"task:{task.id}:{day}", "task_id": str(task.id), "date": day.isoformat(),
             "title": task.title, "description": task.description, "status": _normalize_report_status(task.status),
+            "from_claude": bool(task.from_claude),
             "person": ", ".join(assignees) or "Unknown", "assignees": assignees,
             "user_id": str(task.assigned_to) if task.assigned_to else None,
             "department_id": str(task.department_id) if task.department_id else None,

@@ -79,6 +79,7 @@ class Assignment(BaseModel):
     products_by_day: dict[date, tuple[int, int]] | None = None
     planner_products: dict[date, dict[str, int | str | None]] = Field(default_factory=dict)
     title: str | None = None
+    from_claude: bool = False
     created_at: datetime | None = None
     is_system: bool = False
     urgent: bool = False
@@ -254,6 +255,7 @@ class ShortTask(BaseModel):
     reference_id: UUID
     task_id: UUID
     title: str
+    from_claude: bool = False
     project_id: UUID | None
     project_title: str | None
     department_id: UUID | None
@@ -502,6 +504,7 @@ async def saved_assignments_by_user_day(
             if interval.includes(slot):
                 by_user_day[entry.user_id, slot.day][entry.task_id, slot.period] = WeeklyTableShortAssignment(
                     task_id=entry.task_id, title=entry.title or card.title, period=slot.period,
+                    from_claude=entry.from_claude,
                     project_id=card.project_id, due_date=entry.due_date, eight_am=entry.eight_am,
                 )
 
@@ -689,6 +692,7 @@ async def load_cards(db, references, placements=None, *, week_start=None):
                 ]
                 cards.append(ShortTask(
                     kind=kind, reference_id=note.id, task_id=note.id, title=note.content,
+                    from_claude=bool(getattr(note, "from_claude", False)),
                     project_id=note.project_id, project_title=project_title, department_id=note.department_id,
                     assignments=assignments or [Assignment(user_id=None, name=None, department_id=note.department_id, task_id=note.id, due_date=note.due_date,
                         status="TODO", one_h_marker=marker, one_h_marker_by_ga=bool(marker and note.one_h_marker_by_ga),
@@ -716,6 +720,7 @@ async def load_cards(db, references, placements=None, *, week_start=None):
             if total is None:
                 total = origin_totals.get(origins.get(task.id))
             assignments += [Assignment(user_id=user_id, name=name, department_id=department_id, task_id=task.id, title=task.title,
+                                       from_claude=bool(getattr(task, "from_claude", False)),
                                        due_date=task.due_date, status=status, completed_day=completed_day,
                                        total_products=total, completed_products=completed,
                                        products_by_day=daily_counts.get(task.id),
@@ -728,6 +733,7 @@ async def load_cards(db, references, placements=None, *, week_start=None):
                                        single_day=single_day)
                             for user_id, name, department_id in owners[task.id] or [(None, None, task.department_id)]]
         cards.append(ShortTask(kind=kind, reference_id=reference_id, task_id=first.id, title=first.title,
+            from_claude=any(assignment.from_claude for assignment in assignments),
             project_id=first.project_id, project_title=project_title, department_id=first.department_id, assignments=assignments,
             is_bllok=first.is_bllok, is_r1=first.is_r1, is_1h_report=first.is_1h_report,
             is_deadline_important=first.is_deadline_important))

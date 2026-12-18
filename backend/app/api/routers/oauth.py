@@ -39,6 +39,7 @@ from app.services.oauth_server import (
     available_scopes,
     hash_secret,
     issuer,
+    is_claude_client,
     keeps_refresh_token,
     knowledge_introspection_secret,
     knowledge_resource,
@@ -508,9 +509,15 @@ async def internal_session(
     user = await _active_allowed_user(db, row.user_id, assistant)
     if user is None:
         return inactive
+    client = await _client(db, row.client_id)
     row.last_used_at = _now()
     await db.commit()
-    api_token = create_access_token(user_id=user.id, role=user.role.value, department_id=user.department_id)
+    api_token = create_access_token(
+        user_id=user.id,
+        role=user.role.value,
+        department_id=user.department_id,
+        via_claude=is_claude_client(client.redirect_uris if client else None),
+    )
     return JSONResponse(
         {
             "active": True,

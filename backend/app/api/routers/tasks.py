@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, load_only
 
 from app.api.access import daily_report_subject_id, ensure_department_access, ensure_manager_or_admin, ensure_task_editor
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, is_claude_request
 from app.config import settings
 from app.services.task_template_schedule import attach_template_schedules
 from app.db import get_db
@@ -989,6 +989,7 @@ def _task_to_out(
         created_by=task.created_by,
         ga_note_origin_id=task.ga_note_origin_id,
         mira_dictation_source=getattr(task, "mira_dictation_source", None),
+        from_claude=bool(getattr(task, "from_claude", False)),
         plan_note_origin_id=task.plan_note_origin_id,
         question_origin_id=task.question_origin_id,
         system_template_origin_id=task.system_template_origin_id,
@@ -1790,6 +1791,7 @@ async def list_task_summaries_by_ga_notes(
             Task.assigned_to,
             Task.confirmation_assignee_id,
             Task.ga_note_origin_id,
+            Task.from_claude,
             Task.plan_note_origin_id,
             Task.status,
             Task.pause_periods,
@@ -1827,6 +1829,7 @@ async def list_task_summaries_by_ga_notes(
             confirmation_assignee_id=task.confirmation_assignee_id,
             assignees=assignee_map.get(task.id, []),
             ga_note_origin_id=task.ga_note_origin_id,
+            from_claude=task.from_claude,
             plan_note_origin_id=task.plan_note_origin_id,
             status=task.status,
             pause_until=pause_until_on_day(task.pause_periods, today) if task.status != TaskStatus.DONE else None,
@@ -1980,15 +1983,18 @@ async def create_task(
     user=Depends(get_current_user),
     slot_reminder: SlotReminderHeader = None,
     require_open_ga_note: bool = False,
+    via_claude: Annotated[bool, Depends(is_claude_request)] = False,
 ) -> TaskOut:
     return await create_task_in_session(
         payload, db, user, slot_reminder=slot_reminder, require_open_ga_note=require_open_ga_note,
+        via_claude=via_claude,
     )
 
 
 async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
                                  before_commit=None, slot_reminder: str | None = None,
                                  require_open_ga_note: bool = False,
+                                 via_claude: bool = False,
                                  short_notifications: list[Notification] | None = None) -> TaskOut:
     """Existing creation flow; an internal hook can attach provenance atomically.
 
@@ -2087,6 +2093,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Dependency must be in the same project")
         task.dependency_task_id = payload.dependency_task_id
 
+    from_claude = via_claude
     if payload.ga_note_origin_id is not None:
         ga_note = (
             await db.execute(select(GaNote).where(GaNote.id == payload.ga_note_origin_id).with_for_update())
@@ -2095,6 +2102,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="GA note not found")
         if require_open_ga_note and ga_note.status == GaNoteStatus.CLOSED:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="PX Note is closed")
+        from_claude = from_claude or ga_note.from_claude
         email = email_preview(ga_note)
         email_title = email_title_from_content(ga_note.content or "") or (email["title"] if email else None)
         if email_title:
@@ -2422,6 +2430,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
                     confirmation_assignee_id=confirmation_assignee_id,
                     created_by=user.id,
                     ga_note_origin_id=payload.ga_note_origin_id,
+                    from_claude=from_claude,
                     plan_note_origin_id=payload.plan_note_origin_id,
                     fast_task_group_id=None,
                     status=status_value,
@@ -2554,6 +2563,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
                             confirmation_assignee_id=confirmation_assignee_id,
                             created_by=user.id,
                             ga_note_origin_id=payload.ga_note_origin_id,
+                            from_claude=from_claude,
                             plan_note_origin_id=payload.plan_note_origin_id,
                             fast_task_group_id=None,
                             status=status_value,
@@ -2669,6 +2679,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
                 confirmation_assignee_id=confirmation_assignee_id,
                 created_by=user.id,
                 ga_note_origin_id=payload.ga_note_origin_id,
+                from_claude=from_claude,
                 plan_note_origin_id=payload.plan_note_origin_id,
                 fast_task_group_id=None,
                 status=status_value,
@@ -2773,6 +2784,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
                 confirmation_assignee_id=confirmation_assignee_id,
                 created_by=user.id,
                 ga_note_origin_id=payload.ga_note_origin_id,
+                from_claude=from_claude,
                 plan_note_origin_id=payload.plan_note_origin_id,
                 fast_task_group_id=fast_task_group_id,
                 status=status_value,
@@ -2876,6 +2888,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
         ga_note_origin_id=payload.ga_note_origin_id,
         plan_note_origin_id=payload.plan_note_origin_id,
         fast_task_group_id=fast_task_group_id,
+        from_claude=from_claude,
         status=status_value,
         pause_periods=pause_periods,
         priority=priority_value,
@@ -4000,6 +4013,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
                         assigned_to=au.id,
                         confirmation_assignee_id=task.confirmation_assignee_id,
                         created_by=task.created_by,
+                        from_claude=task.from_claude,
                         ga_note_origin_id=task.ga_note_origin_id,
                         plan_note_origin_id=task.plan_note_origin_id,
                         system_template_origin_id=task.system_template_origin_id,

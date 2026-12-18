@@ -3,6 +3,7 @@
 import * as React from "react"
 import { toast } from "sonner"
 import { useAuth } from "@/lib/auth"
+import { ClaudeSourceBadge } from "@/components/claude-source-badge"
 import { getPlainMarkedText, parseMarkedNoteContent, renderParsedMarkedRange, taskTitleWithoutComments, toggleMarkedTextSelection, withTaskTitleComments, type TextMarkRange } from "@/lib/note-markup"
 import type { Task } from "@/lib/types"
 import { TableCell } from "@/components/ui/table"
@@ -232,6 +233,11 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
         >
           {saving ? "Duke ruajtur…" : "Strike / Undo"}
         </button>
+      )}
+      {task?.from_claude && !financeCell && (
+        <div className="mt-1 normal-case print:hidden">
+          <ClaudeSourceBadge label={task.ga_note_origin_id ? "Nga Claude · PX Notes" : "Detyrë e re nga Claude"} />
+        </div>
       )}
       {children}
     </Cell>

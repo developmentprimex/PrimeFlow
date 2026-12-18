@@ -17,6 +17,17 @@ from app.models.enums import UserRole
 http_bearer = HTTPBearer(auto_error=False)
 
 
+def is_claude_request(credentials: HTTPAuthorizationCredentials | None = Depends(http_bearer)) -> bool:
+    """Read provenance from the signed API token on authenticated creation routes."""
+    if credentials is None:
+        return False
+    try:
+        payload = decode_token(credentials.credentials)
+    except ValueError:
+        return False
+    return payload.get("type") == ACCESS_TOKEN_TYPE and payload.get("via_claude") is True
+
+
 async def get_current_user(
     db: AsyncSession = Depends(get_db),
     credentials: HTTPAuthorizationCredentials | None = Depends(http_bearer),

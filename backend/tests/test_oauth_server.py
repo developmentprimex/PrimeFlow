@@ -112,6 +112,56 @@ class ClaudeRegistrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res.json()["scope"], "primeflow")
         session.add.assert_called_once()
 
+    async def test_session_marks_only_claude_clients_for_creation(self) -> None:
+        import json
+        import uuid
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        from fastapi.security import HTTPAuthorizationCredentials
+
+        from app.api.deps import is_claude_request
+        from app.api.routers import oauth as router
+        from app.auth.security import create_access_token
+
+        claude_ai = "https://claude.ai/api/mcp/auth_callback"
+        claude_com = "https://claude.com/api/mcp/auth_callback"
+        chatgpt = "https://chatgpt.com/connector_platform_oauth_redirect"
+        user = SimpleNamespace(id=uuid.uuid4(), role=SimpleNamespace(value="ADMIN"), department_id=None, email="ga@example.com")
+        grant = object()
+        row = SimpleNamespace(
+            user_id=user.id, client_id="registered", scope="primeflow",
+            resource="https://mcp.example.com", expires_at=router._now(),
+        )
+        session = SimpleNamespace(commit=AsyncMock())
+
+        for callbacks, expected in (
+            ([claude_ai], True),
+            ([claude_com], True),
+            ([claude_ai, claude_com], True),
+            ([chatgpt], False),
+            ([claude_ai, chatgpt], False),
+            (["https://claude.ai.example.com/api/mcp/auth_callback"], False),
+            ([], False),
+        ):
+            with (
+                self.subTest(callbacks=callbacks),
+                patch.object(settings, "MCP_ASSISTANT_INTERNAL_SECRET", "test-secret"),
+                patch.object(router, "resolve_resource", return_value=grant),
+                patch.object(router, "_grant_for", return_value=grant),
+                patch.object(router, "_active_access_token", return_value=row),
+                patch.object(router, "_active_allowed_user", return_value=user),
+                patch.object(router, "_client", return_value=SimpleNamespace(redirect_uris=callbacks)),
+            ):
+                response = await router.internal_session(
+                    router.SessionIn(token="pfm_at_mock_token"), session, "test-secret",
+                )
+                token = json.loads(response.body)["primeflow_access_token"]
+                self.assertEqual(is_claude_request(HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)), expected)
+
+        manual_token = create_access_token(user_id=user.id, role="ADMIN", department_id=None)
+        self.assertFalse(is_claude_request(HTTPAuthorizationCredentials(scheme="Bearer", credentials=manual_token)))
+
 
 class EnabledFlagTests(unittest.IsolatedAsyncioTestCase):
     async def test_endpoints_are_hidden_when_disabled(self) -> None:

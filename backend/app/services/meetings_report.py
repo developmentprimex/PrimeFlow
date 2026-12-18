@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from app.services.department_order import DEPARTMENT_ORDER, canonical_department_code
+from app.services.claude_report_label import CLAUDE_SOURCE_TOKEN, append_claude_source, claude_source_badge, report_claude_title
 from app.services.px_note_email import (
     EMAIL_NOTE_ICON, draw_email_note_icon, email_note_html, email_note_kind, email_note_lines,
     format_email_note_docx, is_email_note_content,
@@ -797,7 +798,7 @@ async def _hv_done_section(db: AsyncSession, report_day: date) -> tuple[str, int
         rows.append([
             str(index),
             _m3_task_type_label(task),
-            _clean_task_title(task.title, is_system_task=_is_system_task(task), marked=True).replace("|", "¦") or "-",
+            report_claude_title(task, _clean_task_title(task.title, is_system_task=_is_system_task(task), marked=True).replace("|", "¦") or "-"),
             _ga_task_role_label(assigned, bz),
             completed_at.astimezone(tz).strftime("%H:%M"),
         ])
@@ -1127,6 +1128,7 @@ def _task_line(
         task, names, assignee_ids_by_task, all_participant_ids=all_participant_ids
     )
     title = _clean_task_title(task.title, is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)))
+    title = report_claude_title(task, title)
     line = f"- {owner}: {title}"
     if include_status:
         return f"- [{_normalize_report_status(task.status)}] {owner}: {title}"
@@ -1135,7 +1137,8 @@ def _task_line(
 
 def _task_line_with_late_days(task: Task, names: dict[Any, str]) -> str:
     owner = _initials(names.get(task.assigned_to))
-    title_lines = _wrap_fixed_width(_clean_task_title(task.title, is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None))), 48)
+    title = _clean_task_title(task.title, is_system_task=_is_system_task(task))
+    title_lines = _wrap_fixed_width(report_claude_title(task, title), 48)
     days = _late_days(task)
     late_label = _late_days_label(days)
     lines = [f"- {owner:<4} | {title_lines[0]:<48} | {late_label}"]
@@ -1146,7 +1149,9 @@ def _task_line_with_late_days(task: Task, names: dict[Any, str]) -> str:
 def _wrap_fixed_width(value: str, width: int) -> list[str]:
     cleaned = re.sub(r"\s+", " ", value).strip()
     plain = TECHNICAL_TAG.sub("", cleaned) if "[done]]" in cleaned else cleaned
-    lines = textwrap.wrap(plain, width=width, break_long_words=False, break_on_hyphens=False) or ["-"]
+    token = CLAUDE_SOURCE_TOKEN.replace(" ", "\u00a0")
+    lines = textwrap.wrap(plain.replace(CLAUDE_SOURCE_TOKEN, token), width=width, break_long_words=False, break_on_hyphens=False) or ["-"]
+    lines = [line.replace(token, CLAUDE_SOURCE_TOKEN) for line in lines]
     return mark_wrapped_title_lines(cleaned, lines)
 
 
@@ -1423,7 +1428,7 @@ def _m3_status_table(
         postponed_from, postponed_to = (date_range_by_task or {}).get(task.id, ("-", "-"))
         marker = one_h_marker_symbol(active_one_h_marker(task))
         display_title = " ".join(part for part in (marker, _clean_task_title(task.title, is_system_task=bool(getattr(task, "system_template_origin_id", None) or getattr(task, "system_task_slot_id", None)), marked=True)) if part)
-        title_lines = _wrap_fixed_width(display_title, 64)
+        title_lines = _wrap_fixed_width(report_claude_title(task, display_title), 64)
         reason, comment = (daily_rlz_by_task or {}).get(task.id, ("-", "-"))
         reason_lines = _wrap_fixed_width(reason or "-", 24) if daily_rlz_by_task is not None else []
         if comments_by_task is not None:
@@ -2837,7 +2842,7 @@ def _common_task_lines(items: list[dict[str, Any]], day: date, *, include_status
     rows.sort(key=common_view_item_sort_key)
     lines = []
     for item in rows:
-        title = _common_title(item)
+        title = append_claude_source(_common_title(item), bool(item.get("from_claude")))
         owner = _common_owner(item)
         if include_status:
             lines.append(f"- [{_common_task_status(item)}] {owner}: {title}")
@@ -3171,7 +3176,7 @@ def _tomorrow_task_table(
         """
         _, owner, raw_title = _parse_owned_task_line(value)
         owner_display = re.sub(r"\s+", " ", owner).strip() or "-"
-        title_value = _strip_status_markers(raw_title).strip()
+        title_value = _strip_status_markers(raw_title).strip().removesuffix(CLAUDE_SOURCE_TOKEN).rstrip()
         metadata = task_metadata or {}
         return metadata.get(f"{owner_display}\0{title_value}", metadata.get(title_value, ("-", "-")))
 
@@ -3968,6 +3973,8 @@ def _render_ascii_table_html(lines: list[str], tone: str = "", caption: str = ""
             )
             if tone == "notes" and _normalized_table_header(header[index]) == "NOTE":
                 cell_html = email_note_html(current_cell, cell_html)
+            if _normalized_table_header(header[index]) in {"TITLE", "NOTE"}:
+                cell_html = cell_html.replace(CLAUDE_SOURCE_TOKEN, claude_source_badge(True))
             row_cells.append(
                 f"<td{_email_column_width_attr(column_widths[index])}{cell_style} class=\"{' '.join(filter(None, cell_classes))}\">"
                 f"{cell_html}</td>"

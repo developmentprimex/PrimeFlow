@@ -181,9 +181,12 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual([row["title"] for row in sections["postponed_today"]], ["Kjo jave", "Mbulon javen"])
 
     def test_task_title_uses_existing_report_cleanup_without_description(self):
-        row = task(title="[[added]]DT: Titulli i detyres due 16:00[[/added]]\n1. Pershkrimi i plote\n2. Hapi tjeter")
+        row = task(title="[[added]]DT: Titulli i detyres due 16:00[[/added]]\n1. Pershkrimi i plote\n2. Hapi tjeter",
+                   from_claude=True)
         selected = service.select_task_sections([row], [], DAY)
-        self.assertEqual(selected["untouched"][0]["title"], "DT: Titulli i detyres")
+        result, = selected["untouched"]
+        self.assertEqual(result["title"], "DT: Titulli i detyres")
+        self.assertEqual(service.report_table_value(result, "title", 1, ""), "DT: Titulli i detyres [Nga Claude]")
 
     def test_start_postponement_within_report_week_is_ok_for_an_ongoing_task(self):
         row = task(start_date=date(2026, 10, 6), due_date=date(2026, 10, 8))

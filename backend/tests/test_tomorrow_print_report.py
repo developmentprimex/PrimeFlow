@@ -68,6 +68,22 @@ def test_email_task_envelope_in_shtypi_visual_exports() -> None:
     assert sum(count for count, color in image.getcolors(image.width * image.height) if color == green) > 500
 
 
+def test_shtypi_labels_claude_tasks_in_html_and_excel_but_not_m3() -> None:
+    target = date(2026, 12, 16)
+    task = {
+        "title": "Përgatit ofertën", "date": target.isoformat(), "oneHReportSlot": "10:00",
+        "oneHMarker": "F", "from_claude": True,
+    }
+    rows = [("1H 10:00", [task, {"title": "Manual task"}], False)]
+    assert _html_table(rows, report_date=target).count("Nga Claude") == 1
+    _, xlsx, _ = _excel_table_attachment(rows, [], target)
+    cells = [str(cell.value) for row in load_workbook(BytesIO(xlsx)).active for cell in row]
+    assert any("Përgatit ofertën [Nga Claude]" in cell for cell in cells)
+    body, html = render_marked_tomorrow_tasks({"items": {"oneH": [task]}}, target)
+    assert "Përgatit ofertën" in html
+    assert "Nga Claude" not in body + html
+
+
 def test_m3_symbol_table_reuses_tomorrow_cards_for_marked_and_commented_tasks() -> None:
     from app.services.meetings_report import TOMORROW_SYMBOLS_TITLE, render_html, section_report_attachments
 

@@ -116,7 +116,7 @@ async def build_development_m3(db, user, *, checklist_items=None):
             sections.append({"key": key, "title": title, "rows": rows, "message": None if rows else empty_message})
 
     if "notes" in active_sections:
-        notes = development_note_answers(await load_blue_notes(db, created_before=now))
+        notes = development_note_answers(await load_blue_notes(db, created_before=now, include_source_metadata=True))
         add_section("notes", "PX Notes të padiskutuara", notes, "S’ka PX Notes të padiskutuara.")
 
     if active_sections & {"leave", "delivery"}:

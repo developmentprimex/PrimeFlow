@@ -24,7 +24,10 @@ def verify_password(plain_password: str, password_hash: str) -> bool:
     return pwd_context.verify(plain_password, password_hash)
 
 
-def create_access_token(*, user_id: uuid.UUID, role: str, department_id: uuid.UUID | None, session_id: str | None = None) -> str:
+def create_access_token(
+    *, user_id: uuid.UUID, role: str, department_id: uuid.UUID | None,
+    session_id: str | None = None, via_claude: bool = False,
+) -> str:
     now = datetime.now(timezone.utc)
     expire = now + timedelta(minutes=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES)
     payload = {
@@ -37,6 +40,8 @@ def create_access_token(*, user_id: uuid.UUID, role: str, department_id: uuid.UU
     }
     if session_id:
         payload["sid"] = session_id
+    if via_claude:
+        payload["via_claude"] = True
     return jwt.encode(payload, settings.JWT_SECRET, algorithm=ALGORITHM)
 
 

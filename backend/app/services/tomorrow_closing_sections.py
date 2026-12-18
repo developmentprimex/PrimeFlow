@@ -15,6 +15,7 @@ from app.models.department import Department
 from app.models.project import Project
 from app.models.task import Task
 from app.services.after_break_report import BLUE_NOTE_COLUMNS, load_blue_notes
+from app.services.claude_report_label import append_claude_source
 from app.services.daily_report_logic import daily_report_tyo_label, planned_range_for_daily_report
 from app.services.task_title_rules import title_has_eight_am_indicator
 from app.services.meetings_report import (
@@ -74,7 +75,7 @@ def _task_row(
 ) -> ClosingTableRow:
     title = _clean_task_title(task.title, is_system_task=_is_system_task(task))
     return ClosingTableRow(
-        values=[*values, title],
+        values=[*values, append_claude_source(title, bool(getattr(task, "from_claude", False)))],
         status=status or _normalize_report_status(task.status),
         is_deadline=bool(task.is_deadline_important),
         is_eight_am=title_has_eight_am_indicator(task.title, is_system_task=_is_system_task(task)),
@@ -261,7 +262,10 @@ async def build_tomorrow_closing_sections(
             result.append(row)
         return result
 
-    note_rows = [ClosingTableRow(values=values, note_id=note_id) for note_id, values in await load_blue_notes(db)]
+    note_rows = [
+        ClosingTableRow(values=values, note_id=note_id)
+        for note_id, values in await load_blue_notes(db, show_claude_source=True)
+    ]
 
     sections = [
         ClosingSection(

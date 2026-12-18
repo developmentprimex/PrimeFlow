@@ -498,7 +498,8 @@ class ReportPersistenceTests(unittest.IsolatedAsyncioTestCase):
         db.execute.return_value = MagicMock()
         db.execute.return_value.all.return_value = []
         async def enriched_sections(db, day, *, section_selector):
-            return section_selector([], [], day)
+            claude_task = task(id=uuid.UUID(rows[1][-1]), title=rows[1][7], from_claude=True)
+            return section_selector([claude_task], [], day)
 
         with patch.object(service.m3, "build_task_data", new=AsyncMock(side_effect=enriched_sections)), \
              patch.object(service, "build_unfinished_priority_task_rows", new=AsyncMock(return_value=rows)) as shared_rows:
@@ -510,6 +511,7 @@ class ReportPersistenceTests(unittest.IsolatedAsyncioTestCase):
         assert data["unfinished_priority"][3]["pause_label"] == "[Pauzë] 02.12.2026 – 04.12.2026 · Komenti: Waiting"
         assert data["unfinished_priority"][0]["deadline_important"] is False
         priority = data["unfinished_priority"][1]
+        assert priority["from_claude"] and not data["unfinished_priority"][0]["from_claude"]
         assert priority["eight_am"] and priority["deadline_important"]
         assert priority["am_pm"] == "AM/PM" and priority["due_label"] == "SOT"
         value = {"report_date": DAY.isoformat(), "manual_answers": {}, "data": data}
@@ -526,7 +528,7 @@ class ReportPersistenceTests(unittest.IsolatedAsyncioTestCase):
         assert "DUE DATE: SOT" in service.render_plain_text(value)
         attachments = service.report_attachments(value)
         word = Document(io.BytesIO(attachments[0][1]))
-        assert word.tables[0].rows[2].cells[6].text == priority["title"]
+        assert word.tables[0].rows[2].cells[6].text == f"{priority['title']} [Nga Claude]"
         assert word.tables[0].rows[2].cells[7].text == "SOT"
         assert word.tables[0].rows[3].cells[5].text == "SYS"
 
