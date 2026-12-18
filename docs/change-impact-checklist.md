@@ -97,7 +97,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 | Rregullat e PV-së | Ekipi → Rregullat e PV-së. Teksti i redaktueshëm dokumenton politikën. Llogaritja përdor datën e punësimit në kartelën e stafit ose datën e importuar nga Excel-i, bilancin e fundit dhe PV-të e Common View. Kontrollo pragun në ditën kur plotësohen gjashtë muaj, shtesën në mbyllje të muajit, korrigjimin në dhjetor, bartjen në janar, afatin prej tri ditësh kalendarike dhe bllokun pa festa e fundjava. Barazimin me orë faktike dhe minuta të kompensuara e regjistron miratuesi te kërkesa e miratuar. Kontrollo që barazimi të pasqyrohet te Pushimi vjetor i stafit dhe bilanci personal, ndërsa orari i miratuar në Common View vazhdon të ushqejë Weekly Planner Short, PX Notes, Meeting Scheduler dhe raportet e prezencës. |
 | WFC INT / Waiting Client | WFC INT, My View, Department Views, Finance View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, PX Notes, PX JAV, Reports, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT |
 | Planifikim | Weekly Planner, Monthly Planner, PX JAV, My View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, Realization, Weekly Planning Check, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT |
-| Hijezimi i detyrave të përsëritura në Weekly Planner Short | Ekrani, Print, Excel dhe PNG përdorin gri `#9CA3AF` për përsëritjen pas ditës së parë të caktimit, si Weekly Planner në ekran dhe printim. Tabelat javore në Common View dhe Admin Tasks përdorin të njëjtën nuancë në stilet e tyre. |
+| Hijezimi i detyrave të përsëritura në Weekly Planner Short | Pas ditës së parë të caktimit, Short përdor gri `#9CA3AF` për tekstin, butonat dhe ikonat e kartës, duke ruajtur ngjyrën e statusit dhe funksionin e kontrolleve. Print, Excel dhe PNG përdorin të njëjtën nuancë për tekstin. Weekly Planner, Common View dhe Admin Tasks kanë stilet e tyre për përsëritjet. |
 | Realization dhe Reviews | My View, Department Views, Finance View, Realization, Reviews, Common View, Weekly Planner, Kontrolli ditor RLZ, M3 PIKAT |
 | M3 Control MCP (lexim) | Mjetet `get_m3_*`, `get_tomorrow_planning` dhe `get_meeting_reconciliation` (`app/services/m3_control.py`) lexojnë rregullat e M3 End of Day, M3 PIKAT, Common View 1H/mungesat, Realizimin ditor, PX Notes, takimet/TAK INT/Mira dhe festat. Kur ndryshon një nga këto rregulla, kontrollo edhe `tests/test_m3_control.py` dhe `PRIMEFLOW_M3_MCP_DOCUMENTATION.md`. Mjetet janë vetëm për lexim dhe nuk ndryshojnë raportet. |
 | Regjistrime dhe Mira | Regjistrimet, Mira, Meetings, PX Notes, Task Details |
@@ -135,6 +135,21 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 | GA PERSONAL - grupet dhe filtrat | Pamja ditore dhe javore e GA PERSONAL, filtri i grupeve dhe etiketat e tabelave; klasifikimi i eventeve ndahet përmes `frontend/src/lib/ga-personal-week.ts`, përfshirë eventet e vjetra të volejbollit. Të dhënat e modulit mbeten të ndara nga detyrat dhe raportet e kompanisë. |
 
 ## Varësi që nuk duhen harruar
+
+- Llogaritë alias të GA-së (`GA_ALIAS_EMAILS`, p.sh. „Gane new“) dalin nga
+  `User.work_staff_filter()`: 1H, M1/M2/M3, PIKAT, Weekly Planner, Common View,
+  listat e caktimit dhe eksportet nuk i shfaqin si person më vete. Detyrat e
+  tyre mbeten të dukshme sepse `Task.work_staff_filter()` përdor
+  `User.company_account_filter()`. Discord-i i tyre numërohet si GA te
+  `ga_discord_ids`: përmendjet, `ga_replied`, `ga_reacted`, `reviewed_by` dhe
+  tabela Discord e 1H (shfaqet si GA). Kontrollo të gjitha këto kur ndryshon
+  identiteti i GA-së ose filtri i stafit.
+
+- `ga_discord_sent` lexon tabelën `ga_discord_sent_messages` (migrimi 0259). Boti
+  i mbush mesazhet e çdo llogarie te `ga_discord_ids`, përveç kanalit privat
+  `GA_DISCORD_POST_CHANNEL_ID`. Përgjigjet vijnë nga `ga_discord_mentions`
+  (arsyeja `reply`), nga arkivi i kanalit të stafit dhe nga mesazhet e vetë
+  GA-së. Kur ndryshon kapja e botit, kontrollo të tre burimet.
 
 - Bllokimi i një adrese te shërbimi i përbashkët SMTP zbatohet në To, Cc dhe
   Bcc për 1H Reports, 1H SHTYPI Sot/Nesër, Kontrolli ditor RLZ, Weekly Planning
@@ -1831,6 +1846,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Te Product Checklist i MST, përshkrimi i rreshtit `RREGULLA` me fjalën kyçe
   `OTTO PRODUKT CODE` shfaqet edhe sipër tabelës dhe në eksportin Excel.
   Kontrollo të dyja paraqitjet kur redaktohet ky rresht.
+  Në shabllonet dhe checklistat e projekteve MST dhe TT, `No` është
+  pozicioni në të gjithë tabelën Product. Kontrollo shtimin dhe zhvendosjen
+  midis rreshtave me `PATH` të ndryshëm dhe renditjen në eksportin Excel.
 
 - Butoni i zgjerimit të titullit (`CollapsibleTaskTitle`) rreshtohet në skajin
   e kolonës për My View te Development, Graphic Design dhe Product Content

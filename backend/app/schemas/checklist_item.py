@@ -85,6 +85,7 @@ class ChecklistItemCreate(BaseModel):
 class ChecklistItemUpdate(BaseModel):
     item_type: ChecklistItemType | None = None
     position: int | None = None
+    product_order: list[uuid.UUID] | None = None
     sort_order: int | None = None
 
     # Common fields

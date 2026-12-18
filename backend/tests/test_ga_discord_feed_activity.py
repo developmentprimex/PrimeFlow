@@ -44,6 +44,22 @@ def test_staff_reactors_use_observed_add_order_and_names():
     assert mentions.feed_reaction_activity(row, events, "42", {"4": "Lira Hoxha"}) == (True, ["Lira Hoxha"], True)
 
 
+def test_a_second_ga_account_counts_as_ga():
+    ga_new = {"discord_id": "43", "name": "Gane NEW"}
+    row = snapshot([LIRA, ga_new], 2)
+    events = [event(1, "add", "4"), event(2, "add", "43")]
+    assert mentions.feed_reaction_activity(row, events, {"42", "43"}, {}) == (True, ["Lira"], True)
+    assert mentions.feed_reaction_activity(row, events, "42", {}) == (False, [], False)
+
+
+def test_a_second_ga_account_is_not_a_reviewer():
+    row = SimpleNamespace(author_discord_id="7", reactions=[
+        {"emoji": "✅", "count": 2, "users": [{"discord_id": "43", "name": "Gane NEW"}, LIRA]},
+    ])
+    _, reviewed = mentions.reactions_out(row, {}, {"42", "43"}, {"✅"})
+    assert reviewed == [mentions.initials("Lira")]
+
+
 def test_our_bot_counts_as_ga_and_a_readd_replaces_the_original_position():
     row = snapshot([LIRA, BOT], 4)
     events = [event(1, "add", "4"), event(2, "add", "99"), event(3, "remove", "4"), event(4, "add", "4")]

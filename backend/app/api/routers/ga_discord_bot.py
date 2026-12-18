@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import hmac
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -14,6 +14,7 @@ from app.db import get_db
 from app.services.discord_private_channels import is_private_channel
 from app.services import ga_discord_channel_archive as archive
 from app.services import ga_discord_mentions as mentions
+from app.services import ga_discord_sent as sent
 
 router = APIRouter()
 
@@ -94,6 +95,14 @@ class MentionBatch(BaseModel):
     messages: list[MentionIn] = Field(max_length=500)
 
 
+class SentMessageIn(MessageIn):
+    parent_channel_id: str | None = Field(default=None, pattern=SNOWFLAKE)
+
+
+class SentBatch(BaseModel):
+    messages: list[SentMessageIn] = Field(max_length=500)
+
+
 class ArchiveBatch(BaseModel):
     messages: list[ArchivedMessageIn] = Field(max_length=500)
     checkpoint_channel_id: str | None = Field(default=None, pattern=SNOWFLAKE)
@@ -130,24 +139,31 @@ class ReactionEventIn(BaseModel):
 async def context(db: AsyncSession = Depends(get_db)) -> dict:
     last = await mentions.last_message_at(db)
     tracked_ids, unsynced = await mentions.tracked(db)
+    ga_ids = await mentions.ga_discord_ids(db)
+    window_start = datetime.now(timezone.utc) - timedelta(hours=settings.GA_DISCORD_MENTIONS_BACKFILL_HOURS)
+    if last and settings.DISCORD_GUILD_ID and await mentions.ga_alias_links_since(db, settings.DISCORD_GUILD_ID, window_start):
+        last = None  # a new GA account: read the whole backfill window for its mentions
+    sent_last = await sent.last_message_at(db)
     return {
         "tracked_message_ids": tracked_ids,
         "reactions_unsynced": unsynced,
         "guild_id": settings.DISCORD_GUILD_ID,
         "staff_channel_id": settings.DISCORD_GA_REPLIES_CHANNEL_ID,
         "archive_checkpoints": await archive.checkpoints(db),
-        "ga_discord_id": await mentions.ga_discord_id(db),
+        "ga_discord_id": ga_ids[0] if ga_ids else None,
+        "ga_discord_ids": ga_ids,
         "last_message_at": last.isoformat() if last else None,
+        "sent_last_message_at": sent_last.isoformat() if sent_last else None,
         "backfill_hours": settings.GA_DISCORD_MENTIONS_BACKFILL_HOURS,
     }
 
 
 @router.post("/mentions", dependencies=[Depends(require_mentions_bot)])
 async def store_mentions(payload: MentionBatch, db: AsyncSession = Depends(get_db)) -> dict:
-    ga_id = await mentions.ga_discord_id(db)
+    ga_ids = set(await mentions.ga_discord_ids(db))
     accepted = []
     for message in payload.messages:
-        if message.guild_id != settings.DISCORD_GUILD_ID or message.author_discord_id == ga_id:
+        if message.guild_id != settings.DISCORD_GUILD_ID or message.author_discord_id in ga_ids:
             continue  # other servers and GA's own messages are never stored
         if is_private_channel(message.channel_id, getattr(message, "parent_channel_id", None)):
             continue  # write-only private channel
@@ -158,6 +174,23 @@ async def store_mentions(payload: MentionBatch, db: AsyncSession = Depends(get_d
             continue
         accepted.append({**message.storage_values(), "reasons": reasons})
     stored = await mentions.store(db, accepted)
+    return {"stored": stored, "skipped": len(payload.messages) - stored}
+
+
+@router.post("/sent-messages", dependencies=[Depends(require_mentions_bot)])
+async def store_sent_messages(payload: SentBatch, db: AsyncSession = Depends(get_db)) -> dict:
+    """Messages written by one of GA's Discord accounts (never the private write-only channel)."""
+    ga_ids = set(await mentions.ga_discord_ids(db))
+    accepted = []
+    for message in payload.messages:
+        if (message.guild_id != settings.DISCORD_GUILD_ID or message.author_discord_id not in ga_ids
+                or is_private_channel(message.channel_id, message.parent_channel_id)):
+            continue
+        values = message.storage_values()
+        values.pop("reactions", None)
+        values["jump_url"] = f"https://discord.com/channels/{message.guild_id}/{message.channel_id}/{message.id}"
+        accepted.append(values)
+    stored = await sent.store(db, accepted)
     return {"stored": stored, "skipped": len(payload.messages) - stored}
 
 

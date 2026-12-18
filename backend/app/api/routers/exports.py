@@ -4182,6 +4182,7 @@ async def export_checklist_xlsx(
     title: str | None = None,
     include_original: bool = True,
     exclude_path: list[str] | None = Query(None),
+    product_table: bool = False,
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
 ):
@@ -4206,13 +4207,18 @@ async def export_checklist_xlsx(
     elif checklist.group_key and user.role not in (UserRole.ADMIN, UserRole.MANAGER):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin or manager only")
 
+    item_checklist_filter = ChecklistItem.checklist_id == checklist.id
+    if format == "mst" and product_table and checklist.project_id is not None:
+        item_checklist_filter = ChecklistItem.checklist_id.in_(
+            select(Checklist.id).where(Checklist.project_id == checklist.project_id)
+        )
     items_stmt = (
         select(ChecklistItem)
-        .where(ChecklistItem.checklist_id == checklist.id)
+        .where(item_checklist_filter)
         .where(ChecklistItem.item_type == ChecklistItemType.CHECKBOX)
     )
     if format == "mst":
-        items_stmt = items_stmt.where(ChecklistItem.path.is_not(None), ChecklistItem.title.is_not(None))
+        items_stmt = items_stmt.where(ChecklistItem.path != "", ChecklistItem.title != "")
     if path:
         items_stmt = items_stmt.where(ChecklistItem.path == path)
     if exclude_path:

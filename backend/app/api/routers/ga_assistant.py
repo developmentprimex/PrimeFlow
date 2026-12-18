@@ -977,6 +977,32 @@ async def discord_mentions_feed(
     }
 
 
+@router.get("/discord/sent")
+async def discord_sent(
+    days: int = Query(default=3, ge=1, le=14),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict:
+    """Messages written by GA's Discord accounts in the last ``days`` (72 h by default), with replies."""
+    from app.services import ga_discord_mentions as mentions, ga_discord_sent as sent
+
+    ensure_assistant_user(user)
+    tz = svc.ga_tz()
+    now = _now()
+    since = now - timedelta(days=days)
+    items = await sent.list_sent(db, since=since, tz=tz)
+    return {
+        "timezone": settings.GA_TIMEZONE,
+        "since": since.isoformat(),
+        "until": now.isoformat(),
+        "ga_discord_ids": await mentions.ga_discord_ids(db),
+        "excluded_channels": ["#px-rlz-ditor-javor"],  # GA_DISCORD_POST_CHANNEL_ID is never read
+        "bot_configured": bool(settings.DISCORD_GUILD_ID and settings.GA_DISCORD_MENTIONS_BOT_TOKEN),
+        "count": len(items),
+        "items": items,
+    }
+
+
 @router.get("/discord/mentions/feed/{message_id}/attachments")
 async def discord_mention_attachments(
     message_id: str = Path(pattern=DISCORD_MESSAGE_ID_PATTERN),

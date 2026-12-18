@@ -73,8 +73,8 @@ async def verify_target(db: AsyncSession, client: httpx.AsyncClient,
             or source.get("author", {}).get("id") != target.author_discord_id):
         raise HTTPException(404, "Mesazhi nuk përputhet me burimin në Discord.")
     if isinstance(target, GaDiscordMention):
-        ga_id = await mentions.ga_discord_id(db)
-        if not ga_id or not any(user.get("id") == ga_id for user in source.get("mentions", [])):
+        ga_ids = set(await mentions.ga_discord_ids(db))
+        if not ga_ids or not any(user.get("id") in ga_ids for user in source.get("mentions", [])):
             raise HTTPException(404, "Mesazhi nuk përmban më përmendjen e GA-së.")
 
 

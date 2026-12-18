@@ -46,17 +46,29 @@ class User(Base):
         )
 
     @classmethod
-    def work_staff_filter(cls):
-        """Exclude household and service accounts from company staff.
-
-        Apply explicitly to work rosters/assignments. Authentication, account
-        administration and GA PERSONAL membership must still find these users.
-        Keep unassigned company accounts and all work roles eligible.
-        """
+    def company_account_filter(cls):
+        """Exclude household and service accounts; keep every company account."""
         from app.models.department import Department
 
         household_departments = select(Department.id).where(Department.household_filter()).correlate(None)
         return cls.non_service_filter() & or_(
             cls.department_id.is_(None), cls.department_id.not_in(household_departments)
         )
+
+    @classmethod
+    def work_staff_filter(cls):
+        """Exclude household and service accounts and the GA's alias accounts from company staff.
+
+        Apply explicitly to work rosters/assignments. Authentication, account
+        administration and GA PERSONAL membership must still find these users.
+        Keep unassigned company accounts and all work roles eligible. A GA alias
+        (settings.GA_ALIAS_EMAILS) is the GA's second login, not a separate person.
+        """
+        from app.services.ga_identity import ga_alias_emails
+
+        aliases = ga_alias_emails()
+        staff = cls.company_account_filter()
+        if aliases:
+            staff = staff & func.lower(func.trim(cls.email)).not_in(aliases)
+        return staff
 

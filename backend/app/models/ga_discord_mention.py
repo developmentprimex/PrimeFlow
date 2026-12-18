@@ -17,7 +17,10 @@ from app.db import Base
 
 class GaDiscordMention(Base):
     __tablename__ = "ga_discord_mentions"
-    __table_args__ = (Index("ix_ga_discord_mentions_status_created", "status", "created_at"),)
+    __table_args__ = (
+        Index("ix_ga_discord_mentions_status_created", "status", "created_at"),
+        Index("ix_ga_discord_mentions_reply", "reply_to_message_id"),
+    )
 
     # Discord message id (snowflake) is the idempotency key.
     id: Mapped[str] = mapped_column(String(32), primary_key=True)

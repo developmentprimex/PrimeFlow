@@ -61,6 +61,10 @@ class Settings(BaseSettings):
     # historical behaviour (username first, then email).
     GA_USER_EMAIL: str = "ga@primexeu.com"
     GA_USERNAME: str = "gane.arifaj"
+    # Other PrimeFlow accounts of the GA (comma-separated emails). Their Discord
+    # links count as the GA in the Discord mentions feed, and they are not
+    # company staff: work rosters and staff reports leave them out.
+    GA_ALIAS_EMAILS: str = "ganew@primexeu.com"
     # Timezone used by the GA assistant agenda (MCP assistant profile).
     GA_TIMEZONE: str = "Europe/Belgrade"
     # MCP assistant / OAuth 2.1 authorization server for the remote connector.
