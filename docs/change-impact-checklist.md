@@ -144,6 +144,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   tabela Discord e 1H (shfaqet si GA). Kontrollo të gjitha këto kur ndryshon
   identiteti i GA-së ose filtri i stafit.
 
+- `ga_discord_sent` lexon tabelën `ga_discord_sent_messages` (migrimi 0259). Boti
+  i mbush mesazhet e çdo llogarie te `ga_discord_ids`, përveç kanalit privat
+  `GA_DISCORD_POST_CHANNEL_ID`. Përgjigjet vijnë nga `ga_discord_mentions`
+  (arsyeja `reply`), nga arkivi i kanalit të stafit dhe nga mesazhet e vetë
+  GA-së. Kur ndryshon kapja e botit, kontrollo të tre burimet.
+
 - Bllokimi i një adrese te shërbimi i përbashkët SMTP zbatohet në To, Cc dhe
   Bcc për 1H Reports, 1H SHTYPI Sot/Nesër, Kontrolli ditor RLZ, Weekly Planning
   Check, raportet M1/M2/M3 dhe PIKAT, End Week BZ dhe PX JAV Kontrolli.

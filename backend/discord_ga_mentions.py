@@ -4,6 +4,7 @@ What it stores (PrimEx server channels and public threads only, never DMs):
 * messages that @mention the GA (any of her Discord accounts, see ``ga_discord_ids``),
 * messages that @mention a role the GA has,
 * replies to one of the GA's messages.
+* messages written by the GA's own accounts, in every readable channel (ga_discord_sent).
 * every message in the configured staff channel and its public threads.
 
 Private write-only channels (GA_DISCORD_POST_CHANNEL_ID, #px-rlz-ditor-javor) are never
@@ -248,6 +249,12 @@ class GaMentionsBot(discord.Client):
                     await asyncio.sleep(2 * (attempt + 1))
         return False
 
+    def written_by_ga(self, message) -> bool:
+        """A message one of GA's accounts wrote in the PrimEx server (never DMs or other servers)."""
+        return (message.guild is not None and str(message.guild.id) == str(self.context.get("guild_id"))
+                and bool(self.ga_ids) and message.author.id in self.ga_ids
+                and message.type in {discord.MessageType.default, discord.MessageType.reply})
+
     def is_staff_channel(self, channel) -> bool:
         staff_channel = self.context.get("staff_channel_id")
         if channel is None or not staff_channel:
@@ -268,6 +275,8 @@ class GaMentionsBot(discord.Client):
         reasons = self.concerns_ga(message)
         if reasons:
             await self.send([message_payload(message, reasons)])
+        if self.written_by_ga(message):
+            await self.post_batch("/sent-messages", {"messages": [archive_payload(message)]})
 
     async def on_ready(self) -> None:
         log.info("GA mentions bot connected as %s", self.user)
@@ -452,20 +461,26 @@ class GaMentionsBot(discord.Client):
             if guild is None:
                 return
             now = datetime.now(timezone.utc)
-            after = now - timedelta(hours=int(self.context.get("backfill_hours") or 72))
+            window_start = now - timedelta(hours=int(self.context.get("backfill_hours") or 72))
+            after = sent_after = window_start
             if self.context.get("last_message_at"):
                 after = max(after, datetime.fromisoformat(self.context["last_message_at"]) - timedelta(minutes=5))
+            if self.context.get("sent_last_message_at"):
+                sent_after = max(sent_after, datetime.fromisoformat(self.context["sent_last_message_at"]) - timedelta(minutes=5))
             channels = [c for c in guild.text_channels if readable(c, guild.me) and not private_channel(c)]
             try:
                 channels += [t for t in await guild.active_threads()
                              if not t.is_private() and readable(t, guild.me) and not private_channel(t)]
             except discord.DiscordException:
                 pass
-            found = []
+            found, written = [], []
             for channel in channels:
                 try:
-                    async for message in channel.history(limit=HISTORY_LIMIT_PER_CHANNEL, after=after, oldest_first=True):
-                        reasons = self.concerns_ga(message)
+                    async for message in channel.history(limit=HISTORY_LIMIT_PER_CHANNEL, after=min(after, sent_after),
+                                                         oldest_first=True):
+                        if message.created_at >= sent_after and self.written_by_ga(message):
+                            written.append(archive_payload(message))
+                        reasons = self.concerns_ga(message) if message.created_at >= after else []
                         if reasons:
                             payload = message_payload(message, reasons)
                             payload["reactions"] = await read_reactions(message, self.user.id if self.user else None)
@@ -473,7 +488,10 @@ class GaMentionsBot(discord.Client):
                 except discord.DiscordException as exc:
                     log.info("Skipped #%s during backfill: %s", getattr(channel, "name", "?"), type(exc).__name__)
             await self.send(found)
-            log.info("Backfill checked %s channel(s) since %s; %s mention(s) sent", len(channels), after.isoformat(), len(found))
+            for start in range(0, len(written), POST_BATCH):
+                await self.post_batch("/sent-messages", {"messages": written[start:start + POST_BATCH]})
+            log.info("Backfill checked %s channel(s) since %s; %s mention(s) and %s GA message(s) sent",
+                     len(channels), min(after, sent_after).isoformat(), len(found), len(written))
             await self.sync_old_reactions()
 
 

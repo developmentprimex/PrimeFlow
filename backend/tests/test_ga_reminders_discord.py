@@ -243,24 +243,38 @@ class BotFilterTests(unittest.TestCase):
         client.refresh_context = AsyncMock(return_value=True)
         client.post_batch = AsyncMock(return_value=True)
         client.send = AsyncMock()
-        client.ga_id, client.ga_ids = 42, {42}
+        client.ga_id, client.ga_ids, client.ga_roles = 42, {42}, set()
         staff = SimpleNamespace(id=20, name="staff")
         message = SimpleNamespace(
             id=500, type=discord.MessageType.reply, guild=SimpleNamespace(id=1), channel=staff,
             author=SimpleNamespace(id=42, bot=False, name="GA"), content="Përgjigje", attachments=[],
             created_at=datetime(2026, 11, 20, 9, tzinfo=ZoneInfo("UTC")), edited_at=None,
             jump_url="https://discord.com/channels/1/20/500", reference=SimpleNamespace(message_id=490),
+            raw_mentions=[], raw_role_mentions=[],
         )
         asyncio.run(client.handle(message))
         client.send.assert_not_awaited()
-        endpoint, body = client.post_batch.await_args.args
-        self.assertEqual(endpoint, "/channel-messages")
-        self.assertEqual(body["messages"][0]["reply_to_message_id"], "490")
+        calls = [call.args for call in client.post_batch.await_args_list]
+        self.assertEqual([endpoint for endpoint, _ in calls], ["/channel-messages", "/sent-messages"])
+        self.assertEqual(calls[0][1]["messages"][0]["reply_to_message_id"], "490")
 
+        # GA's own message outside the staff channel is kept only as a GA message.
         client.post_batch.reset_mock()
         message.channel = SimpleNamespace(id=21, name="other")
         asyncio.run(client.handle(message))
+        self.assertEqual([call.args[0] for call in client.post_batch.await_args_list], ["/sent-messages"])
+
+        # A colleague's message outside the staff channel stores nothing.
+        client.post_batch.reset_mock()
+        message.author = SimpleNamespace(id=7, bot=False, name="Lira")
+        asyncio.run(client.handle(message))
         client.post_batch.assert_not_awaited()
+
+        # The second GA account counts as GA too.
+        client.ga_ids = {42, 43}
+        message.author = SimpleNamespace(id=43, bot=False, name="Gane NEW")
+        asyncio.run(client.handle(message))
+        self.assertEqual([call.args[0] for call in client.post_batch.await_args_list], ["/sent-messages"])
 
     def test_read_reactions(self) -> None:
         import asyncio
