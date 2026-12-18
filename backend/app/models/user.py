@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, String, func, Integer, or_, select
 from sqlalchemy.dialects.postgresql import UUID
@@ -24,6 +24,7 @@ class User(Base):
 
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    employment_start_date: Mapped[date | None] = mapped_column()
     weekly_planner_sort_order: Mapped[int | None] = mapped_column(Integer, nullable=True)
     weekly_planner_hidden: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
 

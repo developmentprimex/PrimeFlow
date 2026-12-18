@@ -44,7 +44,7 @@ import { BoldOnlyEditor } from "@/components/bold-only-editor"
 import { DailyRlzExplanationFields, DailyRlzSaveButton, dailyRlzStateByTask } from "@/components/daily-rlz-panel"
 import { DailyReportMeetingsTable } from "@/components/daily-report-meetings-table"
 import { MiraTaskUpdates } from "@/components/mira/task-updates"
-import { DevelopmentMeetingAnswer, DevelopmentMeetingReorganization, useDevelopmentMeetingReport } from "@/components/development-m1-report"
+import { DevelopmentFragmentoRows, DevelopmentMeetingAnswer, DevelopmentMeetingReorganization, useDevelopmentMeetingReport } from "@/components/development-m1-report"
 import { MeetingCanceledBadge } from "@/components/meeting-canceled-badge"
 import { useCanceledMeetings } from "@/lib/use-canceled-meetings"
 import { PxJavPlanningBriefView } from "@/components/px-jav-planning-brief-view"
@@ -11210,17 +11210,23 @@ export default function DepartmentKanban() {
                         const isEditing = editingInternalMeetingItemId === item.id
                         const report = checklistReport?.report
                         const answer = report?.sections.find((section) => section.key === report.item_sections[item.id])
-                        const discussionOnly = internalSlot === "M1" && (answer?.key === "visitors" || answer?.key === "plan")
+                        const fragmentoPoint = internalSlot === "M1" && answer?.key === "visitors"
+                        const fragmento = fragmentoPoint ? report?.fragmento : undefined
+                        const fragmentoSummary = fragmento
+                          ? `FRG ${fragmento.orders.length} · ASC ${fragmento.claims.length}`
+                          : fragmento === null ? "Fragmento nuk u ngarkua." : null
+                        const hasFragmentoRows = Boolean(fragmento && (fragmento.orders.length || fragmento.claims.length))
+                        const discussionOnly = internalSlot === "M1" && (answer?.key === "plan" || (fragmentoPoint && !hasFragmentoRows))
                         const emptyKaGent = answer?.key === "ka_gent" && hasKaGentContent === false
                         const emptyDelivery = internalSlot === "M2" && answer?.key === "delivery" && answer.rows.length === 0
                         const emptyM3 = internalSlot === "M3" && answer?.rows.length === 0 && !answer.discord_notes
-                        const inlineAnswer = emptyKaGent ? "Nuk ka për sot." : emptyDelivery ? "Jo" : emptyM3 ? answer.message : null
-                        const expandable = answer && checklistReport && !discussionOnly && !inlineAnswer
+                        const inlineAnswer = fragmentoPoint ? fragmentoSummary : emptyKaGent ? "Nuk ka për sot." : emptyDelivery ? "Jo" : emptyM3 ? answer.message : null
+                        const expandable = answer && checklistReport && !discussionOnly && (hasFragmentoRows || !inlineAnswer)
                         const rowChecksOnClick = !showMeetingLists && !isEditing && !expandable
                         const checkboxId = rowChecksOnClick ? `development-meeting-check-${item.id}` : undefined
                         const PlainPoint = rowChecksOnClick ? "label" : "div"
                         const reportTitle = answer?.key === "ka_gent" ? answer.title : report?.item_titles?.[item.id]
-                        const itemTitle = reportTitle ?? item.title ?? ""
+                        const itemTitle = fragmentoPoint ? "EF/RA: FRG/ASC · Porositë dhe reklamimet e djeshme" : reportTitle ?? item.title ?? ""
                         const displayTitle = internalSlot === "M2" || internalSlot === "M3" ? itemTitle.toUpperCase() : itemTitle
                         return (
                           <div key={item.id} className="relative flex flex-wrap items-start gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2">
@@ -11260,14 +11266,14 @@ export default function DepartmentKanban() {
                                       event.preventDefault()
                                       toggleReportPoint(item)
                                     }}>
-                                    <span>{idx + 1}. {displayTitle}</span>
+                                    <span>{idx + 1}. {displayTitle}{inlineAnswer && <span className="ml-2 font-medium text-foreground">{inlineAnswer}</span>}</span>
                                     <ChevronRight className="size-4 shrink-0 transition-transform group-open:rotate-90" aria-hidden="true" />
                                   </summary>
-                                  <DevelopmentMeetingAnswer section={answer} canUpdateMeetingStatus={internalSlot !== "M2"}
+                                  {fragmento ? <DevelopmentFragmentoRows activity={fragmento} /> : <DevelopmentMeetingAnswer section={answer} canUpdateMeetingStatus={internalSlot !== "M2"}
                                     pending={checklistReport.loading || checklistReport.failed} savingNote={checklistReport.savingNote}
                                     updateNote={checklistReport.updateNote} savingMeeting={checklistReport.savingMeeting}
                                     discussDiscordPost={checklistReport.discussDiscordPost} reactingId={checklistReport.reactingId}
-                                    updateMeetingStatus={checklistReport.updateMeetingStatus} resolveNote={checklistReport.resolveNote} />
+                                    updateMeetingStatus={checklistReport.updateMeetingStatus} resolveNote={checklistReport.resolveNote} />}
                                 </details>
                               ) : (
                                 <PlainPoint htmlFor={checkboxId} className={`block text-sm text-muted-foreground ${rowChecksOnClick ? "cursor-pointer after:absolute after:inset-0 after:rounded-xl" : ""}`}>

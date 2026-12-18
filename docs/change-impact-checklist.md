@@ -51,6 +51,16 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
 - **M1 / M2 / M3**: Morning Report, After Break Report dhe Meetings Report.
   Një kontroll i grupuar përfshin të tre, sipas seksionit dhe të dhënave që përdorin.
 - **M1 PIKAT, M2 PIKAT, M3 PIKAT**: rrjedha të veçanta nga raportet e mësipërme.
+- **Development → Meetings → M1, FRG/ASC**: My View dhe pamja e departamentit
+  lexojnë vetëm në ekran porositë FRG dhe reklamimet ASC të krijuara dje në
+  orën lokale të Fragmento-s. API-ja vetëm për lexim kthen statusin e porosive
+  dhe kategoritë fikse të reklamimeve, pa identifikues, klientë, orë apo shuma.
+  Në PrimeFlow të dhënat u shfaqen vetëm përdoruesve të Development. Kontrollo
+  numrat zero, kufirin e datës dhe gjendjen kur burimi nuk përgjigjet.
+  Eksporti Excel i Development përdor gjeneruesin e
+  përbashkët të M1 pa këtë shtesë të ekranit. Raportet M1/M2/M3 dhe M1 PIKAT
+  përdorin rrjedha të veçanta. Për konfigurim, përdor të njëjtin sekret në
+  `PRIMEFLOW_M1_API_KEY` në Fragmento dhe `FRAGMENTO_PRIMEFLOW_M1_API_KEY` në PrimeFlow.
 - **Projects**: përfshin faqet e projektit të përgjithshëm, Development,
   Product Content dhe Graphic Design, sipas llojit të projektit.
 - **Reports** dhe **Exports**: kontrollohen raporti/formati konkret që përdor
@@ -83,7 +93,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 | Mungesa dhe pushime | Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow (edhe tabelat hyrëse), 1H Reports, Weekly Planner, PX JAV / PX JAV Kontrolli, Realization / Kontrolli ditor RLZ, Weekly Planning Check, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT, End Week BZ, Reports / Daily Report, eksportet e detyrave, raportimi personal Discord 1H/M2/M3 |
 | Kërkesat për pushim vjetor | Ekipi → Kërkesat për pushim vjetor. Kontrollo dërgimin nga llogaria e punonjësit, njoftimet, historikun dhe qasjen te vendimi. Miratuesi caktohet nga departamenti në momentin e dërgimit (Development → Laurent Hoxha, Product Content dhe Graphic Design → Diellza Veliu). Miratimi regjistron PV për punonjësin në Common View me datat dhe orët e miratuara, në të njëjtin transaksion me vendimin. Kontrollo gjithashtu pamjet e rreshtit “Mungesa dhe pushime”, Weekly Planner Short, PX Notes (shenja PV te përgjegjësi) dhe Meeting Scheduler (disponueshmëria). Kërkesat në pritje dhe të refuzuara nuk krijojnë PV. Shënimet e kërkesës dhe vendimit shihen vetëm te kërkesa. |
 | Bilanci i pushimit vjetor | Ekipi → Pushimi vjetor i stafit. Pamja e stafit, kolonat e raportit dhe importi PX u lejohen administratorëve dhe miratuesve të caktuar. Kontrollo lidhjen emër–llogari, datën e fundit të periudhës, kolonat shtesë dhe kolonën e fundit “Gjendja totale”. Për importet e vjetra, kolonat shtesë plotësohen nga Excel-i kur importohet raporti. Ekipi → Kërkesat për pushim vjetor tregon bilancin personal. Nga dita pas raportit zbriten PV-të e miratuara në Common View, edhe të ardhshmet, pa mbivendosje, fundjava dhe festa PX. Kontrollo edhe ndryshimet manuale të PV dhe FEST, importin e përsëritur dhe kërkesat me orë (8 orë për ditë). Bilancet nuk dërgohen te raportet M1/M3, PX Notes, Weekly Planner Short apo Meeting Scheduler. |
-| Rregullat e PV-së | Ekipi → Rregullat e PV-së. Administratorët shohin, shtojnë dhe redaktojnë draftet për pragun e punësimit në muaj, shtesën mujore dhe zbritjet për mungesa e vonesa. Kur lidhet llogaritja, kontrollo Pushimin vjetor të stafit, bilancin personal, dërgimin dhe vendimin te Kërkesat për pushim vjetor dhe PV-në e regjistruar në Common View. |
+| Rregullat e PV-së | Ekipi → Rregullat e PV-së. Teksti i redaktueshëm dokumenton politikën. Llogaritja përdor datën e punësimit në kartelën e stafit ose datën e importuar nga Excel-i, bilancin e fundit dhe PV-të e Common View. Kontrollo pragun në ditën kur plotësohen gjashtë muaj, shtesën në mbyllje të muajit, korrigjimin në dhjetor, bartjen në janar, afatin prej tri ditësh kalendarike dhe bllokun pa festa e fundjava. Barazimin me orë faktike dhe minuta të kompensuara e regjistron miratuesi te kërkesa e miratuar. Kontrollo që barazimi të pasqyrohet te Pushimi vjetor i stafit dhe bilanci personal, ndërsa orari i miratuar në Common View vazhdon të ushqejë Weekly Planner Short, PX Notes, Meeting Scheduler dhe raportet e prezencës. |
 | WFC INT / Waiting Client | WFC INT, My View, Department Views, Finance View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, PX Notes, PX JAV, Reports, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT |
 | Planifikim | Weekly Planner, Monthly Planner, PX JAV, My View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, Realization, Weekly Planning Check, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT |
 | Hijezimi i detyrave të përsëritura në Weekly Planner Short | Ekrani, Print, Excel dhe PNG përdorin gri `#9CA3AF` për përsëritjen pas ditës së parë të caktimit, si Weekly Planner në ekran dhe printim. Tabelat javore në Common View dhe Admin Tasks përdorin të njëjtën nuancë në stilet e tyre. |

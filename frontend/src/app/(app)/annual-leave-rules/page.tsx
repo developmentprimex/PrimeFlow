@@ -121,7 +121,7 @@ export default function AnnualLeaveRulesPage() {
       </div>
       {user && !isAdmin && <p role="alert" className="text-sm">Vetëm administratorët mund të menaxhojnë rregullat e PV-së.</p>}
       {isAdmin && <>
-        <p className="text-sm text-muted-foreground">Rregullat ruhen si drafte për llogaritjen e pushimit vjetor.</p>
+        <p className="text-sm text-muted-foreground">PrimeFlow llogarit PV-në automatikisht nga data e fillimit të punës, raporti dhe PV-të e miratuara. Rregullat e redaktueshme më poshtë ruhen si dokumentim.</p>
         {!rules && !loadError && <p role="status" className="text-sm">Duke ngarkuar…</p>}
         {loadError && (
           <div role="alert" className="flex items-center gap-3 text-sm">

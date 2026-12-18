@@ -18,9 +18,11 @@ class ProductionEnvironmentTest(unittest.TestCase):
     def test_new_action_secret_and_runtime_paths_are_applied_together(self):
         result = module.production_values(
             {"DATABASE_URL": "existing", "JWT_SECRET": "existing", "KNOWLEDGE_STRUCTURE_ROOT": "F:/FILES/80_PX AI KNOWLEDGE"},
-            {"GITHUB_SHA": "b" * 40, "PRIMEFLOW_MCP_PASSWORD": "literal$secret", "PRIMEFLOW_API_GATEWAY_PORT": "18081"},
+            {"GITHUB_SHA": "b" * 40, "PRIMEFLOW_MCP_PASSWORD": "literal$secret", "PRIMEFLOW_API_GATEWAY_PORT": "18081",
+             "FRAGMENTO_PRIMEFLOW_M1_API_KEY": "test-m1-key"},
             Path("production"))
         self.assertEqual(result["PRIMEFLOW_PASSWORD"], "literal$secret")
+        self.assertEqual(result["FRAGMENTO_PRIMEFLOW_M1_API_KEY"], "test-m1-key")
         self.assertEqual(result["APP_BUILD_SHA"], "b" * 40)
         self.assertEqual(result["PRIMEFLOW_API_BASE_URL"], "http://127.0.0.1:18081")
         self.assertEqual(result["KNOWLEDGE_STRUCTURE_ROOT"], r"\\192.168.10.8\FILES\80_PX AI KNOWLEDGE")

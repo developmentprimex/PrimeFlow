@@ -33,6 +33,7 @@ from app.services.development_m3 import build_development_m3
 from app.services.development_reorganization import (
     DevelopmentSlot, REORGANIZATION_MODELS, read_development_reorganization,
 )
+from app.services.fragmento_m1 import load_fragmento_m1
 from app.services.morning_report import normalize_morning_reorganization_body
 from app.services.primeflow_report import report_timezone
 from app.services.report_reorganization_reasons import load_reorganization_reasons
@@ -58,6 +59,10 @@ async def get_development_m1(response: Response, db: AsyncSession = Depends(get_
     if report is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Development department not found")
     response.headers["Cache-Control"] = "no-store"
+    if any(key == "visitors" for key in report["item_sections"].values()):
+        development_id = await _development_department_id(db)
+        if user.department_id == development_id:
+            report["fragmento"] = await load_fragmento_m1(date.fromisoformat(report["date"]))
     return report
 
 

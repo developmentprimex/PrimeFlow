@@ -32,7 +32,7 @@ from app.models.notification import Notification
 from app.models.user import User
 from app.schemas.annual_leave_request import AnnualLeaveRuleInput
 from app.services.report_attendance import load_report_attendance
-from app.services.annual_leave_balances import used_days, name_key
+from app.services.annual_leave_balances import booked_block_days, earned_days, leave_usage, month_offset, name_key, settled_minutes
 from tests.test_migration_graph import migration_scripts
 
 
@@ -60,14 +60,41 @@ class BalanceCalculationTests(unittest.TestCase):
         monday = date(2026, 11, 2)
         tuesday = date(2026, 11, 3)
         periods = [
-            (person, False, (monday, monday, False, "08:00", "11:00", None, False)),
-            (person, False, (monday, monday, False, "10:00", "12:00", None, False)),
-            (person, False, (tuesday, tuesday, True, None, None, None, False)),
-            (uuid.uuid4(), True, (tuesday, tuesday, True, None, None, None, True)),
+            (person, False, (monday, monday, False, "08:00", "11:00", None, False), uuid.uuid4()),
+            (person, False, (monday, monday, False, "10:00", "12:00", None, False), uuid.uuid4()),
+            (person, False, (tuesday, tuesday, True, None, None, None, False), uuid.uuid4()),
+            (uuid.uuid4(), True, (tuesday, tuesday, True, None, None, None, True), uuid.uuid4()),
         ]
-        self.assertEqual(used_days(periods, date(2026, 10, 31), person), 0.5)
-        self.assertEqual(used_days(periods, monday, person), 0)
+        self.assertEqual(leave_usage(periods, date(2026, 10, 31), person)[0], Decimal("0.50"))
+        self.assertEqual(leave_usage(periods, monday, person)[0], 0)
         self.assertEqual(name_key("Test A. Çelësi"), name_key("Test Celesi"))
+
+    def test_accrual_cutoffs_adjustment_and_carry(self):
+        start = date(2026, 1, 5)
+        self.assertEqual(earned_days(start, date(2026, 1, 30), set()), 0)
+        self.assertEqual(earned_days(start, date(2026, 6, 30), set()), Decimal("9.00"))
+        self.assertEqual(earned_days(start, date(2026, 7, 31), set()), Decimal("11.69"))
+        self.assertEqual(earned_days(start, date(2026, 12, 31), set()), Decimal("20.00"))
+        self.assertEqual(earned_days(start, date(2027, 1, 1), set()), Decimal("20.00"))
+        self.assertEqual(earned_days(start, date(2027, 1, 31), set()), Decimal("21.67"))
+        self.assertEqual(earned_days(date(2026, 1, 20), date(2026, 7, 31), set()), Decimal("10.02"))
+        self.assertEqual(month_offset(date(2026, 8, 31), 6), date(2027, 2, 28))
+
+    def test_pause_late_return_and_holiday_inside_block(self):
+        self.assertEqual(settled_minutes(datetime.strptime("11:00", "%H:%M").time(),
+                                         datetime.strptime("14:00", "%H:%M").time(), None), 120)
+        for minutes, charged in (("35", 90), ("36", 120)):
+            self.assertEqual(settled_minutes(datetime.strptime("13:15", "%H:%M").time(),
+                                             datetime.strptime(f"14:{minutes}", "%H:%M").time(), "14:30"), charged - 15)
+        person = uuid.uuid4()
+        holiday = date(2027, 1, 6)
+        period = (date(2027, 1, 4), date(2027, 1, 18), True, None, None, None, False)
+        self.assertEqual(booked_block_days([(person, False, period, uuid.uuid4())], person, 2027, {holiday}, None), 10)
+        cross_year = (date(2026, 12, 21), date(2027, 1, 5), True, None, None, None, False)
+        entries = [(person, False, cross_year, uuid.uuid4())]
+        holidays = {date(2026, 12, 25), date(2027, 1, 1)}
+        self.assertEqual(booked_block_days(entries, person, 2026, holidays, None), 10)
+        self.assertEqual(booked_block_days(entries, person, 2027, holidays, None), 0)
 
 
 @unittest.skipUnless(os.getenv("ANNUAL_LEAVE_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
@@ -83,6 +110,7 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
         balances = migration_scripts().get_revision("0254_annual_leave_balances").module
         report_details = migration_scripts().get_revision("0255_annual_leave_report_details").module
         rules = migration_scripts().get_revision("0256_annual_leave_rules").module
+        policy = migration_scripts().get_revision("0257_pv_employment_start_date").module
 
         def upgrade(connection):
             connection.execute(text("CREATE TABLE tasks (id uuid PRIMARY KEY)"))
@@ -96,6 +124,9 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
                 report_details.upgrade()
             with patch.object(rules, "op", Operations(MigrationContext.configure(connection))):
                 rules.upgrade()
+            connection.execute(text("ALTER TABLE users DROP COLUMN employment_start_date"))
+            with patch.object(policy, "op", Operations(MigrationContext.configure(connection))):
+                policy.upgrade()
 
         async with engine.begin() as connection:
             await connection.execute(text(f"CREATE SCHEMA {schema}"))
@@ -106,6 +137,12 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
                 await connection.execute(text(f"DROP SCHEMA {schema} CASCADE"))
 
         self.addAsyncCleanup(drop_schema)
+        clock = patch.object(api, "local_today", return_value=date(2026, 10, 20))
+        clock.start()
+        self.addCleanup(clock.stop)
+        balance_clock = patch("app.services.annual_leave_balances.local_today", return_value=date(2026, 10, 20))
+        balance_clock.start()
+        self.addCleanup(balance_clock.stop)
         self.sessions = async_sessionmaker(engine, expire_on_commit=False)
         async with self.sessions() as db:
             development = Department(code="DEV", name="Development")
@@ -216,7 +253,8 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
         decision = await self.call("laurent.hoxha", "POST", f"/{request.json()['id']}/decision", json={"status": "approved"})
         self.assertEqual(decision.status_code, 200, decision.text)
         balance = (await self.call("developer")).json()["balance"]
-        self.assertEqual(balance, {"days": 3.75, "used": 1, "remaining": 2.75, "as_of": "2026-10-31"})
+        self.assertEqual({key: balance[key] for key in ("days", "used", "remaining", "as_of")},
+                         {"days": 3.75, "used": 1, "remaining": 2.75, "as_of": "2026-10-31"})
         staff = (await self.call("administrator")).json()["staff"]
         self.assertEqual(next(p for p in staff if p["id"] == uid)["balance"], balance)
 
@@ -366,6 +404,46 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
         async with self.sessions() as db:
             policy = await load_report_attendance(db, date(2027, 1, 4))
             self.assertFalse(policy.excludes(self.users["designer"].id))
+
+    async def test_notice_and_settlement_on_both_sides_of_six_months(self):
+        employee = self.users["developer"]
+        setup = f"/balances/{employee.id}/employment-start"
+        start = {"employment_start_date": "2026-07-05"}
+        self.assertEqual((await self.call("developer", "PUT", setup, json=start)).status_code, 403)
+        response = await self.call("administrator", "PUT", setup, json=start)
+        self.assertEqual(response.status_code, 204, response.text)
+        dates = {"start_date": "2026-10-22", "end_date": "2026-10-22"}
+        self.assertEqual((await self.call("developer", "POST", json=dates)).status_code, 422)
+        dates = {"start_date": "2026-10-23", "end_date": "2026-10-23"}
+        self.assertEqual((await self.call("developer", "POST", json=dates)).status_code, 201)
+
+        for day in ("2027-01-04", "2027-01-05"):
+            leave = {"start_date": day, "end_date": day, "start_time": "11:00", "end_time": "14:00"}
+            request = await self.call("developer", "POST", json=leave)
+            self.assertEqual(request.status_code, 201, request.text)
+            path = f"/{request.json()['id']}"
+            decision = await self.call("laurent.hoxha", "POST", path + "/decision", json={"status": "approved"})
+            self.assertEqual(decision.status_code, 200, decision.text)
+            path += f"/settlements/{day}"
+            self.assertEqual((await self.call("developer", "PUT", path, json={})).status_code, 404)
+            data = {"actual_start": "11:00", "actual_end": "13:45", "overtime_minutes": 45}
+            with patch.object(api, "local_today", return_value=date(2027, 1, 6)):
+                for _ in range(2):
+                    result = await self.call("laurent.hoxha", "PUT", path, json=data)
+                    self.assertEqual(result.status_code, 200, result.text)
+
+        balance = (await self.call("developer")).json()["balance"]
+        self.assertEqual(balance["eligible_from"], "2027-01-05")
+        self.assertEqual(balance["used"], 0.13)
+        self.assertEqual(balance["compensated_hours"], 1.5)
+        self.assertEqual(balance["unpaid_hours"], 1)
+
+        blocks = await self.call(
+            "developer", path="/blocks", prefix="/common-entries",
+            params={"start": "2027-01-05", "end": "2027-01-05"},
+        )
+        self.assertEqual(blocks.status_code, 200, blocks.text)
+        self.assertEqual(blocks.json()[0]["end_time"], "14:00")
 
     async def test_approval_reuses_matching_manual_common_view_leave(self):
         day = date(2027, 1, 4)

@@ -53,6 +53,29 @@ class AnnualLeaveDecision(BaseModel):
         return self
 
 
+class AnnualLeaveSettlementInput(BaseModel):
+    actual_start: time | None = None
+    actual_end: time | None = None
+    overtime_minutes: int = Field(default=0, ge=0, le=480)
+
+    @model_validator(mode="after")
+    def validate_times(self):
+        if self.actual_start is None and self.actual_end is None:
+            return self
+        if (
+            self.actual_start is None or self.actual_end is None
+            or self.actual_start > self.actual_end
+            or any(t.tzinfo or t.second or t.microsecond for t in (self.actual_start, self.actual_end))
+        ):
+            raise ValueError("Plotëso orën faktike të daljes dhe të kthimit, në rend kronologjik.")
+        return self
+
+
+class AnnualLeaveSettlementOut(AnnualLeaveSettlementInput):
+    model_config = ConfigDict(from_attributes=True)
+    day: date
+
+
 class AnnualLeaveOut(AnnualLeavePeriod):
     model_config = ConfigDict(from_attributes=True)
 
@@ -67,13 +90,20 @@ class AnnualLeaveOut(AnnualLeavePeriod):
     decision_note: str | None
     decided_at: datetime | None
     created_at: datetime
+    settlements: list[AnnualLeaveSettlementOut] = Field(default_factory=list)
 
 
 class LeaveBalance(BaseModel):
-    as_of: date
+    as_of: date | None
     days: float
     used: float
     remaining: float
+    accrued: float = 0
+    eligible_from: date | None = None
+    block_days: int
+    block_year: int
+    compensated_hours: float = 0
+    unpaid_hours: float = 0
 
 
 class StaffBalance(BaseModel):
@@ -89,6 +119,11 @@ class LeaveReportBalance(LeaveBalance):
 
 class StaffLeaveReport(StaffBalance):
     balance: LeaveReportBalance | None
+    employment_start_date: date | None = None
+
+
+class EmploymentStartInput(BaseModel):
+    employment_start_date: date
 
 
 class AnnualLeaveRuleInput(BaseModel):
@@ -121,5 +156,6 @@ class AnnualLeaveInbox(BaseModel):
     staff: list[StaffBalance] | None
     reviewer_name: str | None
     submission_block: str | None
+    earliest_start_date: date
     can_review: bool
     requests: list[AnnualLeaveOut]
