@@ -7,6 +7,7 @@ from app.services.report_reorganization_reasons import (
 from app.services.task_pause import task_title_with_pause
 
 from app.services.report_attendance import filter_task_context, filter_report_sections
+from app.services.common_leave import special_leave_roster
 from app.services.discord_ga_replies import (
     GA_REPLIES_CAPTURE_VERSION,
     GA_REPLIES_CAPTURE_VERSION_KEY,
@@ -1619,6 +1620,12 @@ async def build_after_break_report_sections(db: AsyncSession, report_day: date) 
     ]
     sections_by_title = {section.get("section_key", section["title"]): section for section in sections}
     sections = [sections_by_title[title] for title in DISPLAY_SECTION_TITLES]
+    if special_leave := await special_leave_roster(db, report_day):
+        sections.append({
+            "section_key": "special_leave",
+            "title": "Pushime të posaçme",
+            "body": "\n".join(f"- {person} · {label}" for person, label in special_leave),
+        })
     snapshot = {
         "report_day": report_day.isoformat(),
         REORGANIZATION_REASONS: await load_reorganization_reasons(db, report_day, generated_at, report="M2"),

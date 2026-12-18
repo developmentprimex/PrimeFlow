@@ -36,7 +36,7 @@ from app.models.meeting import Meeting, MeetingParticipant
 from app.models.meeting_occurrence_status import MeetingOccurrenceStatus
 from app.models.project import Project
 from app.services.project_classification import has_mst_identity, is_vs_or_vl_project
-from app.services.common_leave import LEAVE_CATEGORIES, parse_common_view_annual_leave
+from app.services.common_leave import LEAVE_CATEGORIES, SPECIAL_LEAVE_LABELS, parse_common_view_annual_leave
 from app.models.system_task_template import SystemTaskTemplate
 from app.models.system_task_template_alignment_user import SystemTaskTemplateAlignmentUser
 from app.models.task import Task
@@ -804,6 +804,9 @@ async def _build_common_view(
                         "note": note,
                         "isAllUsers": is_all_users,
                         "isPxHoliday": px_holiday,
+                        "leaveType": e.leave_type,
+                        "leaveLabel": SPECIAL_LEAVE_LABELS.get(e.leave_type),
+                        "approvalStatus": e.approval_status.value,
                         "userId": None if px_holiday else str(e.assigned_to_user_id or e.created_by_user_id),
                     }
                 )

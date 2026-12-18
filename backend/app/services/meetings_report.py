@@ -42,7 +42,7 @@ from app.models.task_daily_rlz_state import TaskDailyRlzState
 from app.services.daily_realization_events import postponement_explanation_from_events
 from app.models.user import User
 from app.services.calendar_meeting_time import calendar_meeting_time_range, meeting_time_columns
-from app.services.common_leave import LEAVE_CATEGORIES, parse_common_view_annual_leave
+from app.services.common_leave import LEAVE_CATEGORIES, SPECIAL_LEAVE_LABELS, parse_common_view_annual_leave
 from app.services.daily_report_logic import business_days_between, planned_range_for_daily_report
 from app.services.daily_rlz_compliance import REASON_LABELS
 from app.services.report_reorganization_reasons import (
@@ -3303,6 +3303,7 @@ def _leave_lines(
             from_value, to_value = f"{start_date:%d.%m.%Y}", f"{end_date:%d.%m.%Y}"
         cleaned_note = TECHNICAL_TAG.sub("", note or "").strip() if note else ""
         cleaned_note = re.sub(r"\s+", " ", cleaned_note).strip()
+        cleaned_note = " · ".join(filter(None, (SPECIAL_LEAVE_LABELS.get(getattr(entry, "leave_type", None)), cleaned_note)))
         if cleaned_note:
             to_value = f"{to_value} - {cleaned_note}"
         from_lines = _wrap_fixed_width(from_value, date_width)

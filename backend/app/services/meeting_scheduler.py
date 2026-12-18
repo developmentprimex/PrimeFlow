@@ -12,7 +12,7 @@ from app.config import settings
 from app.models.meeting import Meeting, MeetingParticipant
 from app.models.meeting_occurrence_status import MeetingOccurrenceStatus
 from app.models.common_entry import CommonEntry
-from app.models.enums import CommonCategory
+from app.models.enums import CommonApprovalStatus, CommonCategory
 from app.models.meeting_schedule_request import (
     MeetingScheduleRequest,
     MeetingScheduleRequestParticipant,
@@ -21,7 +21,7 @@ from app.models.meeting_schedule_request import (
 from app.models.project import Project
 from app.models.user import User
 from app.services.microsoft_calendar_sync import calendar_holiday_category, is_annual_leave_title_or_categories
-from app.services.common_leave import LEAVE_CATEGORIES, parse_common_view_annual_leave
+from app.services.common_leave import LEAVE_CATEGORIES, SPECIAL_LEAVE_LABELS, parse_common_view_annual_leave
 from app.schemas.meeting_scheduler import (
     MeetingScheduleConflict,
     MeetingScheduleRequestBase,
@@ -124,7 +124,7 @@ async def common_availability_blockers(
     *,
     participant_ids: set[uuid.UUID],
     target_date,
-) -> list[tuple[datetime, datetime]]:
+) -> list[MeetingScheduleConflict]:
     """Return absence/leave/holiday windows already represented in Common View."""
     rows = (
         await db.execute(
@@ -152,12 +152,26 @@ async def common_availability_blockers(
         end = datetime.combine(target_date, time(end_hour, end_minute), tzinfo=tz).astimezone(timezone.utc)
         return start, end
 
-    result: list[tuple[datetime, datetime]] = []
+    result: list[MeetingScheduleConflict] = []
+
+    def add(entry, times, source="common"):
+        user_id = entry.assigned_to_user_id or entry.created_by_user_id
+        result.append(MeetingScheduleConflict(
+            source=source, title=SPECIAL_LEAVE_LABELS.get(getattr(entry, "leave_type", None), entry.category.value),
+            starts_at=times[0], ends_at=times[1], participant_ids=[user_id] if user_id in participant_ids else [],
+        ))
+
     for entry in rows:
         if entry.category in LEAVE_CATEGORIES:
+            is_special = bool(getattr(entry, "leave_type", None))
+            if is_special and (
+                entry.assigned_to_user_id not in participant_ids or entry.approval_status != CommonApprovalStatus.approved
+            ):
+                continue
             start_date, end_date, full_day, start_time, end_time, _, _ = parse_common_view_annual_leave(entry)
             if start_date <= target_date <= end_date:
-                result.append(window("00:00", "23:59") if full_day else window(start_time or "00:00", end_time or "23:59"))
+                add(entry, window("00:00", "23:59") if full_day else window(start_time or "00:00", end_time or "23:59"),
+                    "pushim" if is_special else "common")
             continue
         entry_date = entry.entry_date or entry.created_at.date()
         date_match = re.search(r"Date:\s*(\d{4}-\d{2}-\d{2})", entry.description or "", re.I)
@@ -171,11 +185,11 @@ async def common_availability_blockers(
         details = entry.description or ""
         if entry.category == CommonCategory.absences:
             match = re.search(r"From:\s*(\d{1,2}:\d{2})\s*-\s*To:\s*(\d{1,2}:\d{2})", details, re.I)
-            result.append(window(match.group(1), match.group(2)) if match else window("08:00", "23:00"))
+            add(entry, window(match.group(1), match.group(2)) if match else window("08:00", "23:00"))
         elif entry.category == CommonCategory.delays:
             start_match = re.search(r"Start:\s*(\d{1,2}:\d{2})", details, re.I)
             until_match = re.search(r"Until:\s*(\d{1,2}:\d{2})", details, re.I)
-            result.append(window(start_match.group(1) if start_match else "08:00", until_match.group(1) if until_match else "09:00"))
+            add(entry, window(start_match.group(1) if start_match else "08:00", until_match.group(1) if until_match else "09:00"))
     return result
 
 
@@ -418,14 +432,10 @@ async def validate_meeting_schedule(
         if window is not None:
             blockers.append(window)
     blockers.extend((row.starts_at, row.ends_at) for row in requests.values())
-    if one_h_conflicts:
-        blockers.extend(
-            await common_availability_blockers(
-                db,
-                participant_ids=participant_ids,
-                target_date=local_day,
-            )
-        )
+    common_blocks = await common_availability_blockers(
+        db, participant_ids=participant_ids, target_date=local_day,
+    ) if valid_user_ids else []
+    blockers.extend((block.starts_at, block.ends_at) for block in common_blocks)
     suggested_slot = suggest_first_free_slot(
         starts_at=starts_at,
         ends_at=ends_at,
@@ -459,7 +469,8 @@ async def validate_meeting_schedule(
         can_create=not errors,
         errors=errors,
         warnings=warnings,
-        conflicts=conflicts,
+        conflicts=[*conflicts, *(block for block in common_blocks if block.source == "pushim"
+                                and _overlaps(starts_at, ends_at, block.starts_at, block.ends_at))],
         suggested_slot=suggested_slot,
         checked_at=now,
     )

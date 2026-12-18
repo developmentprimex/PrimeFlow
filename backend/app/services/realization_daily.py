@@ -884,6 +884,7 @@ async def calculate_daily_period(
                     "user_id": str(user.id),
                     "user_name": user.full_name,
                     "reason": "ANNUAL_LEAVE_COMMON_VIEW",
+                    "leave_labels": list(common_leave[user.id].leave_labels),
                     "common_entry_ids": [
                         str(entry_id) for entry_id in common_leave[user.id].entry_ids
                     ],

@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState, type FormEvent } from "react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -129,35 +128,39 @@ export default function AnnualLeaveRulesPage() {
             <Button size="sm" variant="outline" onClick={() => void load()}>Provo sërish</Button>
           </div>
         )}
-        {rules && <Card className="py-0">
-          <CardContent className="px-0">
-            <Table aria-label="Rregullat e PV-së">
-              <TableHeader className="bg-muted/60 text-xs uppercase">
-                <TableRow>
-                  <TableHead scope="col" className="px-4">Rregulli</TableHead>
-                  <TableHead scope="col">Përditësuar</TableHead>
-                  <TableHead scope="col" className="px-4 text-right">Veprimet</TableHead>
+        {rules && (
+          <Table
+            aria-label="Rregullat e PV-së"
+            containerClassName="rounded-md border-2 border-foreground/60"
+            className="border-separate border-spacing-0 tabular-nums [&_:is(th,td)]:border-r [&_:is(th,td)]:border-b [&_:is(th,td)]:border-foreground/25 [&_:is(th,td)]:px-3 [&_tr>:last-child]:border-r-0 [&_tbody>tr:last-child>td]:border-b-0"
+          >
+            <TableHeader className="bg-muted/60 text-xs uppercase tracking-wide [&_th]:font-semibold">
+              <TableRow>
+                <TableHead scope="col" className="w-12 min-w-12 text-center">Nr.</TableHead>
+                <TableHead scope="col">Rregulli</TableHead>
+                <TableHead scope="col">Përditësuar</TableHead>
+                <TableHead scope="col" className="text-right">Veprimet</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rules.length === 0 && <TableRow><TableCell colSpan={4} className="py-4 text-muted-foreground">Ende s’ka rregulla të ruajtura.</TableCell></TableRow>}
+              {rules.map((rule, index) => (
+                <TableRow key={rule.id}>
+                  <TableCell className="text-center text-muted-foreground">{index + 1}</TableCell>
+                  <TableCell className="py-3 whitespace-normal wrap-break-word">
+                    <p className="font-medium">{rule.title}</p>
+                    <p className="text-xs text-muted-foreground">{summarizeRule(rule)}</p>
+                    {rule.description && <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{rule.description}</p>}
+                  </TableCell>
+                  <TableCell>{updatedDate.format(new Date(rule.updated_at))}</TableCell>
+                  <TableCell className="text-right">
+                    <Button variant="outline" size="sm" onClick={() => openEditor(rule)} aria-label={`Edito ${rule.title}`}>Edito</Button>
+                  </TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rules.length === 0 && <TableRow><TableCell colSpan={3} className="p-4 text-muted-foreground">Ende s’ka rregulla të ruajtura.</TableCell></TableRow>}
-                {rules.map(rule => (
-                  <TableRow key={rule.id}>
-                    <TableCell className="px-4 py-3 whitespace-normal wrap-break-word">
-                      <p className="font-medium">{rule.title}</p>
-                      <p className="text-xs text-muted-foreground">{summarizeRule(rule)}</p>
-                      {rule.description && <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{rule.description}</p>}
-                    </TableCell>
-                    <TableCell>{updatedDate.format(new Date(rule.updated_at))}</TableCell>
-                    <TableCell className="px-4 text-right">
-                      <Button variant="outline" size="sm" onClick={() => openEditor(rule)} aria-label={`Edito ${rule.title}`}>Edito</Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>}
+              ))}
+            </TableBody>
+          </Table>
+        )}
       </>}
       <Dialog open={Boolean(draft) && isAdmin} onOpenChange={open => { if (!open && !saving) setDraft(null) }}>
         {draft && <DialogContent>

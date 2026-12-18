@@ -11212,10 +11212,10 @@ export default function DepartmentKanban() {
                         const answer = report?.sections.find((section) => section.key === report.item_sections[item.id])
                         const fragmentoPoint = internalSlot === "M1" && answer?.key === "visitors"
                         const fragmento = fragmentoPoint ? report?.fragmento : undefined
-                        const fragmentoSummary = fragmento
-                          ? `FRG ${fragmento.orders.length} · ASC ${fragmento.claims.length}`
-                          : fragmento === null ? "Fragmento nuk u ngarkua." : null
                         const hasFragmentoRows = Boolean(fragmento && (fragmento.orders.length || fragmento.claims.length))
+                        const fragmentoSummary = fragmento
+                          ? hasFragmentoRows ? `FRG ${fragmento.orders.length} · ASC ${fragmento.claims.length}` : "Nuk ka porosi apo reklamime nga dje."
+                          : fragmento === null ? "Fragmento nuk u ngarkua." : "Të dhënat e Fragmento-s nuk janë të disponueshme."
                         const discussionOnly = internalSlot === "M1" && (answer?.key === "plan" || (fragmentoPoint && !hasFragmentoRows))
                         const emptyKaGent = answer?.key === "ka_gent" && hasKaGentContent === false
                         const emptyDelivery = internalSlot === "M2" && answer?.key === "delivery" && answer.rows.length === 0
@@ -11266,7 +11266,7 @@ export default function DepartmentKanban() {
                                       event.preventDefault()
                                       toggleReportPoint(item)
                                     }}>
-                                    <span>{idx + 1}. {displayTitle}{inlineAnswer && <span className="ml-2 font-medium text-foreground">{inlineAnswer}</span>}</span>
+                                    <span>{idx + 1}. {displayTitle}{inlineAnswer && <strong className="ml-2 font-bold text-foreground">{inlineAnswer}</strong>}</span>
                                     <ChevronRight className="size-4 shrink-0 transition-transform group-open:rotate-90" aria-hidden="true" />
                                   </summary>
                                   {fragmento ? <DevelopmentFragmentoRows activity={fragmento} /> : <DevelopmentMeetingAnswer section={answer} canUpdateMeetingStatus={internalSlot !== "M2"}
@@ -11278,7 +11278,7 @@ export default function DepartmentKanban() {
                               ) : (
                                 <PlainPoint htmlFor={checkboxId} className={`block text-sm text-muted-foreground ${rowChecksOnClick ? "cursor-pointer after:absolute after:inset-0 after:rounded-xl" : ""}`}>
                                   {idx + 1}. {displayTitle}
-                                  {inlineAnswer ? <span className="ml-2 font-medium text-foreground">{inlineAnswer}</span> : null}
+                                  {inlineAnswer ? <span className={`ml-2 text-foreground ${fragmentoPoint ? "font-bold" : "font-medium"}`}>{inlineAnswer}</span> : null}
                                 </PlainPoint>
                               )}
                             </div>

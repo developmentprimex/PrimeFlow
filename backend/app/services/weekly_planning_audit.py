@@ -24,7 +24,7 @@ from app.models.enums import CommonApprovalStatus, CommonCategory, UserRole
 from app.models.project import Project
 from app.models.task import Task
 from app.models.user import User
-from app.services.common_leave import LEAVE_CATEGORIES, parse_common_view_annual_leave
+from app.services.common_leave import LEAVE_CATEGORIES, SPECIAL_LEAVE_LABELS, parse_common_view_annual_leave
 from app.services.daily_report_logic import ko_rule_applies_for_task, parse_ko_user_id
 from app.services.task_pause import pause_on_day
 
@@ -1034,6 +1034,7 @@ async def build_weekly_planning_audit(
         )
     )).scalars().all()
     leave_dates_by_user: dict[uuid.UUID, set[date]] = defaultdict(set)
+    leave_labels_by_user: dict[uuid.UUID, set[str]] = defaultdict(set)
     for entry in leave_entries:
         start, end, full_day, _, _, _, is_all_users = parse_common_view_annual_leave(entry)
         if not full_day or end < normalized_start or start > normalized_start + timedelta(days=4):
@@ -1043,6 +1044,8 @@ async def build_weekly_planning_audit(
         for user_id in target_ids:
             if user_id:
                 leave_dates_by_user[user_id].update(affected_dates)
+                if affected_dates and (label := SPECIAL_LEAVE_LABELS.get(getattr(entry, "leave_type", None))):
+                    leave_labels_by_user[user_id].add(label)
 
     included_users, excluded_users = partition_users_by_full_week_leave(
         users,
@@ -1112,6 +1115,8 @@ async def build_weekly_planning_audit(
             ai_errors=ai_errors_by_user.get(user.id, []),
             executed_checks=executed_checks,
         )
+        if labels := leave_labels_by_user.get(user.id):
+            person.leave_status = " · ".join((person.leave_status, *sorted(labels)))
         people.append(person)
         errors.extend(user_errors)
         title_cleanup.extend(user_cleanup)
@@ -1127,7 +1132,10 @@ async def build_weekly_planning_audit(
             department_name_sort_key(item.department), item.employee.casefold(), item.task_date or date.min, item.rule_code
         )),
         title_cleanup=sorted(title_cleanup, key=lambda item: (item["employee"].casefold(), item["task_id"] or "")),
-        excluded_full_leave=sorted((user.full_name or user.username or user.email) for user in excluded_users),
+        excluded_full_leave=sorted(
+            " · ".join((user.full_name or user.username or user.email, *sorted(leave_labels_by_user[user.id])))
+            for user in excluded_users
+        ),
         partial_leave_users=sorted(
             (user.full_name or user.username or user.email)
             for user in included_users if leave_dates_by_user[user.id]

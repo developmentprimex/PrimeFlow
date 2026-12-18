@@ -27,7 +27,7 @@ from app.db import Base, get_db
 from app.models.audit_log import AuditLog
 from app.models.common_entry import CommonEntry
 from app.models.department import Department
-from app.models.enums import CommonApprovalStatus, CommonCategory, UserRole
+from app.models.enums import CommonApprovalStatus, CommonCategory, SpecialLeaveType, UserRole
 from app.models.notification import Notification
 from app.models.user import User
 from app.schemas.annual_leave_request import AnnualLeaveRuleInput
@@ -111,6 +111,8 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
         report_details = migration_scripts().get_revision("0255_annual_leave_report_details").module
         rules = migration_scripts().get_revision("0256_annual_leave_rules").module
         policy = migration_scripts().get_revision("0257_pv_employment_start_date").module
+        leave_types = migration_scripts().get_revision("0258_common_leave_type").module
+        request_type = migration_scripts().get_revision("0259_leave_request_type").module
 
         def upgrade(connection):
             connection.execute(text("CREATE TABLE tasks (id uuid PRIMARY KEY)"))
@@ -127,6 +129,11 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
             connection.execute(text("ALTER TABLE users DROP COLUMN employment_start_date"))
             with patch.object(policy, "op", Operations(MigrationContext.configure(connection))):
                 policy.upgrade()
+            connection.execute(text("ALTER TABLE common_entries DROP COLUMN leave_type"))
+            with patch.object(leave_types, "op", Operations(MigrationContext.configure(connection))):
+                leave_types.upgrade()
+            with patch.object(request_type, "op", Operations(MigrationContext.configure(connection))):
+                request_type.upgrade()
 
         async with engine.begin() as connection:
             await connection.execute(text(f"CREATE SCHEMA {schema}"))
@@ -471,3 +478,70 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(saved.description, entry.description)
             self.assertEqual(saved.approval_status, CommonApprovalStatus.approved)
             self.assertEqual(saved.approved_by_user_id, self.users["laurent.hoxha"].id)
+
+    async def test_common_view_special_leave_counts_for_attendance_without_consuming_pv(self):
+        employee_id = str(self.users["developer"].id)
+        response = await self.call(
+            "administrator", "PUT", f"/balances/{employee_id}/employment-start",
+            json={"employment_start_date": "2025-01-01"},
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+        prefix = "/common-entries"
+        first = date(2026, 11, 2)
+        for offset, leave_type in enumerate(SpecialLeaveType):
+            day = (first + timedelta(days=offset + 2 * (offset // 5))).isoformat()
+            payload = {
+                "category": "Annual Leave", "title": "Developer", "leave_type": leave_type.value,
+                "description": f"Date: {day} (Full day)", "entry_date": day, "assigned_to_user_id": employee_id,
+            }
+            response = await self.call("administrator", "POST", prefix=prefix, json=payload)
+            self.assertEqual(response.status_code, 200, response.text)
+            entry = response.json()
+            self.assertEqual(entry["leave_type"], leave_type.value)
+            self.assertEqual(entry["approval_status"], "pending")
+            if offset == 0:
+                before = (await self.call("developer")).json()["balance"]
+                self.assertEqual(before["special_leave_days"], {})
+            approved = await self.call("administrator", "POST", f"/{entry['id']}/approve", prefix=prefix, json={})
+            self.assertEqual(approved.status_code, 200, approved.text)
+
+        invalid = await self.call("administrator", "POST", prefix=prefix, json={**payload, "assigned_to_user_id": None})
+        self.assertEqual(invalid.status_code, 422, invalid.text)
+        personal = (await self.call("developer")).json()["balance"]
+        self.assertEqual(personal["used"], 0)
+        self.assertEqual(personal["block_days"], 0)
+        self.assertEqual(personal["special_leave_days"], {kind.value: 1 for kind in SpecialLeaveType})
+        staff = (await self.call("administrator", path="/balances")).json()
+        row = next(person for person in staff if person["id"] == employee_id)
+        self.assertEqual(row["balance"]["special_leave_days"], personal["special_leave_days"])
+        blocks = await self.call("developer", path="/blocks", prefix=prefix, params={"start": first, "end": first})
+        self.assertEqual(len(blocks.json()), 1, blocks.text)
+        self.assertEqual(blocks.json()[0]["note"], "Pushim mjekësor")
+        async with self.sessions() as db:
+            self.assertTrue((await load_report_attendance(db, first)).excludes(self.users["developer"].id))
+
+    async def test_employee_selected_leave_type_reaches_common_view_and_the_right_balance(self):
+        uid = self.users["developer"].id
+        start = await self.call("administrator", "PUT", f"/balances/{uid}/employment-start",
+                                json={"employment_start_date": "2025-01-01"})
+        self.assertEqual(start.status_code, 204, start.text)
+        dates = {"start_date": "2027-01-04", "end_date": "2027-01-04"}
+        invalid = await self.call("developer", "POST", json={**dates, "leave_type": "invalid"})
+        self.assertEqual(invalid.status_code, 422, invalid.text)
+        for offset, kind in enumerate(SpecialLeaveType):
+            day = date(2027, 1, 4) + timedelta(days=offset + 2 * (offset // 5))
+            created = await self.call("developer", "POST", json={
+                "start_date": day.isoformat(), "end_date": day.isoformat(), "leave_type": kind.value,
+            })
+            self.assertEqual(created.status_code, 201, created.text)
+            request = created.json()
+            self.assertEqual(request["leave_type"], kind.value)
+            inbox = (await self.call("laurent.hoxha")).json()["requests"]
+            self.assertEqual(next(row for row in inbox if row["id"] == request["id"])["leave_type"], kind.value)
+            approved = await self.call("laurent.hoxha", "POST", f"/{request['id']}/decision", json={"status": "approved"})
+            self.assertEqual(approved.status_code, 200, approved.text)
+        entries = await self.call("developer", prefix="/common-entries", params={"from": "2027-01-04", "to": "2027-01-11"})
+        self.assertCountEqual([entry["leave_type"] for entry in entries.json()], [kind.value for kind in SpecialLeaveType])
+        balance = (await self.call("developer")).json()["balance"]
+        self.assertEqual(balance["used"], 0)
+        self.assertEqual(balance["special_leave_days"], {kind.value: 1 for kind in SpecialLeaveType})

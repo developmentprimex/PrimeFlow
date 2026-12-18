@@ -28,7 +28,7 @@ from app.schemas.common_entry import (
     CommonEntryReject,
 )
 from app.services.audit import add_audit_log
-from app.services.common_leave import parse_common_view_annual_leave
+from app.services.common_leave import SPECIAL_LEAVE_LABELS, parse_common_view_annual_leave
 from app.services.notifications import add_notification, publish_notification
 
 
@@ -113,6 +113,7 @@ def _to_out(e: CommonEntry) -> CommonEntryOut:
         category=e.category,
         title=e.title,
         description=e.description,
+        leave_type=e.leave_type,
         entry_date=e.entry_date,
         created_by_user_id=e.created_by_user_id,
         assigned_to_user_id=e.assigned_to_user_id,
@@ -230,7 +231,8 @@ async def list_leave_blocks(
                 full_day=full_day,
                 start_time=start_time,
                 end_time=end_time,
-                note=note,
+                note=" · ".join(filter(None, (SPECIAL_LEAVE_LABELS.get(entry.leave_type), note))) or None,
+                leave_type=entry.leave_type,
             )
         )
 
@@ -295,6 +297,7 @@ async def create_entry(
             category=payload.category,
             title=payload.title,
             description=payload.description,
+            leave_type=payload.leave_type.value if payload.leave_type else None,
             entry_date=entry_date,
             created_by_user_id=user.id,
             assigned_to_user_id=assigned_to_user_id,
@@ -315,6 +318,7 @@ async def create_entry(
             after={
                 "category": entry.category.value,
                 "title": entry.title,
+                **({"leave_type": entry.leave_type} if entry.leave_type else {}),
                 "assigned_to_user_id": str(assigned_to_user_id) if assigned_to_user_id else None,
                 "entry_date": entry.entry_date.isoformat() if entry.entry_date else None,
             },
@@ -364,6 +368,8 @@ async def assign_entry(
 
     if entry.calendar_event_id or entry.category == CommonCategory.px_holiday:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A global holiday cannot be assigned")
+    if entry.leave_type and payload.assigned_to_user_id is None:
+        raise HTTPException(status_code=422, detail="Zgjidh punonjësin për këtë pushim.")
 
     before = {"assigned_to_user_id": str(entry.assigned_to_user_id) if entry.assigned_to_user_id else None}
     entry.assigned_to_user_id = payload.assigned_to_user_id

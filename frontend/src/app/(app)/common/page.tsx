@@ -4,6 +4,7 @@ import { departmentRank, OTHER_DEPARTMENT_RANK } from "@/lib/department-name"
 import { titleHasEightAmIndicator as hasEightAmIndicator } from "@/lib/task-title-rules"
 import { EMAIL_NOTE_GLYPH, EMAIL_TASK_ICON_STYLE, EmailTaskMarker, emailTaskHeading } from "@/components/note-email-preview"
 import { taskMarkerLabel, splitTaskMarkers, type TaskMarkerValue } from "@/lib/task-markers"
+import { specialLeaveLabels, type SpecialLeaveType } from "@/lib/special-leave"
 
 import * as React from "react"
 import Link from "next/link"
@@ -461,6 +462,8 @@ type LeaveItem = {
   note?: string
   isAllUsers?: boolean
   isPxHoliday?: boolean
+  leaveType?: SpecialLeaveType | null
+  approvalStatus?: CommonEntry["approval_status"]
   userId?: string
 }
 type ExternalHolidayItem = { entryId?: string; title: string; date: string; note?: string }
@@ -1024,6 +1027,7 @@ type SwimlaneCell = {
   assigneeLabels?: string[]
   placeholder?: boolean
   entryId?: string
+  canApproveLeave?: boolean
   number?: number
   entryDate?: string
   status?: string
@@ -1949,6 +1953,8 @@ export default function CommonViewPage() {
   const [modalOpen, setModalOpen] = React.useState(false)
   const [formType, setFormType] = React.useState<"late" | "absent" | "leave" | "pxHoliday" | "externalHoliday" | "problem" | "feedback">("late")
   const formIsHoliday = formType === "pxHoliday" || formType === "externalHoliday"
+  const [formLeaveType, setFormLeaveType] = React.useState<SpecialLeaveType | "">("")
+  const [approvingLeave, setApprovingLeave] = React.useState<string | null>(null)
   const [formPerson, setFormPerson] = React.useState("")
   const [formDate, setFormDate] = React.useState(toISODate(new Date()))
   const [formDateDisplay, setFormDateDisplay] = React.useState(toDDMMYYYY(toISODate(new Date())))
@@ -3939,6 +3945,8 @@ export default function CommonViewPage() {
                 to: to || undefined,
                 note: note || undefined,
                 isAllUsers,
+                leaveType: e.leave_type,
+                approvalStatus: e.approval_status,
                 userId: e.assigned_to_user_id || e.created_by_user_id,
               })
             } else if (e.category === "Blocks") {
@@ -6258,7 +6266,8 @@ export default function CommonViewPage() {
           const isAllUsers = Boolean(e.isAllUsers || e.person === ALL_USERS_INITIALS)
           const timeLabel = e.fullDay ? "08:00-16:30" : `${e.from}-${e.to}`
           const label = isAllUsers ? `${timeLabel} ALL` : timeLabel
-          return `${idx + 1}. ${label}${isAllUsers ? "" : assigneesSuffix(e)}`
+          const leaveLabel = e.leaveType ? ` · ${specialLeaveLabels[e.leaveType]}` : ""
+          return `${idx + 1}. ${label}${leaveLabel}${isAllUsers ? "" : assigneesSuffix(e)}`
         })
       }
       if (rowId === "externalHoliday") {
@@ -6472,6 +6481,7 @@ export default function CommonViewPage() {
     setModalOpen(false)
     // Reset form
     setFormType("late")
+    setFormLeaveType("")
     setFormPerson("")
     setFormDate(toISODate(new Date()))
     setFormDateDisplay(toDDMMYYYY(toISODate(new Date())))
@@ -6600,6 +6610,7 @@ export default function CommonViewPage() {
       else category = "Requests"
 
       const isAllUsersLeave = formType === "leave" && formPerson === ALL_USERS_VALUE
+      const leaveType = formType === "leave" ? formLeaveType || null : null
 
       // Find the user by name if person is selected
       let assignedUserId: string | null = null
@@ -6614,6 +6625,10 @@ export default function CommonViewPage() {
         if (selectedUser) {
           assignedUserId = selectedUser.id
         }
+      }
+      if (leaveType && !assignedUserId) {
+        setFormError("Zgjidh punonjësin.")
+        return
       }
 
       // Build description with all relevant information
@@ -6715,12 +6730,13 @@ export default function CommonViewPage() {
             entry_date: formType === "feedback" || formType === "problem" ? null : formDate || null,
             end_date: formType === "pxHoliday" && formEndDate ? formEndDate : undefined,
             assigned_to_user_id: assignedUserId || null,
+            leave_type: leaveType,
           }),
         })
 
-        if (formIsHoliday && !res.ok) {
+        if ((formIsHoliday || leaveType) && !res.ok) {
           const body = await res.json().catch(() => null)
-          setFormError(typeof body?.detail === "string" ? body.detail : "Could not save the holiday.")
+          setFormError(typeof body?.detail === "string" ? body.detail : leaveType ? "Pushimi nuk u ruajt." : "Could not save the holiday.")
           return
         }
         if (res.ok) {
@@ -6740,6 +6756,7 @@ export default function CommonViewPage() {
     } catch (err) {
       console.error("Failed to submit form", err)
       if (formIsHoliday) setFormError("Could not save the holiday.")
+      if (formType === "leave" && formLeaveType) setFormError("Pushimi nuk u ruajt.")
     } finally {
       setIsSavingEntry(false)
     }
@@ -6791,6 +6808,21 @@ export default function CommonViewPage() {
     },
     [apiFetch, canDeleteCommon, confirm]
   )
+
+  async function approveSpecialLeave(entryId: string) {
+    if (approvingLeave || (!isAdmin && !isManager)) return
+    setApprovingLeave(entryId)
+    try {
+      const response = await apiFetch(`/common-entries/${entryId}/approve`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+      })
+      if (!response.ok) throw new Error()
+      window.location.reload()
+    } catch {
+      toast.error("Pushimi nuk u miratua.")
+      setApprovingLeave(null)
+    }
+  }
 
   const deleteAllUsersLeaveForDay = React.useCallback(
     async (dayIso: string) => {
@@ -8542,11 +8574,15 @@ export default function CommonViewPage() {
         : `${x.from || ""}${x.from && x.to ? "-" : ""}${x.to || ""}`.trim()
       return {
         title: x.isPxHoliday ? x.note || "Festë PX" : x.person,
-        subtitle: `${dateLabel} - ${timeLabel}${!x.isPxHoliday && x.note ? ` - ${x.note}` : ""}`,
+        subtitle: [
+          dateLabel, timeLabel, x.leaveType && specialLeaveLabels[x.leaveType],
+          x.leaveType && x.approvalStatus === "pending" && "Në pritje të miratimit", !x.isPxHoliday && x.note,
+        ].filter(Boolean).join(" - "),
         dateLabel,
         accentClass: "swimlane-accent leave",
         entryId: x.entryId,
         entryDate: x.startDate,
+        canApproveLeave: Boolean(x.leaveType && x.approvalStatus === "pending"),
       }
     })
 
@@ -17171,6 +17207,8 @@ export default function CommonViewPage() {
                               <span>
                                 {idx + 1}. {isAllUsers ? `${timeLabel} ALL` : timeLabel}
                                 {range ? ` ${range}` : ""}
+                                {e.leaveType ? ` · ${specialLeaveLabels[e.leaveType]}` : ""}
+                                {e.leaveType && e.approvalStatus === "pending" ? " · Në pritje të miratimit" : ""}
                                 {noteLabel}
                               </span>
                               {!isAllUsers ? (
@@ -17181,6 +17219,12 @@ export default function CommonViewPage() {
                                     </span>
                                   ))}
                                 </div>
+                              ) : null}
+                              {(isAdmin || isManager) && e.leaveType && e.approvalStatus === "pending" && e.entryId ? (
+                                <button type="button" className="btn-outline" disabled={approvingLeave !== null}
+                                  onClick={() => void approveSpecialLeave(e.entryId!)}>
+                                  Mirato
+                                </button>
                               ) : null}
                               {canDeleteCommon && e.entryId ? (
                                 <button
@@ -18007,6 +18051,12 @@ export default function CommonViewPage() {
                                 }}
                                 style={cell.meetingId ? { cursor: "pointer" } : undefined}
                               >
+                                {(isAdmin || isManager) && cell.canApproveLeave && cell.entryId ? (
+                                  <button type="button" className="btn-outline" disabled={approvingLeave !== null}
+                                    onClick={() => void approveSpecialLeave(cell.entryId!)}>
+                                    Mirato
+                                  </button>
+                                ) : null}
                                 {!cell.placeholder && canDeleteCommon && cell.entryId ? (
                                   <button
                                     type="button"
@@ -18302,8 +18352,9 @@ export default function CommonViewPage() {
                   const nextType = e.target.value as any
                   setFormType(nextType)
                   setFormError("")
-                  if (nextType !== "leave" && formPerson === ALL_USERS_VALUE) {
-                    setFormPerson("")
+                  if (nextType !== "leave") {
+                    setFormLeaveType("")
+                    if (formPerson === ALL_USERS_VALUE) setFormPerson("")
                   }
                 }}
                 required
@@ -18317,6 +18368,27 @@ export default function CommonViewPage() {
                   <option value="feedback">Ankese/Kerkese/Propozim</option>
             </select>
           </div>
+                  {formType === "leave" && (
+                    <div className="form-row">
+                      <label htmlFor="cv-leave-type">Lloji i pushimit</label>
+                      <select
+                        id="cv-leave-type"
+                        className="input"
+                        value={formLeaveType}
+                        onChange={(event) => {
+                          const leaveType = event.target.value as SpecialLeaveType | ""
+                          setFormLeaveType(leaveType)
+                          setFormError("")
+                          if (leaveType && formPerson === ALL_USERS_VALUE) setFormPerson("")
+                        }}
+                      >
+                        <option value="">Pushim vjetor</option>
+                        {Object.entries(specialLeaveLabels).map(([value, label]) => (
+                          <option key={value} value={value}>{label}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                   {!formIsHoliday && (
                   <div className="form-row">
                     <label htmlFor="cv-person">Person</label>
@@ -18331,7 +18403,7 @@ export default function CommonViewPage() {
                       required
                     >
                       <option value="">--</option>
-                      {formType === "leave" ? (
+                      {formType === "leave" && !formLeaveType ? (
                         <option value={ALL_USERS_VALUE}>{ALL_USERS_LABEL}</option>
                       ) : null}
                       {users.map((u) => (

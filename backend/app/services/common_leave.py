@@ -3,11 +3,51 @@ from __future__ import annotations
 import re
 from datetime import date
 
+from sqlalchemy import func, select
+
 from app.models.common_entry import CommonEntry
-from app.models.enums import CommonCategory
+from app.models.enums import CommonApprovalStatus, CommonCategory, SpecialLeaveType
+from app.models.user import User
 
 
 LEAVE_CATEGORIES = (CommonCategory.annual_leave, CommonCategory.px_holiday)
+SPECIAL_LEAVE_TITLE = "Pushime të posaçme"
+SPECIAL_LEAVE_LABELS = {
+    SpecialLeaveType.sick_leave: "Pushim mjekësor",
+    SpecialLeaveType.unpaid_leave: "Pushim pa pagesë",
+    SpecialLeaveType.maternity_leave: "Pushim i lehonisë",
+    SpecialLeaveType.paternity_leave: "Pushim i atësisë",
+    SpecialLeaveType.marriage_leave: "Pushim martese",
+    SpecialLeaveType.bereavement_leave: "Rast vdekje",
+}
+
+
+def special_leave_rows(items, day: date) -> list[tuple[str, str]]:
+    iso = day.isoformat()
+    return list(dict.fromkeys(
+        (str(row.get("person") or ""), row["leaveLabel"])
+        for row in items.get("leave") or []
+        if row.get("leaveLabel") and str(row.get("startDate") or "") <= iso <= str(row.get("endDate") or "")
+    ))
+
+
+async def special_leave_roster(db, day: date) -> list[tuple[str, str]]:
+    rows = await db.execute(
+        select(CommonEntry, User.full_name)
+        .join(User, User.id == func.coalesce(CommonEntry.assigned_to_user_id, CommonEntry.created_by_user_id))
+        .where(CommonEntry.leave_type.is_not(None), CommonEntry.entry_date <= day,
+               CommonEntry.approval_status == CommonApprovalStatus.approved)
+        .order_by(User.full_name, CommonEntry.leave_type)
+    )
+    roster = {}
+    for entry, person in rows:
+        try:
+            start, end, *_ = parse_common_view_annual_leave(entry)
+        except ValueError:
+            continue
+        if start <= day <= end and (label := SPECIAL_LEAVE_LABELS.get(entry.leave_type)):
+            roster[(person, label)] = None
+    return list(roster)
 
 
 def parse_common_view_entry_day(entry: CommonEntry) -> date:

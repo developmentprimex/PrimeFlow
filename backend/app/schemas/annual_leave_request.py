@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.models.enums import CommonApprovalStatus
+from app.models.enums import CommonApprovalStatus, SpecialLeaveType
 
 
 class AnnualLeavePeriod(BaseModel):
@@ -16,6 +16,7 @@ class AnnualLeavePeriod(BaseModel):
     start_time: time | None = None
     end_time: time | None = None
     return_date: date | None = None
+    leave_type: SpecialLeaveType | None = None
 
 
 class AnnualLeaveCreate(AnnualLeavePeriod):
@@ -104,6 +105,7 @@ class LeaveBalance(BaseModel):
     block_year: int
     compensated_hours: float = 0
     unpaid_hours: float = 0
+    special_leave_days: dict[SpecialLeaveType, float] = Field(default_factory=dict)
 
 
 class StaffBalance(BaseModel):

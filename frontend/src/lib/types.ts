@@ -756,6 +756,7 @@ export interface TaskTemplate {
 }
 
 export interface CommonEntry {
+  leave_type?: import("./special-leave").SpecialLeaveType | null
   id: string
   category: CommonCategory
   title: string
@@ -1125,6 +1126,7 @@ export interface DailyRealizationPerson {
 }
 
 export interface DailyRealizationLive {
+  special_leave?: { user_id: string; user_name: string; labels: string[] }[]
   can_confirm_tasks?: boolean
   day: string
   department_id: string

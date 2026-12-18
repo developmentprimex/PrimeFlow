@@ -26,5 +26,6 @@ export function combineDailyRealization(reports: DailyRealizationLive[]): DailyR
     live: reports.some((report) => report.live),
     last_updated: reports.map((report) => report.last_updated).sort()[0],
     metrics, people: reports.flatMap((report) => report.people),
+    special_leave: reports.flatMap((report) => report.special_leave ?? []),
   }
 }

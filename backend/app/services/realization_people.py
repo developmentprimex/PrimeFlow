@@ -13,7 +13,7 @@ from app.models.common_entry import CommonEntry
 from app.models.enums import CommonCategory
 from app.models.user import User
 from app.services.common_leave import (
-    LEAVE_CATEGORIES,
+    LEAVE_CATEGORIES, SPECIAL_LEAVE_LABELS,
     is_common_view_full_day_absence,
     parse_common_view_annual_leave,
     parse_common_view_entry_day,
@@ -29,6 +29,7 @@ class CommonLeaveCoverage:
     full_day_absence_days: frozenset[date] = frozenset()
     delay_days: frozenset[date] = frozenset()
     delay_entry_ids: tuple[uuid.UUID, ...] = ()
+    leave_labels: tuple[str, ...] = ()
 
 
 def is_realization_excluded_user(user: User) -> bool:
@@ -108,6 +109,7 @@ def build_common_leave_coverage(
     """Mirror Common View PV/FEST ranges for full-day realization exclusions."""
     days_by_user: dict[uuid.UUID, set[date]] = defaultdict(set)
     entries_by_user: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
+    labels_by_user: dict[uuid.UUID, set[str]] = defaultdict(set)
     for entry in entries:
         leave_start, leave_end, full_day, _, _, _, is_all_users = (
             parse_common_view_annual_leave(entry)
@@ -128,10 +130,13 @@ def build_common_leave_coverage(
         for user_id in impacted_users:
             days_by_user[user_id].update(covered_days)
             entries_by_user[user_id].add(entry.id)
+            if label := SPECIAL_LEAVE_LABELS.get(getattr(entry, "leave_type", None)):
+                labels_by_user[user_id].add(label)
     return {
         user_id: CommonLeaveCoverage(
             days=frozenset(days),
             entry_ids=tuple(sorted(entries_by_user[user_id], key=str)),
+            leave_labels=tuple(sorted(labels_by_user[user_id])),
         )
         for user_id, days in days_by_user.items()
     }
@@ -215,6 +220,7 @@ async def load_active_users_and_common_leave(
             full_day_absence_days=frozenset(full_day_absence_days_by_user.get(user_id, set())),
             delay_days=frozenset(delay_days_by_user.get(user_id, set())),
             delay_entry_ids=tuple(sorted(delay_entries_by_user.get(user_id, set()), key=str)),
+            leave_labels=current.leave_labels,
         )
     return active_users, coverage
 

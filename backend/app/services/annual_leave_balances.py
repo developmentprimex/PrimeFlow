@@ -15,7 +15,7 @@ from sqlalchemy import select
 from app.config import settings
 from app.models.annual_leave_request import AnnualLeaveBalance, AnnualLeaveRequest, AnnualLeaveSettlement
 from app.models.common_entry import CommonEntry
-from app.models.enums import CommonApprovalStatus, CommonCategory
+from app.models.enums import CommonApprovalStatus, CommonCategory, SpecialLeaveType
 from app.models.user import User
 from app.services.common_leave import LEAVE_CATEGORIES, parse_common_view_annual_leave
 
@@ -318,20 +318,26 @@ async def load_balances(db, ids, *, include_report=False):
         .outerjoin(AnnualLeaveBalance, AnnualLeaveBalance.user_id == User.id)
         .where(User.id.in_(ids))
     )).all()
-    if not any(start or item for _, start, item in balances):
+    if not balances:
         return {}
     entries = await db.scalars(select(CommonEntry).where(
         CommonEntry.category.in_(LEAVE_CATEGORIES),
         CommonEntry.approval_status == CommonApprovalStatus.approved,
     ))
     parsed = []
+    special = defaultdict(lambda: defaultdict(list))
     for entry in entries:
         try:
             period = parse_common_view_annual_leave(entry)
         except ValueError:
             continue
-        parsed.append((entry.assigned_to_user_id or entry.created_by_user_id,
-                       entry.category == CommonCategory.px_holiday, period, entry.id))
+        owner = entry.assigned_to_user_id or entry.created_by_user_id
+        row = (owner, entry.category == CommonCategory.px_holiday, period, entry.id)
+        if entry.leave_type:
+            if owner in ids:
+                special[owner][entry.leave_type].append(row)
+        else:
+            parsed.append(row)
     settlements = {
         (entry_id, settlement.day): settlement
         for entry_id, settlement in await db.execute(
@@ -340,13 +346,14 @@ async def load_balances(db, ids, *, include_report=False):
             .where(AnnualLeaveRequest.requester_user_id.in_(ids), AnnualLeaveRequest.common_entry_id.is_not(None))
         )
     }
-    holidays = {period[0] for _, holiday, period, _ in parsed if holiday}
+    holiday_entries = [row for row in parsed if row[1]]
+    holidays = {period[0] for _, _, period, _ in holiday_entries}
     today = local_today()
     result = {}
     for user_id, user_date, item in balances:
         details = item.report_details if item else None
         start = employment_start(user_date, details)
-        if item is None and start is None:
+        if item is None and start is None and user_id not in special:
             continue
         eligible_from = month_offset(start, ELIGIBILITY_MONTHS) if start else None
         cutoff = item.as_of if item else None
@@ -359,12 +366,26 @@ async def load_balances(db, ids, *, include_report=False):
         used, compensated, unpaid = leave_usage(
             parsed, cutoff or date.min, user_id, eligible_from=eligible_from, settlements=settlements,
         )
+        other_leave = {}
+        for kind in SpecialLeaveType:
+            initial = (details or {}).get(kind.value)
+            try:
+                baseline = Decimal(str(initial).replace(",", ".")) if initial is not None else None
+            except InvalidOperation:
+                baseline = None
+            if baseline is not None and not baseline.is_finite():
+                baseline = None
+            current = special[user_id].get(kind.value, [])
+            added = leave_usage([*current, *holiday_entries], cutoff or date.min, user_id)[0] if current else Decimal(0)
+            if baseline is not None or added:
+                other_leave[kind] = (baseline or Decimal(0)) + added
         result[user_id] = dict(
             as_of=cutoff, days=days, accrued=accrued, eligible_from=eligible_from,
             used=used, remaining=days + accrued - used,
             block_days=booked_block_days(parsed, user_id, today.year, holidays, eligible_from),
             block_year=today.year,
             compensated_hours=compensated / 60, unpaid_hours=unpaid / 60,
+            special_leave_days=other_leave,
         )
         if include_report:
             result[user_id]["report_details"] = details

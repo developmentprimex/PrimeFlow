@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from app.services.report_attendance import filter_export_tasks, filter_export_rows, load_report_attendance
+from app.services.common_leave import SPECIAL_LEAVE_LABELS
 from app.config import settings
 from app.services.task_pause import PAUSED_ROW_LABEL, TASK_PAUSE_BACKGROUND, TASK_PAUSE_FOREGROUND, TASK_PAUSE_LABEL, pause_until_on_day, task_title_with_pause
 from zoneinfo import ZoneInfo
@@ -6392,6 +6393,8 @@ async def export_common_xlsx(
                 else _format_excel_date(start_date)
             )
             leave_text = f"{_initials(person_label)} {time_label}{range_label}".strip()
+            if label := SPECIAL_LEAVE_LABELS.get(entry.leave_type):
+                leave_text = f"{leave_text} · {label}"
             for day in week_dates:
                 if start_date <= day <= end_date:
                     add_for_day(day.isoformat(), "leave", leave_text)

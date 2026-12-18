@@ -179,6 +179,15 @@ class CommonCategory(str, enum.Enum):
     proposals = "Proposals"
 
 
+class SpecialLeaveType(str, enum.Enum):
+    sick_leave = "sick_leave"
+    unpaid_leave = "unpaid_leave"
+    maternity_leave = "maternity_leave"
+    paternity_leave = "paternity_leave"
+    marriage_leave = "marriage_leave"
+    bereavement_leave = "bereavement_leave"
+
+
 class CommonApprovalStatus(str, enum.Enum):
     pending = "pending"
     approved = "approved"

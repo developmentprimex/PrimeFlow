@@ -499,6 +499,7 @@ async def _load_pv_fest_blocks_for_snapshot(
     week_end: date,
 ) -> list[dict]:
     from app.api.routers.common_entries import load_px_holiday_blocks
+    from app.services.common_leave import SPECIAL_LEAVE_LABELS
 
     users_in_department = (
         await db.execute(select(User.id).where(User.work_staff_filter()).where(User.department_id == department_id, User.is_active == True))
@@ -530,7 +531,8 @@ async def _load_pv_fest_blocks_for_snapshot(
                 "full_day": full_day,
                 "start_time": start_time,
                 "end_time": end_time,
-                "note": note,
+                "note": " · ".join(filter(None, (SPECIAL_LEAVE_LABELS.get(entry.leave_type), note))) or None,
+                "leave_type": entry.leave_type,
             }
         )
     blocks.extend(block.model_dump() for block in await load_px_holiday_blocks(

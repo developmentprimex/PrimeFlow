@@ -1113,6 +1113,7 @@ async def collect_weekly_evidence(
                 "user_id": str(user.id),
                 "user_name": user.full_name,
                 "reason": availability_statuses[user.id],
+                "leave_labels": list(common_leave[user.id].leave_labels) if user.id in common_leave else [],
                 "common_entry_ids": [
                     str(entry_id) for entry_id in common_leave[user.id].entry_ids
                 ] if user.id in common_leave else [],

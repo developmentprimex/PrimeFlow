@@ -377,6 +377,9 @@ export function DailyRealizationView() {
   {loading&&<p role="status" className="py-3 text-center text-sm text-slate-500">{data ? "Duke përditësuar departamentet; përmbledhja mund të jetë ende e pjesshme…" : "Duke ngarkuar..."}</p>}
   {!loading&&failedDepartments>0&&<p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">{failedDepartments} departamente nuk u ngarkuan. Përmbledhja përfshin vetëm departamentet e ngarkuara. Rifresko për të provuar përsëri.</p>}
   {metrics&&<><RealizationPlanSummary metrics={metrics}/><RealizationQuantitySummary metrics={metrics}/></>}
+  {data?.special_leave?.filter(person => !personId || person.user_id === personId).map(person => (
+    <p key={person.user_id} className="text-sm">{person.user_name} · {person.labels.join(" · ")}</p>
+  ))}
   {selected&&<Card className="gap-3 rounded-md py-3"><CardHeader className="px-4 py-0"><CardTitle className="text-sm">Koment ditor · {selected.user_name}</CardTitle></CardHeader><CardContent className="px-4"><RealizationDailyPersonComment periodId={periodId} userId={selected.user_id} userName={selected.user_name} day={day}/></CardContent></Card>}
    {!personId&&<DailyStaffTable canConfirm={Boolean(data?.can_confirm_tasks)} day={day} people={filteredPeople} filterPeople={people} departments={departments} departmentId={departmentId} personFilter={personFilter} onDepartmentFilter={id=>{setDepartmentId(id);setPersonFilter("ALL");setPersonId("");setAdjustmentTask(null);setTimelineTask(null);clear()}} onPersonFilter={id=>{setPersonFilter(id);setPersonId("");clear()}} periodIds={periodIds} results={dailyResults} sort={sort} onSort={setSort} onSelect={id=>{setPersonId(id);clear()}} reviewVersion={reviewVersion} onReviewSaved={()=>{setReviewVersion(value=>value+1);return load(true)}} onPrepareResult={prepareDailyResult}/>}
 

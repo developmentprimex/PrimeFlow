@@ -303,7 +303,7 @@ async def build_development_m1(db, user, *, checklist_items=None):
                     "id": row["id"],
                     "title": "Të gjithë" if row.get("isAllUsers") else row["person"],
                     "detail": row.get("note") or "",
-                    "labels": list(filter(None, (bucket, hours))),
+                    "labels": list(filter(None, (row.get("leaveLabel") or bucket, hours))),
                     "color": color,
                     "border": border,
                 })

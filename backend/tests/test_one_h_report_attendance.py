@@ -115,3 +115,14 @@ def test_shared_legacy_owner_label_keeps_present_person():
     assert report.task_count == 1
     assert report.sections[0].employees[0].name == "RA"
     assert [row.person for row in report.ga_task_summary] == ["RA"]
+
+
+def test_special_leave_is_named_in_the_report():
+    data = payload("leave", {
+        "startDate": DAY.isoformat(), "endDate": DAY.isoformat(), "userId": "ef", "fullDay": True,
+        "person": "Example Person", "leaveLabel": "Pushim mjekësor",
+    })
+    report = build_report_document(data, DAY, "10:00")
+    assert report.special_leave == ["Example Person · Pushim mjekësor"]
+    assert report.special_leave[0] in render_plain_text(report)
+    assert report.special_leave[0] in render_html(report)

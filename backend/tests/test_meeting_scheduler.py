@@ -14,6 +14,8 @@ from app.api.routers.meeting_scheduler import calendar_items
 from app.integrations.microsoft import SCOPES, microsoft_account_email
 from app.schemas.meeting_scheduler import MeetingScheduleRequestCreate, MeetingSchedulingStandardCreate
 from app.models.meeting import Meeting
+from app.models.common_entry import CommonEntry
+from app.models.enums import CommonApprovalStatus, CommonCategory
 from app.schemas.meeting_scheduler import MeetingScheduleValidationIn
 from app.services.meeting_scheduler import (
     meeting_occurrence_window,
@@ -39,12 +41,15 @@ class _Result:
 
 
 class _ValidationDb:
-    def __init__(self, results):
+    def __init__(self, results, common_entries=()):
         self.results = iter(results)
+        self.common_entries = common_entries
         self.statements = []
 
     async def execute(self, _statement):
         self.statements.append(str(_statement))
+        if _statement.column_descriptions[0].get("entity") is CommonEntry:
+            return _Result(list(self.common_entries))
         return _Result(next(self.results))
 
 
@@ -61,6 +66,23 @@ def _base_payload(**overrides):
     }
     values.update(overrides)
     return values
+
+
+def test_special_leave_is_shown_as_an_advisory_conflict():
+    start = (datetime.now(timezone.utc) + timedelta(days=10)).replace(hour=6, minute=0, second=0, microsecond=0)
+    payload = MeetingScheduleValidationIn(**_base_payload(starts_at=start, ends_at=start + timedelta(minutes=30)))
+    participant_id = payload.participant_ids[0]
+    day = start.astimezone(ZoneInfo("Europe/Budapest")).date()
+    leave = CommonEntry(
+        category=CommonCategory.annual_leave, leave_type="sick_leave", assigned_to_user_id=participant_id,
+        entry_date=day, description=f"Date: {day} (Full day)", approval_status=CommonApprovalStatus.approved,
+    )
+    db = _ValidationDb([[SimpleNamespace(id=participant_id, is_active=True)], [], [], [], []], [leave])
+    result = asyncio.run(validate_meeting_schedule(db, payload))
+    assert result.can_create
+    assert [(conflict.title, conflict.participant_ids) for conflict in result.conflicts] == [
+        ("Pushim mjekësor", [participant_id]),
+    ]
 
 
 def test_calendar_linked_meeting_inherits_block_category_outside_date_range() -> None:

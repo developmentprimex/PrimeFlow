@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useAuth } from "@/lib/auth"
+import { specialLeaveLabels, type SpecialLeaveType } from "@/lib/special-leave"
 
 export type Balance = {
   as_of: string | null
@@ -21,6 +22,7 @@ export type Balance = {
   block_year: number
   compensated_hours: number
   unpaid_hours: number
+  special_leave_days: Partial<Record<SpecialLeaveType, number>>
 }
 type ReportValue = string | number | boolean | null
 type StaffReportBalance = Balance & { report_details: Record<string, ReportValue> | null }
@@ -47,12 +49,7 @@ const reportColumns = [
   { key: "calculation_days", title: "Ditë për llogaritje" },
   { key: "used_leave_days", title: "Ditë të shfrytëzuara PV" },
   { key: "used_overtime_days", title: "Ditë të shfrytëzuara orë" },
-  { key: "sick_leave", title: "Pushim mjekësor" },
-  { key: "unpaid_leave", title: "Pushim pa pagesë" },
-  { key: "maternity_leave", title: "Pushim i lehonisë" },
-  { key: "paternity_leave", title: "Pushim i atësisë" },
-  { key: "marriage_leave", title: "Pushim martese" },
-  { key: "bereavement_leave", title: "Rast vdekje" },
+  ...Object.entries(specialLeaveLabels).map(([key, title]) => ({ key, title, kind: undefined })),
   { key: "verbal_written_warning", title: "Vërejtje me gojë / me shkrim", kind: "text" },
   { key: "verbal_warning", title: "Vërejtje me gojë", kind: "text" },
 ]
@@ -72,11 +69,6 @@ export function PersonalBalance({ balance }: { balance: Balance | null }) {
         <p className="font-semibold">Pushim i mbetur · {format(balance.remaining)} ditë</p>
         {balance.as_of && <p>Bilanci më {date(balance.as_of)} · {format(balance.days)} ditë</p>}
         <p>PV i shtuar {balance.as_of ? "pas raportit" : "nga fillimi i punës"} · {format(balance.accrued)} ditë</p>
-        <p>PV të zbritura · {format(balance.used)} ditë, përfshirë datat e ardhshme.</p>
-        {!!balance.compensated_hours && <p>Mungesë e kompensuar me orë plus · {format(balance.compensated_hours)} orë</p>}
-        {!!balance.unpaid_hours && <p>Mungesë pa pagesë · {format(balance.unpaid_hours)} orë</p>}
-        {balance.eligible_from && <p>Zbritja nga PV-ja fillon më {date(balance.eligible_from)}.</p>}
-        <p>Blloku i {balance.block_year} · {balance.block_days}/10 ditë pune radhazi. Fundjavat dhe festat nuk numërohen.</p>
       </> : "Bilanci shfaqet kur regjistrohet data e fillimit të punës ose importohet kartela."}
     </div>
   )
@@ -231,7 +223,9 @@ export function StaffBalances({ staff, reload }: { staff: Employee[]; reload: ()
                             {employment_start_date ? date(employment_start_date) : "Vendos datën"}
                           </Button>
                         ) : formatReportValue(employment_start_date, kind)
-                      ) : balance && formatReportValue(balance.report_details?.[key], kind)}
+                      ) : balance && formatReportValue(
+                        balance.special_leave_days?.[key as SpecialLeaveType] ?? balance.report_details?.[key], kind,
+                      )}
                     </TableCell>
                   ))}
                   <TableCell className="text-right">{balance?.as_of && format(balance.days)}</TableCell>

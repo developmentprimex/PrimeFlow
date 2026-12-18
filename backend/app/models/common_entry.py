@@ -23,6 +23,7 @@ class CommonEntry(Base):
     )
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     description: Mapped[str | None] = mapped_column(String(8000))
+    leave_type: Mapped[str | None] = mapped_column(String(32))
     entry_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
     calendar_event_id: Mapped[str | None] = mapped_column(Text, nullable=True)
 

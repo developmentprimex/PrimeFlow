@@ -65,7 +65,7 @@ def _leave_rows(buckets, day, team):
         yield {
             "id": f"{row['id']}:{date_key}",
             "title": "Të gjithë" if row.get("isAllUsers") else row["person"],
-            "detail": row.get("note") or "",
+            "detail": " · ".join(filter(None, (row.get("leaveLabel"), row.get("note")))),
             "labels": list(filter(None, (day.strftime("%d.%m.%Y"), hours))),
             "color": "#E9F9EF", "border": "#22C55E",
         }

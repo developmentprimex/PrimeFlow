@@ -27,6 +27,7 @@ from app.services.compact_report_questions import (
 )
 from app.config import settings
 from app.services.email_recipients import is_blocked_recipient
+from app.services.common_leave import SPECIAL_LEAVE_TITLE, special_leave_rows
 from app.services.one_h_ga_summary import GaTaskCounts, build_ga_summary, summary_html, summary_text, TITLE as GA_SUMMARY_TITLE
 from app.services.px_note_email import EMAIL_NOTE_ICON, draw_email_note_icon, email_note_html, email_note_kind, email_note_lines, format_email_note_docx, is_email_note_content
 from app.services.morning_task_follow_up import (
@@ -316,6 +317,7 @@ class ReportDocument(BaseModel):
     reminders: list[ReportReminderQuestion] = Field(default_factory=list)
     undiscussed_notes: list[ReportUndiscussedNote] = Field(default_factory=list)
     ga_task_summary: list[GaTaskCounts] = Field(default_factory=list)
+    special_leave: list[str] = Field(default_factory=list)
     truncated: bool = False
     strike_interval: str | None = None
     done_total: int | None = None
@@ -388,7 +390,7 @@ def notes_only_document(document: ReportDocument) -> ReportDocument:
     """Create a preview/download copy; never mutate the full email document."""
     return document.model_copy(update={
         "sections": [], "board_reminders": [], "reminders": [],
-        "ga_task_summary": [], "strike_interval": None, "done_total": None,
+        "ga_task_summary": [], "special_leave": [], "strike_interval": None, "done_total": None,
         "slot_strike_total": None, "cumulative_strike_total": None, "notes_only": True,
         "staff_discord_interval": None, "staff_discord_messages": [], "staff_discord_file_sources": {},
         "staff_discord_split_replies": False,
@@ -994,6 +996,7 @@ def build_report_document(
         report_slot=slot,
         generated_at=datetime.now(report_timezone()),
         source_generated_at=source_generated,
+        special_leave=[f"{person} · {label}" for person, label in special_leave_rows(data.get("items") or {}, report_day)],
         recipients=recipients or {"to": [], "cc": [], "bcc": []},
         strike_interval=(f"{strike_start:%H:%M}–{completion_window_end:%H:%M}"
                          if strike_start and completion_window_end else None),
@@ -1058,6 +1061,8 @@ def render_plain_text(document: ReportDocument) -> str:
         blocks.append("\n".join(reminder_lines))
     if document.ga_task_summary:
         blocks.append(GA_SUMMARY_TITLE + "\n" + summary_text(document.ga_task_summary))
+    if document.special_leave:
+        blocks.append("\n".join([SPECIAL_LEAVE_TITLE, *document.special_leave]))
     if document.undiscussed_notes:
         note_lines = [UNDISCUSSED_NOTES_SECTION_TITLE, "NR | NOTE | KUSH | DATA"]
         for index, note in enumerate(document.undiscussed_notes, 1):
@@ -1474,6 +1479,10 @@ def render_html(
         body_chunks.append(reminder_column(REMINDER_SECTION_TITLE, document.reminders, show_extra=False))
 
     body_chunks.append(summary_html(document.ga_task_summary))
+    if document.special_leave:
+        body_chunks.append(f"<h3>{SPECIAL_LEAVE_TITLE}</h3><ul>" + "".join(
+            f"<li>{html.escape(line)}</li>" for line in document.special_leave
+        ) + "</ul>")
     if document.undiscussed_notes:
         body_chunks.append(section_title_block(UNDISCUSSED_NOTES_SECTION_TITLE))
         body_chunks.append(undiscussed_notes_table(document.undiscussed_notes))
@@ -1834,6 +1843,10 @@ def render_docx(document: ReportDocument) -> bytes:
         run = summary_cell.paragraphs[0].add_run(summary_text(document.ga_task_summary))
         run.font.size = Pt(9)
         run.bold = True
+    if document.special_leave:
+        doc.add_heading(SPECIAL_LEAVE_TITLE, level=2)
+        for line in document.special_leave:
+            doc.add_paragraph(line)
     for section in document.display_sections:
         doc.add_paragraph()
         section_cell = doc.add_table(rows=1, cols=1).cell(0, 0)
@@ -1989,6 +2002,7 @@ def render_png(document: ReportDocument) -> bytes:
         + sum(1 + max(map(len, row)) for row in discord_rows)
         + (4 if discord_rows else 0)
         + (4 + len(textwrap.wrap(summary_text(document.ga_task_summary), 105)) if document.ga_task_summary else 0)
+        + (2 + len(document.special_leave) if document.special_leave else 0)
         + len(document.sections) * 3
         + sum(
             2 + len(textwrap.wrap(question.text, 90)) + len(textwrap.wrap(question.guidance or "", 95))
@@ -2199,6 +2213,12 @@ def render_png(document: ReportDocument) -> bytes:
         for index, line in enumerate(lines):
             draw.text((margin + 10, y + 10 + index * 28), line, fill="#0f172a", font=font)
         y += row_height + 18
+    if document.special_leave:
+        draw.text((margin + 8, y), SPECIAL_LEAVE_TITLE, fill="#0f172a", font=bold)
+        y += 36
+        for line in document.special_leave:
+            draw.text((margin + 8, y), line, fill="#0f172a", font=font)
+            y += 28
     for section in document.display_sections:
         draw.rectangle((margin, y, width - margin, y + 48), fill="#eef2ff")
         draw.rectangle((margin, y, margin + 7, y + 48), fill="#2563eb")

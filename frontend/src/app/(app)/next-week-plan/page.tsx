@@ -137,6 +137,7 @@ type NoteTaskInfo = {
 }
 
 type CommonLeaveItem = {
+  leaveLabel?: string | null
   entryId?: string
   person: string
   startDate: string
@@ -2206,9 +2207,9 @@ export default function NextWeekPlanPage() {
     }
     const pvAssignees = taskAssigneeIds.flatMap((id) => {
       const leave = taskPvByAssigneeId.get(id)
-      return leave ? [`${taskAssigneeLabel(users.find((person) => person.id === id), id)} is in PV until ${formatISODateDMY(leave.endDate)}`] : []
+      return leave ? [`${taskAssigneeLabel(users.find((person) => person.id === id), id)} · ${leave.leaveLabel || "PV"} deri më ${formatISODateDMY(leave.endDate)}`] : []
     })
-    if (pvAssignees.length) toast.warning("Selected assignee is in PV", { description: pvAssignees.join(" · ") })
+    if (pvAssignees.length) toast.warning("Punonjësi i zgjedhur është në pushim", { description: pvAssignees.join(" · ") })
     const primaryDepartmentId = effectiveDepartments[0]
     setCreatingTask(true)
     try {
@@ -2579,7 +2580,7 @@ export default function NextWeekPlanPage() {
       userId && taskPvAssigneeIds.has(userId) ? (
         <span
           className="ml-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-red-600 text-[9px] font-bold leading-none text-white"
-          title={`PV until ${formatISODateDMY(taskPvByAssigneeId.get(userId)?.endDate)}`}
+          title={`${taskPvByAssigneeId.get(userId)?.leaveLabel || "PV"} deri më ${formatISODateDMY(taskPvByAssigneeId.get(userId)?.endDate)}`}
         >
           PV
         </span>

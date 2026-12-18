@@ -91,6 +91,12 @@ export function WeeklyRealizationTable({ reports, personId, onSelect, loading, o
     .filter(({ person }) => personId === "ALL" || person.user_id === personId)
     .filter(({ person }) => hasWeeklyActivity(person))
     .sort((a, b) => compareDepartments({ name: a.report.department_name }, { name: b.report.department_name }) || compareWeeklyPlannerUsers(a.person, b.person, plannerOrderByUserId))
+  const specialLeave = reports.flatMap((report) => {
+    const excluded = report.department_result?.facts_json.excluded_people as
+      | { user_id: string; user_name: string; leave_labels?: string[] }[]
+      | undefined
+    return (excluded ?? []).filter(person => person.leave_labels?.length && (personId === "ALL" || personId === person.user_id))
+  })
 
   const total = rows.reduce((sum, { person }) => {
     const value = weeklyMetrics(person)
@@ -133,6 +139,9 @@ export function WeeklyRealizationTable({ reports, personId, onSelect, loading, o
   const percentCell = (percent: number) => <><p className={cn(metricHeadline, "justify-center text-base font-bold tabular-nums", percent >= 100 ? "text-emerald-700" : percent >= 50 ? "text-amber-700" : "text-rose-700")}>{percent}%</p><div className="mx-auto mt-1 h-1.5 w-16 overflow-hidden rounded-full bg-slate-200"><div className={cn("h-full rounded-full", percent >= 100 ? "bg-emerald-500" : percent >= 50 ? "bg-amber-500" : "bg-rose-500")} style={{ width: `${percent}%` }} /></div></>
 
   return <>
+    {specialLeave.map(person => (
+      <p key={person.user_id} className="text-sm">{person.user_name} · {person.leave_labels?.join(" · ")}</p>
+    ))}
     <RealizationPlanSummary metrics={{
       original_planned_count: total.planned,
       total_completed_today_count: total.completed,

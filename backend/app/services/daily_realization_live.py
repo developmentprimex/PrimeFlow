@@ -744,5 +744,9 @@ async def build_live_daily_realization(
         "baseline_available": baseline is not None, "historical_estimate": False,
         "live": day == datetime.now(ZoneInfo(settings.REALIZATION_TIMEZONE)).date(),
         "last_updated": datetime.now(timezone.utc).isoformat(),
+        "special_leave": [
+            {"user_id": str(user.id), "user_name": user.full_name or user.username, "labels": common_leave[user.id].leave_labels}
+            for user in department_users if user.id in common_leave and common_leave[user.id].leave_labels
+        ],
         "metrics": department_metrics, "people": people,
     }

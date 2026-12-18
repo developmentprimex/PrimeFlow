@@ -48,6 +48,7 @@ from app.services.one_h_slots import effective_slot_date
 from app.services.note_markup import parse_marked_note_content
 from app.services.personal_task_owner import PERSONAL_OWNER_PREFIX
 from app.services.report_attendance import load_report_attendance
+from app.services.common_leave import special_leave_roster
 from app.services.task_date_window import common_view_task_date_window_filter
 from app.services.task_marker import current_effective_marker_date, one_h_marker_label, visible_one_h_marker_comment
 from app.services.task_marker_comment_title import update_comment_in_title
@@ -419,6 +420,7 @@ async def build_report(db: AsyncSession, day: date) -> dict:
         "checked_at": now.isoformat(), "timezone": str(now.tzinfo), "discord_source": source,
         "comments_available": comments_available, "deadlines": DEADLINES,
         "rows": checked,
+        "special_leave": [{"person": person, "label": label} for person, label in await special_leave_roster(db, day)],
         "reporting_differences": await _format_reporting_differences(db, differences),
         "missing_slot_date": slot_day.isoformat(),
         "missing_slots": await _missing_slot_tasks(db, day, slot_day),

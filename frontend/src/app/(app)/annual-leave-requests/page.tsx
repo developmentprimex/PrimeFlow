@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react"
 import { toast } from "sonner"
+import { specialLeaveLabels, type SpecialLeaveType } from "@/lib/special-leave"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -32,6 +33,7 @@ type LeaveRequest = {
   requester_name: string
   reviewer_name: string
   department_name: string
+  leave_type: SpecialLeaveType | null
   start_date: string
   end_date: string
   start_time: string | null
@@ -196,6 +198,7 @@ function RequestList({
           >
             <span className="min-w-0">
               <span className="block text-sm font-medium">PV-{request.number} · {request.requester_name}</span>
+              <span className="block text-sm">{request.leave_type ? specialLeaveLabels[request.leave_type] : "Pushim vjetor"}</span>
               <span className="block text-sm text-muted-foreground">{formatPeriod(request)}</span>
             </span>
             <Badge variant="outline" className={statusStyles[request.status]}>{statusLabels[request.status]}</Badge>
@@ -211,6 +214,7 @@ export default function AnnualLeaveRequestsPage() {
   const [inbox, setInbox] = useState<Inbox | null>(null)
   const [loadError, setLoadError] = useState("")
   const [duration, setDuration] = useState("full-day")
+  const [leaveType, setLeaveType] = useState<SpecialLeaveType | "annual" | "">("")
   const [startDate, setStartDate] = useState("")
   const [endDate, setEndDate] = useState("")
   const [submitting, setSubmitting] = useState(false)
@@ -238,7 +242,7 @@ export default function AnnualLeaveRequestsPage() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!inbox || inbox.submission_block || submitting) return
+    if (!inbox || inbox.submission_block || submitting || !leaveType) return
     const form = event.currentTarget
     const fields = new FormData(form)
     const withHours = duration === "hours"
@@ -249,6 +253,7 @@ export default function AnnualLeaveRequestsPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          leave_type: leaveType === "annual" ? null : leaveType,
           start_date: firstDate,
           end_date: withHours ? firstDate : fields.get("end_date") || firstDate,
           start_time: withHours ? fields.get("start_time") : null,
@@ -264,6 +269,7 @@ export default function AnnualLeaveRequestsPage() {
       setStartDate("")
       setEndDate("")
       setDuration("full-day")
+      setLeaveType("")
       toast.success(`Kërkesa PV-${request.number} iu dërgua ${request.reviewer_name} për miratim.`)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Kërkesa nuk u dërgua.")
@@ -331,6 +337,18 @@ export default function AnnualLeaveRequestsPage() {
                     <span>Miratuesi <strong className="text-foreground">{inbox.reviewer_name}</strong></span>
                   </div>
                   <div className="space-y-2">
+                    <Label htmlFor="leave-type">Lloji i pushimit</Label>
+                    <Select required value={leaveType} onValueChange={value => setLeaveType(value as typeof leaveType)}>
+                      <SelectTrigger id="leave-type"><SelectValue placeholder="Zgjidh llojin e pushimit" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="annual">Pushim vjetor</SelectItem>
+                        {Object.entries(specialLeaveLabels).map(([value, label]) => (
+                          <SelectItem key={value} value={value}>{label}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
                     <Label htmlFor="leave-duration">Kohëzgjatja</Label>
                     <Select value={duration} onValueChange={setDuration}>
                       <SelectTrigger id="leave-duration"><SelectValue /></SelectTrigger>
@@ -377,7 +395,7 @@ export default function AnnualLeaveRequestsPage() {
                     <Label htmlFor="leave-note">Shënim <span className="text-muted-foreground">(opsional)</span></Label>
                     <Textarea id="leave-note" name="note" rows={3} maxLength={1000} />
                   </div>
-                  <Button type="submit" disabled={submitting}>
+                  <Button type="submit" disabled={submitting || !leaveType}>
                     {submitting ? "Duke dërguar…" : "Dërgo për miratim"}
                   </Button>
                 </form>
@@ -408,7 +426,9 @@ export default function AnnualLeaveRequestsPage() {
           <DialogContent className="max-h-[90dvh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>PV-{selected.number} · {selected.requester_name}</DialogTitle>
-              <DialogDescription>{selected.department_name} · {formatPeriod(selected)}</DialogDescription>
+              <DialogDescription>
+                {selected.department_name} · {selected.leave_type ? specialLeaveLabels[selected.leave_type] : "Pushim vjetor"} · {formatPeriod(selected)}
+              </DialogDescription>
             </DialogHeader>
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-2 text-sm">
               <dt>Statusi</dt>
@@ -422,7 +442,7 @@ export default function AnnualLeaveRequestsPage() {
                 <><dt>Shënimi i vendimit</dt><dd className="whitespace-pre-wrap break-words">{selected.decision_note}</dd></>
               ) : null}
             </dl>
-            {selected.status === "approved" && (selected.requester_user_id !== user?.id || selected.settlements?.length > 0) && (
+            {selected.status === "approved" && !selected.leave_type && (selected.requester_user_id !== user?.id || selected.settlements?.length > 0) && (
               <LeaveSettlement key={selected.id} request={selected} canEdit={selected.requester_user_id !== user?.id}
                 onSave={settlement => {
                   setSelected({

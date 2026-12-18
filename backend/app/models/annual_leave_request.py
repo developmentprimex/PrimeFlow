@@ -47,6 +47,7 @@ class AnnualLeaveRequest(Base):
     start_time: Mapped[time | None] = mapped_column(Time)
     end_time: Mapped[time | None] = mapped_column(Time)
     return_date: Mapped[date | None] = mapped_column(Date)
+    leave_type: Mapped[str | None] = mapped_column(String(32))
     note: Mapped[str | None] = mapped_column(String(1000))
     status: Mapped[CommonApprovalStatus] = mapped_column(
         ENUM(CommonApprovalStatus, name="common_approval_status", create_type=False),

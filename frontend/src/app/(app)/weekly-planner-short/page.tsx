@@ -8,6 +8,7 @@ import { ChevronRight, RefreshCw } from "lucide-react"
 import { Suspense, useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
 import type { ReactNode } from "react"
 import { toast } from "sonner"
+import { specialLeaveLabels, type SpecialLeaveType } from "@/lib/special-leave"
 import { InternalMeetingCreateDialog } from "@/components/internal-meeting-create-dialog"
 import { PxJavCommentSelect } from "@/components/px-jav-comment-select"
 import { PxJavPlanningEditor } from "@/components/px-jav-planning-editor"
@@ -69,7 +70,7 @@ type CalendarEvent = {
   is_cancelled?: boolean
 }
 type CalendarHoliday = { id: string; category: string; title: string; entry_date: string | null; created_at: string; calendar_synced?: boolean }
-type CalendarLeave = { entry_id: string; user_id: string; start_date: string; end_date: string }
+type CalendarLeave = { entry_id: string; user_id: string; start_date: string; end_date: string; leave_type?: SpecialLeaveType | null }
 type Project = { id: string; status: string; is_active: boolean }
 type PlannedProject = { project_id: string; project_title: string; tasks: { status: string }[] }
 type PlannerUserDay = { am_projects: PlannedProject[]; pm_projects: PlannedProject[] }
@@ -215,7 +216,10 @@ async function primeFlowLeaveFindings(apiFetch: ApiFetch, week: string): Promise
   return [
     ...primeFlowHolidayFindings(entries, week, end),
     ...leave.filter((item) => !pxHolidayIds.has(item.entry_id))
-      .flatMap((item) => calendarFinding(item.entry_id, `PV · ${names.get(item.user_id) || "Punonjës"}`, item.start_date, item.end_date, week, end)),
+      .flatMap((item) => calendarFinding(
+        item.entry_id, `${item.leave_type ? specialLeaveLabels[item.leave_type] : "PV"} · ${names.get(item.user_id) || "Punonjës"}`,
+        item.start_date, item.end_date, week, end,
+      )),
   ].sort((left, right) => left.day.localeCompare(right.day) || left.label.localeCompare(right.label))
 }
 

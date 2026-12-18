@@ -37,6 +37,7 @@ type Report = {
   timezone: string
   discord_source: "live" | "archive" | "unavailable" | "not_needed"
   comments_available: boolean
+  special_leave?: { person: string; label: string }[]
   deadlines: Record<Slot, string>
   rows: Row[]
   reporting_differences?: ReportingDifference[]
@@ -571,6 +572,11 @@ export default function DiscordTaskDeliveriesPage() {
               deadlines={report.deadlines} formatTime={formatTime} commentsAvailable={report.comments_available} saveComment={saveComment} />
           ))}
         </section>
+      )}
+      {!!report?.special_leave?.length && (
+        <ul aria-label="Pushime të posaçme" className="space-y-1 text-sm">
+          {report.special_leave.map(({ person, label }) => <li key={`${person}:${label}`}>{person} · {label}</li>)}
+        </ul>
       )}
       {report && <ReportingDifferences rows={report.reporting_differences ?? []} formatTime={formatTime} />}
       {report && <MissingSlotTable rows={report.missing_slots ?? []} slotDate={report.missing_slot_date} />}

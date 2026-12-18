@@ -95,6 +95,7 @@ def _to_out(
         start_time=request.start_time,
         end_time=request.end_time,
         return_date=request.return_date,
+        leave_type=request.leave_type,
         note=request.note,
         status=request.status,
         decision_note=request.decision_note,
@@ -128,6 +129,7 @@ async def _find_common_leave(db: AsyncSession, request: AnnualLeaveRequest, desc
     return await db.scalar(
         select(CommonEntry).where(
             CommonEntry.category == CommonCategory.annual_leave,
+            CommonEntry.leave_type.is_not_distinct_from(request.leave_type),
             CommonEntry.entry_date == request.start_date,
             func.coalesce(CommonEntry.assigned_to_user_id, CommonEntry.created_by_user_id) == request.requester_user_id,
             CommonEntry.approval_status != CommonApprovalStatus.rejected,
@@ -150,6 +152,7 @@ async def _record_common_leave(db: AsyncSession, request: AnnualLeaveRequest, re
             category=CommonCategory.annual_leave,
             title=requester_name,
             description=description,
+            leave_type=request.leave_type,
             entry_date=request.start_date,
             created_by_user_id=request.reviewer_user_id,
             assigned_to_user_id=request.requester_user_id,
@@ -390,7 +393,8 @@ async def create_request(
         raise HTTPException(409, "Ke tashmë një kërkesë që mbivendoset me këtë periudhë.")
 
     request = AnnualLeaveRequest(
-        **payload.model_dump(exclude={"note"}),
+        **payload.model_dump(exclude={"note", "leave_type"}),
+        leave_type=payload.leave_type.value if payload.leave_type else None,
         note=payload.note or None,
         requester_user_id=user.id,
         reviewer_user_id=assigned_reviewer.id,
@@ -400,7 +404,8 @@ async def create_request(
     await db.flush()
     add_audit_log(
         db=db, actor_user_id=user.id, entity_type="annual_leave_request", entity_id=request.id, action="submitted",
-        after={"reviewer_user_id": str(assigned_reviewer.id), "department_id": str(department.id)},
+        after={"reviewer_user_id": str(assigned_reviewer.id), "department_id": str(department.id),
+               "leave_type": request.leave_type},
     )
     notification = add_notification(
         db=db, user_id=assigned_reviewer.id, type=NotificationType.assignment,
@@ -471,6 +476,8 @@ async def record_settlement(
         raise HTTPException(404, "Kërkesa nuk u gjet.")
     if request.status != CommonApprovalStatus.approved:
         raise HTTPException(409, "Barazimi bëhet pas miratimit.")
+    if request.leave_type is not None:
+        raise HTTPException(409, "Barazimi me orë plus zbatohet për pushimin vjetor.")
     if not request.start_date <= day <= min(request.end_date, local_today()) or day.weekday() >= 5:
         raise HTTPException(422, "Zgjidh një ditë pune të kaluar ose të sotme brenda kërkesës.")
     holiday = await db.scalar(select(CommonEntry.id).where(
