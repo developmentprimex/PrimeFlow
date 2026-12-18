@@ -202,8 +202,7 @@ async function initializeMstChecklistItems(
     })),
   ]
 
-  // Create items in batches - ensure all are created
-  const createPromises = itemsToCreate.map(async (item) => {
+  const createItem = async (item: (typeof itemsToCreate)[number]) => {
     try {
       const res = await apiFetch("/checklist-items", {
         method: "POST",
@@ -220,6 +219,7 @@ async function initializeMstChecklistItems(
           owner: "owner" in item ? item.owner : undefined,
           is_checked: false,
           position: "position" in item ? item.position : undefined,
+          product_order: item.type === "final" ? [] : undefined,
         }),
       })
       if (!res.ok) {
@@ -232,10 +232,13 @@ async function initializeMstChecklistItems(
       console.error(`Failed to create checklist item "${item.title}":`, error)
       return false
     }
-  })
+  }
 
-  // Wait for all items to be created
-  const results = await Promise.all(createPromises)
+  // Insert product rows in template order because each insert updates the table positions.
+  const results: boolean[] = []
+  for (const item of itemsToCreate) {
+    results.push(await createItem(item))
+  }
   const successCount = results.filter(Boolean).length
   const totalCount = itemsToCreate.length
 
@@ -2508,6 +2511,7 @@ export default function PcmProjectPage() {
       const params = new URLSearchParams()
       params.set("checklist_id", checklistId)
       params.set("format", "mst")
+      if (!isMstTemplateEditor) params.set("product_table", "true")
       if (!showMstOriginalColumn) {
         params.set("include_original", "false")
       }
@@ -5540,21 +5544,21 @@ export default function PcmProjectPage() {
       ? (mstTemplateChecklist?.items || []).filter((item) => item.item_type === "CHECKBOX" && item.path && item.title)
       : mstChecklistItems
     const mstOttoRule = !isTtProject && activeMstChecklistItems.find(isMstOttoRule)
+    const needsTemplateOrder =
+      new Set(activeMstChecklistItems.map((item) => item.position)).size !== activeMstChecklistItems.length
 
     const mstChecklistRows = activeMstChecklistItems
-      .map((item, index) => {
+      .map((item) => {
         const key = `${item.path}|${item.title}`
-        const templateRow = templateOrderMap.has(key)
-          ? mstTemplateRows[templateOrderMap.get(key) as number]
-          : null
-        const order = templateOrderMap.has(key)
-          ? (templateOrderMap.get(key) as number)
-          : templateOrderMap.size + (item.position ?? 0)
+        const templateIndex = templateOrderMap.get(key)
+        const templateRow = templateIndex === undefined ? null : mstTemplateRows[templateIndex]
+        const order = needsTemplateOrder
+          ? templateIndex ?? templateOrderMap.size + (item.position ?? 0)
+          : item.position ?? 0
         return {
           key,
           order,
           item,
-          number: String(index + 1),
           path: item.path || "",
           detyrat: item.title || "",
           keywords: item.keyword || "",
@@ -5566,8 +5570,9 @@ export default function PcmProjectPage() {
       })
       .sort((a, b) => {
         if (a.order !== b.order) return a.order - b.order
-        return a.detyrat.localeCompare(b.detyrat)
+        return needsTemplateOrder ? a.detyrat.localeCompare(b.detyrat) : a.item.id.localeCompare(b.item.id)
       })
+      .map((row, index) => ({ ...row, number: String(index + 1) }))
 
     // Initialize checked state from database (moved outside to avoid hook issues)
 
@@ -5699,7 +5704,7 @@ export default function PcmProjectPage() {
       })
     }
 
-    const saveMstChecklistRow = async (row: { key: string; item: ChecklistItem }) => {
+    const saveMstChecklistRow = async (row: (typeof mstChecklistRows)[number]) => {
       const path = editingMstChecklistRow.path.trim()
       const title = editingMstChecklistRow.detyrat.trim()
       if (!path || !stripChecklistInlineStyleTokens(title).trim()) {
@@ -5714,19 +5719,24 @@ export default function PcmProjectPage() {
           toast.error("Invalid position number")
           return
         }
-        position = parsed
+        if (parsed !== Number(row.number)) position = parsed
       }
       setSavingMstChecklistRow(true)
       try {
         const payload = {
-          path,
-          title,
-          keyword: editingMstChecklistRow.keywords.trim() || null,
-          description: editingMstChecklistRow.pershkrimi.trim() || null,
-          category: editingMstChecklistRow.kategoria.trim() || null,
-          ...(showMstOriginalColumn ? { original: editingMstChecklistRow.original.trim() } : {}),
-          owner: editingMstChecklistRow.incl.trim() || "DV, DM",
+          path: editingMstChecklistRow.path === row.path ? undefined : path,
+          title: editingMstChecklistRow.detyrat === row.detyrat ? undefined : title,
+          keyword: editingMstChecklistRow.keywords === row.keywords ? undefined : editingMstChecklistRow.keywords.trim() || null,
+          description: editingMstChecklistRow.pershkrimi === row.pershkrimi ? undefined : editingMstChecklistRow.pershkrimi.trim() || null,
+          category: editingMstChecklistRow.kategoria === row.kategoria ? undefined : editingMstChecklistRow.kategoria.trim() || null,
+          original: showMstOriginalColumn && editingMstChecklistRow.original !== row.original
+            ? editingMstChecklistRow.original.trim()
+            : undefined,
+          owner: editingMstChecklistRow.incl === (row.incl || "DV, DM")
+            ? undefined
+            : editingMstChecklistRow.incl.trim() || "DV, DM",
           position,
+          product_order: mstChecklistRows.map(({ item }) => item.id),
         }
         if (row.item?.id) {
           const res = await apiFetch(`/checklist-items/${row.item.id}`, {
@@ -5775,7 +5785,7 @@ export default function PcmProjectPage() {
 
     const deleteMstChecklistRow = async (row: { key: string; item: ChecklistItem }) => {
       if (!row.item?.id) return
-      const res = await apiFetch(`/checklist-items/${row.item.id}`, { method: "DELETE" })
+      const res = await apiFetch(`/checklist-items/${row.item.id}?product_table=true`, { method: "DELETE" })
       if (!res.ok) {
         toast.error("Failed to delete checklist row")
         return
@@ -5847,6 +5857,7 @@ export default function PcmProjectPage() {
             owner: newMstChecklistRow.incl.trim() || "DV, DM",
             is_checked: false,
             position: position ?? (maxPosition + 1),
+            product_order: mstChecklistRows.map(({ item }) => item.id),
           }),
         })
         if (!res.ok) {
