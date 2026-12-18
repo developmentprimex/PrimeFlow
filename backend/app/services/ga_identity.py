@@ -22,6 +22,11 @@ def ga_username() -> str:
     return (settings.GA_USERNAME or "").strip().casefold()
 
 
+def ga_alias_emails() -> list[str]:
+    """Emails of the GA's other PrimeFlow accounts (e.g. a second Discord login)."""
+    return sorted({item.strip().casefold() for item in (settings.GA_ALIAS_EMAILS or "").split(",") if item.strip()})
+
+
 def is_ga_email(value: str | None) -> bool:
     email = ga_email()
     return bool(email) and (value or "").strip().casefold() == email

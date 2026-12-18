@@ -141,8 +141,9 @@ class Task(Base):
         from app.models.user import User
         from app.models.task_assignee import TaskAssignee
 
-        household = select(User.id).where(~User.work_staff_filter()).correlate(None)
-        staff = select(User.id).where(User.work_staff_filter()).correlate(None)
+        # Company accounts, GA aliases included: their tasks stay company work.
+        household = select(User.id).where(~User.company_account_filter()).correlate(None)
+        staff = select(User.id).where(User.company_account_filter()).correlate(None)
         household_links = select(TaskAssignee.task_id).where(TaskAssignee.user_id.in_(household)).correlate(None)
         staff_links = select(TaskAssignee.task_id).where(TaskAssignee.user_id.in_(staff)).correlate(None)
         household_owned = or_(

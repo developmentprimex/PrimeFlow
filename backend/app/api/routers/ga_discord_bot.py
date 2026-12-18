@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import hmac
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -130,13 +130,18 @@ class ReactionEventIn(BaseModel):
 async def context(db: AsyncSession = Depends(get_db)) -> dict:
     last = await mentions.last_message_at(db)
     tracked_ids, unsynced = await mentions.tracked(db)
+    ga_ids = await mentions.ga_discord_ids(db)
+    window_start = datetime.now(timezone.utc) - timedelta(hours=settings.GA_DISCORD_MENTIONS_BACKFILL_HOURS)
+    if last and settings.DISCORD_GUILD_ID and await mentions.ga_alias_links_since(db, settings.DISCORD_GUILD_ID, window_start):
+        last = None  # a new GA account: read the whole backfill window for its mentions
     return {
         "tracked_message_ids": tracked_ids,
         "reactions_unsynced": unsynced,
         "guild_id": settings.DISCORD_GUILD_ID,
         "staff_channel_id": settings.DISCORD_GA_REPLIES_CHANNEL_ID,
         "archive_checkpoints": await archive.checkpoints(db),
-        "ga_discord_id": await mentions.ga_discord_id(db),
+        "ga_discord_id": ga_ids[0] if ga_ids else None,
+        "ga_discord_ids": ga_ids,
         "last_message_at": last.isoformat() if last else None,
         "backfill_hours": settings.GA_DISCORD_MENTIONS_BACKFILL_HOURS,
     }
@@ -144,10 +149,10 @@ async def context(db: AsyncSession = Depends(get_db)) -> dict:
 
 @router.post("/mentions", dependencies=[Depends(require_mentions_bot)])
 async def store_mentions(payload: MentionBatch, db: AsyncSession = Depends(get_db)) -> dict:
-    ga_id = await mentions.ga_discord_id(db)
+    ga_ids = set(await mentions.ga_discord_ids(db))
     accepted = []
     for message in payload.messages:
-        if message.guild_id != settings.DISCORD_GUILD_ID or message.author_discord_id == ga_id:
+        if message.guild_id != settings.DISCORD_GUILD_ID or message.author_discord_id in ga_ids:
             continue  # other servers and GA's own messages are never stored
         if is_private_channel(message.channel_id, getattr(message, "parent_channel_id", None)):
             continue  # write-only private channel

@@ -1,7 +1,7 @@
 """Read-only Discord bot for GA mentions and the staff channel archive.
 
 What it stores (PrimEx server channels and public threads only, never DMs):
-* messages that @mention the GA,
+* messages that @mention the GA (any of her Discord accounts, see ``ga_discord_ids``),
 * messages that @mention a role the GA has,
 * replies to one of the GA's messages.
 * every message in the configured staff channel and its public threads.
@@ -59,16 +59,17 @@ def readable(channel, me) -> bool:
     return bool(permissions.view_channel and permissions.read_message_history)
 
 
-def mention_reasons(message, ga_id: int, ga_roles: set[int]) -> list[str]:
-    """Why a message concerns the GA (empty list = it does not)."""
+def mention_reasons(message, ga_id: int | set[int], ga_roles: set[int]) -> list[str]:
+    """Why a message concerns the GA (empty list = it does not). ``ga_id``: one or all of her accounts."""
+    ga_ids = {ga_id} if isinstance(ga_id, int) else set(ga_id)
     reasons = []
-    if ga_id in message.raw_mentions:
+    if ga_ids.intersection(message.raw_mentions):
         reasons.append("mention")
     if ga_roles.intersection(message.raw_role_mentions):
         reasons.append("role")
     reference = getattr(message, "reference", None)
     resolved = getattr(reference, "resolved", None) if reference else None
-    if isinstance(resolved, discord.Message) and resolved.author.id == ga_id:
+    if isinstance(resolved, discord.Message) and resolved.author.id in ga_ids:
         reasons.append("reply")
     return reasons
 
@@ -165,6 +166,7 @@ class GaMentionsBot(discord.Client):
             base_url=f"{base}/api/ga-discord-bot", timeout=30, headers={"X-GA-Mentions-Secret": bridge_secret()}
         )
         self.ga_id: int | None = None
+        self.ga_ids: set[int] = set()
         self.ga_roles: set[int] = set()
         self.context_at = 0.0
         self.context: dict = {}
@@ -191,36 +193,43 @@ class GaMentionsBot(discord.Client):
         except (httpx.HTTPError, ValueError) as exc:
             log.warning("PrimeFlow context unavailable: %s", type(exc).__name__)
             return bool(self.context.get("guild_id"))
-        ga_raw = self.context.get("ga_discord_id")
+        ga_raw = [str(item) for item in self.context.get("ga_discord_ids") or [] if item]
+        if not ga_raw and self.context.get("ga_discord_id"):
+            ga_raw = [str(self.context["ga_discord_id"])]
         guild = self.get_guild(int(self.context.get("guild_id") or 0))
         if guild is None:
             log.error("PrimEx server unavailable (is the bot invited?)")
-            self.ga_id = None
+            self.ga_id, self.ga_ids = None, set()
             return False
         self.context_at = time.monotonic()
         if not ga_raw:
             log.warning("GA Discord id unavailable; the staff channel archive can still run")
-            self.ga_id = None
+            self.ga_id, self.ga_ids = None, set()
             self.ga_roles = set()
             return True
-        if self.ga_id != int(ga_raw):
+        ga_ids = {int(item) for item in ga_raw}
+        if self.ga_ids != ga_ids:
             self.ga_roles = set()
-        self.ga_id = int(ga_raw)
-        try:
-            member = await guild.fetch_member(self.ga_id)  # REST call; needs no privileged intent
-            self.ga_roles = {role.id for role in member.roles if not role.is_default()}
-        except discord.DiscordException as exc:
-            log.warning("GA roles unavailable: %s", type(exc).__name__)
+        self.ga_id, self.ga_ids = int(ga_raw[0]), ga_ids
+        roles: set[int] = set()
+        for member_id in ga_ids:
+            try:
+                member = await guild.fetch_member(member_id)  # REST call; needs no privileged intent
+                roles.update(role.id for role in member.roles if not role.is_default())
+            except discord.DiscordException as exc:
+                log.warning("GA roles unavailable: %s", type(exc).__name__)
+        if roles:
+            self.ga_roles = roles
         return True
 
     def concerns_ga(self, message) -> list[str]:
         if message.guild is None or str(message.guild.id) != str(self.context.get("guild_id")):
             return []  # DMs and other servers are never read
-        if message.author.bot or self.ga_id is None or message.author.id == self.ga_id:
+        if message.author.bot or not self.ga_ids or message.author.id in self.ga_ids:
             return []
         if message.type not in {discord.MessageType.default, discord.MessageType.reply}:
             return []
-        return mention_reasons(message, self.ga_id, self.ga_roles)
+        return mention_reasons(message, self.ga_ids, self.ga_roles)
 
     async def send(self, payloads: list[dict]) -> None:
         self.tracked.update(int(payload["id"]) for payload in payloads)

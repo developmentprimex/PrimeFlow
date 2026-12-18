@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import HTTPException
-from sqlalchemy import Select, or_, select, tuple_, update
+from sqlalchemy import Select, case, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,6 +33,7 @@ from app.models.ga_discord_mention import GaDiscordMention
 from app.models.user import User
 from app.schemas.ga_discord_mentions import DiscordAttachmentLink
 from app.services import ga_discord_channel_archive as archive
+from app.services.ga_identity import ga_alias_emails
 
 STATUSES = ("new", "seen", "done")
 TRACKED_DAYS = 30  # reactions are followed on mentions of the last 30 days
@@ -52,25 +53,64 @@ def initials(name: str | None) -> str:
     return _initials(name)
 
 
-async def ga_discord_id(db: AsyncSession, guild_id: str | None = None) -> str | None:
-    """The GA's Discord user id: explicit override, else her PrimeFlow Discord link."""
-    if settings.GA_DISCORD_USER_ID:
-        return settings.GA_DISCORD_USER_ID.strip() or None
+async def ga_discord_ids(db: AsyncSession, guild_id: str | None = None) -> list[str]:
+    """Every Discord account of the GA, main account first.
+
+    The main one is the explicit override, else her PrimeFlow Discord link; then the
+    Discord links of her alias accounts (settings.GA_ALIAS_EMAILS).
+    """
+    ids: list[str] = []
+    if settings.GA_DISCORD_USER_ID and settings.GA_DISCORD_USER_ID.strip():
+        ids.append(settings.GA_DISCORD_USER_ID.strip())
     guild = guild_id or settings.DISCORD_GUILD_ID
-    if not guild:
-        return None
-    return (
-        await db.execute(
-            select(DiscordLink.discord_user_id)
-            .join(User, User.id == DiscordLink.user_id)
-            .where(
-                User.username == settings.GA_USERNAME,
-                User.is_active.is_(True),
-                DiscordLink.enabled.is_(True),
-                DiscordLink.guild_id == guild,
+    if guild:
+        main = User.username == settings.GA_USERNAME
+        accounts = []
+        if not ids:  # the override replaces the main link; aliases still count
+            accounts.append(main)
+        if aliases := ga_alias_emails():
+            accounts.append(func.lower(func.trim(User.email)).in_(aliases))
+        if accounts:
+            rows = await db.execute(
+                select(DiscordLink.discord_user_id)
+                .join(User, User.id == DiscordLink.user_id)
+                .where(
+                    or_(*accounts),
+                    User.is_active.is_(True),
+                    DiscordLink.enabled.is_(True),
+                    DiscordLink.guild_id == guild,
+                )
+                .order_by(case((main, 0), else_=1), DiscordLink.created_at)
             )
-        )
-    ).scalars().first()
+            ids.extend(rows.scalars().all())
+    return list(dict.fromkeys(ids))
+
+
+async def ga_discord_id(db: AsyncSession, guild_id: str | None = None) -> str | None:
+    """The GA's main Discord user id (see ga_discord_ids for all of her accounts)."""
+    ids = await ga_discord_ids(db, guild_id)
+    return ids[0] if ids else None
+
+
+def id_set(value: str | set[str] | list[str] | tuple[str, ...] | None) -> set[str]:
+    if not value:
+        return set()
+    return {value} if isinstance(value, str) else {str(item) for item in value if item}
+
+
+async def ga_alias_links_since(db: AsyncSession, guild_id: str, since: datetime) -> bool:
+    """Whether a GA alias Discord link was added after ``since`` (its older mentions need a backfill)."""
+    aliases = ga_alias_emails()
+    if not aliases:
+        return False
+    return bool(await db.scalar(
+        select(DiscordLink.id).join(User, User.id == DiscordLink.user_id).where(
+            func.lower(func.trim(User.email)).in_(aliases),
+            DiscordLink.enabled.is_(True),
+            DiscordLink.guild_id == guild_id,
+            DiscordLink.created_at >= since,
+        ).limit(1)
+    ))
 
 
 async def last_message_at(db: AsyncSession) -> datetime | None:
@@ -190,11 +230,13 @@ async def _discord_display_names(db: AsyncSession, discord_ids: set[str], *, gui
 
 
 def reactions_out(
-    row: GaDiscordMention | GaDiscordChannelMessage, people: dict[str, str], ga_id: str | None, approvals: set[str]
+    row: GaDiscordMention | GaDiscordChannelMessage, people: dict[str, str], ga_id: str | set[str] | None,
+    approvals: set[str],
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Reactions with names/initials, and initials of the reviewers (approval emoji, not author, not GA)."""
     out: list[dict[str, Any]] = []
     reviewed: list[str] = []
+    not_reviewers = {row.author_discord_id, *id_set(ga_id)}
     for reaction in getattr(row, "reactions", None) or []:
         users = []
         for user in reaction.get("users") or []:
@@ -202,7 +244,7 @@ def reactions_out(
             name = people.get(discord_id) or user.get("name") or ""
             users.append({"name": name, "initials": initials(name)})
             counts = not user.get("ga_bot") and normalize_emoji(str(reaction.get("emoji") or "")) in approvals
-            if counts and discord_id not in {row.author_discord_id, ga_id or ""}:
+            if counts and discord_id not in not_reviewers:
                 code = initials(name)
                 if code and code not in reviewed:
                     reviewed.append(code)
@@ -213,9 +255,9 @@ def reactions_out(
 async def render(db: AsyncSession, rows: list[GaDiscordMention], tz: ZoneInfo) -> list[dict[str, Any]]:
     names = await author_names(db, rows)
     people = await reactor_names(db, rows)
-    ga_id = await ga_discord_id(db)
+    ga_ids = set(await ga_discord_ids(db))
     approvals = approval_emojis()
-    return [mention_out(row, names, tz, people=people, ga_id=ga_id, approvals=approvals) for row in rows]
+    return [mention_out(row, names, tz, people=people, ga_id=ga_ids, approvals=approvals) for row in rows]
 
 
 async def render_with_context(db: AsyncSession, rows: list[GaDiscordMention], tz: ZoneInfo) -> list[dict[str, Any]]:
@@ -271,9 +313,10 @@ async def _add_context(
 
 def feed_reaction_activity(
     row: GaDiscordMention | GaDiscordChannelMessage, events: list[GaDiscordReactionEvent],
-    ga_id: str | None, names: dict[str, str],
+    ga_id: str | set[str] | None, names: dict[str, str],
 ) -> tuple[bool, list[str], bool]:
-    """Current GA reaction, proven earlier colleagues, and whether the ordering is complete."""
+    """Current GA reaction (any of her accounts), proven earlier colleagues, and whether the ordering is complete."""
+    ga_ids = id_set(ga_id)
     possible_ga = set()
     colleagues = {}
     snapshots = row.reactions or []
@@ -285,7 +328,7 @@ def feed_reaction_activity(
         for user in users:
             discord_id = user["discord_id"]
             key = (emoji_key, discord_id, bool(user.get("burst")))
-            if discord_id == ga_id or user.get("ga_bot"):
+            if discord_id in ga_ids or user.get("ga_bot"):
                 possible_ga.add(key)
             elif not user.get("bot"):
                 colleagues[key] = names.get(discord_id) or user.get("name") or discord_id
@@ -294,7 +337,7 @@ def feed_reaction_activity(
         return reacted, [], complete
 
     last_sequence = getattr(row, "reaction_sequence", None)
-    if not reacted or not last_sequence or ga_id is None or not complete:
+    if not reacted or not last_sequence or not ga_ids or not complete:
         return reacted, [], False
     timeline = sorted((event for event in events if event.sequence <= last_sequence), key=lambda event: event.sequence)
     if len(timeline) != last_sequence:
@@ -336,12 +379,12 @@ async def render_feed(db: AsyncSession, rows: list[GaDiscordMention], tz: ZoneIn
         else:
             snapshots.append(row)
     people = await reactor_names(db, snapshots)
-    ga_id = await ga_discord_id(db)
+    ga_ids = set(await ga_discord_ids(db))
     authors = await author_names(db, rows)
     approvals = approval_emojis()
-    items = [mention_out(row, authors, tz, people=people, ga_id=ga_id, approvals=approvals) for row in rows]
+    items = [mention_out(row, authors, tz, people=people, ga_id=ga_ids, approvals=approvals) for row in rows]
     responses = await _add_context(db, rows, items, tz, ids)
-    reply_ids = {reply_id for _, reply_id, author_id in responses if author_id != ga_id}
+    reply_ids = {reply_id for _, reply_id, author_id in responses if author_id not in ga_ids}
     audited = set()
     if reply_ids:
         discord_id = AuditLog.after["discord_id"].as_string()
@@ -351,7 +394,7 @@ async def render_feed(db: AsyncSession, rows: list[GaDiscordMention], tz: ZoneIn
             AuditLog.action == "GA_ASSISTANT_DISCORD_REPLY",
         )))
     replied = {anchor_id for anchor_id, reply_id, author_id in responses
-               if author_id == ga_id or f"dc:{reply_id}" in audited}
+               if author_id in ga_ids or f"dc:{reply_id}" in audited}
 
     cursors = [(row.id, row.reaction_session_id) for row in snapshots
                if isinstance(row, GaDiscordChannelMessage) and row.reaction_session_id]
@@ -362,10 +405,10 @@ async def render_feed(db: AsyncSession, rows: list[GaDiscordMention], tz: ZoneIn
             events[evidence.message_id].append(evidence)
 
     for row, item in zip(snapshots, items, strict=True):
-        item["reactions"], item["reviewed_by"] = reactions_out(row, people, ga_id, approvals)
+        item["reactions"], item["reviewed_by"] = reactions_out(row, people, ga_ids, approvals)
         item["ready_for_ga"] = bool(item["reviewed_by"])
         item["reactions_synced_at"] = row.reactions_synced_at.isoformat() if row.reactions_synced_at else None
-        reacted, names, known = feed_reaction_activity(row, events[row.id], ga_id, people)
+        reacted, names, known = feed_reaction_activity(row, events[row.id], ga_ids, people)
         item.update(ga_replied=row.id in replied, ga_reacted=reacted, others_reacted_before_ga=bool(names),
                     others_reacted_before_ga_names=names, others_reacted_before_ga_known=known)
     return items
@@ -385,7 +428,7 @@ def mention_out(
     tz: ZoneInfo,
     *,
     people: dict[str, str] | None = None,
-    ga_id: str | None = None,
+    ga_id: str | set[str] | None = None,
     approvals: set[str] | None = None,
 ) -> dict[str, Any]:
     name = names.get(row.author_user_id) if row.author_user_id else None
@@ -457,8 +500,8 @@ async def staff_mention_attachment_links(db: AsyncSession, message_id: str) -> l
     """Fetch signed URLs for an eligible mention or one of its context messages."""
     mention = await db.scalar(_staff_channel_mentions().where(GaDiscordMention.id == message_id))
     row = mention if mention is not None else await archive.get_context_message(db, message_id)
-    ga_id = await ga_discord_id(db) if row else None
-    if row is None or not ga_id:
+    ga_ids = set(await ga_discord_ids(db)) if row else set()
+    if row is None or not ga_ids:
         raise HTTPException(404, "Përmendja nuk gjendet në listën e GA-së.")
     if not settings.GA_DISCORD_MENTIONS_BOT_TOKEN:
         raise HTTPException(424, "Boti i përmendjeve nuk është i konfiguruar. Hape mesazhin në Discord.")
@@ -478,7 +521,7 @@ async def staff_mention_attachment_links(db: AsyncSession, message_id: str) -> l
 
     if (message.get("id") != row.id or message.get("channel_id") != row.channel_id
             or message.get("author", {}).get("id") != row.author_discord_id
-            or (mention is not None and not any(user.get("id") == ga_id for user in message.get("mentions", [])))):
+            or (mention is not None and not any(user.get("id") in ga_ids for user in message.get("mentions", [])))):
         raise HTTPException(404, "Mesazhi nuk përputhet më me përmendjen e GA-së.")
 
     links = []

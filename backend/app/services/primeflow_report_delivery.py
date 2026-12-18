@@ -10,7 +10,7 @@ from pathlib import Path
 from datetime import date, datetime, time, timedelta
 from typing import Callable
 
-from sqlalchemy import and_, func, or_, select, text, tuple_
+from sqlalchemy import and_, case, func, literal, or_, select, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from dotenv import load_dotenv
@@ -25,6 +25,7 @@ from app.models.enums import GaNoteStatus
 from app.models.ga_note import GaNote
 from app.models.ga_discord_channel_message import GaDiscordChannelMessage
 from app.services.report_note_visibility import is_mira_note, mira_note_expression
+from app.services.ga_identity import ga_alias_emails
 from app.models.plan_note import PlanNote
 from app.models.primeflow_report_delivery_run import PrimeFlowReportDeliveryRun
 from app.models.primeflow_report_recipient import PrimeFlowReportRecipient
@@ -298,6 +299,14 @@ def _discord_report_initials(name: str) -> str:
     return employee_initials(name) or "–"
 
 
+def _report_name(user):
+    """A user's report name; the GA's alias accounts (second Discord login) read as GA."""
+    aliases = ga_alias_emails()
+    if not aliases:
+        return user.full_name
+    return case((func.lower(func.trim(user.email)).in_(aliases), literal("GA")), else_=user.full_name)
+
+
 def _staff_discord_window(day: date, slot: str):
     message = GaDiscordChannelMessage
     channel_id = settings.DISCORD_GA_REPLIES_CHANNEL_ID
@@ -344,9 +353,9 @@ async def _staff_discord_messages(
     author_link, original_link = aliased(DiscordLink), aliased(DiscordLink)
     author_user, original_user = aliased(User), aliased(User)
     statement = (
-        select(message.created_at, func.coalesce(author_user.full_name, message.author_name),
+        select(message.created_at, func.coalesce(_report_name(author_user), message.author_name),
                message.content, message.attachments, message.reply_to_message_id,
-               func.coalesce(original_user.full_name, original.author_name), message.parent_channel_id,
+               func.coalesce(_report_name(original_user), original.author_name), message.parent_channel_id,
                message.guild_id, message.channel_id, message.id, original.content, original.attachments,
                original.created_at)
         .select_from(message)
@@ -374,7 +383,7 @@ async def _staff_discord_messages(
     mentions = {}
     if mention_ids:
         links = await db.execute(
-            select(DiscordLink.guild_id, DiscordLink.discord_user_id, User.full_name)
+            select(DiscordLink.guild_id, DiscordLink.discord_user_id, _report_name(User))
             .join(User, User.id == DiscordLink.user_id)
             .where(DiscordLink.enabled.is_(True),
                    tuple_(DiscordLink.guild_id, DiscordLink.discord_user_id).in_(sorted(mention_ids)))

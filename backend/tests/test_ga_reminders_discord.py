@@ -215,6 +215,12 @@ class BotFilterTests(unittest.TestCase):
         self.assertEqual(self.bot.mention_reasons(self.message(reply_author=42), ga, roles), ["reply"])
         self.assertEqual(self.bot.mention_reasons(self.message(users=[1], roles=[8], reply_author=3), ga, roles), [])
 
+    def test_reasons_cover_every_ga_account(self) -> None:
+        accounts, roles = {42, 43}, set()
+        self.assertEqual(self.bot.mention_reasons(self.message(users=[43]), accounts, roles), ["mention"])
+        self.assertEqual(self.bot.mention_reasons(self.message(reply_author=43), accounts, roles), ["reply"])
+        self.assertEqual(self.bot.mention_reasons(self.message(users=[44]), accounts, roles), [])
+
     def test_reaction_events_only_for_tracked_server_messages(self) -> None:
         client = object.__new__(self.bot.GaMentionsBot)
         client.context, client.tracked, client.pending_reactions = {"guild_id": "1"}, {500}, {}
@@ -237,7 +243,7 @@ class BotFilterTests(unittest.TestCase):
         client.refresh_context = AsyncMock(return_value=True)
         client.post_batch = AsyncMock(return_value=True)
         client.send = AsyncMock()
-        client.ga_id = 42
+        client.ga_id, client.ga_ids = 42, {42}
         staff = SimpleNamespace(id=20, name="staff")
         message = SimpleNamespace(
             id=500, type=discord.MessageType.reply, guild=SimpleNamespace(id=1), channel=staff,

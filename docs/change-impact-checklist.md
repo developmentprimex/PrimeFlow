@@ -135,6 +135,15 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 
 ## Varësi që nuk duhen harruar
 
+- Llogaritë alias të GA-së (`GA_ALIAS_EMAILS`, p.sh. „Gane new“) dalin nga
+  `User.work_staff_filter()`: 1H, M1/M2/M3, PIKAT, Weekly Planner, Common View,
+  listat e caktimit dhe eksportet nuk i shfaqin si person më vete. Detyrat e
+  tyre mbeten të dukshme sepse `Task.work_staff_filter()` përdor
+  `User.company_account_filter()`. Discord-i i tyre numërohet si GA te
+  `ga_discord_ids`: përmendjet, `ga_replied`, `ga_reacted`, `reviewed_by` dhe
+  tabela Discord e 1H (shfaqet si GA). Kontrollo të gjitha këto kur ndryshon
+  identiteti i GA-së ose filtri i stafit.
+
 - Bllokimi i një adrese te shërbimi i përbashkët SMTP zbatohet në To, Cc dhe
   Bcc për 1H Reports, 1H SHTYPI Sot/Nesër, Kontrolli ditor RLZ, Weekly Planning
   Check, raportet M1/M2/M3 dhe PIKAT, End Week BZ dhe PX JAV Kontrolli.
