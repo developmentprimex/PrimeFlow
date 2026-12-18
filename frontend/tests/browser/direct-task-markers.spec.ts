@@ -1635,7 +1635,7 @@ test("PX JAV keeps a comment draft editable under search and after a failed save
   await expect(comment).toHaveValue(updatedComment)
 })
 
-test("Weekly Planner Short agenda hides tasks until their Start Date", async ({ page }) => {
+test("Weekly Planner Short agenda shows planned tasks before their Start Date", async ({ page }) => {
   await fixture(page)
   await page.clock.setFixedTime(new Date("2026-12-15T22:59:00Z"))
   const week = "2026-12-14"
@@ -1661,18 +1661,12 @@ test("Weekly Planner Short agenda hides tasks until their Start Date", async ({ 
   await page.goto(`/weekly-planner-short?tab=agenda&week=${week}`)
   const point = page.getByRole("row").filter({ has: page.getByText("Point 18", { exact: true }) })
   await expect(point.getByRole("link", { name: "Detyrë për sot" })).toBeVisible()
-  await expect(point.getByRole("link", { name: "Detyrë e shtyrë" })).toHaveCount(0)
+  await expect(point.getByRole("link", { name: "Detyrë e shtyrë" })).toBeVisible()
 
   await page.getByRole("button", { name: "Projekt prove", exact: true }).click()
   const project = page.getByRole("dialog", { name: "Projekt prove" })
   await expect(project.getByRole("link", { name: "Punë projekti e nisur" })).toBeVisible()
-  await expect(project.getByRole("link", { name: "Punë projekti e shtyrë" })).toHaveCount(0)
-
-  await page.clock.setFixedTime(new Date(deferredStart))
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
   await expect(project.getByRole("link", { name: "Punë projekti e shtyrë" })).toBeVisible()
-  await project.getByRole("button", { name: "Close", exact: true }).click()
-  await expect(point.getByRole("link", { name: "Detyrë e shtyrë" })).toBeVisible()
 })
 
 test("Weekly Planner Short point 8 keeps the comment after a failed save", async ({ page }) => {

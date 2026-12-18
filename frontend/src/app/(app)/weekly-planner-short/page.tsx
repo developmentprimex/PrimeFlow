@@ -83,7 +83,6 @@ type CommonViewTasks = {
       date: string
       description?: string | null
       due_date?: string | null
-      start_date?: string | null
       status?: string
       is_personal_task?: boolean
       confirmation_owner?: string | null
@@ -279,12 +278,7 @@ function plannedProjects(table: PlannerTable) {
   ))
 }
 
-function hasTaskStarted(startDate: string | null | undefined, today: string) {
-  const start = taskDateKey(startDate)
-  return !start || start <= today
-}
-
-async function commonViewFindings(apiFetch: ApiFetch, week: string, today: string): Promise<Findings> {
+async function commonViewFindings(apiFetch: ApiFetch, week: string): Promise<Findings> {
   const data = await request<CommonViewTasks>(apiFetch, `/common-view?week_start=${week}&include=tasks&include_all_departments=true&max_items_per_bucket=5000`)
   const friday = shiftDate(week, 4)
   const projects = new Map<string, Finding>()
@@ -297,7 +291,6 @@ async function commonViewFindings(apiFetch: ApiFetch, week: string, today: strin
   const personal = new Map<string, Finding>()
   for (const entry of data.items.personal) {
     if (entry.date < week || entry.date > friday || ["WAITING_CLIENT", "WFE", "WAITINGCLIENT", "WAITING_FOR_CLIENT"].includes(entry.status ?? "")) continue
-    if (!hasTaskStarted(entry.start_date, today)) continue
     const group = entry.is_personal_task === false && entry.status === "WAITING_CONFIRMATION"
       ? entry.confirmation_owner
       : getPersonalTaskGroup(entry)
@@ -509,7 +502,7 @@ function FindingList({ items, previewCount }: { items: Finding[]; previewCount: 
   )
 }
 
-function ProjectTasks({ project, apiFetch, today }: { project: Finding; apiFetch: ApiFetch; today: string }) {
+function ProjectTasks({ project, apiFetch }: { project: Finding; apiFetch: ApiFetch }) {
   const [tasks, setTasks] = useState<Task[] | "error" | null>(null)
   const [retry, setRetry] = useState(0)
   useEffect(() => {
@@ -522,8 +515,6 @@ function ProjectTasks({ project, apiFetch, today }: { project: Finding; apiFetch
     return () => controller.abort()
   }, [apiFetch, project.id, retry])
 
-  const startedTasks = Array.isArray(tasks) ? tasks.filter((task) => hasTaskStarted(task.start_date, today)) : []
-
   return (
     <>
       {tasks === null && <p role="status" className="text-sm text-muted-foreground">Duke ngarkuar detyrat…</p>}
@@ -531,9 +522,9 @@ function ProjectTasks({ project, apiFetch, today }: { project: Finding; apiFetch
         <p role="alert" className="text-sm text-destructive">Detyrat nuk u ngarkuan.</p>
         <Button variant="outline" size="sm" onClick={() => { setTasks(null); setRetry((value) => value + 1) }}>Provo përsëri</Button>
       </div>}
-      {Array.isArray(tasks) && (startedTasks.length ? (
+      {Array.isArray(tasks) && (tasks.length ? (
         <ul className="divide-y rounded-lg border">
-          {startedTasks.map((task) => {
+          {tasks.map((task) => {
             const { label } = findingText(task.title, "Detyrë pa titull")
             const assignees = (task.assignees ?? []).map((person) => person.full_name || person.username || person.email).filter(Boolean)
             const due = taskDateKey(task.due_date)
@@ -553,7 +544,7 @@ function ProjectTasks({ project, apiFetch, today }: { project: Finding; apiFetch
   )
 }
 
-function ProjectFindings({ items, apiFetch, today }: { items: Finding[]; apiFetch: ApiFetch; today: string }) {
+function ProjectFindings({ items, apiFetch }: { items: Finding[]; apiFetch: ApiFetch }) {
   const [project, setProject] = useState<Finding | null>(null)
   const trigger = useRef<HTMLButtonElement | null>(null)
   return (
@@ -575,7 +566,7 @@ function ProjectFindings({ items, apiFetch, today }: { items: Finding[]; apiFetc
             <DialogTitle className="[overflow-wrap:anywhere]">{project.label}</DialogTitle>
             <DialogDescription>Detyrat e hapura të projektit</DialogDescription>
           </DialogHeader>
-          <ProjectTasks key={project.id} project={project} apiFetch={apiFetch} today={today} />
+          <ProjectTasks key={project.id} project={project} apiFetch={apiFetch} />
           {project.href && <div><Button asChild size="sm" variant="outline"><Link href={project.href}>Hap projektin</Link></Button></div>}
         </DialogContent>
       </Dialog>}
@@ -620,9 +611,8 @@ function PointDecision({ point, canDecide, path, week, apiFetch, onSaved }: {
   }
 
   const linkedTask = canDecide ? draft : saved
-  const linkedTitle = linkedTask.task_id === point.task_id ? point.task_title : linkedTask.task_title
-  const taskLink = linkedTask.task_id && linkedTitle && <Link className="underline underline-offset-2 [overflow-wrap:anywhere]"
-    href={`/tasks/${linkedTask.task_id}`}>{getPlainMarkedText(linkedTitle)}</Link>
+  const taskLink = linkedTask.task_id && <Link className="underline underline-offset-2 [overflow-wrap:anywhere]"
+    href={`/tasks/${linkedTask.task_id}`}>{getPlainMarkedText(linkedTask.task_title || "Hap detyrën")}</Link>
 
   return canDecide ? (
     <form onSubmit={saveDecision}>
@@ -836,12 +826,11 @@ function MeetingList({ items, pending, onCancel, apiFetch }: {
   )
 }
 
-function PointRow({ entries, result, canDecide, path, week, today, apiFetch, meetingList, noteActions, discussions, onPointSaved }: {
+function PointRow({ entries, result, canDecide, path, week, apiFetch, meetingList, noteActions, discussions, onPointSaved }: {
   entries: { point: Point; question: string; comments: Comment[] }[]
   result?: FindingResult
   canDecide: boolean
   week: string
-  today: string
   onPointSaved: (point: Point) => void
   path: string
   apiFetch: ApiFetch
@@ -869,7 +858,7 @@ function PointRow({ entries, result, canDecide, path, week, today, apiFetch, mee
           <>
             {fallback && <p className="mb-1.5 text-xs text-muted-foreground" title="Kalendari Microsoft nuk u ngarkua">Burimi · {fallback.source}</p>}
             {findings === "error" ? <span role="status" className="text-destructive">{point.point === 1 ? "Kalendari nuk u ngarkua." : "Për kontroll · Burimi nuk u ngarkua."}</span> :
-            findings?.length ? point.point === 2 ? <ProjectFindings items={findings} apiFetch={apiFetch} today={today} /> : [8, 9, 18].includes(point.point) ? (
+              findings?.length ? point.point === 2 ? <ProjectFindings items={findings} apiFetch={apiFetch} /> : [8, 9, 18].includes(point.point) ? (
                 <ul className="divide-y">{findings.map((item) => <ExpandableFinding key={item.id} item={item} noteActions={noteActions} />)}</ul>
               ) : <FindingList items={findings} previewCount={point.point === 1 ? 1 : 3} /> :
               <span className="text-muted-foreground">{
@@ -1044,7 +1033,7 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
       .then((result) => { if (!controller.signal.aborted) setData(result) })
       .catch(() => { if (!controller.signal.aborted) setError(true) })
     return () => controller.abort()
-  }, [apiFetch, path, revision, today])
+  }, [apiFetch, path, revision])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -1088,7 +1077,7 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
         publish({ 1: "error" })
       }
     })
-    void commonViewFindings(fetchForWeek, week, today).then(publish, () => publish({ 2: "error", 18: "error" }))
+    void commonViewFindings(fetchForWeek, week).then(publish, () => publish({ 2: "error", 18: "error" }))
     const publishMeetings = (results: MeetingFindings) => {
       if (!controller.signal.aborted) setMeetingBatch({ revision: findingsRevision, results })
     }
@@ -1157,7 +1146,6 @@ function WeekContent({ week, apiFetch, user }: { week: string; apiFetch: ApiFetc
                       canDecide={canDecide}
                       path={path}
                       week={week}
-                      today={today}
                       apiFetch={apiFetch}
                       onPointSaved={pointSaved}
                       discussions={discussions}

@@ -42,21 +42,10 @@ def manual_task_filters():
     return Task.system_template_origin_id.is_(None), Task.system_task_slot_id.is_(None)
 
 
-def short_start_cutoff() -> datetime:
-    zone = ZoneInfo(settings.APP_TIMEZONE)
-    tomorrow = datetime.now(zone).date() + timedelta(days=1)
-    return datetime.combine(tomorrow, time.min, zone)
-
-
-def started_task_filter(cutoff: datetime):
-    return or_(Task.start_date.is_(None), Task.start_date < cutoff)
-
-
 def active_tasks_for(user_id: UUID):
     assignees = select(TaskAssignee.task_id).where(TaskAssignee.task_id == Task.id)
     return select(Task.id, Task.title).where(
         Task.is_active.is_(True), Task.work_staff_filter(), Task.status != "DONE", *manual_task_filters(),
-        started_task_filter(short_start_cutoff()),
         or_(assignees.where(TaskAssignee.user_id == user_id).exists(),
             (Task.assigned_to == user_id) & ~assignees.exists()),
     )
@@ -424,7 +413,7 @@ async def read_selections(db, week_start):
     return [(row.kind, row.reference_id) for row in rows]
 
 
-async def cards_for_week(db, week_start, *, started_before: datetime | None = None):
+async def cards_for_week(db, week_start):
     # Read older schemas during the transition before the placement migration.
     placement = func.to_jsonb(Selection.__table__.table_valued()).op("->", return_type=JSONB)("placement")
     rows = await db.execute(select(Selection.kind, Selection.reference_id, placement.label("placement"))
@@ -444,8 +433,7 @@ async def cards_for_week(db, week_start, *, started_before: datetime | None = No
         if saved is None or saved.note_assignee_ids is None:
             card_placements[ref] = Placement(note_assignee_ids=owner_ids)
         automatic_ids[ref].add(note_id)
-    cards = await load_cards(db, list(dict.fromkeys([*placements, *automatic_ids])), card_placements,
-                             week_start=week_start, started_before=started_before)
+    cards = await load_cards(db, list(dict.fromkeys([*placements, *automatic_ids])), card_placements, week_start=week_start)
     slots = workweek_slots(week_start)
     for card in cards:
         ref = (card.kind, card.reference_id)
@@ -529,11 +517,10 @@ def assignment_key(task_id: UUID, user_id: UUID | None) -> str:
 
 async def candidates(db, query, selected):
     pattern = query.strip()
-    cutoff = short_start_cutoff()
     kind = case((Task.plan_note_origin_id.is_not(None), "px_jav"), else_="task")
     key = func.coalesce(Task.plan_note_origin_id, Task.fast_task_group_id, Task.id)
     stmt = select(kind.label("kind"), key.label("key"), func.max(Task.updated_at).label("latest")).where(
-        Task.is_active.is_(True), Task.work_staff_filter(), *manual_task_filters(), started_task_filter(cutoff))
+        Task.is_active.is_(True), Task.work_staff_filter(), *manual_task_filters())
     if pattern:
         matching_users = select(User.id).where(User.full_name.icontains(pattern, autoescape=True))
         stmt = stmt.where(or_(Task.title.icontains(pattern, autoescape=True),
@@ -544,7 +531,7 @@ async def candidates(db, query, selected):
     if selected:
         stmt = stmt.where(tuple_(kind, key).not_in(selected))
     rows = await db.execute(stmt.group_by(kind, key).order_by(func.max(Task.updated_at).desc(), key).limit(24))
-    return await load_cards(db, [(row.kind, row.key) for row in rows], started_before=cutoff)
+    return await load_cards(db, [(row.kind, row.key) for row in rows])
 
 
 async def confirmation_problem(db, week_start, department_id, cards):
@@ -567,7 +554,7 @@ async def confirmation_problem(db, week_start, department_id, cards):
     return None
 
 
-async def load_cards(db, references, placements=None, *, week_start=None, started_before: datetime | None = None):
+async def load_cards(db, references, placements=None, *, week_start=None):
     if not references:
         return []
     ids = defaultdict(list)
@@ -578,8 +565,6 @@ async def load_cards(db, references, placements=None, *, week_start=None, starte
     task_query = task_query.where(Task.is_active.is_(True), Task.work_staff_filter(),
                                  or_(Task.plan_note_origin_id.in_(ids["px_jav"]),
                                      Task.fast_task_group_id.in_(ids["task"]), Task.id.in_(ids["task"])))
-    if started_before is not None:
-        task_query = task_query.where(started_task_filter(started_before))
     task_rows = (await db.execute(task_query.order_by(Task.created_at, Task.id))).all()
     zone = ZoneInfo(settings.APP_TIMEZONE)
     today = datetime.now(zone).date()

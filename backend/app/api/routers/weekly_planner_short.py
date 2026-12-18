@@ -132,7 +132,7 @@ async def get_plan(
 ):
     from app.api.routers.planners import attach_short_products
 
-    cards = await plan.cards_for_week(db, week_start, started_before=plan.short_start_cutoff())
+    cards = await plan.cards_for_week(db, week_start)
     if cards:
         await attach_short_products(db, week_start, cards)
     return cards
@@ -365,7 +365,7 @@ async def update_card_options(
     from app.schemas.task import TaskUpdate
 
     await plan.require_draft(db, week_start)
-    cards = await plan.cards_for_week(db, week_start, started_before=plan.short_start_cutoff())
+    cards = await plan.cards_for_week(db, week_start)
     card = next((entry for entry in cards if (entry.kind, entry.reference_id) == (kind, reference_id)), None)
     source = next((entry for entry in card.assignments if entry.task_id == payload.task_id
                    and entry.user_id == payload.user_id), None) if card else None
@@ -514,12 +514,11 @@ async def move_assignment(
         raise HTTPException(503, "Ruajtja e zhvendosjeve kërkon migrimin 0229 të bazës së të dhënave.") from exc
     placement = plan.Placement.model_validate(row.placement or {}) if row else plan.Placement(automatic_only=True)
     key = plan.assignment_key(payload.task_id, payload.user_id)
-    cutoff = plan.short_start_cutoff()
     if placement.automatic_only or (placement.assignment_keys is not None and key not in placement.assignment_keys):
-        cards = await plan.cards_for_week(db, week_start, started_before=cutoff)
+        cards = await plan.cards_for_week(db, week_start)
     else:
         cards = await plan.load_cards(db, [(kind, reference_id)], {(kind, reference_id): placement},
-                                      week_start=week_start, started_before=cutoff)
+                                      week_start=week_start)
     assignment = next((entry for card in cards if (card.kind, card.reference_id) == (kind, reference_id)
                        for entry in card.assignments
                        if entry.task_id == payload.task_id and entry.user_id == payload.user_id), None)
@@ -596,9 +595,7 @@ async def get_week(
     points = await db.scalars(select(WeeklyPlannerShortPoint).where(WeeklyPlannerShortPoint.week_start == week_start))
     points = points.all()
     task_ids = {point.task_id for point in points if point.task_id is not None}
-    titles = dict((await db.execute(select(Task.id, Task.title).where(
-        Task.id.in_(task_ids), plan.started_task_filter(plan.short_start_cutoff()),
-    ))).all()) if task_ids else {}
+    titles = dict((await db.execute(select(Task.id, Task.title).where(Task.id.in_(task_ids)))).all()) if task_ids else {}
     week = await db.get(WeeklyPlannerShortWeek, week_start)
     comments = await db.scalars(
         select(WeeklyPlannerShortComment)
@@ -630,7 +627,7 @@ async def confirm_week(
     confirmations = dict(week.department_confirmations or {})
     key = str(department_id)
     if key not in confirmations:
-        cards = await plan.cards_for_week(db, week_start, started_before=plan.short_start_cutoff())
+        cards = await plan.cards_for_week(db, week_start)
         if problem := await plan.confirmation_problem(db, week_start, department_id, cards):
             raise HTTPException(409, problem)
         notifications = await apply_confirmed_week(db, week_start, user, department_id, cards, set(confirmations) | {key})
@@ -709,11 +706,9 @@ async def save_point(
               "decision": payload.decision, "due_date": payload.due_date}
     task_id = values.get("task_id", previous.task_id if previous else None)
     task = await db.get(Task, task_id) if task_id else None
-    cutoff = plan.short_start_cutoff()
     if task_id and task_id != (previous.task_id if previous else None):
         task = await db.scalar(select(Task).where(
             Task.id == task_id, Task.is_active.is_(True), Task.work_staff_filter(), *plan.manual_task_filters(),
-            plan.started_task_filter(cutoff),
         ))
         if task is None:
             raise HTTPException(404, "Detyra nuk u gjet.")
@@ -722,9 +717,8 @@ async def save_point(
     query = insert(WeeklyPlannerShortPoint).values(week_start=week_start, point=point, **values)
     await db.execute(query.on_conflict_do_update(index_elements=["week_start", "point"], set_=values))
     await db.commit()
-    title = task.title if task and (task.start_date is None or task.start_date < cutoff) else None
     return PointOut(point=point, decision=payload.decision, owner=payload.owner or None, due_date=payload.due_date,
-                    task_id=task_id, task_title=title)
+                    task_id=task_id, task_title=task.title if task else None)
 
 
 @router.post("/{week_start}/points/{point}/comments", response_model=CommentOut, status_code=201)

@@ -718,46 +718,35 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual({card.task_id for card in await get_plan(next_week, db, None)},
                              {morning.id, undated.id, weekend.id})
 
-    async def test_short_hides_deferred_tasks_until_their_local_start_day(self):
-        week = date(2026, 12, 14)
+    async def test_short_shows_future_tasks_in_plan_lists_and_agenda(self):
+        week = date(2099, 12, 14)
         start_day = week + timedelta(days=2)
-        zone = ZoneInfo(settings.APP_TIMEZONE)
-        midnight = datetime.combine(start_day, datetime.min.time(), zone)
-        previous_day = midnight - timedelta(days=1)
+        starts_at = datetime.combine(start_day, datetime.min.time(), ZoneInfo(settings.APP_TIMEZONE))
         async with self.sessions() as db:
             user = await db.get(User, self.uid)
-            planned = Task(title="Detyrë e planifikuar", start_date=previous_day, assigned_to=self.uid,
+            planned = Task(title="Detyr? e planifikuar", start_date=starts_at, assigned_to=self.uid,
                            department_id=self.did)
-            urgent = Task(title="08:00 Detyrë urgjente", start_date=midnight, due_date=midnight,
+            urgent = Task(title="08:00 Detyr? urgjente", start_date=starts_at, due_date=starts_at,
                           one_h_marker="CLIENT_URGENT", one_h_marker_date=week,
                           is_deadline_important=True, assigned_to=self.uid, department_id=self.did)
             db.add_all([planned, urgent])
             await db.commit()
 
-            with patch("app.services.weekly_planner_short_plan.short_start_cutoff", return_value=midnight):
-                await save_point(week, 3, PointInput(task_id=planned.id), db, user)
-                moved = await move_assignment(week, "task", planned.id, MoveAssignment(
-                    task_id=planned.id, user_id=self.uid, day=start_day, period="pm",
-                ), db, user)
-                self.assertEqual([card.task_id for card in await get_plan(week, db, user)], [planned.id])
+            point = await save_point(week, 3, PointInput(task_id=planned.id), db, user)
+            self.assertEqual(point.task_title, planned.title)
+            moved = await move_assignment(week, "task", planned.id, MoveAssignment(
+                task_id=planned.id, user_id=self.uid, day=start_day, period="pm",
+            ), db, user)
 
-                planned.start_date = midnight
-                await db.commit()
-                self.assertEqual(await get_plan(week, db, user), [])
-                self.assertEqual(await get_plan(week + timedelta(days=7), db, user), [])
-                self.assertEqual(await task_candidates(week, db, user, include_selected=True), [])
-                self.assertEqual(await current_tasks(week, self.uid, db, user), [])
-                point, = (await get_week(week, db, user)).points
-                self.assertEqual(point.task_id, planned.id)
-                self.assertIsNone(point.task_title)
-                selection = await db.get(WeeklyPlannerShortSelection, (week, "task", planned.id))
-                self.assertEqual(selection.placement, moved.model_dump(mode="json"))
+            cards = {card.task_id: card for card in await get_plan(week, db, user)}
+            self.assertEqual(set(cards), {planned.id, urgent.id})
+            self.assertEqual(cards[planned.id].placement, moved)
 
-            with patch("app.services.weekly_planner_short_plan.short_start_cutoff", return_value=midnight + timedelta(days=1)):
-                cards = {card.task_id: card for card in await get_plan(week, db, user)}
-                self.assertEqual(set(cards), {planned.id, urgent.id})
-                self.assertEqual(cards[planned.id].placement, moved)
-                self.assertEqual((await get_week(week, db, user)).points[0].task_title, planned.title)
+            candidates = await task_candidates(week, db, user, include_selected=True)
+            self.assertEqual({card.task_id for card in candidates}, {planned.id, urgent.id})
+            tasks = await current_tasks(week, self.uid, db, user)
+            self.assertEqual({task.id for task in tasks}, {planned.id, urgent.id})
+            self.assertEqual((await get_week(week, db, user)).points[0].task_title, planned.title)
 
     async def test_urgent_tasks_appear_without_duplicate_and_keep_short_position(self):
         week = date(2026, 11, 30)
