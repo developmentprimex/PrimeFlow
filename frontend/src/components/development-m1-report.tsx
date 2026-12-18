@@ -47,9 +47,14 @@ type NoteUpdate = { id: string; action: NoteAction }
 
 type FragmentoActivity = {
   date: string
-  orders: ("NEW" | "EMAILED" | "CONFIRMED" | "CANCELLED")[]
-  claims: ("electrical" | "cabinets" | "other")[][]
+  morning_date?: string | null
+  window_start?: string | null
+  orders: FragmentoOrderStatus[] | { status: FragmentoOrderStatus; created_at: string }[]
+  claims: FragmentoIssueCategory[][] | { categories: FragmentoIssueCategory[]; created_at: string }[]
 }
+
+type FragmentoOrderStatus = keyof typeof orderStatusLabels
+type FragmentoIssueCategory = keyof typeof issueLabels
 
 type DevelopmentMeetingReport = {
   date: string
@@ -94,18 +99,38 @@ type DevelopmentMeetingReport = {
 
 const orderStatusLabels = { NEW: "E re", EMAILED: "Dërguar", CONFIRMED: "Konfirmuar", CANCELLED: "Anuluar" }
 const issueLabels = { electrical: "Pajisje elektrike", cabinets: "Dollapë", other: "Tjetër" }
+const fragmentoDateTime = new Intl.DateTimeFormat("de-DE", {
+  timeZone: "Europe/Berlin",
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+})
 
 export function DevelopmentFragmentoRows({ activity }: { activity: FragmentoActivity }) {
+  const period = activity.window_start && activity.morning_date
+    ? `${formatDateDMY(activity.window_start)} 08:00 – ${formatDateDMY(activity.morning_date)} 08:00`
+    : formatDateDMY(activity.date)
   const groups = [
     {
       title: "FRG · Porositë",
       column: "Statusi i porosisë",
-      rows: activity.orders.map(status => orderStatusLabels[status]),
+      rows: activity.orders.map(order => typeof order === "string"
+        ? { label: orderStatusLabels[order], createdAt: null }
+        : { label: orderStatusLabels[order.status], createdAt: order.created_at }),
     },
     {
       title: "ASC · Reklamimet",
       column: "Kategoria e problemit",
-      rows: activity.claims.map(categories => categories.map(category => issueLabels[category]).join(", ") || "—"),
+      rows: activity.claims.map(claim => {
+        const categories = Array.isArray(claim) ? claim : claim.categories
+        return {
+          label: categories.map(category => issueLabels[category]).join(", ") || "—",
+          createdAt: Array.isArray(claim) ? null : claim.created_at,
+        }
+      }),
     },
   ]
 
@@ -114,18 +139,22 @@ export function DevelopmentFragmentoRows({ activity }: { activity: FragmentoActi
       {groups.filter(group => group.rows.length > 0).map(group => (
         <div key={group.title} className="overflow-x-auto rounded-md border border-slate-200">
           <table className="w-full text-left text-xs">
-            <caption className="px-2 py-2 text-left font-medium">{group.title} · {formatDateDMY(activity.date)}</caption>
+            <caption className="px-2 py-2 text-left font-medium">{group.title} · {period}</caption>
             <thead className="bg-slate-50 text-muted-foreground">
               <tr>
                 <th scope="col" className="w-14 px-2 py-1.5 font-medium">Nr.</th>
                 <th scope="col" className="px-2 py-1.5 font-medium">{group.column}</th>
+                <th scope="col" className="px-2 py-1.5 font-medium">Data dhe ora e krijimit</th>
               </tr>
             </thead>
             <tbody>
               {group.rows.map((row, index) => (
                 <tr key={index} className="border-t border-slate-200">
                   <td className="px-2 py-2">{index + 1}</td>
-                  <td className="px-2 py-2">{row}</td>
+                  <td className="px-2 py-2">{row.label}</td>
+                  <td className="whitespace-nowrap px-2 py-2">
+                    {row.createdAt ? <time dateTime={row.createdAt}>{fragmentoDateTime.format(new Date(row.createdAt))}</time> : "—"}
+                  </td>
                 </tr>
               ))}
             </tbody>

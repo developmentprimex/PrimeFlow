@@ -52,9 +52,13 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   Një kontroll i grupuar përfshin të tre, sipas seksionit dhe të dhënave që përdorin.
 - **M1 PIKAT, M2 PIKAT, M3 PIKAT**: rrjedha të veçanta nga raportet e mësipërme.
 - **Development → Meetings → M1, FRG/ASC**: My View dhe pamja e departamentit
-  lexojnë vetëm në ekran porositë FRG dhe reklamimet ASC të krijuara dje në
-  orën lokale të Fragmento-s. API-ja vetëm për lexim kthen statusin e porosive
-  dhe kategoritë fikse të reklamimeve, pa identifikues, klientë, orë apo shuma.
+  lexojnë vetëm në ekran porositë FRG dhe reklamimet ASC nga ora 08:00 e
+  ditës pararendëse deri para orës 08:00 të sotme, sipas orës së Berlinit.
+  Të hënën intervali nis të premten në 08:00. Fundjava shfaqet në M1 të së
+  hënës. API-ja vetëm për lexim kthen statusin e porosive, kategoritë fikse të
+  reklamimeve dhe kohën e krijimit me saktësi në minutë. Tabelat FRG dhe ASC
+  shfaqin datën dhe orën e krijimit sipas Berlinit. Përgjigjja nuk përmban
+  identifikues, klientë apo shuma.
   Në PrimeFlow të dhënat u shfaqen vetëm përdoruesve të Development. Kontrollo
   përgjigjen me të zeza në pikën e M1, tekstin për zero raste të konfirmuara,
   kufirin e datës dhe mesazhin kur të dhënat nuk janë të disponueshme.

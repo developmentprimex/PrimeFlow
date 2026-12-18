@@ -119,13 +119,22 @@ class LeaveReportBalance(LeaveBalance):
     report_details: dict[str, str | int | float | bool | None] | None
 
 
+LeaveHourField = Literal["compensated_hours", "unpaid_hours", "overtime_hours", "overtime_days"]
+
+
 class StaffLeaveReport(StaffBalance):
     balance: LeaveReportBalance | None
     employment_start_date: date | None = None
+    leave_hour_overrides: dict[LeaveHourField, float] = Field(default_factory=dict)
 
 
 class EmploymentStartInput(BaseModel):
     employment_start_date: date
+
+
+class LeaveHourOverrideInput(BaseModel):
+    field: LeaveHourField
+    value: Decimal | None = Field(ge=0, max_digits=9, decimal_places=2)
 
 
 class AnnualLeaveRuleInput(BaseModel):

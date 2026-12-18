@@ -11213,8 +11213,14 @@ export default function DepartmentKanban() {
                         const fragmentoPoint = internalSlot === "M1" && answer?.key === "visitors"
                         const fragmento = fragmentoPoint ? report?.fragmento : undefined
                         const hasFragmentoRows = Boolean(fragmento && (fragmento.orders.length || fragmento.claims.length))
+                        const fragmentoWeekend = Boolean(fragmento?.morning_date && !fragmento.window_start)
+                        const fragmentoPeriod = fragmento?.window_start
+                          ? `nga ${fragmento.window_start === fragmento.date ? "dje" : "e premtja"} në 08:00 deri sot në 08:00`
+                          : "nga dje"
                         const fragmentoSummary = fragmento
-                          ? hasFragmentoRows ? `FRG ${fragmento.orders.length} · ASC ${fragmento.claims.length}` : "Nuk ka porosi apo reklamime nga dje."
+                          ? fragmentoWeekend
+                            ? "Aktiviteti i fundjavës shfaqet në M1 të së hënës."
+                            : hasFragmentoRows ? `FRG ${fragmento.orders.length} · ASC ${fragmento.claims.length}` : `Nuk ka porosi apo reklamime ${fragmentoPeriod}.`
                           : fragmento === null ? "Fragmento nuk u ngarkua." : "Të dhënat e Fragmento-s nuk janë të disponueshme."
                         const discussionOnly = internalSlot === "M1" && (answer?.key === "plan" || (fragmentoPoint && !hasFragmentoRows))
                         const emptyKaGent = answer?.key === "ka_gent" && hasKaGentContent === false
@@ -11226,7 +11232,7 @@ export default function DepartmentKanban() {
                         const checkboxId = rowChecksOnClick ? `development-meeting-check-${item.id}` : undefined
                         const PlainPoint = rowChecksOnClick ? "label" : "div"
                         const reportTitle = answer?.key === "ka_gent" ? answer.title : report?.item_titles?.[item.id]
-                        const itemTitle = fragmentoPoint ? "EF/RA: FRG/ASC · Porositë dhe reklamimet e djeshme" : reportTitle ?? item.title ?? ""
+                        const itemTitle = fragmentoPoint ? `EF/RA: FRG/ASC · Porositë dhe reklamimet${fragmentoWeekend ? "" : ` ${fragmentoPeriod}`}` : reportTitle ?? item.title ?? ""
                         const displayTitle = internalSlot === "M2" || internalSlot === "M3" ? itemTitle.toUpperCase() : itemTitle
                         return (
                           <div key={item.id} className="relative flex flex-wrap items-start gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2">

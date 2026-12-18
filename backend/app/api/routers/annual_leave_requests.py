@@ -10,7 +10,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, undefer
 
 from app.api.deps import get_current_user, require_admin
 from app.db import get_db
@@ -27,7 +27,7 @@ from app.models.user import User
 from app.schemas.annual_leave_request import (
     AnnualLeaveCreate, AnnualLeaveDecision, AnnualLeaveInbox, AnnualLeaveOut,
     AnnualLeaveRuleInput, AnnualLeaveRuleOut, AnnualLeaveSettlementInput, AnnualLeaveSettlementOut,
-    EmploymentStartInput, StaffLeaveReport,
+    EmploymentStartInput, LeaveHourOverrideInput, StaffLeaveReport,
 )
 from app.services.audit import add_audit_log
 from app.services.department_order import canonical_department_code
@@ -226,7 +226,7 @@ async def list_staff_balances(
 ):
     if not _manage_balances(user):
         raise HTTPException(403, "Nuk ke qasje te pushimi vjetor i stafit.")
-    staff = (await db.scalars(_staff())).all()
+    staff = (await db.scalars(_staff().options(undefer(User.leave_hour_overrides)))).all()
     balances = await load_balances(db, {person.id for person in staff}, include_report=True)
     return [
         StaffLeaveReport(
@@ -234,6 +234,7 @@ async def list_staff_balances(
             employment_start_date=employment_start(
                 p.employment_start_date, (balances.get(p.id) or {}).get("report_details"),
             ),
+            leave_hour_overrides=p.leave_hour_overrides or {},
         )
         for p in staff
     ]
@@ -253,6 +254,33 @@ async def update_employment_start(
             action="employment_start_updated", after=payload.model_dump(mode="json"),
         )
         person.employment_start_date = payload.employment_start_date
+        await db.commit()
+    return Response(status_code=204)
+
+
+@router.put("/balances/{staff_id}/hours", status_code=204, response_class=Response)
+async def update_staff_leave_hours(
+    staff_id: uuid.UUID, payload: LeaveHourOverrideInput,
+    db: AsyncSession = Depends(get_db), user: User = Depends(require_admin),
+) -> Response:
+    person = await db.scalar(
+        _staff().where(User.id == staff_id).options(undefer(User.leave_hour_overrides)).with_for_update()
+    )
+    if person is None:
+        raise HTTPException(404, "Punonjësi nuk u gjet.")
+    values = dict(person.leave_hour_overrides or {})
+    before = values.get(payload.field)
+    value = float(payload.value) if payload.value is not None else None
+    if before != value:
+        if value is None:
+            del values[payload.field]
+        else:
+            values[payload.field] = value
+        person.leave_hour_overrides = values or None
+        add_audit_log(
+            db=db, actor_user_id=user.id, entity_type="annual_leave_balance", entity_id=staff_id,
+            action="hours_updated", before={payload.field: before}, after={payload.field: value},
+        )
         await db.commit()
     return Response(status_code=204)
 

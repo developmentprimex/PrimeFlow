@@ -26,10 +26,18 @@ export type Balance = {
 }
 type ReportValue = string | number | boolean | null
 type StaffReportBalance = Balance & { report_details: Record<string, ReportValue> | null }
+const editableHours = {
+  overtime_hours: "Orët plus",
+  overtime_days: "Orët plus / ditë",
+  compensated_hours: "Orë të kompensuara online",
+  unpaid_hours: "Orë pa pagesë online",
+} as const
+type HourField = keyof typeof editableHours
 export type Employee = {
   id: string; name: string; username: string | null
   employment_start_date: string | null
   balance: StaffReportBalance | null
+  leave_hour_overrides?: Partial<Record<HourField, number>>
 }
 type Preview = {
   file: File
@@ -43,15 +51,13 @@ const label = (person: Employee) => person.name + (person.username ? " · " + pe
 
 const reportColumns = [
   { key: "employment_start_date", title: "Data e fillimit të punës", kind: "date" },
-  { key: "overtime_hours", title: "Orët plus" },
-  { key: "overtime_days", title: "Orët plus / ditë" },
+  { key: "overtime_hours", title: editableHours.overtime_hours },
+  { key: "overtime_days", title: editableHours.overtime_days },
   { key: "added_leave", title: "PV i shtuar" },
   { key: "calculation_days", title: "Ditë për llogaritje" },
   { key: "used_leave_days", title: "Ditë të shfrytëzuara PV" },
   { key: "used_overtime_days", title: "Ditë të shfrytëzuara orë" },
   ...Object.entries(specialLeaveLabels).map(([key, title]) => ({ key, title, kind: undefined })),
-  { key: "verbal_written_warning", title: "Vërejtje me gojë / me shkrim", kind: "text" },
-  { key: "verbal_warning", title: "Vërejtje me gojë", kind: "text" },
 ]
 
 function formatReportValue(value: ReportValue | undefined, kind?: string) {
@@ -82,9 +88,62 @@ export function StaffBalances({ staff, reload }: { staff: Employee[]; reload: ()
   const [editing, setEditing] = useState<Employee | null>(null)
   const [startDate, setStartDate] = useState("")
   const [dateError, setDateError] = useState("")
+  const [hourEdit, setHourEdit] = useState<{ id: string; field: HourField; value: string } | null>(null)
   const chosen = preview?.rows.filter(row => row.user_id) ?? []
   const duplicate = new Set(chosen.map(row => row.user_id)).size !== chosen.length
   const unresolved = preview?.rows.some(row => row.user_id === null)
+
+  async function saveHours() {
+    if (!hourEdit || busy) return
+    const { id, field, value } = hourEdit
+    const normalized = value.trim().replace(",", ".")
+    if (normalized && !/^\d{1,7}(\.\d{1,2})?$/.test(normalized)) {
+      toast.error("Shkruaj një numër pozitiv ose zero, me deri në dy shifra pas presjes.")
+      return
+    }
+    setBusy(true)
+    try {
+      const response = await apiFetch(`/annual-leave-requests/balances/${id}/hours`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ field, value: normalized || null }),
+      })
+      if (!response.ok) throw new Error()
+      setHourEdit(null)
+      await reload()
+      toast.success("Vlera u ruajt.")
+    } catch {
+      toast.error("Vlera nuk u ruajt.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function renderHours(person: Employee, field: HourField, fallback?: ReportValue) {
+    const manual = person.leave_hour_overrides?.[field]
+    const value = manual ?? fallback
+    const accessibleLabel = `${editableHours[field]} për ${person.name}`
+    if (hourEdit?.id === person.id && hourEdit.field === field) {
+      return (
+        <form className="flex items-center justify-end gap-1" onSubmit={event => { event.preventDefault(); void saveHours() }}>
+          <Input autoFocus className="w-24 text-right" inputMode="decimal" aria-label={accessibleLabel}
+            placeholder="Vlera bazë" value={hourEdit.value} disabled={busy}
+            onChange={event => setHourEdit({ ...hourEdit, value: event.target.value })}
+            onKeyDown={event => { if (event.key === "Escape") setHourEdit(null) }} />
+          <Button size="sm" type="submit" disabled={busy}>Ruaj</Button>
+          <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => setHourEdit(null)}>Anulo</Button>
+        </form>
+      )
+    }
+    if (user?.role !== "ADMIN") return value == null ? null : formatReportValue(value)
+    return (
+      <Button variant="ghost" size="sm" disabled={busy || hourEdit !== null} aria-label={`Redakto ${accessibleLabel}`}
+        title={manual !== undefined ? "Vlerë manuale" : undefined}
+        onClick={() => setHourEdit({ id: person.id, field, value: value == null ? "" : String(value) })}>
+        {formatReportValue(value)}
+      </Button>
+    )
+  }
 
   async function saveStartDate() {
     if (!editing || !startDate || busy) return
@@ -189,14 +248,14 @@ export function StaffBalances({ staff, reload }: { staff: Employee[]; reload: ()
                 <TableHead scope="col" className="sticky left-12 z-10 bg-muted">Punonjësi</TableHead>
                 <TableHead scope="col">Emri i përdoruesit</TableHead>
                 <TableHead scope="col" className="text-right">Data e raportit</TableHead>
-                {reportColumns.map(({ key, title, kind }) => (
-                  <TableHead key={key} scope="col" className={kind === "text" ? undefined : "text-right"}>{title}</TableHead>
+                {reportColumns.map(({ key, title }) => (
+                  <TableHead key={key} scope="col" className="text-right">{title}</TableHead>
                 ))}
                 <TableHead scope="col" className="text-right">Gjendja totale</TableHead>
                 <TableHead scope="col" className="text-right">PV i shtuar automatikisht</TableHead>
                 <TableHead scope="col" className="text-right">PV të zbritura</TableHead>
-                <TableHead scope="col" className="text-right">Orë të kompensuara online</TableHead>
-                <TableHead scope="col" className="text-right">Orë pa pagesë online</TableHead>
+                <TableHead scope="col" className="text-right">{editableHours.compensated_hours}</TableHead>
+                <TableHead scope="col" className="text-right">{editableHours.unpaid_hours}</TableHead>
                 <TableHead scope="col" className="text-right">Ditë të mbetura</TableHead>
               </TableRow>
             </TableHeader>
@@ -212,7 +271,7 @@ export function StaffBalances({ staff, reload }: { staff: Employee[]; reload: ()
                     {balance?.as_of ? date(balance.as_of) : "Pa raport"}
                   </TableCell>
                   {reportColumns.map(({ key, kind }) => (
-                    <TableCell key={key} className={kind === "text" ? "min-w-32 max-w-64 whitespace-normal wrap-break-word" : "text-right"}>
+                    <TableCell key={key} className="text-right">
                       {key === "employment_start_date" ? (
                         user?.role === "ADMIN" ? (
                           <Button variant="ghost" size="sm" aria-label={`Data e fillimit të punës për ${name}`} onClick={() => {
@@ -223,6 +282,8 @@ export function StaffBalances({ staff, reload }: { staff: Employee[]; reload: ()
                             {employment_start_date ? date(employment_start_date) : "Vendos datën"}
                           </Button>
                         ) : formatReportValue(employment_start_date, kind)
+                      ) : key === "overtime_hours" || key === "overtime_days" ? (
+                        renderHours(person, key, balance?.report_details?.[key])
                       ) : balance && formatReportValue(
                         balance.special_leave_days?.[key as SpecialLeaveType] ?? balance.report_details?.[key], kind,
                       )}
@@ -231,8 +292,8 @@ export function StaffBalances({ staff, reload }: { staff: Employee[]; reload: ()
                   <TableCell className="text-right">{balance?.as_of && format(balance.days)}</TableCell>
                   <TableCell className="text-right">{balance && format(balance.accrued)}</TableCell>
                   <TableCell className="text-right">{balance && format(balance.used)}</TableCell>
-                  <TableCell className="text-right">{balance && format(balance.compensated_hours)}</TableCell>
-                  <TableCell className="text-right">{balance && format(balance.unpaid_hours)}</TableCell>
+                  <TableCell className="text-right">{renderHours(person, "compensated_hours", balance?.compensated_hours)}</TableCell>
+                  <TableCell className="text-right">{renderHours(person, "unpaid_hours", balance?.unpaid_hours)}</TableCell>
                   <TableCell className="text-right font-semibold">{balance && format(balance.remaining)}</TableCell>
                 </TableRow>
                 )

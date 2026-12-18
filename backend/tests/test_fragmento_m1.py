@@ -20,6 +20,7 @@ def test_fragmento_previous_calendar_day_zero_and_unavailable_are_distinct(monke
     def load(status, payload):
         def handle(request):
             assert request.url.params["date"] == "2026-10-25"
+            assert request.url.params["include_morning"] == "true"
             assert request.headers["authorization"] == "Bearer test-key"
             return httpx.Response(status, json=payload)
 
@@ -31,7 +32,17 @@ def test_fragmento_previous_calendar_day_zero_and_unavailable_are_distinct(monke
     empty = load(200, {"date": "2026-10-25", "orders": [], "claims": []})
     assert empty is not None and empty.orders == empty.claims == []
     minimal = {"date": "2026-10-25", "orders": ["NEW"], "claims": [["electrical"]]}
-    assert load(200, minimal).model_dump(mode="json") == minimal
+    assert load(200, minimal).model_dump(mode="json", exclude_none=True) == minimal
+    with_morning = {
+        **minimal,
+        "morning_date": "2026-10-26",
+        "window_start": "2026-10-23",
+        "orders": [{"status": "NEW", "created_at": "2026-10-25T09:30:00Z"}],
+        "claims": [{"categories": ["electrical"], "created_at": "2026-10-25T10:15:00Z"}],
+    }
+    assert load(200, with_morning).model_dump(mode="json") == with_morning
+    assert load(200, {**with_morning, "claims": [{"categories": [], "created_at": "2026-10-25T10:15:00"}]}) is None
+    assert load(200, {**minimal, "morning_date": "2026-10-25"}) is None
     assert load(200, {**minimal, "orders": [{"status": "NEW", "reference": "private"}]}) is None
     assert load(200, {**minimal, "claims": [["customer free text"]]}) is None
     assert load(200, {**minimal, "customer": "private"}) is None

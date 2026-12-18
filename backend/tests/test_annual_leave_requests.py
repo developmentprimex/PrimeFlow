@@ -113,6 +113,7 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
         policy = migration_scripts().get_revision("0257_pv_employment_start_date").module
         leave_types = migration_scripts().get_revision("0260_common_leave_type").module
         request_type = migration_scripts().get_revision("0261_leave_request_type").module
+        staff_hours = migration_scripts().get_revision("0262_staff_leave_manual_hours").module
 
         def upgrade(connection):
             connection.execute(text("CREATE TABLE tasks (id uuid PRIMARY KEY)"))
@@ -134,6 +135,9 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
                 leave_types.upgrade()
             with patch.object(request_type, "op", Operations(MigrationContext.configure(connection))):
                 request_type.upgrade()
+            connection.execute(text("ALTER TABLE users DROP COLUMN leave_hour_overrides"))
+            with patch.object(staff_hours, "op", Operations(MigrationContext.configure(connection))):
+                staff_hours.upgrade()
 
         async with engine.begin() as connection:
             await connection.execute(text(f"CREATE SCHEMA {schema}"))
@@ -197,6 +201,34 @@ class AnnualLeaveRequestTests(unittest.IsolatedAsyncioTestCase):
         return await self.client.request(
             method, f"{prefix}{path}", headers={"Authorization": f"Bearer {token}"}, **kwargs,
         )
+
+    async def test_staff_hour_values_are_saved_per_cell_and_can_reset_without_a_balance(self):
+        uid = str(self.users["developer"].id)
+        path = f"/balances/{uid}/hours"
+        edit = {"field": "overtime_hours", "value": "2.50"}
+        denied = await self.call("laurent.hoxha", "PUT", path, json=edit)
+        self.assertEqual(denied.status_code, 403, denied.text)
+        expected = dict(overtime_hours=2.5, overtime_days=0.31, compensated_hours=0, unpaid_hours=1.25)
+        for field, value in expected.items():
+            response = await self.call("administrator", "PUT", path, json={"field": field, "value": value})
+            self.assertEqual(response.status_code, 204, response.text)
+        for field, value in (("days", 3), ("overtime_hours", "2.554"), ("unpaid_hours", -1)):
+            response = await self.call("administrator", "PUT", path, json={"field": field, "value": value})
+            self.assertEqual(response.status_code, 422, response.text)
+
+        async def staff_row():
+            response = await self.call("laurent.hoxha", path="/balances")
+            self.assertEqual(response.status_code, 200, response.text)
+            return next(row for row in response.json() if row["id"] == uid)
+
+        row = await staff_row()
+        self.assertIsNone(row["balance"])
+        self.assertEqual(row["leave_hour_overrides"], expected)
+        reset = await self.call("administrator", "PUT", path, json={"field": "overtime_hours", "value": None})
+        self.assertEqual(reset.status_code, 204, reset.text)
+        del expected["overtime_hours"]
+        self.assertEqual((await staff_row())["leave_hour_overrides"], expected)
+        self.assertIsNone((await self.call("developer")).json()["balance"])
 
     async def test_admin_can_list_create_and_edit_rule_drafts(self):
         path = "/rules"
