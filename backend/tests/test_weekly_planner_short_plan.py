@@ -397,10 +397,12 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
         tuesday = week + timedelta(days=1)
         wednesday = week + timedelta(days=2)
         thursday = week + timedelta(days=3)
-        friday_due = datetime(2026, 12, 18, 8, tzinfo=ZoneInfo(settings.APP_TIMEZONE))
+        zone = ZoneInfo(settings.APP_TIMEZONE)
+        start = datetime.combine(week, datetime.min.time(), zone)
+        friday_due = datetime(2026, 12, 18, 8, tzinfo=zone)
         async with self.sessions() as db:
             user = await db.get(User, self.uid)
-            planned = Task(title="08:00 Detyrë e planifikuar", due_date=friday_due,
+            planned = Task(title="08:00 Detyrë e planifikuar", start_date=start, due_date=friday_due,
                            assigned_to=self.uid, department_id=self.did)
             automatic_only = Task(title="Afat automatik", due_date=friday_due, is_deadline_important=True,
                                   assigned_to=self.uid, department_id=self.did)
