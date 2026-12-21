@@ -1105,10 +1105,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   njëjtit interval. Kur zgjerohet dritarja e Shortcut-it, kontrollo që të dyja
   listat të mbulojnë intervalin dhe verifiko hyrjet e importuara në eksportin
   `ga-time.xlsx` dhe në tabelën GA të emailit 1H (HTML dhe PNG).
-  Calendar dhe Reminders importohen edhe në fundjavë. Reminders e fundjavës
-  shfaqen në GA Time Table dhe printimin e NEWS-PX, në Excel, në tabelat 1H
-  HTML dhe PNG dhe në bashkëngjitjen GA të M3. Kontrollo `ga_agenda`,
-  `ga_leftovers` dhe kolonat `S` e `D` te `ga_time_table`, me dhe pa orë.
+  Calendar dhe Reminders importohen edhe në fundjavë. GA Time Table në
+  pamjen javore, printimi dhe Excel-i javor, tabelat 1H HTML dhe PNG dhe
+  bashkëngjitja GA e M3 shfaqin kolonat H–P. Kontrollo printimin ditor të
+  NEWS-PX dhe eksportin me një datë të zgjedhur. Kontrollo që `ga_agenda`,
+  `ga_leftovers` dhe `ga_time_table` vazhdojnë të kthejnë Reminders e fundjavës
+  me dhe pa orë.
   Hyrjet e importuara të Calendar shfaqen në tabelë gjatë ditëve të punës.
   Importi ruan `is_completed` për Reminders. GA Time Table dhe printimi ditor
   që përdor PDF-ja e NEWS-PX shfaqin `✓ Done`. Eksporti `ga-time.xlsx`,

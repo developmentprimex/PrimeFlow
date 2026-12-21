@@ -10,6 +10,14 @@ const transpile = code => ts.transpileModule(code, {
   compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2020 },
 }).outputText
 const dates = ["2026-10-26", "2026-10-27", "2026-10-28", "2026-10-29", "2026-10-30", "2026-10-31", "2026-11-01"]
+const weekdays = dates.slice(0, 5)
+
+test("weekly GA timetable uses weekdays, and the date picker can still show a weekend date", () => {
+  const selection = source.match(/const gaTimeVisibleDates = [^\n]+/)[0]
+  const visibleDates = new Function("gaTimeSelectedDate", "commonWeekISOs", `${selection}; return gaTimeVisibleDates;`)
+  assert.deepEqual(visibleDates("", weekdays), weekdays)
+  assert.deepEqual(visibleDates(dates[6], weekdays), [dates[6]])
+})
 
 test("print table includes only the selected day's column and entries", () => {
   const start = source.indexOf('<table className={cn("ga-time-table-table",')
@@ -23,7 +31,7 @@ test("print table includes only the selected day's column and entries", () => {
   for (const selected of ["", dates[1], dates[4], dates[5], dates[6]]) {
     const args = {
       React, cn: (...classes) => classes.filter(Boolean).join(" "),
-      gaTimeSelectedDate: selected, gaTimeVisibleDates: selected ? [selected] : dates,
+      gaTimeSelectedDate: selected, gaTimeVisibleDates: selected ? [selected] : weekdays,
       fromISODate: iso => new Date(`${iso}T12:00:00`), getDayCode: d => d.getDay(),
       formatDateHuman: iso => iso, toDayOfWeek: iso => dates.indexOf(iso),
       gaTimeRows: [{ start: "08:00", end: "09:00", nrLabel: "1", label: "08:00 - 09:00" }],
@@ -34,11 +42,11 @@ test("print table includes only the selected day's column and entries", () => {
     }
     const render = new Function(...Object.keys(args), `${code}; return render;`)(...Object.values(args))
     const html = renderToStaticMarkup(React.createElement(render))
-    assert.equal((html.match(/<th\s/g) || []).length, selected ? 4 : 11)
-    assert.equal((html.match(/<td\s/g) || []).length, selected ? 4 : 11)
+    assert.equal((html.match(/<th\s/g) || []).length, selected ? 4 : 9)
+    assert.equal((html.match(/<td\s/g) || []).length, selected ? 4 : 9)
     assert.equal((html.match(/✓ Done/g) || []).length, !selected || selected === dates[1] ? 1 : 0)
     for (const date of dates) {
-      assert.equal(html.includes(date), !selected || date === selected)
+      assert.equal(html.includes(date), selected ? date === selected : weekdays.includes(date))
     }
     assert.equal(html.includes("08:10 Review order"), !selected || selected === dates[1])
   }

@@ -11,9 +11,10 @@ PrimeFlow ruan kërkesën derisa Shortcut-i ta kryejë në iPhone dhe ta konfirm
 
 Serveri refuzon emra të tjerë edhe nëse Shortcut-i dërgon të dhëna nga një listë
 ose kalendar tjetër. Serveri importon të dhënat për të shtatë ditët brenda
-intervalit të sinkronizimit. GA Time Table, printimi, eksporti Excel, raportet
-1H dhe M3 dhe agjenda e Asistentes GA përfshijnë Reminders edhe të shtunën
-dhe të dielën. Tabelat shfaqin hyrjet e importuara të Calendar nga e hëna në të premte.
+intervalit të sinkronizimit. Asistentja GA lexon Reminders edhe të shtunën dhe
+të dielën. GA Time Table në ekran, printimi dhe Excel-i javor dhe raportet 1H
+dhe M3 shfaqin kolonat e së hënës deri të premten. Për të parë një ditë të
+fundjavës në GA Time Table, zgjidh datën veçmas.
 
 ## 1. Aktivizimi në PrimeFlow
 
@@ -143,7 +144,8 @@ që PrimeFlow të ketë titullin dhe datën e origjinës.
    Në Shortcut, kontrollo daljen `Reminders` para `Get Contents of URL`. Të dy
    duhet të jenë në listë me `due_at` ose `due_date` përkatëse. Nëse mungojnë,
    kontrollo që `Find Reminders` përdor listën `REMINDER` pa filtër të ditëve të
-   punës. Pas importit, kontrollo kolonat `S` dhe `D` në GA Time Table.
+   punës. Pas importit, kontrollo Reminders e fundjavës në `ga_agenda` ose
+   zgjidh njërën datë veçmas në GA Time Table.
 
 ## 4. Automatizimi
 

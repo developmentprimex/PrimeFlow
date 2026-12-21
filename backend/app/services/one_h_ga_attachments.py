@@ -178,9 +178,9 @@ async def _add_timetable_meetings(
 
 
 async def render_ga_time_table_png(db: AsyncSession, report_day: date) -> bytes:
-    """Render the Admin Tasks GA timetable for the report day's week."""
+    """Render the Admin Tasks GA timetable for the report day's work week."""
     week_start = _week_start(report_day)
-    week_dates = [week_start + timedelta(days=index) for index in range(7)]
+    week_dates = [week_start + timedelta(days=index) for index in range(5)]
     rows = list(await get_ga_time_table_rows(db))
     ga_user = await _ga_user(db)
     entries = []
@@ -232,7 +232,7 @@ async def render_ga_time_table_png(db: AsyncSession, report_day: date) -> bytes:
             "bold": False,
         })
 
-    await _add_timetable_meetings(db, cell_items, rows, week_dates[:5])
+    await _add_timetable_meetings(db, cell_items, rows, week_dates)
     await _add_timetable_tasks(db, ga_user, cell_items, rows, week_dates)
 
     margin = 30
@@ -405,7 +405,7 @@ def _email_section_title(title: str) -> str:
 async def render_ga_time_table_html(db: AsyncSession, report_day: date) -> str:
     """Native email-table version of the GA timetable."""
     week_start = _week_start(report_day)
-    week_dates = [week_start + timedelta(days=index) for index in range(7)]
+    week_dates = [week_start + timedelta(days=index) for index in range(5)]
     rows = list(await get_ga_time_table_rows(db))
     ga_user = await _ga_user(db)
     entries = []
@@ -458,7 +458,7 @@ async def render_ga_time_table_html(db: AsyncSession, report_day: date) -> str:
             "bold": False,
             "italic": False,
         })
-    await _add_timetable_meetings(db, cell_items, rows, week_dates[:5])
+    await _add_timetable_meetings(db, cell_items, rows, week_dates)
     await _add_timetable_tasks(db, ga_user, cell_items, rows, week_dates)
 
     def comments_for(row: Any, column: str) -> list[dict[str, Any]]:
@@ -515,7 +515,7 @@ async def render_ga_time_table_html(db: AsyncSession, report_day: date) -> str:
             )
         return "".join(blocks) or "&nbsp;"
 
-    day_codes = ("H", "M", "MR", "E", "P", "S", "D")
+    day_codes = ("H", "M", "MR", "E", "P")
     headers = ["NR", "Time", "Koment", *[f"{day_codes[index]} = {day:%d.%m.%Y}" for index, day in enumerate(week_dates)], "Koment"]
     column_widths = (30, 46, 180, *([153] * len(week_dates)), 180)
     colgroup = "<colgroup>" + "".join(

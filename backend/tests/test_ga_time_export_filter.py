@@ -49,7 +49,7 @@ class GaTimeExportFilterTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(role=role, selected=selected):
                     ws, response = await self.export(selected, role=role)
                     self.assertEqual(response.status_code, 200)
-                    self.assertEqual(ws.max_column, 4 if selected else 11)
+                    self.assertEqual(ws.max_column, 4 if selected else 9)
 
     async def test_selected_wednesday_exports_four_columns_and_correct_entries(self):
         ws, response = await self.export(date(2026, 10, 28))
@@ -81,12 +81,9 @@ class GaTimeExportFilterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unfiltered_export_keeps_week_and_end_comments(self):
         ws, _ = await self.export()
-        self.assertEqual(ws.max_column, 11)
+        self.assertEqual(ws.max_column, 9)
         self.assertEqual(ws["D5"].value, "Day 0")
         self.assertEqual(ws["H5"].value, "Day 4")
-        self.assertEqual(ws["I4"].value, "S = 31.10.2026")
-        self.assertEqual(ws["I5"].value, "Day 5\nR: 08:10: Saturday reminder")
-        self.assertEqual(ws["J5"].value, "Day 6\nR: 08:20: Sunday reminder")
-        self.assertEqual(ws["K4"].value, "KOMENT")
-        self.assertEqual(ws["K5"].value, "End comment")
-        self.assertEqual(ws["A1"].value, "GA TIME TABLE (26.10.2026 - 01.11.2026)")
+        self.assertEqual(ws["I4"].value, "KOMENT")
+        self.assertEqual(ws["I5"].value, "End comment")
+        self.assertEqual(ws["A1"].value, "GA TIME TABLE (26.10.2026 - 30.10.2026)")

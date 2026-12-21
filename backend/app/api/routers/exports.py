@@ -1600,7 +1600,7 @@ async def export_ga_time_xlsx(
     if ga_user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="GA user not found")
 
-    week_dates = [selected_date] if selected_date else [week_start + timedelta(days=i) for i in range(7)]
+    week_dates = [selected_date] if selected_date else [week_start + timedelta(days=i) for i in range(5)]
 
     entries = (
         await db.execute(

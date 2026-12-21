@@ -219,8 +219,8 @@ LATE:
         self.assertEqual(rendered.count('<col width="180" style="width:180px;">'), 2)
         self.assertIn("H = 24.08.2026", rendered)
         self.assertIn("P = 28.08.2026", rendered)
-        self.assertIn("S = 29.08.2026", rendered)
-        self.assertIn("D = 30.08.2026", rendered)
+        self.assertNotIn("29.08.2026", rendered)
+        self.assertNotIn("30.08.2026", rendered)
         self.assertIn('<td colspan="2"', rendered)
         self.assertIn("07:30<br>08:00", rendered)
         self.assertNotIn("<img", rendered)
@@ -233,7 +233,7 @@ LATE:
             GaTimeTableTask(paused_id, day, time(7, 30), time(7, 50), "07:50 Awaiting documents"),
         ]
         reminder = SimpleNamespace(
-            day_date=date(2026, 8, 29),
+            day_date=date(2026, 8, 24),
             start_time=DEFAULT_GA_TIME_TABLE_ROWS[2].start_time,
             content="REMINDER 00:00: Follow up tomorrow",
             source_type="reminder",
