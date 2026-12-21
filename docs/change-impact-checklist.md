@@ -146,6 +146,23 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 
 ## Varësi që nuk duhen harruar
 
+- Hyrja në PrimeFlow ndahet nga PX Notes Quick dhe `/oauth/consent` për MCP.
+  Kur ndryshon sesioni, kontrollo rikthimin pas rinisjes së shfletuesit,
+  njoftimet në WebSocket dhe hapjen e lidhjeve drejt GA PERSONAL. Identitetet
+  e pajisjeve GA PERSONAL, integrimet në Discord dhe tokenët e konektorëve
+  kanë rrjedha të veçanta. Kontrollo gjithashtu gjeneruesin 1H SHTYPI që
+  mund të hyjë automatikisht me `/api/auth/login`.
+- 2FA aktivizohet fillimisht në `AUTH_MFA_MODE=pilot`, me çelësin Fernet
+  `AUTH_MFA_ENCRYPTION_KEY` dhe `FRONTEND_URL` të domenit HTTPS ku hapet hyrja.
+  Pas verifikimit të identitetit, operatori krijon kodin njëpërdorimësh me
+  `python -m scripts.manage_auth_factor EMAIL` nga dosja `backend`. Për
+  rikuperim, `--reset` heq faktorët e vjetër dhe revokon sesionet. Kodi jepet
+  privatisht, skadon pas 24 orësh dhe përdoret bashkë me fjalëkalimin.
+  Testo 2FA për një llogari stafi dhe regjistrimin Hyr me passkey për GA-në
+  kryesore në pajisjen e saj. Kontrollo që 1H SHTYPI dhe MCP përdorin
+  kredencialet e shërbimit para se të kalosh në `AUTH_MFA_MODE=required`.
+  Kontrollo daljen manuale, skadimin 7-ditor për TOTP dhe 30-ditor për passkey,
+  dhe rikthimin e sesionit kur API-ja rifillon.
 - Llogaritë alias të GA-së (`GA_ALIAS_EMAILS`, p.sh. „Gane new“) dalin nga
   `User.work_staff_filter()`: 1H, M1/M2/M3, PIKAT, Weekly Planner, Common View,
   listat e caktimit dhe eksportet nuk i shfaqin si person më vete. Detyrat e
@@ -2004,6 +2021,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   dhe shfletuesi vendosin përfundimisht çfarë ndahet. Kontrollo të dyja rrugët;
   kjo nuk ndryshon Mira/Discord, takimet, PX Notes, raportet apo regjistrimet
   e ruajtura më parë.
+  Kur burimi aktiv i audios së sistemit humbet dhe ekrani vazhdon të ndahet,
+  shiriti global paralajmëron dhe lejon ndarjen e ekranit përsëri pa e mbyllur
+  regjistrimin. Provo edhe butonin në panel, anulimin e dialogut, zgjedhjen pa
+  audio dhe fikjen e qëllimshme me “Audio sistemi On/Off”.
   Te detajet e regjistrimit, videoja hapet me “Shfaq videon”; fshehja e ndalon
   luajtjen. Klikimi i kohës së citimit e hap videon automatikisht dhe e çon te
   momenti përkatës. Kontrollo edhe screenshot-in te takimi dhe shkarkimin që

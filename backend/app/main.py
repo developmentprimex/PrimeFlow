@@ -6,15 +6,18 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect, status
+from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import ORJSONResponse
 from starlette.middleware.gzip import GZipMiddleware
 
 from app.auth.security import ACCESS_TOKEN_TYPE, decode_token, require_token_type
+from app.api.deps import check_browser_session
 from app.api.routers import api_router
 from app.api.routers.ga_caldav import router as ga_caldav_router
 from app.config import settings
+from app.db import SessionLocal
+from app.models.user import User
 from app.jobs.recording_files_archive import run_recording_files_archive_forever
 from app.services.knowledge_proposal_notes import run_knowledge_proposal_notes_forever
 from app.services.meetings_report_scheduler import run_meetings_report_scheduler_forever
@@ -320,12 +323,27 @@ async def ws_notifications(websocket: WebSocket, token: str = Query(...)) -> Non
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
+    enforce_session = settings.AUTH_MFA_MODE != "off" or bool(payload.get("amr"))
+    if enforce_session:
+        try:
+            async with SessionLocal() as db:
+                user = await db.get(User, user_id)
+                if user is None or not user.is_active:
+                    raise HTTPException(401, "Inactive user")
+                await check_browser_session(db, user, payload)
+        except HTTPException:
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            return
+
     await websocket.accept()
     await manager.connect(user_id, websocket)
     try:
         routes = Path(os.getenv("PRIMEFLOW_GATEWAY_STATE", r"C:\PrimeFlowOps\DeploymentGateway\routes"))
         port = (websocket.scope.get("server") or (None, 0))[1]
         while True:
+            if enforce_session and payload["exp"] <= datetime.now(timezone.utc).timestamp():
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+                return
             if notification_origin_retired(port, routes):
                 await websocket.send_json({"type": "deploy_reconnect", "since": datetime.now(timezone.utc).isoformat()})
                 await websocket.close(code=1012)

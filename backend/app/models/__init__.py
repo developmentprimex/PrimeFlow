@@ -1,5 +1,6 @@
 from app.models.attendance_log import AttendanceLog
 from app.models.audit_log import AuditLog
+from app.models.auth_factor import AuthChallenge, AuthFactor
 from app.models.board import Board
 from app.models.checklist import Checklist
 from app.models.checklist_item import ChecklistItem, ChecklistItemAssignee

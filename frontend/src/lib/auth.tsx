@@ -19,11 +19,15 @@ type AuthContextValue = {
   user: User | null
   token: string | null
   loading: boolean
-  login: (email: string, password: string) => Promise<void>
+  login: (email: string, password: string) => Promise<SignInChallenge | SignInToken>
+  completeSignIn: (data: SignInToken) => Promise<void>
   logout: () => Promise<void>
   apiFetch: (path: string, init?: RequestInit) => Promise<Response>
   prefetchApiFetch: (path: string, init?: RequestInit) => Promise<Response>
 }
+
+export type SignInToken = { access_token: string; offer_passkey?: boolean }
+export type SignInChallenge = { challenge_id: string; next_step: "setup" | "totp" }
 
 const AuthContext = React.createContext<AuthContextValue | null>(null)
 
@@ -133,13 +137,22 @@ function isSessionTimeoutExempt(user: Pick<User, "username">) {
   return SESSION_TIMEOUT_EXEMPT_USERNAMES.has((user.username || "").trim().toLowerCase())
 }
 
-function initializeStoredLogoutAt(user: Pick<User, "username">, reset = false) {
-  if (isSessionTimeoutExempt(user)) {
+function initializeStoredLogoutAt(user: Pick<User, "username">, token: string, reset = false) {
+  if (isSessionTimeoutExempt(user) || isServerTimedSession(token)) {
     setStoredLogoutAt(null)
     return
   }
   if (reset || getStoredLogoutAt() == null) {
     setStoredLogoutAt(Date.now() + SESSION_DURATION_MS)
+  }
+}
+
+function isServerTimedSession(token: string): boolean {
+  try {
+    const { amr } = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")))
+    return amr === "totp" || amr === "passkey"
+  } catch {
+    return false
   }
 }
 
@@ -181,6 +194,23 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = FETC
   }
 }
 
+export async function postSignIn<T>(path: string, body: object, token?: string): Promise<T> {
+  const headers = new Headers({ "Content-Type": "application/json" })
+  if (token) headers.set("Authorization", `Bearer ${token}`)
+  let res: Response
+  try {
+    res = await fetchWithTimeout(`${API_HTTP_URL}/auth/${path}`, {
+      method: "POST", headers, credentials: "include", body: JSON.stringify(body),
+    })
+  } catch {
+    throw new Error("network_error")
+  }
+  if (res.status === 204) return undefined as T
+  const data = await res.json()
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Sign-in failed")
+  return data as T
+}
+
 async function fetchMe(token: string): Promise<User> {
   const res = await fetchWithTimeout(`${API_HTTP_URL}/auth/me`, {
     headers: { Authorization: `Bearer ${token}` },
@@ -209,8 +239,12 @@ async function refreshAccessToken(): Promise<string | null> {
     lastRefreshRejected = res.status === 401 || res.status === 403
     return null
   }
-  const data = (await res.json()) as { access_token: string }
-  return data.access_token
+  try {
+    const data = await res.json()
+    return typeof data.access_token === "string" ? data.access_token : null
+  } catch {
+    return null
+  }
 }
 
 async function refreshAccessTokenShared(): Promise<string | null> {
@@ -230,17 +264,17 @@ async function restoreSessionFromRefreshCookie() {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const refreshed = await refreshAccessTokenShared()
     if (!refreshed) {
-      if (lastRefreshRejected) return null
+      if (lastRefreshRejected) return { status: "rejected" } as const
       continue
     }
     try {
       const me = await fetchMe(refreshed)
-      return { token: refreshed, user: me }
+      return { status: "restored", token: refreshed, user: me } as const
     } catch {
       // try again
     }
   }
-  return null
+  return { status: "unavailable" } as const
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -290,6 +324,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   React.useEffect(() => {
+    let stopped = false
+    let retry: number | undefined
     const boot = async () => {
       const existing = getStoredToken()
 
@@ -299,13 +335,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           tokenRef.current = existing
           setToken(existing)
           setUser(rememberedUser)
-          initializeStoredLogoutAt(rememberedUser)
+          initializeStoredLogoutAt(rememberedUser, existing)
           setLoading(false)
           // Confirm the profile without holding the page back. If the session
           // is no longer valid, the first API call gets a 401 and apiFetch
           // refreshes or signs out as usual.
           void fetchMe(existing)
             .then((me) => {
+              if (stopped || getStoredToken() !== existing) return
               setStoredUser(me)
               if (JSON.stringify(me) !== JSON.stringify(rememberedUser)) setUser(me)
             })
@@ -316,35 +353,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (existing) {
           try {
             const me = await fetchMe(existing)
+            if (stopped || getStoredToken() !== existing) return
             tokenRef.current = existing
             setStoredUser(me)
             setToken(existing)
             setUser(me)
-            initializeStoredLogoutAt(me)
+            initializeStoredLogoutAt(me, existing)
             return
           } catch {
-            const restored = await restoreSessionFromRefreshCookie()
-            if (!restored) {
-              clearSessionCaches()
-              setStoredToken(null)
-              setStoredLogoutAt(null)
-              setToken(null)
-              setUser(null)
-              return
-            }
-
-            tokenRef.current = restored.token
-            setStoredToken(restored.token)
-            setStoredUser(restored.user)
-            setToken(restored.token)
-            setUser(restored.user)
-            initializeStoredLogoutAt(restored.user)
-            return
+            // The access token may have expired while the refresh cookie is still valid.
           }
         }
 
         const restored = await restoreSessionFromRefreshCookie()
-        if (!restored) {
+        if (stopped || getStoredToken() !== existing) return
+        if (restored.status === "unavailable" && existing) {
+          retry = window.setTimeout(() => { retry = undefined; void boot() }, 5000)
+          return
+        }
+        if (restored.status !== "restored") {
           clearSessionCaches()
           setStoredToken(null)
           setStoredLogoutAt(null)
@@ -358,18 +385,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setStoredUser(restored.user)
         setToken(restored.token)
         setUser(restored.user)
-        initializeStoredLogoutAt(restored.user)
-      } catch {
-        clearSessionCaches()
-        setStoredToken(null)
-        setStoredLogoutAt(null)
-        setToken(null)
-        setUser(null)
+        initializeStoredLogoutAt(restored.user, restored.token)
       } finally {
-        setLoading(false)
+        if (!stopped && retry === undefined) setLoading(false)
       }
     }
     void boot()
+    return () => {
+      stopped = true
+      if (retry !== undefined) window.clearTimeout(retry)
+    }
   }, [])
 
   // Proactive token refresh - refresh token before it expires
@@ -546,7 +571,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   React.useEffect(() => {
     if (!token || !user) return
-    if (isSessionTimeoutExempt(user)) {
+    if (isSessionTimeoutExempt(user) || isServerTimedSession(token)) {
       // Remove a timeout stored by an older frontend version for this account.
       setStoredLogoutAt(null)
       return
@@ -747,21 +772,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [apiFetch]
   )
 
-  const login = React.useCallback(async (email: string, password: string) => {
+  const completeSignIn = React.useCallback(async (data: SignInToken) => {
     clearSessionCaches()
-    let res: Response
-    try {
-      res = await fetchWithTimeout(`${API_HTTP_URL}/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ email, password }),
-      })
-    } catch {
-      throw new Error("network_error")
-    }
-    if (!res.ok) throw new Error("login_failed")
-    const data = (await res.json()) as { access_token: string }
     const me = await fetchMe(data.access_token)
     // Pages mount and fetch before the token effect runs, so the ref is set first.
     tokenRef.current = data.access_token
@@ -769,12 +781,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setStoredUser(me)
     setToken(data.access_token)
     setUser(me)
-    initializeStoredLogoutAt(me, true)
+    logoutInProgressRef.current = false
+    initializeStoredLogoutAt(me, data.access_token, true)
+    setLoading(false)
   }, [])
 
+  const login = React.useCallback(async (email: string, password: string) => {
+    const data = await postSignIn<SignInChallenge | SignInToken>("login", { email, password })
+    if ("access_token" in data) await completeSignIn(data)
+    return data
+  }, [completeSignIn])
+
   const value = React.useMemo<AuthContextValue>(
-    () => ({ user, token, loading, login, logout, apiFetch, prefetchApiFetch }),
-    [user, token, loading, login, logout, apiFetch, prefetchApiFetch]
+    () => ({ user, token, loading, login, completeSignIn, logout, apiFetch, prefetchApiFetch }),
+    [user, token, loading, login, completeSignIn, logout, apiFetch, prefetchApiFetch]
   )
 
   return (

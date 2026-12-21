@@ -227,6 +227,39 @@ test("screen can be shared again without changing recorder tracks or losing paus
   assert.equal(audio.readyState, "ended")
 })
 
+test("system audio can be restored while the original screen and recorder are still live", async () => {
+  const h = captureHarness()
+  await h.capture.prepare("", "monitor")
+  await h.capture.start()
+  try {
+    h.capture.toggle("system")
+    assert.equal(h.capture.systemAudioInterrupted, false)
+    h.capture.toggle("system")
+    h.sys.end()
+    assert.equal(h.capture.screenSharing, true)
+    assert.equal(h.capture.systemAudioInterrupted, true)
+    const recorder = h.Recorder.last
+    const tracks = [...recorder.stream.getTracks()]
+
+    const videoWithoutAudio = new h.Track("video")
+    h.setDisplay(new h.Stream([videoWithoutAudio]))
+    await assert.rejects(h.capture.shareScreen(), /Aktivizoni ndarjen e audios/)
+    assert.equal(videoWithoutAudio.readyState, "ended")
+    assert.equal(h.video.readyState, "live")
+    assert.equal(h.capture.systemAudioInterrupted, true)
+
+    h.setDisplay(new h.Stream([new h.Track("video"), new h.Track("audio")]))
+    await h.capture.shareScreen()
+    assert.equal(h.capture.inputStatus.system, "on")
+    assert.equal(h.capture.systemAudioInterrupted, false)
+    assert.equal(h.mic.readyState, "live")
+    assert.equal(h.Recorder.last, recorder)
+    assert.deepEqual(recorder.stream.getTracks(), tracks)
+  } finally {
+    await h.capture.stop()
+  }
+})
+
 test("late screen selection after manual stop is released", async () => {
   const h = captureHarness()
   await h.capture.prepare(false, "browser"); await h.capture.start(); h.video.end()

@@ -16,6 +16,9 @@ export class RecordingCapture {
   private canvas?: HTMLCanvasElement
   private drawTimer?: ReturnType<typeof setInterval>
   private sharingRequest = false
+  private preferredSource = "monitor"
+  private systemAudioExpected = false
+  private systemAudioPaused = false
   private nodes: AudioNode[] = []
   private recorder?: MediaRecorder
   private stopped?: Promise<void>
@@ -34,6 +37,9 @@ export class RecordingCapture {
   async prepare(deviceId: string | false, preferredSource: string) {
     if (!["idle", "stopped", "error"].includes(this.state)) return
     const generation = ++this.generation
+    this.preferredSource = preferredSource
+    this.systemAudioExpected = false
+    this.systemAudioPaused = false
     this.state = "selecting"
     this.events.change()
     try {
@@ -89,6 +95,7 @@ export class RecordingCapture {
       const mime = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"].find(t => MediaRecorder.isTypeSupported(t))
       if (!mime) throw new Error("Nuk u gjet një format video i mbështetur.")
       this.info = { source: video.getSettings().displaySurface || "unknown", microphone: liveAudio(this.microphone), system: liveAudio(display), mime }
+      this.systemAudioExpected = this.info.system
       for (const track of [...display.getAudioTracks(), ...(this.microphone?.getAudioTracks() || [])]) {
         track.addEventListener("ended", this.audioChanged)
         track.addEventListener("mute", this.events.change)
@@ -121,6 +128,9 @@ export class RecordingCapture {
 
   get screenSharing() { return this.display?.getVideoTracks()[0]?.readyState === "live" }
   get selectingScreen() { return this.sharingRequest }
+  get systemAudioInterrupted() {
+    return this.systemAudioExpected && !this.systemAudioPaused && this.inputStatus.system !== "on"
+  }
 
   private connectAudio(stream: MediaStream, nodes: AudioNode[]) {
     const tracks = stream.getAudioTracks().filter(t => t.readyState === "live")
@@ -158,7 +168,7 @@ export class RecordingCapture {
     }
   }
 
-  async shareScreen(preferredSource = "monitor") {
+  async shareScreen(preferredSource = this.preferredSource) {
     if (this.info.source === "microphone" || !["recording", "paused"].includes(this.state) || this.sharingRequest) return
     const generation = this.generation
     this.sharingRequest = true
@@ -174,11 +184,20 @@ export class RecordingCapture {
       }
       const video = display.getVideoTracks()[0]
       if (!video || video.readyState !== "live") { display.getTracks().forEach(t => t.stop()); return }
+      const audioTracks = display.getAudioTracks()
+      const hasSystemAudio = audioTracks.some(track => track.readyState === "live")
+      if (this.screenSharing && this.systemAudioExpected && !this.systemAudioPaused && !hasSystemAudio) {
+        display.getTracks().forEach(track => track.stop())
+        throw new Error("Aktivizoni ndarjen e audios në dialogun e shfletuesit dhe provoni përsëri.")
+      }
       this.releaseDisplay()
       this.display = display
+      this.preferredSource = preferredSource
+      this.systemAudioExpected ||= hasSystemAudio
       video.addEventListener("ended", this.ended!)
       this.info.source = video.getSettings().displaySurface || "unknown"
-      for (const track of display.getAudioTracks()) {
+      for (const track of audioTracks) {
+        if (this.systemAudioPaused) track.enabled = false
         track.addEventListener("ended", this.audioChanged)
         track.addEventListener("mute", this.events.change)
         track.addEventListener("unmute", this.events.change)
@@ -280,6 +299,7 @@ export class RecordingCapture {
     const tracks = (input === "microphone" ? this.microphone : this.display)?.getAudioTracks() || []
     const enabled = !tracks.some(t => t.enabled)
     tracks.forEach(t => { t.enabled = enabled })
+    if (input === "system" && tracks.some(track => track.readyState === "live")) this.systemAudioPaused = !enabled
     this.events.change()
   }
   stop() {

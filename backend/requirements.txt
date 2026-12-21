@@ -9,6 +9,8 @@ pydantic-settings==2.6.1
 python-dotenv==1.0.1
 email-validator==2.2.0
 python-jose[cryptography]==3.3.0
+pyotp==2.9.0
+webauthn==2.2.0
 passlib[bcrypt]==1.7.4
 bcrypt==3.2.2
 python-multipart==0.0.20

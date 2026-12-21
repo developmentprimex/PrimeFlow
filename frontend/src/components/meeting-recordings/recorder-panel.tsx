@@ -238,7 +238,7 @@ export function RecorderPanel() {
         {!audioCapture && <span><Monitor className="mr-1 inline size-4" /> Audio sistemi: {recorder.inputs.system === "on" ? "aktive" : recorder.inputs.system === "muted" ? "e heshtur" : "e padisponueshme"}</span>}
       </div>}
       <div className="flex flex-wrap gap-2">
-        {!audioCapture && ["recording", "paused"].includes(recorder.state) && !recorder.screenSharing && <Button variant="outline" disabled={recorder.selectingScreen} onClick={() => void recorder.shareScreen(source)}><Monitor className="mr-2 size-4" />Ndaj ekranin përsëri</Button>}
+        {!audioCapture && ["recording", "paused"].includes(recorder.state) && <Button variant="outline" disabled={recorder.selectingScreen} onClick={() => void recorder.shareScreen()}><Monitor className="mr-2 size-4" />Ndaj ekranin përsëri</Button>}
         {canPrepare && <Button disabled={prepareDisabled} onClick={() => prepare(mode === "audio" ? "microphone" : source)}>{mode === "audio" ? <><Mic className="mr-2 size-4" />Nis regjistrimin audio</> : <><Monitor className="mr-2 size-4" />Zgjidh ekranin</>}</Button>}
         {recorder.state === "prepared" && <>
           <Button disabled={!consent || !title.trim() || recorder.busy || !validSession} onClick={() => void recorder.start(title.trim(), meetingId, description, projectId, session.registration)}><Play className="mr-2 size-4" />{recorder.info.system || audioCapture ? "Fillo regjistrimin" : "Vazhdo pa audio sistemi"}</Button>

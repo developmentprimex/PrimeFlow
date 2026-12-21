@@ -161,6 +161,8 @@ class Settings(BaseSettings):
     JWT_SECRET: str
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+    AUTH_MFA_MODE: Literal["off", "pilot", "required"] = "off"
+    AUTH_MFA_ENCRYPTION_KEY: SecretStr | None = None
     AUTH_COOKIE_SECURE: bool | None = None
     AUTH_COOKIE_SAMESITE: str | None = None
     AUTH_COOKIE_DOMAIN: str | None = None

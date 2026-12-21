@@ -4,17 +4,34 @@ import uuid
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
+from app.auth.factors import FACTOR_METHODS, mfa_required
 from app.auth.security import ACCESS_TOKEN_TYPE, decode_token, require_token_type
+from app.config import settings
 from app.db import get_db
+from app.models.auth_factor import AuthFactor
+from app.models.refresh_token import RefreshToken
 from app.models.user import User
 from app.models.enums import UserRole
 
 
 http_bearer = HTTPBearer(auto_error=False)
+
+
+async def check_browser_session(db: AsyncSession, user: User, payload: dict) -> None:
+    session_id = payload.get("sid")
+    if session_id and payload.get("amr") in FACTOR_METHODS:
+        active = await db.scalar(select(RefreshToken.id).where(
+            RefreshToken.user_id == user.id, RefreshToken.jti == session_id,
+            RefreshToken.revoked_at.is_(None), RefreshToken.expires_at > func.now(),
+        ))
+        if not active:
+            raise HTTPException(401, "Session ended")
+    elif session_id and settings.AUTH_MFA_MODE != "off" and mfa_required(user, await db.get(AuthFactor, user.id)):
+        raise HTTPException(401, "Sign in with two-factor authentication")
 
 
 def is_claude_request(credentials: HTTPAuthorizationCredentials | None = Depends(http_bearer)) -> bool:
@@ -48,6 +65,7 @@ async def get_current_user(
     user = result.scalar_one_or_none()
     if user is None or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Inactive user")
+    await check_browser_session(db, user, payload)
     return user
 
 

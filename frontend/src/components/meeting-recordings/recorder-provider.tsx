@@ -9,7 +9,7 @@ import { recordingTime } from "@/lib/recording-types"
 import { Button } from "@/components/ui/button"
 
 type View = {
-  screenSharing: boolean; selectingScreen: boolean; sharingError?: string | null
+  screenSharing: boolean; selectingScreen: boolean; systemAudioInterrupted: boolean; sharingError?: string | null
   state: CaptureState; info: CaptureInfo; inputs: { microphone: string; system: string }; seconds: number
   manifest: RecordingManifest | null; recoveries: RecordingManifest[]; error: string | null
   busy: boolean; saving: boolean; savedId: string | null; needsMeetingLink?: boolean; savedPartial: boolean; available: boolean
@@ -26,7 +26,7 @@ type RecorderContextValue = View & {
   recoverRetained: (id: string, chunks: number) => Promise<void>
 }
 const RecorderContext = React.createContext<RecorderContextValue | null>(null)
-const initial: View = { screenSharing: false, selectingScreen: false, state: "idle", info: { source: "unknown", microphone: false, system: false, mime: "" }, inputs: { microphone: "unavailable", system: "unavailable" }, seconds: 0, manifest: null, recoveries: [], error: null, busy: false, saving: false, savedId: null, savedPartial: false, available: false, uploadWaiting: false, uploadError: null, interruption: null }
+const initial: View = { screenSharing: false, selectingScreen: false, systemAudioInterrupted: false, state: "idle", info: { source: "unknown", microphone: false, system: false, mime: "" }, inputs: { microphone: "unavailable", system: "unavailable" }, seconds: 0, manifest: null, recoveries: [], error: null, busy: false, saving: false, savedId: null, savedPartial: false, available: false, uploadWaiting: false, uploadError: null, interruption: null }
 
 type Runtime = {
   capture: RecordingCapture; outbox: IndexedRecordingOutbox; uploader?: RecordingUploader; id?: string
@@ -137,7 +137,7 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
         change: () => {
           if (disposed) return
           if (r.capture.state === "idle" && !r.id) { r.lockRelease?.(); r.lockRelease = undefined }
-          setView(v => ({ ...v, state: r.capture.state, screenSharing: r.capture.screenSharing, selectingScreen: r.capture.selectingScreen, info: { ...r.capture.info }, inputs: r.capture.inputStatus, seconds: r.capture.seconds }))
+          setView(v => ({ ...v, state: r.capture.state, screenSharing: r.capture.screenSharing, selectingScreen: r.capture.selectingScreen, systemAudioInterrupted: r.capture.systemAudioInterrupted, info: { ...r.capture.info }, inputs: r.capture.inputStatus, seconds: r.capture.seconds }))
         },
         error: error => {
           if (r.id) interrupt(error.message)
@@ -415,8 +415,11 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
       {capturing && !audioOnly && !view.screenSharing && <>
         <span>{view.state === "paused" ? "Ekrani nuk po ndahet. Regjistrimi është në pauzë." : "Regjistrimi vazhdon — ekrani nuk po ndahet."}</span>
         {view.inputs.microphone !== "on" && <span role="alert">Mikrofoni nuk është aktiv; biseda nuk po regjistrohet.</span>}
-        <Button size="sm" variant="outline" disabled={view.selectingScreen} onClick={() => void value.shareScreen()}>Ndaj ekranin përsëri</Button>
       </>}
+      {capturing && !audioOnly && view.systemAudioInterrupted &&
+        <strong role="alert">Audioja e sistemit u ndërpre. Ndani ekranin përsëri me audion të aktivizuar.</strong>}
+      {capturing && !audioOnly && (!view.screenSharing || view.systemAudioInterrupted) &&
+        <Button size="sm" variant="outline" disabled={view.selectingScreen} onClick={() => void value.shareScreen()}>Ndaj ekranin përsëri</Button>}
       {capturing && audioOnly && view.inputs.microphone !== "on" && <span role="alert">Mikrofoni nuk është aktiv; biseda nuk po regjistrohet.</span>}
       {capturing && <Button size="sm" variant="destructive" onClick={value.stop}>Ndalo regjistrimin</Button>}
     </div>}
