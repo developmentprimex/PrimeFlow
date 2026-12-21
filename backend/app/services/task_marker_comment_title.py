@@ -8,6 +8,8 @@ from app.models.ga_note import GaNote
 from app.models.plan_note import PlanNote
 from app.services.note_markup import NOTE_MARK_TOKEN_RE
 
+CLAUDE_TASK_NOTE_PREFIX = "Shtuar nga Claude · "
+
 
 def comment_title_line(comment: str | None) -> str | None:
     text = " ".join((comment or "").split())
@@ -76,8 +78,23 @@ def insert_below_title_comments(title: str, text: str) -> str:
 
 def attributed_title_lines(content: str) -> list[str]:
     return [line.strip() for line in content.splitlines()
-            if line.lstrip().startswith(("[[added]]Mira BZ · ", "[[added]]Nga Takimet · "))
+            if line.lstrip().startswith(("[[added]]Mira BZ · ", "[[added]]Nga Takimet · ", f"[[added]]{CLAUDE_TASK_NOTE_PREFIX}"))
             and line.rstrip().endswith("[[/added]]")]
+
+
+def claude_task_note_lines(content: str) -> list[str]:
+    return [line for line in attributed_title_lines(content) if line.startswith(f"[[added]]{CLAUDE_TASK_NOTE_PREFIX}")]
+
+
+def preserve_claude_task_notes(previous: str, content: str) -> str:
+    existing = set(claude_task_note_lines(content))
+    missing = [line for line in dict.fromkeys(claude_task_note_lines(previous)) if line not in existing]
+    return insert_below_title_comments(content, "\n".join(missing)) if missing else content
+
+
+def add_claude_task_note(title: str, text: str) -> str:
+    addition = f"[[added]]{CLAUDE_TASK_NOTE_PREFIX}{' '.join(NOTE_MARK_TOKEN_RE.sub('', text).split())}[[/added]]"
+    return title if addition in claude_task_note_lines(title) else insert_below_title_comments(title, addition)
 
 
 def preserve_title_comment_block(previous: str, content: str) -> str:

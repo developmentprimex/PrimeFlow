@@ -654,6 +654,8 @@ export interface GaNote {
   mira_shared_to_px?: boolean
   mira_dictation_source?: "1h" | "ai_agent" | null
   from_claude?: boolean
+  claude_read_at?: string | null
+  claude_read_by?: string | null
 }
 
 export interface PlanNote {

@@ -2140,14 +2140,16 @@ async def update_task(
     start_date: str | None = None,
     internal_notes: str | None = None,
     is_deadline_important: bool | None = None,
+    claude_note: str | None = None,
 ) -> Any:
-    """Update selected fields on a Primeflow task. Use assignee_name for names/initials such as LH."""
+    """Update selected fields on a Primeflow task. Claude uses claude_note to add a visible note below the symbol comment, without sending title. Use add_task_step for checklist items."""
     resolved_assignees = list(assignee_ids or [])
     resolved_assignee = await _resolve_user_id(assignee_name or assigned_to)
     if resolved_assignee and resolved_assignee not in resolved_assignees:
         resolved_assignees.insert(0, resolved_assignee)
     payload = {
         "title": title,
+        "claude_note": claude_note,
         "description": description,
         "status": status,
         "priority": priority,

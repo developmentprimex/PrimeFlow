@@ -35,6 +35,7 @@ import { cn } from "@/lib/utils"
 type ApiFetch = ReturnType<typeof useAuth>["apiFetch"]
 type ShortTask = {
   from_claude?: boolean
+  claude_read?: boolean | null
   kind: "px_jav" | "px_note" | "task"
   reference_id: string
   task_id: string
@@ -512,8 +513,9 @@ function shortTaskOutput(entry: PlacedTask, products?: string, print?: { week: s
     text: [print ? `${print.number}. ${heading}` : heading, emailNote && emailNoteTitleKind(heading), details.join(" · ")].filter(Boolean).join("\n"),
     email_note: emailNote || undefined,
     from_claude: task.is_note ? task.from_claude : markerAssignment?.from_claude,
+    claude_read: task.claude_read ?? undefined,
     text_color: entry.repeated ? "9CA3AF" : undefined,
-    fill: task.is_note ? "E0F2FE"
+    fill: task.is_note ? (task.claude_read ? "F8FAFC" : "E0F2FE")
       : print && status === "PAUSED" ? outputStatusFills.PAUSED
       : deadlineImportant && status !== "DONE" ? "FECACA"
       : isNew && status === "TODO" ? "DBEAFE"
@@ -552,7 +554,9 @@ function ShortCard({ entry, products, busy, onRemove, showOwner = false,
     taskFor: task.reference_id, quick: "1", returnTo: `/weekly-planner-short?week=${week}#confirmed-week-plan`,
   })}`
   const noteSchedule = range && (range.through ? `${slotLabel(range)} – ${slotLabel(range.through)}` : slotLabel(range))
-  const color = task.is_note ? "border-sky-300 bg-sky-50 text-sky-950 dark:border-sky-700 dark:bg-sky-950 dark:text-sky-100"
+  const color = task.is_note ? (task.claude_read
+      ? "border-slate-300 bg-slate-50 text-slate-900"
+      : "border-sky-300 bg-sky-50 text-sky-950 dark:border-sky-700 dark:bg-sky-950 dark:text-sky-100")
     : deadlineImportant && status !== "DONE"
     ? "border-red-800 bg-red-600 text-white"
     : weeklyPlannerStatusClasses(status)
@@ -587,7 +591,7 @@ function ShortCard({ entry, products, busy, onRemove, showOwner = false,
           </Link>}
           {flags.map(([enabled, label, style]) => enabled && <span key={label}
             className={cn("rounded-full border px-1 text-[10px] font-medium", style)}>{label}</span>)}
-          {(task.is_note ? task.from_claude : markerAssignment?.from_claude) && <ClaudeSourceBadge />}
+          {(task.is_note ? task.from_claude : markerAssignment?.from_claude) && <ClaudeSourceBadge read={task.claude_read ?? undefined} />}
           {products && <span className="whitespace-nowrap rounded bg-black/10 px-1.5 py-0.5 text-xs font-semibold tabular-nums">{products}</span>}
           <TaskOneHMarkerEditor taskId={task.is_note ? undefined : taskId}
             noteId={task.is_note ? task.reference_id : undefined} noteSource={isPxNote ? "ga-notes" : "plan-notes"}
@@ -751,7 +755,7 @@ export function ShortTaskPicker({ week, linking = false, busy = false, revision 
                         {task.is_note && isEmailNoteText(task.title)
                           ? <EmailNoteTitle title={getPlainMarkedText(task.title)} kind={emailNoteTitleKind(task.title)} />
                           : getPlainMarkedText(task.title)}
-                        {task.from_claude && <> <ClaudeSourceBadge /></>}
+                        {task.from_claude && <> <ClaudeSourceBadge read={task.claude_read ?? undefined} /></>}
                       </p>
                       <p className="text-xs text-muted-foreground">{[task.project_title, ...task.assignments.map((entry) => entry.name)].filter(Boolean).join(" · ")}</p>
                     </div>

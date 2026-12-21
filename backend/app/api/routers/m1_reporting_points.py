@@ -24,7 +24,7 @@ from app.services.primeflow_report import report_timezone
 from app.services.reporting_points_settings import DeliverySettingsPayload, read_settings, save_settings
 from app.services.m1_reporting_points import (
     backfill_saved_note_authors, backfill_saved_task_planning, needs_saved_task_planning,
-    excluded_note_ids, get_settings, locked_report, refresh_report,
+    excluded_note_ids, get_settings, locked_report, refresh_report, refresh_report_note_read_status,
     reorder_saved_report_tasks, render_html, REORGANIZATION_FORM_KEY, REORGANIZATION_FORM_LIMIT,
     REORGANIZATION_FORM_TEXT_LIMIT, reorganization_form_values,
     render_plain_text, report_payload, send_report, report_attachments, with_morning_task_feedback,
@@ -96,6 +96,7 @@ async def _current_payload(db: AsyncSession, row: M1ReportingPointsReport) -> di
     from app.services.report_note_attachments import mail_previews_by_row
 
     report = await filter_points_payload(db, report_payload(row, excluded_note_ids=await excluded_note_ids(db, row)))
+    report = await refresh_report_note_read_status(db, report)
     notes = report["data"].get("notes", [])
     missing_details = {
         note["id"]: note["id"] for note in notes

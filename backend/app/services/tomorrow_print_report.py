@@ -44,7 +44,7 @@ from app.services.primeflow_report import GmailService, PrimeFlowClient, REPORT_
 from app.services.personal_task_owner import personal_task_owner
 from app.services.one_h_ga_summary import build_ga_summary, ga_task_categories, summary_html, summary_text, TITLE as GA_SUMMARY_TITLE
 from app.services.note_markup import parse_marked_note_content
-from app.services.claude_report_label import append_claude_source, claude_source_badge
+from app.services.claude_report_label import append_claude_source, claude_note_token, claude_source_badge, render_claude_report_badges
 from app.services.report_rich_text import mark_wrapped_title_lines, marked_note_runs, project_title_strikes
 from app.services.task_title_rules import normalize_email_task_title, title_has_eight_am_indicator
 from app.services.tomorrow_closing_sections import (
@@ -694,7 +694,10 @@ def _task_title(
         title = project_title_strikes(title, source, first_line_only=True)
     owners = _assignees(item) if not personal else []
     title = (f"{'/'.join(owners)}: {title}" if owners else title) + status_label
-    return append_claude_source(title, show_source and bool(item.get("from_claude")))
+    from_claude = show_source and bool(item.get("from_claude"))
+    if from_claude and item.get("claude_note_read") is not None:
+        return f"{title} {claude_note_token(item['claude_note_read'])}"
+    return append_claude_source(title, from_claude)
 
 
 def _is_email_task_title(value: str) -> bool:
@@ -1631,7 +1634,9 @@ def _html_table(
                         date_style = f"{cell_style};border-top:0;padding-top:0;vertical-align:bottom;height:25px"
                         badges, date_badges = _task_badges_html(item, report_date)
                         title = _task_title(item, personal=personal, marked=True, show_source=False)
-                        source_badge = claude_source_badge(show_claude_source and bool(item.get("from_claude")))
+                        source_badge = claude_source_badge(
+                            show_claude_source and bool(item.get("from_claude")), read=item.get("claude_note_read"),
+                        )
                         title_html = _task_title_html(title, red_background=color == DEADLINE_COLOR)
                         task_number = item_index + (chunk_index * 6) + 1
                         task_id = html.escape(str(item.get("task_id") or item.get("taskId") or ""), quote=True)
@@ -1725,7 +1730,9 @@ def _html_table(
                     else _task_title_html(value, red_background=color == DEADLINE_COLOR)
                 )
                 icon = "" if meeting else _task_email_icon_html(value)
-                source_badge = claude_source_badge(not meeting and show_claude_source and bool(item.get("from_claude")))
+                source_badge = claude_source_badge(
+                    not meeting and show_claude_source and bool(item.get("from_claude")), read=item.get("claude_note_read"),
+                )
                 task_content = f'{badges}{icon}{item_index + (chunk_index * 6) + 1}. {title_html}{source_badge}'
                 cells.append(
                     f'<td{background} style="{cell_style}">{task_content}</td>'
@@ -2038,7 +2045,7 @@ def _closing_sections_html(sections: list[ClosingSection]) -> str:
                     else:
                         cell_content = html.escape(str(value)).replace(chr(10), "<br>")
                     if column == "NOTE":
-                        cell_content = email_note_html(str(value), cell_content)
+                        cell_content = render_claude_report_badges(email_note_html(str(value), cell_content))
                     cells.append(
                         f'<td style="{CELL_STYLE};background-color:{cell_color};color:{cell_foreground}{priority_border}{extra}">'
                         f'{cell_content}</td>'

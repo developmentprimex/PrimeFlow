@@ -111,7 +111,7 @@ def test_development_m2_uses_existing_questions_for_live_answers_and_excel():
     questions = {row[1]: index for index, row in enumerate(rows) if row[0] in range(1, 6)}
     assert rows[questions[titles[0]]][2] == "✓"
     assert rows[questions[titles[0]] + 1][1] == "Email për projektin\n10:30 · Klienti · Diskutuar · Closed"
-    assert rows[questions[notes_title] + 1][1] == "Shënim i ri [Nga Claude]\nDP · 10:35"
+    assert rows[questions[notes_title] + 1][1] == "Shënim i ri [Nga Claude · E palexuar]\nDP · 10:35"
     assert rows[questions[notes_title] + 2][1] == "EM IT: 08:00 PROJEKTI · Subjekti · Dërguesi\n- · 10:40"
     discord_cell = sheet.cell(questions[notes_title] + 5, 2)
     assert "Shënimi nga zhvillim-text" in discord_cell.value

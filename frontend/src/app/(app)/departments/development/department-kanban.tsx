@@ -21,6 +21,7 @@ import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { MyViewMarkerScope } from "@/components/marker-comments-context"
 import { miraDictationLabel } from "@/lib/mira"
 import { ClaudeSourceBadge } from "@/components/claude-source-badge"
+import { DailyReportClaudeNotes } from "@/components/daily-report-claude-notes"
 import { DailyReportClaudePreviewRows, DailyReportClaudePreviewTable } from "@/components/daily-report-claude-preview"
 import { TaskOneHMarkerLegend } from "@/components/task-one-h-marker-legend"
 import { useVisibleRefresh } from "@/lib/use-visible-refresh"
@@ -7878,7 +7879,8 @@ export default function DepartmentKanban() {
                   users={users}
                   reportDateIso={selectedAllReportIso}
                 />
-                {claudePreview && <DailyReportClaudePreviewTable />}
+                <DailyReportClaudeNotes />
+                {claudePreview && <DailyReportClaudePreviewTable readColumn />}
                 <div
                   ref={dailyReportScrollRef}
                   className={`mt-3 ${showFullDailyReportTable ? "max-h-none overflow-x-auto overflow-y-visible" : "max-h-[320px] overflow-x-auto overflow-y-auto"} ${isDraggingDailyReport ? "cursor-grabbing" : "cursor-grab"
@@ -7905,6 +7907,7 @@ export default function DepartmentKanban() {
                       <col className="w-[88px]" />
                       <col className="w-[100px]" />
                       <col className="w-[210px]" />
+                      {claudePreview && <col className="w-24" />}
                     </colgroup>
                     <thead className="sticky top-0 z-10 bg-slate-50">
                       <tr>
@@ -7925,6 +7928,7 @@ export default function DepartmentKanban() {
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase whitespace-normal">KOHA BARAZIMIT</th>
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase whitespace-nowrap">T/Y/O</th>
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase">Arsyeja / Koment</th>
+                        {claudePreview && <th scope="col" className="border border-slate-200 px-2 py-2 text-center text-xs">LEXUAR</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -8194,12 +8198,13 @@ export default function DepartmentKanban() {
                                   <MiraTaskUpdates updates={row.taskId ? dailyMiraUpdatesByTaskId.get(row.taskId) : undefined} />
                                 </DailyRlzExplanationFields>
                               </td>
+                              {claudePreview && <td className="border border-slate-200 px-2 py-2 text-center text-slate-500">—</td>}
                             </tr>
                           )
                         })
                       ) : (
                         <tr>
-                          <td className="border border-slate-200 px-2 py-4 text-center italic text-slate-500" colSpan={14}>
+                          <td className="border border-slate-200 px-2 py-4 text-center italic text-slate-500" colSpan={14 + Number(showDeliveryColumn) + Number(claudePreview)}>
                             No data available.
                           </td>
                         </tr>
@@ -11725,6 +11730,7 @@ export default function DepartmentKanban() {
                 users={users}
                 reportDateIso={selectedAllReportIso}
               />
+              <DailyReportClaudeNotes print />
               <div className="h-3" />
               <table className="w-full border border-slate-900 text-[11px] daily-report-table print:table-fixed">
                 <colgroup>

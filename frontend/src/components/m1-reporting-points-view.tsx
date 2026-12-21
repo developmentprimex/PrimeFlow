@@ -22,7 +22,7 @@ export type ManualKey = "reorganization" | "reorganization_form"
 export type ManualAnswers = Partial<Record<ManualKey, string>>
 
 type AttendanceRow = { id: string; person: string; note?: string | null; from?: string; to?: string; start?: string; until?: string }
-type NoteRow = { id: string; source?: string; author?: string; content: string; created_at: string; email_preview?: EmailPreview; from_claude?: boolean }
+type NoteRow = { id: string; source?: string; author?: string; content: string; created_at: string; email_preview?: EmailPreview; from_claude?: boolean; claude_read?: boolean }
 function PointNote({ note }: { note: NoteRow }) {
   if (note.email_preview) return <NoteEmailPreview email={note.email_preview} />
   const email = splitManualEmailNote(note.content)
@@ -109,7 +109,8 @@ function Created({ rows, kind, onNoteResolved }: { rows: NoteRow[] | TaskRow[]; 
       index + 1, <strong key="author">{noteAuthorInitials((row as NoteRow).author)}</strong>,
       <div key="note" className="whitespace-pre-wrap">
         <ReportNoteCell text={<PointNote note={row as NoteRow} />} noteId={(row as NoteRow).source === "PX Notes" ? row.id : undefined} onNoteResolved={onNoteResolved} />
-        {row.from_claude && <ClaudeSourceBadge />}
+        {row.from_claude && <ClaudeSourceBadge read={(row as NoteRow).claude_read}
+          label={(row as NoteRow).claude_read ? "Nga Claude · E lexuar" : "Nga Claude · E palexuar"} />}
       </div>,
       `${reportDate(row.created_at)} ${reportTime(row.created_at)}`,
     ] : [

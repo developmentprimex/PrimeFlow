@@ -26,14 +26,15 @@ import { updateTaskMarkersInTree, useTaskMarkerUpdates } from "@/lib/task-marker
 import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { miraDictationLabel } from "@/lib/mira"
 import { ClaudeSourceBadge } from "@/components/claude-source-badge"
-import { claudeSourcePrintBadge, claudeSourceSuffix } from "@/lib/task-source"
+import { ClaudePreviewReadControl, ClaudePreviewReset, ClaudePreviewTitle, claudeExamples, useClaudePreviewRead } from "@/components/daily-report-claude-preview"
+import { claudeSourceLabel, claudeSourcePrintBadge, claudeSourceSuffix } from "@/lib/task-source"
 import { MeetingDetailsDialog } from "@/components/meeting-details-dialog"
 import { useAuth } from "@/lib/auth"
 import { COMMON_VIEW_AGGREGATE_ENABLED } from "@/lib/config"
 import { formatDateDMY, formatDateTimeDMY } from "@/lib/dates"
 import { internalMeetingDateOn, internalMeetingWeekDate, type InternalMeetingListFilter } from "@/lib/internal-meeting-list"
 import { fitReportToSinglePage } from "@/lib/print-report-fit"
-import { getPlainMarkedText, parseMarkedNoteContent, renderMarkedNoteContent, serializeMarkedNoteContent } from "@/lib/note-markup"
+import { getPlainMarkedText, parseMarkedNoteContent, renderMarkedNoteContent, renderParsedMarkedRange, serializeMarkedNoteContent } from "@/lib/note-markup"
 import { personInitials as initials } from "@/lib/person-initials"
 import { resolveProjectTitle } from "@/lib/project-display-title"
 import { isProjectCoverageDepartment, personalUsersForOneHSlot, projectUsersForOneHSlot, type ProjectTaskCoverage } from "@/lib/one-h-project-coverage"
@@ -502,6 +503,7 @@ type FastTaskItemMeta = ProductMetrics & {
   oneHMarkerComment?: string | null
   mira_dictation_source?: string | null
   from_claude?: boolean
+  claude_note_read?: boolean | null
   isDeadlineImportant?: boolean
   dueDate?: string | null
   startDate?: string | null
@@ -1047,6 +1049,7 @@ type SwimlaneCell = {
   oneHMarkerComment?: string | null
   mira_dictation_source?: string | null
   from_claude?: boolean
+  claude_note_read?: boolean | null
   isDeadlineImportant?: boolean
   dueDate?: string | null
   startDate?: string | null
@@ -1603,6 +1606,19 @@ const isOneTimeMeeting = (recurrenceType?: string | null) => {
 }
 
 export default function CommonViewPage() {
+  const [claudePreview, setClaudePreview] = React.useState(false)
+  const claudePreviewRead = useClaudePreviewRead()
+  React.useEffect(() => {
+    if (process.env.NODE_ENV === "development") {
+      setClaudePreview(new URLSearchParams(window.location.search).get("preview") === "claude")
+    }
+  }, [])
+  React.useEffect(() => {
+    if (claudePreview && window.location.hash === "#common-claude-preview") {
+      document.getElementById("common-claude-preview")?.scrollIntoView({ block: "center" })
+    }
+  }, [claudePreview])
+
   const { apiFetch, user, loading: authLoading } = useAuth()
   const confirm = useConfirm()
   const userId = user?.id ?? null
@@ -5825,7 +5841,7 @@ export default function CommonViewPage() {
                   ? `${taskNumber}. ${escapePrintHtml(title)}`
                   : `${taskBadges}${markerComment}${emailTaskHeading(title)
                     ? `<span role="img" aria-label="Email" style="${EMAIL_TASK_ICON_STYLE}">${EMAIL_NOTE_GLYPH}</span>`
-                    : ""}<span class="print-task-title">${taskNumber}. ${commonPrintTitleHtml(title)}</span>${claudeSourcePrintBadge((item as PrintTask).from_claude)}`
+                    : ""}<span class="print-task-title">${taskNumber}. ${commonPrintTitleHtml(title)}</span>${claudeSourcePrintBadge((item as PrintTask).from_claude, (item as PrintTask).claude_note_read)}`
                 return `<td class="${isMeetingTable ? "print-meeting-cell" : `print-task-cell${startToday ? " has-start-today" : ""}`}"><div>${content}</div>${isMeetingTable ? "" : printTaskDatesHtml(item as PrintTask)}</td>`
               }).join("")
               const rowHeaders =
@@ -6207,7 +6223,7 @@ export default function CommonViewPage() {
       if (shortWeek && rowId === "priority") {
         const projectRow = weekTableRows.find(({ row }) => row.id === "shortProject")
         return (projectRow?.dayEntries[iso] as OneHItem[] | undefined ?? []).map((entry, index) =>
-          [`${index + 1}. ${exportTaskTitle(entry.title)}${claudeSourceSuffix(entry.from_claude)}${assigneesSuffix(entry)}`,
+          [`${index + 1}. ${exportTaskTitle(entry.title)}${claudeSourceSuffix(entry.from_claude, entry.claude_note_read)}${assigneesSuffix(entry)}`,
             productsForTask(entry, iso)].filter(Boolean).join(" · ")
         )
       }
@@ -6215,7 +6231,7 @@ export default function CommonViewPage() {
       if (!dayData) return []
       if (rowId === "waitingConfirmation") {
         return dayData.waitingConfirmation.map((entry, index) =>
-          `${index + 1}. [${confirmationAssigneeLabel(entry)}] ${exportTaskTitle(entry.title)}${claudeSourceSuffix(entry.from_claude)}${assigneesSuffix(entry)}${productSuffix(entry, iso)}`
+          `${index + 1}. [${confirmationAssigneeLabel(entry)}] ${exportTaskTitle(entry.title)}${claudeSourceSuffix(entry.from_claude, entry.claude_note_read)}${assigneesSuffix(entry)}${productSuffix(entry, iso)}`
         )
       }
       const entries =
@@ -6279,12 +6295,12 @@ export default function CommonViewPage() {
       }
       if (rowId === "waitingClient" || rowId === "paused") {
         return (entries as FastTaskEntry[]).map(
-          (e, idx: number) => `${markerCommentPrefix(e)}${idx + 1}. ${exportTaskTitle(e.title)}${claudeSourceSuffix(e.from_claude)}${e.pauseLabel ? ` ${e.pauseLabel}` : ""}${assigneesSuffix(e)}${productSuffix(e, iso)}`
+          (e, idx: number) => `${markerCommentPrefix(e)}${idx + 1}. ${exportTaskTitle(e.title)}${claudeSourceSuffix(e.from_claude, e.claude_note_read)}${e.pauseLabel ? ` ${e.pauseLabel}` : ""}${assigneesSuffix(e)}${productSuffix(e, iso)}`
         )
       }
       if (rowId === "blocked") {
         return (entries as BlockedItem[]).map(
-          (e) => `${markerCommentPrefix(e)}${getFastTaskDisplayNumber(entries as FastTaskEntry[], e)}. ${exportTaskTitle(e.title)}${claudeSourceSuffix(e.from_claude)}${assigneesSuffix(e)}${productSuffix(e, iso)}`
+          (e) => `${markerCommentPrefix(e)}${getFastTaskDisplayNumber(entries as FastTaskEntry[], e)}. ${exportTaskTitle(e.title)}${claudeSourceSuffix(e.from_claude, e.claude_note_read)}${assigneesSuffix(e)}${productSuffix(e, iso)}`
         )
       }
       if (isOneHSlotRowId(rowId) || rowId === "r1") {
@@ -6298,14 +6314,14 @@ export default function CommonViewPage() {
                     ? `(${getOneHMarkerLabel((e as OneHItem).oneHMarker)})`
                     : `[${getOneHMarkerLabel((e as OneHItem).oneHMarker)}]`} `
                 : ""
-            }${exportTaskTitle(e.title)}${claudeSourceSuffix(e.from_claude)}${assigneesSuffix(e)}${productSuffix(e, iso)}`
+            }${exportTaskTitle(e.title)}${claudeSourceSuffix(e.from_claude, e.claude_note_read)}${assigneesSuffix(e)}${productSuffix(e, iso)}`
         )
       }
       if (isPersonalRowId(rowId)) {
         return (entries as PersonalItem[]).map(
           (e) => `${markerCommentPrefix(e)}${getFastTaskDisplayNumber(entries as FastTaskEntry[], e)}. `
             + `[${getCommonTaskPeriodLabel(e.finishPeriod)}] ${isWaitingConfirmationTask(e) ? "[WFC INT] " : ""}`
-            + `${exportTaskTitle(e.title)}${claudeSourceSuffix(e.from_claude)}${assigneesSuffix(e)}${productSuffix(e, iso)}`
+            + `${exportTaskTitle(e.title)}${claudeSourceSuffix(e.from_claude, e.claude_note_read)}${assigneesSuffix(e)}${productSuffix(e, iso)}`
         )
       }
       if (rowId === "external") {
@@ -8631,6 +8647,7 @@ export default function CommonViewPage() {
       isDeadlineImportant: x.isDeadlineImportant,
       mira_dictation_source: x.mira_dictation_source,
       from_claude: x.from_claude,
+      claude_note_read: x.claude_note_read,
       dueDate: x.dueDate,
       startDate: x.startDate,
       createdAt: x.createdAt,
@@ -8662,6 +8679,7 @@ export default function CommonViewPage() {
       isDeadlineImportant: x.isDeadlineImportant,
       mira_dictation_source: x.mira_dictation_source,
       from_claude: x.from_claude,
+      claude_note_read: x.claude_note_read,
       dueDate: x.dueDate,
       startDate: x.startDate,
       createdAt: x.createdAt,
@@ -8695,6 +8713,7 @@ export default function CommonViewPage() {
         isDeadlineImportant: x.isDeadlineImportant,
         mira_dictation_source: x.mira_dictation_source,
         from_claude: x.from_claude,
+        claude_note_read: x.claude_note_read,
         dueDate: x.dueDate,
         startDate: x.startDate,
         createdAt: x.createdAt,
@@ -8806,6 +8825,7 @@ export default function CommonViewPage() {
       isDeadlineImportant: x.isDeadlineImportant,
       mira_dictation_source: x.mira_dictation_source,
       from_claude: x.from_claude,
+      claude_note_read: x.claude_note_read,
       dueDate: x.dueDate,
       startDate: x.startDate,
       createdAt: x.createdAt,
@@ -8892,6 +8912,7 @@ export default function CommonViewPage() {
       isDeadlineImportant: entry.isDeadlineImportant,
       mira_dictation_source: entry.mira_dictation_source,
       from_claude: entry.from_claude,
+      claude_note_read: entry.claude_note_read,
       dueDate: entry.dueDate,
       startDate: entry.startDate,
       createdAt: entry.createdAt,
@@ -9663,7 +9684,7 @@ export default function CommonViewPage() {
                               ? commonPrintPersonalTaskTitle(item)
                               : commonPrintTaskTitle(item)
                           )}
-                          {item.from_claude && <> <ClaudeSourceBadge /></>}
+                          {item.from_claude && <> <ClaudeSourceBadge label={claudeSourceLabel(item.claude_note_read)} read={item.claude_note_read ?? undefined} /></>}
                         </div>
                         <div className="single-day-print-task-dates">
                           {formatFastTaskCardDate(item.startDate || item.entryDate) ? (
@@ -17311,7 +17332,7 @@ export default function CommonViewPage() {
                                       {renderWfcText(commonPrintTaskTitle(e))}
                                     </span>
                                     {e.mira_dictation_source && <span className="text-xs text-muted-foreground">{miraDictationLabel(e.mira_dictation_source)}</span>}
-                                    {e.from_claude && <ClaudeSourceBadge />}
+                                    {e.from_claude && <ClaudeSourceBadge label={claudeSourceLabel(e.claude_note_read)} read={e.claude_note_read ?? undefined} />}
                                     {renderTaskProducts(e, iso)}
                                   </span>
                                 </span>
@@ -17384,7 +17405,7 @@ export default function CommonViewPage() {
                                   {renderCommonTaskStatusIndicator(e)}
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
-                                    <span><EmailTaskMarker title={getPlainMarkedText(e.title)} />{renderWfcText(commonPrintTitleLine(e.title))}{e.from_claude && <> <ClaudeSourceBadge /></>}</span>
+                                    <span><EmailTaskMarker title={getPlainMarkedText(e.title)} />{renderWfcText(commonPrintTitleLine(e.title))}{e.from_claude && <> <ClaudeSourceBadge label={claudeSourceLabel(e.claude_note_read)} read={e.claude_note_read ?? undefined} /></>}</span>
                                     {renderTaskProducts(e, iso)}
                                   </span>
                                 </span>
@@ -17433,7 +17454,7 @@ export default function CommonViewPage() {
                                   {renderCommonTaskStatusIndicator(e, true)}
                                   <span className="inline-flex min-w-0 flex-col align-middle">
                                     {!shortWeek && <TaskMarkerComment comment={e.oneHMarkerComment} taskId={e.taskId} />}
-                                    <span className="week-table-personal-task-title"><EmailTaskMarker title={getPlainMarkedText(e.title)} />{renderWfcText(commonPrintTitleLine(e.title))}{e.from_claude && <> <ClaudeSourceBadge /></>}</span>
+                                    <span className="week-table-personal-task-title"><EmailTaskMarker title={getPlainMarkedText(e.title)} />{renderWfcText(commonPrintTitleLine(e.title))}{e.from_claude && <> <ClaudeSourceBadge label={claudeSourceLabel(e.claude_note_read)} read={e.claude_note_read ?? undefined} /></>}</span>
                                     {renderTaskProducts(e, iso)}
                                   </span>
                                 </span>
@@ -17820,9 +17841,11 @@ export default function CommonViewPage() {
           </div>
           <div className={`swimlane-board ${allDaysSelected ? "hide-when-all-days" : ""}`}>
             {swimlaneRows
-              .filter((row) => showCard(row.id, row.items.length))
+              .filter((row) => showCard(row.id, row.items.length + Number(claudePreview && row.id === "personalPX")))
               .map((row, rowIndex) => {
                 const cells = buildSwimlaneCells(row.items, swimlaneColumnCount)
+                const previewLane = claudePreview && row.id === "personalPX"
+                const previewParentIndex = previewLane ? cells.findIndex((cell) => cell?.taskId) : -1
                 const hasSubtext = Boolean(swimlaneHeaderSubtext[row.id])
                 return (
                   <div
@@ -17993,6 +18016,18 @@ export default function CommonViewPage() {
                         }}
                       >
                         <div className="swimlane-content">
+                          {previewLane && claudeExamples.filter((example) => example.id === "task").map((example) => (
+                            <div id="common-claude-preview" key={example.id}
+                              className="swimlane-cell print:hidden" data-claude-preview-task={example.id}>
+                              <div className="swimlane-title">
+                                <ClaudePreviewTitle example={example} showReadControl={false} />
+                              </div>
+                              <div className="mt-1 flex flex-wrap items-center gap-2">
+                                <ClaudePreviewReadControl id={example.id} label="Lexoje" />
+                                <ClaudePreviewReset />
+                              </div>
+                            </div>
+                          ))}
                           {cells.map((cell, index) => {
                             if (!cell) {
                               return <div key={`${row.id}-empty-${index}`} className="swimlane-cell empty" />
@@ -18209,7 +18244,7 @@ export default function CommonViewPage() {
                                     <div className="swimlane-title">
                                       {renderTaskProducts(cell, cell.entryDate || "")}
                                       {cell.mira_dictation_source && <span className="block text-xs text-muted-foreground">{miraDictationLabel(cell.mira_dictation_source)}</span>}
-                                      {cell.from_claude && <ClaudeSourceBadge />}
+                                      {cell.from_claude && <ClaudeSourceBadge label={claudeSourceLabel(cell.claude_note_read)} read={cell.claude_note_read ?? undefined} />}
                                       {cell.isPaused && (
                                         <div className={hidePauseDetails ? "contents swimlane-pause-badge-collapsed" : "contents"}>
                                           <TaskPauseBadge reportLabel={cell.pauseLabel} />
@@ -18234,13 +18269,31 @@ export default function CommonViewPage() {
                                       <span
                                         className={[
                                           "swimlane-title-text",
-                                          isTitleExpandable && !isTitleRowOpen ? "collapsed" : "",
+                                          isTitleExpandable && !isTitleRowOpen && index !== previewParentIndex ? "collapsed" : "",
                                           isTitleRowOpen ? "expanded" : "",
                                         ].filter(Boolean).join(" ")}
                                       >
                                         {cell.meetingRelation ? <span className="meeting-relation-badge" title={`${cell.meetingRelation === "PARA" ? "Para" : "Pas"} takimit extern`}>{cell.meetingRelation}</span> : null}
                                         <MeetingBlockBadge show={Boolean(cell.isMeetingBlock)} />
-                                        {isTitleRowOpen
+                                        {index === previewParentIndex ? (() => {
+                                          const parsed = parseMarkedNoteContent(stripInitialsPrefix(cell.title))
+                                          const insertionLine = parsed.text.match(/^[ \t]*\d+[.)][ \t]+[^\r\n]+/m) ?? parsed.text.match(/[^\r\n]+/)
+                                          const offset = insertionLine ? (insertionLine.index ?? 0) + insertionLine[0].length : 0
+                                          return (
+                                            <span className="block whitespace-pre-line">
+                                              {highlightWfcReactNode(renderParsedMarkedRange(parsed, 0, offset))}
+                                              <span data-claude-preview-task="point"
+                                                className={`my-1 block rounded-r border-l-4 px-2 py-1 text-xs print:hidden ${claudePreviewRead.has("point")
+                                                  ? "border-slate-300 bg-slate-50" : "border-sky-500 bg-sky-100 text-sky-950"}`}>
+                                                <span className="font-semibold">Kontrollo ofertën.</span>{" "}
+                                                <ClaudeSourceBadge label="Shtuar nga Claude" read={claudePreviewRead.has("point")} />{" "}
+                                                <span className="font-normal text-slate-600">Provë</span>{" "}
+                                                <ClaudePreviewReadControl id="point" label="Lexoje" />
+                                              </span>
+                                              {highlightWfcReactNode(renderParsedMarkedRange(parsed, offset, parsed.text.length))}
+                                            </span>
+                                          )
+                                        })() : isTitleRowOpen
                                           ? highlightWfcReactNode(renderMarkedNoteContent(stripInitialsPrefix(cell.title), cell.title))
                                           : renderCommonMarkedTitleLine(cell.title, !hidePauseDetails)}
                                       </span>

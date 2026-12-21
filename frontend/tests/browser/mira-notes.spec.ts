@@ -108,6 +108,95 @@ test("PX Notes displays and filters Claude provenance in the table and print", a
   expect(printed).not.toContain("KRIJUAR ME DORË")
 })
 
+test("Claude read preview follows the note, task and added point across local views", async ({ page }) => {
+  await shell(page, { role: "ADMIN" })
+  await page.route("**/api/departments", route => route.fulfill({ json: [
+    { id: "00000000-0000-4000-8000-000000000001", code: "DEV", name: "Development" },
+  ] }))
+  await page.route("**/api/marker-comments?*", route => route.fulfill({ json: { items: [] } }))
+  await page.route("**/api/reports/daily?*", route => route.fulfill({ json: {
+    day: new URL(route.request().url()).searchParams.get("day"),
+    tasks_today: [], tasks_overdue: [], system_today: [], system_overdue: [],
+  } }))
+  const today = await page.evaluate(() => new Date().toLocaleDateString("sv-SE"))
+  await page.route("**/api/common-view?*", route => route.fulfill({ json: {
+    week_start: new URL(route.request().url()).searchParams.get("week_start"),
+    requested: ["tasks"], included: ["tasks"], missing: [],
+    items: { late: [], absent: [], leave: [], externalHoliday: [], priority: [], bz: [], feedback: [], blocked: [], oneH: [],
+      personal: [{ taskId: noteId, title: "Detyrë ekzistuese në PX\n1. Përgatit dokumentet.\n2. Dërgo dokumentet.",
+        person: "Arta", date: today, status: "TODO" }],
+      r1: [], problems: [], external: [], internal: [] },
+  } }))
+
+  await page.goto("/ga-ka-notes?preview=claude")
+  await expect(page.getByRole("columnheader", { name: "LEXUAR", exact: true })).toBeVisible()
+  const note = page.getByRole("row").filter({ hasText: "Pamje prove · Shënim i ri" })
+  await expect(note.locator("td")).toHaveCount(14)
+  const author = note.locator("td").nth(7)
+  await expect(author.getByText("Claude", { exact: true })).toBeVisible()
+  await expect.poll(() => author.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+  const readCell = note.locator("td").nth(4)
+  const discussion = note.locator("td").nth(3).getByRole("button")
+  await expect(discussion).toHaveText("YES")
+  await expect(discussion).toHaveAttribute("aria-pressed", "false")
+  await discussion.click()
+  await expect(discussion).toHaveAttribute("aria-pressed", "true")
+  await expect(readCell.getByRole("button", { name: "Lexoje" })).toBeVisible()
+  await readCell.getByRole("button", { name: "Lexoje" }).click()
+  await expect(readCell.getByText("E lexuar")).toBeVisible()
+  await expect(discussion).toHaveAttribute("aria-pressed", "true")
+  await page.getByRole("combobox", { name: "Leximi i shënimeve nga Claude" }).click()
+  await page.getByRole("option", { name: "Të palexuara", exact: true }).click()
+  await expect(note).toHaveCount(0)
+
+  await page.goto("/departments/development?view=mine&daily=full&preview=claude")
+  const dailyPreview = page.getByRole("region", { name: "Prova e etiketave Claude" })
+  await expect(dailyPreview.getByRole("columnheader", { name: "LEXUAR", exact: true })).toBeVisible()
+  const dailyTask = dailyPreview.getByRole("row").filter({ hasText: "Përgatit ofertën për klientin" })
+  await expect(dailyTask.getByRole("cell").last().getByRole("button", { name: "Lexoje" })).toBeVisible()
+  const dailyTable = page.locator(".daily-report-table").filter({
+    has: page.getByRole("columnheader", { name: "LEXUAR", exact: true }),
+  })
+  await expect(dailyTable.getByRole("row").filter({ hasText: "Kontrollo materialet e projektit" })
+    .getByRole("cell").last().getByRole("button", { name: "Lexoje" })).toBeVisible()
+
+  await page.goto("/common?preview=claude")
+  await expect(page.getByRole("region", { name: "Prova e etiketave Claude" })).toHaveCount(0)
+  const taskLane = page.locator(".swimlane-row-personalPX .swimlane-content")
+  const task = taskLane.locator('[data-claude-preview-task="task"]')
+  await expect(task.getByText("Përgatit ofertën për klientin", { exact: true })).toBeVisible()
+  await task.getByRole("button", { name: "Lexoje" }).click()
+  await expect(task.getByText("E lexuar")).toBeVisible()
+  const parentTask = taskLane.locator(".swimlane-cell").filter({ hasText: "Detyrë ekzistuese në PX" })
+  const point = parentTask.locator('[data-claude-preview-task="point"]')
+  await expect(point.getByText("Shtuar nga Claude")).toBeVisible()
+  await expect(parentTask.locator(".swimlane-title-text")).toHaveText(/Përgatit dokumentet\.[\s\S]*Kontrollo ofertën\.[\s\S]*Dërgo dokumentet\./)
+  await point.getByRole("button", { name: "Lexoje" }).click()
+
+  await page.goto("/departments/development?view=mine&daily=full&preview=claude")
+  await expect(dailyPreview.getByText("Të gjitha rastet e provës janë lexuar.")).toBeVisible()
+  await expect(page.getByRole("row").filter({ hasText: "Kontrollo materialet e projektit" }).getByText("Shtuar nga Claude")).toBeVisible()
+})
+
+test("PX Notes moves the internal meeting action into Edit", async ({ page }) => {
+  await shell(page, { role: "ADMIN" })
+  await page.route("**/api/marker-comments?*", route => route.fulfill({ json: { items: [] } }))
+  const date = new Date().toISOString()
+  const convertedNote = {
+    id: noteId, status: "OPEN", note_type: "GA", content: "Shënim me detyrë",
+    is_converted_to_task: true, created_at: date, updated_at: date, attachments: [],
+  }
+  await page.route(/\/api\/ga-notes(?:\?.*)?$/, route => route.fulfill({ json: [convertedNote] }))
+  await page.route(`**/api/ga-notes/${noteId}`, route => route.fulfill({ json: convertedNote }))
+
+  await page.goto("/ga-ka-notes")
+  await expect(page.getByRole("columnheader", { name: "INT", exact: true })).toHaveCount(0)
+  const row = page.getByRole("row").filter({ hasText: convertedNote.content })
+  await row.getByRole("cell").last().getByRole("button", { name: "Edit", exact: true }).click()
+  await page.getByRole("button", { name: "Krijo takim intern" }).click()
+  await expect(page.getByRole("dialog", { name: "Create Internal Meeting" })).toBeVisible()
+})
+
 test("meeting dates appear once in the list and in meeting details", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await shell(page)

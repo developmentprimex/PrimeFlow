@@ -5,7 +5,7 @@ from app.services.report_reorganization_reasons import (
 )
 
 from app.services.task_pause import task_title_with_pause
-from app.services.claude_report_label import append_claude_source, report_claude_title
+from app.services.claude_report_label import append_claude_source, claude_note_token, report_claude_title
 
 from app.services.report_attendance import filter_task_context, filter_report_sections
 from app.services.common_leave import special_leave_roster
@@ -1292,13 +1292,15 @@ async def load_blue_notes(
         (str(note.id), [
             str(index),
             "YES" if note.is_discussed else "NO",
-            append_claude_source(
+            " ".join(filter(None, (
                 email_preview_text(preview) if compact_email and (preview := email_preview(note)) else _note_text(note.content),
-                show_claude_source and bool(getattr(note, "from_claude", False)),
-            ),
+                claude_note_token(bool(getattr(note, "claude_read_at", None)))
+                if show_claude_source and getattr(note, "from_claude", False) else None,
+            ))),
             _initials(names.get(note.created_by)),
             _local_time(note.created_at),
-            *(["claude" if getattr(note, "from_claude", False) else ""] if include_source_metadata else []),
+            *([("claude_read" if getattr(note, "claude_read_at", None) else "claude")
+               if getattr(note, "from_claude", False) else ""] if include_source_metadata else []),
         ])
         for index, note in enumerate(ordered, start=1)
     ]

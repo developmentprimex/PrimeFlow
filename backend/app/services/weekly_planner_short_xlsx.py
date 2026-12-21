@@ -12,7 +12,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 from app.services.px_note_email import email_note_xlsx
-from app.services.claude_report_label import append_claude_source
+from app.services.claude_report_label import append_claude_source, claude_note_token
 
 
 Label = Annotated[str, StringConstraints(max_length=500)]
@@ -24,6 +24,7 @@ class PlanItem(BaseModel):
     text_color: Annotated[str, StringConstraints(pattern=r"^[0-9A-F]{6}$")] | None = None
     email_note: bool = False
     from_claude: bool = False
+    claude_read: bool | None = None
 
 
 class PlanRow(BaseModel):
@@ -107,7 +108,10 @@ def build_short_plan_xlsx(week: date, plan: ShortPlanWorkbook) -> bytes:
                     if offset < len(entries):
                         item = entries[offset]
                         title, separator, details = item.text.partition("\n")
-                        text = append_claude_source(title, item.from_claude) + separator + details
+                        source_title = (f"{title} {claude_note_token(item.claude_read)}"
+                                        if item.from_claude and item.claude_read is not None
+                                        else append_claude_source(title, item.from_claude))
+                        text = source_title + separator + details
                         write_text(cell, text)
                         if item.email_note:
                             cell.value = email_note_xlsx(str(cell.value), "")

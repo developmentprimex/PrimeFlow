@@ -50,7 +50,20 @@ class GaNoteOut(BaseModel):
     mira_shared_to_px: bool = False
     mira_dictation_source: str | None = None
     from_claude: bool = False
+    claude_read_at: datetime | None = None
+    claude_read_by: uuid.UUID | None = None
     weekly_short_assignee_id: uuid.UUID | None = None
+
+
+class UnreadClaudeNoteOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    created_at: datetime
+
+
+class ClaudeNoteReadOut(BaseModel):
+    claude_read_at: datetime
+    claude_read_by: uuid.UUID | None = None
 
 
 class GaNotePublicOut(BaseModel):

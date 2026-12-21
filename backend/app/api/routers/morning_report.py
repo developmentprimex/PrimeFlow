@@ -69,7 +69,9 @@ from app.services.morning_report import (
     send_morning_report,
     subject_for,
 )
-from app.services.report_note_attachments import compact_report_note_html, section_note_controls
+from app.services.report_note_attachments import (
+    compact_report_note_html, refresh_claude_note_section, section_note_controls,
+)
 from app.services.meetings_report_scheduler import DEFAULT_RECIPIENTS, normalize_recipients
 from app.services.primeflow_report import report_timezone
 from app.services.primeflow_report_access import can_manage_reports
@@ -303,6 +305,7 @@ async def _draft(db: AsyncSession, row: MorningReportDraft, sections: list[dict[
     visible_sections = with_section_keys("morning", await filter_report_sections(
         db, visible_sections, row.report_date,
     ))
+    visible_sections = await refresh_claude_note_section(db, visible_sections, SECTION_TITLES[3], snapshot)
     return {
         "id": str(row.id),
         "report_date": row.report_date.isoformat(),
@@ -681,6 +684,7 @@ async def preview_draft(
     )
     sections = await refresh_morning_leave_table(db, sections, row.report_date, row.generated_snapshot)
     sections = await filter_report_sections(db, sections, row.report_date)
+    sections = await refresh_claude_note_section(db, sections, SECTION_TITLES[3], row.generated_snapshot)
     note_controls = await section_note_controls(db, sections, SECTION_TITLES[3], row.generated_snapshot)
     sections = with_reorganization_reasons(
         sections, (row.generated_snapshot or {}).get(REORGANIZATION_REASONS), kind="M1",
@@ -724,6 +728,7 @@ async def send_draft(
     sections = with_reorganization_reasons(
         sections, (row.generated_snapshot or {}).get(REORGANIZATION_REASONS), kind="M1",
     )
+    sections = await refresh_claude_note_section(db, sections, SECTION_TITLES[3], row.generated_snapshot)
     plain_text = render_plain_text(row.subject, row.report_date, sections)
     html_body = render_html(row.subject, row.report_date, sections)
     try:

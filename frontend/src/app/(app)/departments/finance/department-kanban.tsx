@@ -1,5 +1,6 @@
 "use client"
 
+import { DailyReportClaudeNotes } from "@/components/daily-report-claude-notes"
 import * as React from "react"
 import { TaskPauseBadge } from "@/components/task-pause-field"
 import { dailyReportTaskOrderRank, isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
@@ -846,6 +847,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
             </div>
           ) : (
             <div className="@container space-y-4">
+              {showingPersonDailyReport && !showTomorrow && <DailyReportClaudeNotes />}
               <Table
                 className={`${showingPersonDailyReport ? "min-w-[1762px]" : "min-w-[1544px]"} daily-report-table table-fixed [--finance-row-number-width:36px]`}
                 containerClassName="max-h-[75dvh] overflow-auto rounded-lg border border-slate-200 bg-white @[1546px]:max-h-none @[1546px]:overflow-visible print:max-h-none print:overflow-visible"

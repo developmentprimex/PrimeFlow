@@ -256,6 +256,7 @@ class NewSystemTaskRowsTests(unittest.IsolatedAsyncioTestCase):
         )
         discussed = SimpleNamespace(
             id="discussed", content="Already discussed", is_discussed=True,
+            from_claude=True,
             created_by=None, created_at=datetime(2026, 8, 11, 12, 0), updated_at=None,
         )
         linked = SimpleNamespace(
@@ -287,7 +288,10 @@ class NewSystemTaskRowsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Created before the former M2 window", rows[0][2])
         self.assertNotIn("Nga Claude", rows[0][2])
         _, shtypi_values = (await load_blue_notes(FakeDb(), show_claude_source=True))[0]
-        self.assertIn("[Nga Claude]", shtypi_values[2])
+        self.assertIn("[Nga Claude · E palexuar]", shtypi_values[2])
+        included.claude_read_at = included.created_at
+        _, read_values = (await load_blue_notes(FakeDb(), show_claude_source=True))[0]
+        self.assertIn("[Nga Claude · E lexuar]", read_values[2])
 
     async def test_new_system_tasks_include_department_and_finish_period(self) -> None:
         template = SimpleNamespace(

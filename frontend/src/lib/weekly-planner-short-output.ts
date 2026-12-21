@@ -2,7 +2,12 @@ import { formatDateDMY, formatDateTimeDMY } from "@/lib/dates"
 import { EMAIL_NOTE_COLOR, EMAIL_NOTE_GLYPH } from "@/components/note-email-preview"
 import { CLAUDE_SOURCE_LABEL, claudeSourceSuffix } from "@/lib/task-source"
 
-export type ShortPlanOutputItem = { text: string; fill?: string; text_color?: string; email_note?: boolean; from_claude?: boolean }
+export type ShortPlanOutputItem = { text: string; fill?: string; text_color?: string; email_note?: boolean; from_claude?: boolean; claude_read?: boolean }
+
+function sourceLabel(item: ShortPlanOutputItem) {
+  if (item.claude_read === undefined) return CLAUDE_SOURCE_LABEL
+  return `${CLAUDE_SOURCE_LABEL} · ${item.claude_read ? "E lexuar" : "E palexuar"}`
+}
 export type ShortPlanOutputSection = {
   name: string
   status?: string
@@ -49,6 +54,7 @@ export function printShortPlan({ week, weekEnd, author, status, sections }: Shor
     td p { padding: 1pt 2pt; border-radius: 2pt; white-space: pre-wrap; }
     td p + p { margin-top: 2pt; }
     .claude-source { display:inline-block; border:1px solid #7dd3fc; border-radius:10px; background:#e0f2fe; color:#0c4a6e; padding:0 4px; white-space:nowrap; }
+    .claude-source.read { border-color:#cbd5e1; background:#f8fafc; color:#334155; }
     .print-meta { display: flex; justify-content: space-between; gap: 6pt; }
     .print-author { text-align: right; margin-top: 5pt; }
     .notes td { height: 24pt; }
@@ -104,8 +110,8 @@ export function printShortPlan({ week, weekEnd, author, status, sections }: Shor
             node.append(title)
             if (item.from_claude) {
               const badge = doc.createElement("span")
-              badge.className = "claude-source"
-              badge.textContent = CLAUDE_SOURCE_LABEL
+              badge.className = item.claude_read ? "claude-source read" : "claude-source"
+              badge.textContent = sourceLabel(item)
               node.append(" ", badge)
             }
             if (details.length) node.append("\n", details.join("\n"))
@@ -193,7 +199,9 @@ export function createShortPlanPng({ week, weekEnd, status, sections }: ShortPla
       context.font = "15px Arial"
       const measuredRows = [header, ...rows].map((cells) => {
         const entries = cells.map((items, column) => items.map((item) => ({
-          ...item, lines: [...(item.email_note ? [EMAIL_NOTE_GLYPH] : []), ...wrapCanvasText(context, item.text.replace(/^[^\n]*/, (title) => title + claudeSourceSuffix(item.from_claude)), widths[column] - 20)],
+          ...item, lines: [...(item.email_note ? [EMAIL_NOTE_GLYPH] : []), ...wrapCanvasText(context, item.text.replace(/^[^\n]*/, (title) => title + (
+            item.from_claude && item.claude_read !== undefined ? ` [${sourceLabel(item)}]` : claudeSourceSuffix(item.from_claude)
+          )), widths[column] - 20)],
         })))
         const height = Math.max(32, ...entries.map((items) => items.reduce((sum, item) => sum + item.lines.length * lineHeight + 6, 8)))
         return { entries, height }

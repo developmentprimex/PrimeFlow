@@ -93,6 +93,7 @@ class TaskOut(BaseModel):
 
 
 class GaNoteTaskSummaryOut(BaseModel):
+    claude_task_notes: list[str] = Field(default_factory=list)
     """Lean task shape used by the GA/KA notes dashboard."""
 
     id: uuid.UUID
@@ -177,6 +178,7 @@ class TaskRemoveFromDayRequest(BaseModel):
 
 
 class TaskUpdate(BaseModel):
+    claude_note: str | None = Field(default=None, min_length=1, max_length=4000, exclude=True)
     daily_report_user_id: uuid.UUID | None = Field(default=None, exclude=True)
     expected_title: str | None = Field(default=None, exclude=True)
     reporting_choice_confirmations: dict[str, dict[str, str]] = Field(default_factory=dict, exclude=True)

@@ -965,7 +965,7 @@ def _task_to_out(
     late_days: int | None = None,
     moved_days: int | None = None,
 ) -> TaskOut:
-    from app.services.task_marker_comment_title import task_comment_history, update_comment_in_title
+    from app.services.task_marker_comment_title import claude_task_note_lines, task_comment_history, update_comment_in_title
 
     active_comment = active_one_h_marker_comment(task)
     title = task.title
@@ -1781,11 +1781,12 @@ async def list_task_summaries_by_ga_notes(
             title = update_comment_in_title(title, None, task.one_h_marker_comment)
         return task_comment_history(title, active_one_h_marker_comment(task))
 
-    comment_columns = (Task.title, Task.marker_discussed_title) if payload.include_marker_comment_history else ()
+    comment_columns = (Task.marker_discussed_title,) if payload.include_marker_comment_history else ()
     stmt = stmt.options(
         load_only(
             Task.id,
             Task.description,
+            Task.title,
             Task.project_id,
             Task.department_id,
             Task.assigned_to,
@@ -1822,6 +1823,7 @@ async def list_task_summaries_by_ga_notes(
     return [
         GaNoteTaskSummaryOut(
             id=task.id,
+            claude_task_notes=claude_task_note_lines(task.title),
             description=task.description,
             project_id=task.project_id,
             department_id=task.department_id,
@@ -3045,7 +3047,13 @@ async def update_task(
     user=Depends(get_current_user),
     slot_reminder: SlotReminderHeader = None,
     from_admin_tasks: bool = False,
+    via_claude: Annotated[bool, Depends(is_claude_request)] = False,
 ) -> TaskOut:
+    if payload.claude_note is not None:
+        if not via_claude:
+            raise HTTPException(status_code=403, detail="Only Claude can submit a Claude task note")
+        if not payload.claude_note.strip() or payload.title is not None:
+            raise HTTPException(status_code=422, detail="Supply a nonempty Claude note without replacing the task title")
     return await update_task_in_session(
         task_id, payload, db, user, coordinate_reporting=True, slot_reminder=slot_reminder,
         from_admin_tasks=from_admin_tasks and payload.model_fields_set == {"status"},
@@ -3093,7 +3101,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
     if slot_set and payload.one_h_report_slot:
         task_type_edits["one_h_report_slot"] = payload.one_h_report_slot
     coordinate = coordinate_reporting and (slot_set or marker_set or bool(task_type_edits))
-    title_group = reporting_choices.group_key(task)[0] if payload.title is not None else "task"
+    title_group = reporting_choices.group_key(task)[0] if payload.title is not None or payload.claude_note else "task"
     share_title = title_group in {"project", "system", "meeting"}
     lock_title_group = share_title or title_group == "fast_task_group_id"
     reporting_group = []
@@ -3139,7 +3147,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
 
     personal_slot = personal_marker = False
     slot_day = current_effective_slot_date() if coordinate else None
-    if coordinate or lock_title_group:
+    if coordinate or lock_title_group or payload.claude_note:
         if prepared_date_departments is None:
             task, reporting_group = await reporting_choices.lock_task_group(db, task_id)
             ensure_task_editor(user, task)
@@ -3168,6 +3176,12 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
 
     if payload.expected_title is not None and payload.expected_title != task.title:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Task title changed. Reload it before saving.")
+
+    from app.services.task_marker_comment_title import add_claude_task_note, preserve_claude_task_notes
+    if payload.claude_note:
+        payload.title = add_claude_task_note(task.title, payload.claude_note)
+    elif payload.title is not None:
+        payload.title = preserve_claude_task_notes(task.title, payload.title)
 
     if before_update is not None:
         await before_update(task)

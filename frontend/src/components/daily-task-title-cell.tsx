@@ -235,8 +235,8 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
         </button>
       )}
       {task?.from_claude && !financeCell && (
-        <div className="mt-1 normal-case print:hidden">
-          <ClaudeSourceBadge label={task.ga_note_origin_id ? "Nga Claude · PX Notes" : "Detyrë e re nga Claude"} />
+        <div className="mt-1 normal-case">
+          <ClaudeSourceBadge read={Boolean(task.ga_note_origin_id)} label={task.ga_note_origin_id ? "Nga Claude · PX Notes" : "Detyrë e re nga Claude"} />
         </div>
       )}
       {children}

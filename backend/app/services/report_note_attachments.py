@@ -12,15 +12,54 @@ from app.models.ga_note_attachment import GaNoteAttachment
 from app.models.ga_note import GaNote
 from app.models.enums import GaNoteStatus
 from app.models.task import Task
-from app.services.after_break_report import BLUE_NOTE_COLUMNS, NOTE_REFERENCES, load_blue_notes, order_blue_note_references
-from app.services.meetings_report import _section_report_table_rows
+from app.services.after_break_report import BLUE_NOTE_COLUMNS, NOTE_REFERENCES, _ascii_table, load_blue_notes, order_blue_note_references
+from app.services.claude_report_label import (
+    CLAUDE_NOTE_READ_TOKEN, CLAUDE_NOTE_UNREAD_TOKEN, CLAUDE_SOURCE_TOKEN, claude_note_token,
+)
+from app.services.meetings_report import _ascii_table_block, _section_report_table_rows
 from app.services.px_note_email import (
     EMAIL_NOTE_ORIGINS, email_note_html, email_preview, email_preview_text, email_title_from_content, manual_original_email_url,
 )
 
 
 def _row_key(values: list[str]) -> tuple[str, ...]:
-    return tuple(" ".join(value.split()) for value in values)
+    return tuple(" ".join(value.split()).replace(CLAUDE_NOTE_READ_TOKEN, CLAUDE_SOURCE_TOKEN)
+                 .replace(CLAUDE_NOTE_UNREAD_TOKEN, CLAUDE_SOURCE_TOKEN) for value in values)
+
+
+async def refresh_claude_note_section(db, sections, title, snapshot):
+    references = (snapshot or {}).get(NOTE_REFERENCES) or []
+    tokens = (CLAUDE_SOURCE_TOKEN, CLAUDE_NOTE_READ_TOKEN, CLAUDE_NOTE_UNREAD_TOKEN)
+    if not any(values[2].strip().endswith(tokens) for _, values in references):
+        return sections
+    rows = _section_note_rows(sections, title)
+    note_ids = await match_note_rows(db, rows, snapshot)
+    labelled_ids = {note_ids[row[0]] for row in rows if row[0] in note_ids and row[2].strip().endswith(tokens)}
+    if not labelled_ids:
+        return sections
+    statuses = {str(note_id): read_at is not None for note_id, read_at in await db.execute(
+        select(GaNote.id, GaNote.claude_read_at).where(GaNote.id.in_([UUID(value) for value in labelled_ids]))
+    )}
+    for values in rows:
+        note_id = note_ids.get(values[0])
+        if note_id in statuses:
+            content = values[2].strip()
+            for token in tokens:
+                content = content.removesuffix(token).rstrip()
+            values[2] = f"{content} {claude_note_token(statuses[note_id])}"
+    result = []
+    for section in sections:
+        if (section.get("section_key") or section["title"]) == title:
+            lines = section["body"].splitlines()
+            caption = next((index for index, line in enumerate(lines) if line.strip() == "NOTES:"), None)
+            if caption is not None:
+                start = next((index for index in range(caption + 1, len(lines)) if lines[index].strip()), len(lines))
+                if block := _ascii_table_block(lines, start):
+                    section = {**section, "body": "\n".join([
+                        *lines[:caption], *_ascii_table("NOTES", BLUE_NOTE_COLUMNS, rows), *lines[block[1]:],
+                    ])}
+        result.append(section)
+    return result
 
 
 async def note_attachments_by_row(

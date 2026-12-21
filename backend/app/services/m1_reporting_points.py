@@ -6,7 +6,7 @@ from app.services.report_reorganization_reasons import (
 )
 
 from app.services.task_pause import TASK_PAUSE_BACKGROUND, TASK_PAUSE_FOREGROUND, TASK_PAUSE_LABEL, pause_label_on_day
-from app.services.claude_report_label import CLAUDE_SOURCE_TOKEN, append_claude_source, claude_source_badge
+from app.services.claude_report_label import CLAUDE_SOURCE_TOKEN, claude_note_token, render_claude_report_badges
 from app.services.report_attendance import filter_points_payload, filter_report_sections, load_report_attendance
 
 import asyncio
@@ -192,6 +192,7 @@ def select_sections(entries, ga_notes, _plan_notes, tasks, day: date, *, now: da
             data["notes"].append({"id": str(note.id), "source": "PX Notes",
                                   "content": email_preview_text(email) if email else note.content,
                                   "from_claude": bool(getattr(note, "from_claude", False)),
+                                  "claude_read": bool(getattr(note, "claude_read_at", None)),
                                   **({"email_preview": email} if email else {}),
                                   "author": (getattr(author, "full_name", None) or getattr(author, "username", None)
                                              or getattr(author, "email", None) or "-"),
@@ -234,6 +235,20 @@ async def excluded_note_ids(db: AsyncSession, row: M1ReportingPointsReport) -> s
                                mira_note_expression(),
                                (GaNote.knowledge_type == GMAIL_NOTE_ORIGIN) & GaNote.is_discussed.is_(True))))
     return {str(note_id) for note_id in result.scalars().all()}
+
+
+async def refresh_report_note_read_status(db: AsyncSession, report: dict) -> dict:
+    notes = report["data"].get("notes", [])
+    note_ids = [uuid.UUID(str(note["id"])) for note in notes if note.get("from_claude")]
+    if not note_ids:
+        return report
+    statuses = {str(note_id): read_at is not None for note_id, read_at in await db.execute(
+        select(GaNote.id, GaNote.claude_read_at).where(GaNote.id.in_(note_ids))
+    )}
+    return {**report, "data": {**report["data"], "notes": [
+        {**note, "claude_read": statuses[str(note["id"])]} if str(note["id"]) in statuses else note
+        for note in notes
+    ]}}
 
 
 def reorder_saved_task_rows(data: dict, ordered_ids: list[str]) -> dict:
@@ -516,7 +531,7 @@ def _table_rows(report: dict, key: str) -> list[list[dict]]:
         elif key == "notes":
             values = [str(index), _note_author_label(row.get("author")), _plain_note(row.get("content")),
                       _created_label(row.get("created_at"))]
-            fill = "#dbeafe"
+            fill = "#f8fafc" if row.get("from_claude") and row.get("claude_read") else "#dbeafe"
         else:
             values = [str(index), row.get("assignees") or "-", row.get("department") or "-",
                       row.get("am_pm") or "-", row.get("task_type") or "-", _task_title(row.get("title")),
@@ -539,9 +554,10 @@ def _table_rows(report: dict, key: str) -> list[list[dict]]:
             note_cell["email_kind"] = email_note_kind(note_cell["text"], (preview or {}).get("subject", ""))
         if key in {"notes", "tasks"} and row.get("from_claude"):
             cell = rendered[-1][2 if key == "notes" else 5]
-            cell["text"] = append_claude_source(cell["text"], True)
+            token = claude_note_token(row["claude_read"]) if key == "notes" and "claude_read" in row else CLAUDE_SOURCE_TOKEN
+            cell["text"] = f"{cell['text']} {token}"
             if cell.get("runs"):
-                cell["runs"] = [*cell["runs"], {"text": f" {CLAUDE_SOURCE_TOKEN}"}]
+                cell["runs"] = [*cell["runs"], {"text": f" {token}"}]
     return rendered
 
 
@@ -630,7 +646,7 @@ def render_html(report: dict) -> str:
         rendered = runs_html(cell["runs"]) if cell.get("runs") else html.escape(cell["text"]).replace("\n", "<br>")
         if "email_kind" in cell:
             rendered = email_note_html(cell["text"], rendered, is_email=True, kind=cell["email_kind"])
-        return rendered.replace(CLAUDE_SOURCE_TOKEN, claude_source_badge(True))
+        return render_claude_report_badges(rendered)
 
     parts = ["<!doctype html><html><head><meta charset='utf-8'></head><body style='font-family:Arial,sans-serif;color:#0f172a'>"]
     for block in export_blocks(report):
@@ -686,6 +702,7 @@ async def send_report(db, row, recipients, *, automatic: bool = False):
     if not recipients["to"]:
         raise ValueError("Shto te pakten nje marres To ne konfigurimin e M1.")
     report = await filter_points_payload(db, report_payload(row, excluded_note_ids=await excluded_note_ids(db, row)))
+    report = await refresh_report_note_read_status(db, report)
     report = await with_morning_task_feedback(db, report)
     report = await with_discord_delivery(db, report, "M2")
     try:

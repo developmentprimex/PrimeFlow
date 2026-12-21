@@ -9,7 +9,9 @@ from app.services.report_reorganization_reasons import (
 )
 
 from app.services.report_attendance import filter_report_sections
-from app.services.report_note_attachments import compact_report_note_html, section_note_controls
+from app.services.report_note_attachments import (
+    compact_report_note_html, refresh_claude_note_section, section_note_controls,
+)
 from app.services.report_task_explanations import reorganization_question, unsaved_report_explanations
 
 import uuid
@@ -211,6 +213,7 @@ async def _draft_with_questions(db: AsyncSession, row: AfterBreakReportDraft) ->
         explanation_rows=explanation_rows,
         mira_cutoff=row.sent_at,
     )
+    sections = await refresh_claude_note_section(db, sections, SECTION_TITLES[9], row.generated_snapshot)
     draft = _draft(row, sections)
     draft["unfinished_task_explanations"] = explanation_rows
     draft.update(await section_note_controls(
@@ -504,6 +507,7 @@ async def preview_draft(
     )
     sections = await apply_waiting_client_task_table(db, sections, row.report_date)
     sections = await filter_report_sections(db, sections, row.report_date)
+    sections = await refresh_claude_note_section(db, sections, SECTION_TITLES[9], row.generated_snapshot)
     note_controls = await section_note_controls(db, sections, SECTION_TITLES[9], row.generated_snapshot)
     sections = with_reorganization_reasons(
         sections, (row.generated_snapshot or {}).get(REORGANIZATION_REASONS), kind="M2",
@@ -545,6 +549,7 @@ async def send_draft(
     sections = with_reorganization_reasons(
         sections, (row.generated_snapshot or {}).get(REORGANIZATION_REASONS), kind="M2",
     )
+    sections = await refresh_claude_note_section(db, sections, SECTION_TITLES[9], row.generated_snapshot)
     plain_text = render_plain_text(row.subject, row.report_date, sections)
     html_body = render_html(row.subject, row.report_date, sections)
     try:

@@ -34,6 +34,8 @@ import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { miraDictationLabel } from "@/lib/mira"
 import { CLAUDE_SOURCE_LABEL } from "@/lib/task-source"
 import { ClaudeSourceBadge } from "@/components/claude-source-badge"
+import { ClaudePreviewReadControl, ClaudePreviewReset, ClaudePreviewTitle, claudeExamples, useClaudePreviewRead } from "@/components/daily-report-claude-preview"
+import { CLAUDE_NOTE_READ_EVENT, useUnreadClaudeNotes, type ClaudeNoteRead } from "@/lib/use-unread-claude-notes"
 import { addInsertedTextRange, adjustTextRangesForTextChange, getPlainMarkedText, hasNewNoteContent, NEW_NOTE_TEMPLATE, normalizeAddedRanges, normalizeTextRanges, serializeMarkedNoteContent, toggleDoneRange } from "@/lib/note-markup"
 import { useNewNoteDraft } from "@/lib/use-new-note-draft"
 import { TeamMarkerCommentsButton } from "@/components/team-marker-comments-button"
@@ -570,15 +572,39 @@ function getNoteMarkClass(isDone: boolean, isAdded: boolean) {
   return ""
 }
 
+function PxNoteDiscussionButton({ discussed, onToggle }: { discussed: boolean; onToggle: () => void }) {
+  return (
+    <Button type="button" variant="outline" size="sm"
+      className={discussed
+        ? "h-6 px-2 text-[10px] bg-emerald-600 text-white border-emerald-700 font-semibold hover:bg-emerald-700 hover:text-white"
+        : "h-6 px-2 text-[11px] border-dashed border-slate-300 bg-white text-slate-500 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"}
+      aria-pressed={discussed}
+      title={discussed ? "Shëno si të padiskutuar" : "Shëno si të diskutuar"}
+      onClick={onToggle}>
+      YES
+    </Button>
+  )
+}
+
+function ClaudeAuthorMark() {
+  return (
+    <span title={CLAUDE_SOURCE_LABEL}
+      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#e7ad99] bg-[#faeee7] px-1.5 py-0.5 text-[10px] font-semibold text-[#803d2d] print:[print-color-adjust:exact]">
+      <img src="/claude-logo.svg" alt="" width={12} height={12} className="size-3 shrink-0" data-claude-author-logo />
+      Claude
+    </span>
+  )
+}
+
 function renderMarkedNoteContent(
-  content?: string | null, showStrikeTimestamps = false, commentLines: string[] = [], sourceLabel?: string,
+  content?: string | null, showStrikeTimestamps = false, commentLines: string[] = [], sourceLabel?: string, sourceRead?: boolean,
 ) {
   if (!content) return "-"
   const parsed = parseMarkedNoteContentWithProgress(content)
   const display = projectNoteComments(parsed.text, commentLines)
   return renderNoteContentWithRanges(
     display.text, display.displayRanges(parsed.doneRanges), display.displayRanges(parsed.addedRanges),
-    showStrikeTimestamps, sourceLabel,
+    showStrikeTimestamps, sourceLabel, sourceRead,
   )
 }
 
@@ -769,6 +795,7 @@ function renderNoteContentWithRanges(
   addedRanges: TextMarkRange[] = [],
   showStrikeTimestamps = false,
   sourceLabel?: string,
+  sourceRead?: boolean,
 ) {
   if (!content) return "-"
   const lines = splitSegmentsByNewline(buildMarkedSegments(content, doneRanges, addedRanges))
@@ -844,7 +871,7 @@ function renderNoteContentWithRanges(
   if (sourceLabel) {
     blocks.splice(1, 0, (
       <div key="note-source" data-note-source-label className="my-1 select-none">
-        <ClaudeSourceBadge label={sourceLabel} />
+        <ClaudeSourceBadge label={sourceLabel} read={sourceRead} />
       </div>
     ))
   }
@@ -1145,6 +1172,8 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   // Opened from the iPhone home screen icon: skip the banner so the note box is first.
   const quickMode = searchParams.get("quick") === "1"
   const claudePreview = process.env.NODE_ENV === "development" && searchParams.get("preview") === "claude"
+  const previewRead = useClaudePreviewRead()
+  const [previewDiscussed, setPreviewDiscussed] = React.useState<Record<string, boolean>>({})
   const deepLinkTaskStateRef = React.useRef<"idle" | "open" | "done">("idle")
   const [notes, setNotes] = React.useState<GaNotesTableNote[]>(() => {
     const initialNote = editorNote ?? reportTaskNote
@@ -1197,6 +1226,17 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   const [oneHMarkerFilter, setOneHMarkerFilter] = React.useState<OneHMarkerFilter>("all")
   const [searchQuery, setSearchQuery] = React.useState("")
   const [sourceFilter, setSourceFilter] = React.useState("all")
+  const [claudeReadFilter, setClaudeReadFilter] = React.useState("all")
+  const { notes: unreadClaudeNotes, marking: markingClaudeNotes, markRead: markClaudeNoteRead } = useUnreadClaudeNotes()
+  const readableClaudeNoteIds = React.useMemo(() => new Set(unreadClaudeNotes.map((note) => note.id)), [unreadClaudeNotes])
+  React.useEffect(() => {
+    const onRead = (event: Event) => {
+      const { id, claude_read_at, claude_read_by } = (event as CustomEvent<ClaudeNoteRead>).detail
+      setNotes((current) => current.map((note) => note.id === id ? { ...note, claude_read_at, claude_read_by } : note))
+    }
+    window.addEventListener(CLAUDE_NOTE_READ_EVENT, onRead)
+    return () => window.removeEventListener(CLAUDE_NOTE_READ_EVENT, onRead)
+  }, [])
   const deferredSearchQuery = React.useDeferredValue(searchQuery)
   const [notesRenderLimit, setNotesRenderLimit] = React.useState(INITIAL_NOTES_RENDER_LIMIT)
   const [renderingPrintTable, setRenderingPrintTable] = React.useState(false)
@@ -2970,6 +3010,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         qs.set("project_id", projectId)
       }
       if (sourceFilter === "claude") qs.set("from_claude", "true")
+      if (claudeReadFilter !== "all") qs.set("claude_read", claudeReadFilter)
       const res = await apiFetch(`/exports/ga-notes.xlsx?${qs.toString()}`)
       if (!res.ok) {
         toast.error("Failed to export report")
@@ -3287,6 +3328,8 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
       .filter(matchesContentFilter)
       .filter(matchesOneHMarkerFilter)
       .filter((note) => sourceFilter === "all" || note.from_claude || noteTaskInfo.get(note.id)?.fromClaude)
+      .filter((note) => claudeReadFilter === "all" || (note.from_claude &&
+        Boolean(note.claude_read_at) === (claudeReadFilter === "read")))
       .filter(matchesSearchQuery)
       .sort((a, b) => {
         // First, sort by status: open notes first, closed notes last
@@ -3307,7 +3350,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         return bCreated - aCreated
       })
     return sorted
-  }, [notes, rangeFilter, taskStatusFilter, contentFilter, oneHMarkerFilter, sourceFilter, deferredSearchQuery, noteTaskInfo, users, departments, projects])
+  }, [notes, rangeFilter, taskStatusFilter, contentFilter, oneHMarkerFilter, sourceFilter, claudeReadFilter, deferredSearchQuery, noteTaskInfo, users, departments, projects])
 
   const visibleNotes = React.useMemo(() => {
     if (assigneeFilter === "all") return notesMatchingExistingFilters
@@ -3486,6 +3529,8 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   const projectMap = React.useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
   const userMap = React.useMemo(() => new Map(users.map((person) => [person.id, person])), [users])
 
+  const noteInEdit = notes.find((note) => note.id === editNoteId)
+  const taskInEdit = editNoteId ? noteTaskInfo.get(editNoteId) : undefined
   const editDialogContent = (
     <>
           <DialogHeader className="shrink-0">
@@ -3879,6 +3924,13 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                   Detyrë e përsëritur
                 </label>
             ) : null}
+            {!editorNote && noteInEdit && (noteInEdit.is_converted_to_task || taskInEdit?.taskId) && (
+              <div className="mt-4 border-t pt-3">
+                <Button type="button" variant="outline" onClick={() => openInternalMeetingFromNoteTask(noteInEdit, taskInEdit)}>
+                  Krijo takim intern
+                </Button>
+              </div>
+            )}
           </div>
             <div className="flex shrink-0 justify-end gap-2 border-t bg-background pt-3">
               <Button variant="outline" onClick={() => {
@@ -4399,6 +4451,18 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                 </SelectContent>
               </Select>
             </div>
+            <div className="min-w-0">
+              <Select value={claudeReadFilter} onValueChange={setClaudeReadFilter}>
+                <SelectTrigger aria-label="Leximi i shënimeve nga Claude" className="h-9 w-full min-w-0 sm:w-auto">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Të gjitha</SelectItem>
+                  <SelectItem value="unread">Të palexuara</SelectItem>
+                  <SelectItem value="read">Të lexuara</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
             <div className="col-span-2 min-w-0 space-y-1">
               <Input
                 value={searchQuery}
@@ -4454,8 +4518,12 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                 
                 const allElements = clonedTable.querySelectorAll('*')
                 allElements.forEach((el) => {
+                  if (el instanceof HTMLImageElement && el.hasAttribute("data-claude-author-logo")) {
+                    el.setAttribute("src", el.src)
+                  }
                   // Remove React event handlers and other attributes
                   Array.from(el.attributes).forEach((attr) => {
+                    if (el.hasAttribute("data-claude-author-logo") && ["src", "alt", "width", "height"].includes(attr.name)) return
                     if (attr.name.startsWith('data-') || attr.name.startsWith('on') || attr.name === 'class') {
                       // Keep class for styling
                       return
@@ -4672,7 +4740,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
             <div className="text-sm text-muted-foreground">Loading notes...</div>
           ) : notes.length === 0 && !claudePreview ? (
             <div className="text-sm text-muted-foreground">No notes yet.</div>
-          ) : !renderingPrintTable && (assigneeFilter !== "all" || sourceFilter !== "all") && visibleNotes.length === 0 ? (
+          ) : !claudePreview && !renderingPrintTable && (assigneeFilter !== "all" || sourceFilter !== "all" || claudeReadFilter !== "all") && visibleNotes.length === 0 ? (
             <div className="text-sm text-muted-foreground">No notes match the selected filters.</div>
           ) : (
             <div
@@ -4692,6 +4760,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                       <th className="min-w-[280px] w-[280px] max-w-[280px] sm:min-w-[320px] sm:w-[320px] sm:max-w-[320px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>SHENIMI</th>
                       <th className="hidden sm:table-cell min-w-[170px] w-[170px] max-w-[170px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>PERSHKRIMI</th>
                       <th className="min-w-[50px] w-[50px] max-w-[50px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }} title="Diskutuar YES/JO?">DISK</th>
+                      <th scope="col" className="w-[86px] border border-slate-600 bg-white h-10 px-2 text-left align-bottom font-medium">LEXUAR</th>
                       <th className="w-[96px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>DATA,ORA</th>
                       <th className="w-[106px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>EDITUAR</th>
                       <th className="w-[60px] border border-slate-600 bg-white text-foreground h-10 px-1.5 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>NGA</th>
@@ -4699,7 +4768,6 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                       <th className="w-[60px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>DEP</th>
                       <th className="w-[90px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>PRJK</th>
                       <th className="w-[90px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>KRIJO DET</th>
-                      <th className="w-[60px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>INT</th>
                       <th className="min-w-[80px] w-[80px] max-w-[80px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>MBYLL</th>
                       <th className="min-w-[70px] w-[70px] max-w-[70px] border border-slate-600 border-r-2 border-r-slate-800 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>EDIT</th>
                     </tr>
@@ -4708,38 +4776,31 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                   {claudePreview && !renderingPrintTable && (
                     <>
                       <tr id="px-notes-claude-preview">
-                        <td className="border border-slate-600 p-2 text-xs text-muted-foreground">—</td>
-                        <td className="border border-slate-600 bg-sky-200 p-2 text-sm">
-                          {renderMarkedNoteContent("PROVË · SHËNIM I RI\nPërgatit listën e materialeve.", false, [], CLAUDE_SOURCE_LABEL)}
+                        <td colSpan={14} className="border border-slate-600 bg-slate-50 p-2">
+                          <ClaudePreviewReset onReset={() => setPreviewDiscussed({})} />
                         </td>
-                        <td colSpan={12} className="border border-slate-600 p-2 text-xs text-muted-foreground">Pamje prove · Shënim i ri</td>
                       </tr>
-                      <tr>
-                        <td className="border border-slate-600 p-2 text-xs text-muted-foreground">—</td>
-                        <td className="border border-slate-600 bg-pink-200 p-2 text-sm">
-                          {renderMarkedNoteContent("PROVË · DETYRË E RE\nPërgatit ofertën për klientin.", false, [], CLAUDE_SOURCE_LABEL)}
-                        </td>
-                        <td className="border border-slate-600 p-2 text-xs text-muted-foreground">Pamje prove · Detyrë e krijuar nga Claude</td>
-                        <td colSpan={7} className="border border-slate-600" />
-                        <td className="border border-slate-600 p-2 text-center align-bottom">
-                          <Badge variant="outline" className="h-7 rounded-full border-purple-200 bg-purple-50 px-1.5 text-[10px] text-purple-700">Task Created</Badge>
-                        </td>
-                        <td colSpan={3} className="border border-slate-600" />
-                      </tr>
-                      <tr>
-                        <td className="border border-slate-600 p-2 text-xs text-muted-foreground">—</td>
-                        <td className="border border-slate-600 bg-pink-200 p-2 text-sm">
-                          <div>PROVË · DETYRË EKZISTUESE</div>
-                          <ol className="mt-1 list-inside list-decimal space-y-1">
-                            <li className="px-2 py-1">Përgatit listën e materialeve.</li>
-                            <li className="rounded-r-md border-l-4 border-sky-500 bg-sky-100 py-1 pl-1 pr-2 font-medium text-sky-950 marker:font-semibold">
-                              Kontrollo ofertën.
-                              <div className="ml-5 mt-1 font-normal"><ClaudeSourceBadge label="Shtuar nga Claude" /></div>
-                            </li>
-                          </ol>
-                        </td>
-                        <td colSpan={12} className="border border-slate-600 p-2 text-xs text-muted-foreground">Pamje prove · Pikë e shtuar brenda detyrës</td>
-                      </tr>
+                      {claudeExamples.filter((example) => claudeReadFilter === "all" || (example.id === "note" &&
+                        previewRead.has(example.id) === (claudeReadFilter === "read"))).map((example) => (
+                        <tr key={example.id}>
+                          <td className="border border-slate-600 p-2 text-xs text-muted-foreground">—</td>
+                          <td className={`border border-slate-600 p-2 text-sm ${previewRead.has(example.id) ? "bg-slate-50" : example.id === "note" ? "bg-sky-200" : "bg-pink-100"}`}>
+                            <ClaudePreviewTitle example={example} summary showReadControl={false} />
+                          </td>
+                          <td className="hidden border border-slate-600 p-2 text-xs text-muted-foreground sm:table-cell">Pamje prove · {example.kind}</td>
+                          <td className="border border-slate-600 p-1 text-center">
+                            <PxNoteDiscussionButton discussed={Boolean(previewDiscussed[example.id])}
+                              onToggle={() => setPreviewDiscussed((state) => ({ ...state, [example.id]: !state[example.id] }))} />
+                          </td>
+                          <td className="border border-slate-600 p-1 text-center"><ClaudePreviewReadControl id={example.id} label="Lexoje" /></td>
+                          <td className="border border-slate-600 p-2 text-center text-xs text-slate-600">08:45</td>
+                          <td className="border border-slate-600 p-2 text-center text-xs text-slate-600">—</td>
+                          <td className="border border-slate-600 p-1.5 text-center"><ClaudeAuthorMark /></td>
+                          {["RA", "DEV", "—", example.id === "note" ? "—" : "Task Created", "—", "—"].map((value, index) => (
+                            <td key={index} className="border border-slate-600 p-2 text-center text-xs text-slate-600">{value}</td>
+                          ))}
+                        </tr>
+                      ))}
                     </>
                   )}
                   {(renderingPrintTable ? notesMatchingExistingFilters : renderedNotes).map((note, idx) => {
@@ -4809,7 +4870,11 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                     const showManualOnly = hasProject && !isDevLinked
                     const dictationSource = miraDictationLabel(note.mira_dictation_source)
                     const claudeSource = note.from_claude || taskInfo?.fromClaude ? CLAUDE_SOURCE_LABEL : undefined
-                    const shenimiCellClass = isClosed
+                    const claudeRead = Boolean(note.claude_read_at)
+                    const claudeUnread = Boolean(note.from_claude) && !claudeRead
+                    const shenimiCellClass = claudeUnread
+                      ? "bg-sky-200"
+                      : isClosed
                       ? "bg-slate-300 opacity-70"
                       : hasTask
                         ? aggregatedStatus === "TODO"
@@ -4823,7 +4888,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                 : aggregatedStatus === "WAITING_CONFIRMATION"
                                   ? "bg-amber-50"
                                   : "bg-slate-100"
-                        : "bg-sky-200"
+                        : claudeRead ? "bg-slate-50" : "bg-sky-200"
 
                     // Only show department if:
                     // 1. Note has a project (always show projects)
@@ -4884,7 +4949,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                 )}
                                 {miraCollapsed && claudeSource && (
                                   <div className="w-full">
-                                    <ClaudeSourceBadge label={claudeSource} />
+                                    <ClaudeSourceBadge label={claudeSource} read={claudeRead} />
                                   </div>
                                 )}
                                 {showMobileDeptBadge || assignees.length > 0 ? (
@@ -4939,14 +5004,14 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                       ) : null)}
                                       {note.email_preview ? <NoteEmailPreview email={note.email_preview} outlookClassic hideIcon /> : manualEmail
                                         ? <EmailNoteDisclosure title={manualEmail.title} sourceUrl={manualEmail.sourceUrl} kind={manualEmail.kind} hideIcon>{renderMarkedNoteContent(manualEmail.body, canViewStrikeTimestamps)}</EmailNoteDisclosure>
-                                        : renderMarkedNoteContent(note.content, canViewStrikeTimestamps, commentLines, claudeSource)}
+                                        : renderMarkedNoteContent(note.content, canViewStrikeTimestamps, commentLines, claudeSource, claudeRead)}
                                       {(note.email_preview || manualEmail) && commentLines.length > 0 && (
                                         <div className="whitespace-pre-wrap">{commentLines.join("\n")}</div>
                                       )}
                                       {dictationSource && <span className="mt-1 block text-xs text-muted-foreground">{dictationSource}</span>}
                                       {(note.email_preview || manualEmail) && claudeSource && (
                                         <div className="mt-1">
-                                          <ClaudeSourceBadge label={claudeSource} />
+                                          <ClaudeSourceBadge label={claudeSource} read={claudeRead} />
                                         </div>
                                       )}
                                     </div>
@@ -5199,19 +5264,22 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                         </td>
                         <td className="border border-slate-600 p-1 align-middle whitespace-nowrap min-w-[50px] w-[50px] max-w-[50px]" style={{ verticalAlign: 'bottom' }}>
                           <div className="flex justify-center">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className={note.is_discussed
-                                ? "h-6 px-2 text-[10px] bg-emerald-600 text-white border-emerald-700 font-semibold hover:bg-emerald-700 hover:text-white"
-                                : "h-6 px-2 text-[11px] border-dashed border-slate-300 bg-white text-slate-500 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"}
-                              aria-pressed={Boolean(note.is_discussed)}
-                              title={note.is_discussed ? "Mark as not discussed" : "Mark as discussed"}
-                              onClick={() => void toggleNoteDiscussed(note.id, !note.is_discussed)}
-                            >
-                              YES
-                            </Button>
+                            <PxNoteDiscussionButton discussed={Boolean(note.is_discussed)}
+                              onToggle={() => void toggleNoteDiscussed(note.id, !note.is_discussed)} />
                           </div>
+                        </td>
+                        <td className="border border-slate-600 p-1 text-center align-bottom text-xs text-slate-600">
+                          {!note.from_claude ? "—" : claudeRead ? (
+                            <span title={note.claude_read_at ? `Lexuar më ${new Date(note.claude_read_at).toLocaleString()}` : undefined}>
+                              E lexuar
+                            </span>
+                          ) : !renderingPrintTable && readableClaudeNoteIds.has(note.id) ? (
+                            <Button type="button" size="sm" variant="outline"
+                              className="h-auto max-w-full whitespace-normal px-2 py-1 text-[11px] leading-tight"
+                              disabled={markingClaudeNotes.includes(note.id)} onClick={() => void markClaudeNoteRead(note.id)}>
+                              Lexoje
+                            </Button>
+                          ) : "E palexuar"}
                         </td>
                         <td className="border border-slate-600 p-2 align-middle whitespace-nowrap w-[96px]" style={{ verticalAlign: 'bottom' }}>
                           {(() => {
@@ -5238,13 +5306,14 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                           ) : null}
                         </td>
                         <td className="w-[60px] border border-slate-600 p-1.5 align-middle whitespace-nowrap" style={{ verticalAlign: 'bottom' }}>
-                          <div className="flex items-center gap-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-1 text-xs">
                             <div
                               className={`flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-semibold ${creatorBadgeClasses}`}
                               title={creatorLabel}
                             >
                               {creatorInitials}
                             </div>
+                            {claudeSource && <ClaudeAuthorMark />}
                           </div>
                         </td>
                         <td className="border border-slate-600 p-2 align-middle whitespace-nowrap min-w-[70px] w-[70px] max-w-[70px]" style={{ verticalAlign: 'bottom' }}>
@@ -5312,23 +5381,6 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                             )}
                           </div>
                         </td>
-                        <td className="border border-slate-600 p-2 align-middle whitespace-nowrap w-[60px]" style={{ verticalAlign: 'bottom' }}>
-                          <div className="flex justify-center">
-                            {hasTask ? (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-7 px-2 text-[10px] border-slate-200 text-slate-700 hover:bg-slate-50"
-                                title="Create internal meeting from task"
-                                onClick={() => openInternalMeetingFromNoteTask(note, taskInfo)}
-                              >
-                                INT
-                              </Button>
-                            ) : (
-                              <span className="text-xs text-slate-400">-</span>
-                            )}
-                          </div>
-                        </td>
                         <td className="border border-slate-600 p-2 align-middle whitespace-nowrap min-w-[80px] w-[80px] max-w-[80px]" style={{ verticalAlign: 'bottom' }}>
                           <div className="flex justify-center">
                             {note.status !== "CLOSED" ? (
@@ -5352,12 +5404,11 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                             <Button
                               variant="outline"
                               size="icon"
-                              disabled={editDisabled}
-                              aria-disabled={editDisabled}
-                              aria-label={editDisabledTitle}
-                              title={editDisabledTitle}
-                              className={`h-7 w-7 shrink-0 ${editDisabled ? "opacity-50 cursor-not-allowed" : ""}`}
-                              onClick={() => !editDisabled && void openEditNote(note)}
+                              disabled={editDisabled && !(isClosed && hasTask)}
+                              aria-label={isClosed && hasTask ? "Krijo takim intern" : editDisabledTitle}
+                              title={isClosed && hasTask ? "Krijo takim intern" : editDisabledTitle}
+                              className="h-7 w-7 shrink-0"
+                              onClick={() => isClosed && hasTask ? openInternalMeetingFromNoteTask(note, taskInfo) : void openEditNote(note)}
                             >
                               <Pencil className="h-4 w-4" />
                             </Button>

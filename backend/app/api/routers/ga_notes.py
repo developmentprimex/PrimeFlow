@@ -18,6 +18,7 @@ from app.services.task_reporting_choices import check_note_reporting_choices
 from sqlalchemy import insert, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.attributes import flag_modified
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from starlette.background import BackgroundTask
@@ -34,6 +35,7 @@ from app.models.task import Task
 from app.models.user import User
 from app.models.task_user_comment import TaskUserComment
 from app.schemas.ga_note import (
+    ClaudeNoteReadOut,
     GaNoteAttachmentOut,
     GaNoteCreate,
     GaNoteOut,
@@ -41,7 +43,9 @@ from app.schemas.ga_note import (
     GaNoteTaskBundleUpdate,
     GaNoteTaskDeadlineUpdate,
     GaNoteUpdate,
+    UnreadClaudeNoteOut,
 )
+from app.services.claude_note_read import readable_claude_notes, unread_claude_notes
 from app.services.ga_note_creation import build_ga_note
 from app.services.gmail_px_notes import GMAIL_NOTE_ORIGIN, sync_gmail_px_notes
 from app.services.px_note_email import email_preview, email_title_from_content, is_discord_mention_note, legacy_email
@@ -153,6 +157,8 @@ def _note_out(note: GaNote) -> GaNoteOut:
         mira_shared_to_px=bool(note.mira_shared_to_px),
         mira_dictation_source=note.mira_dictation_source,
         from_claude=bool(note.from_claude),
+        claude_read_at=getattr(note, "claude_read_at", None),
+        claude_read_by=getattr(note, "claude_read_by", None),
         from_meeting=bool(note.__dict__.get("from_meeting", False)),
     )
 
@@ -443,6 +449,26 @@ async def list_ga_notes(
     return await _with_short_assignments(db, [_note_out(note) for note in notes if not is_discord_mention_note(note)])
 
 
+@router.get("/claude/unread", response_model=list[UnreadClaudeNoteOut])
+async def list_unread_claude_notes(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    return await unread_claude_notes(db, user)
+
+
+@router.put("/{note_id}/claude-read", response_model=ClaudeNoteReadOut)
+async def mark_claude_note_read(note_id: uuid.UUID, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    note = await db.scalar(readable_claude_notes(user).where(GaNote.id == note_id).with_for_update())
+    if note is None:
+        raise HTTPException(status_code=404, detail="Shënimi nuk është i disponueshëm.")
+    if note.claude_read_at is None:
+        note.claude_read_at = datetime.now(timezone.utc)
+        note.claude_read_by = user.id
+        # Acknowledging a note should not update the content's edit timestamp.
+        flag_modified(note, "updated_at")
+    result = ClaudeNoteReadOut(claude_read_at=note.claude_read_at, claude_read_by=note.claude_read_by)
+    await db.commit()
+    return result
+
+
 @router.post("", response_model=GaNoteOut, status_code=status.HTTP_201_CREATED)
 async def create_ga_note(
     payload: GaNoteCreate,
@@ -470,7 +496,7 @@ async def update_ga_note(
 
 async def update_ga_note_in_session(note_id, payload, db, user, *, only_if_unconverted=False,
                                     preserve_task_comments=False):
-    from app.services.task_marker_comment_title import preserve_title_comment_block
+    from app.services.task_marker_comment_title import preserve_claude_task_notes, preserve_title_comment_block
 
     note_query = select(GaNote).where(GaNote.id == note_id)
     guarded_close = only_if_unconverted and payload.status == GaNoteStatus.CLOSED
@@ -520,6 +546,7 @@ async def update_ga_note_in_session(note_id, payload, db, user, *, only_if_uncon
             # Tasks created from GA/KA notes should always track the note title.
             # Keep the stored title aligned with the full note text, only truncating at the task schema limit.
             task.title = preserve_title_comment_block(previous_title, new_task_title) if preserve_task_comments else new_task_title
+            task.title = preserve_claude_task_notes(previous_title, task.title)
             record_title_strike_events(
                 db,
                 task_id=task.id,

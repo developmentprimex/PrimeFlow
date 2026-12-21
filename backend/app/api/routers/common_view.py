@@ -461,6 +461,7 @@ async def _compute_etag(
                     False,
                 ),
                 ("ga_notes_updated", _max_timestamp_scalar(GaNote.updated_at), False),
+                ("claude_notes_read", _max_timestamp_scalar(GaNote.claude_read_at), False),
             ]
         )
 
@@ -951,15 +952,18 @@ async def _build_common_view(
 
         ga_note_origin_ids = list({t.ga_note_origin_id for t in tasks if t.ga_note_origin_id})
         ga_note_titles: dict[uuid.UUID, str] = {}
+        claude_note_status: dict[uuid.UUID, bool] = {}
         if ga_note_origin_ids:
             rows = (
-                await db.execute(select(GaNote.id, GaNote.content).where(GaNote.id.in_(ga_note_origin_ids)))
+                await db.execute(select(GaNote.id, GaNote.content, GaNote.from_claude, GaNote.claude_read_at)
+                                 .where(GaNote.id.in_(ga_note_origin_ids)))
             ).all()
             ga_note_titles = {
                 note_id: normalized
-                for note_id, content in rows
+                for note_id, content, _, _ in rows
                 if (normalized := _normalize_multiline_title(content))
             }
+            claude_note_status = {note_id: read_at is not None for note_id, _, from_claude, read_at in rows if from_claude}
 
         plan_note_origin_ids = list({t.plan_note_origin_id for t in tasks if t.plan_note_origin_id})
         plan_note_titles: dict[uuid.UUID, str] = {}
@@ -986,6 +990,8 @@ async def _build_common_view(
             if user.is_active and _initials(user.full_name or user.username or "") not in {"GA", "KA", "HV"}
         }
 
+        from app.services.task_marker_comment_title import preserve_claude_task_notes
+
         priority_map: dict[uuid.UUID, dict[str, Any]] = {}
         for t in tasks:
             display_title = ga_note_titles.get(t.ga_note_origin_id) if t.ga_note_origin_id else None
@@ -997,6 +1003,7 @@ async def _build_common_view(
                 display_title or t.title,
                 is_system_task=is_system_task,
             )
+            display_title = preserve_claude_task_notes(t.title, display_title)
             assignees = assignees_by_task.get(t.id) or []
             if not assignees and t.assigned_to:
                 user_for_task = users_map.get(t.assigned_to)
@@ -1018,6 +1025,7 @@ async def _build_common_view(
             confirmation_fields = {
                 "mira_dictation_source": getattr(t, "mira_dictation_source", None),
                 "from_claude": bool(getattr(t, "from_claude", False)),
+                "claude_note_read": claude_note_status.get(t.ga_note_origin_id),
                 "confirmation_assignee_id": str(t.confirmation_assignee_id) if t.confirmation_assignee_id else None,
                 "confirmation_owner": confirmation_owner,
                 "is_system_task": is_system_task,

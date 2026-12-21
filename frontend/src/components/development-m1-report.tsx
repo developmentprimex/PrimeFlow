@@ -73,6 +73,7 @@ type DevelopmentMeetingReport = {
       title: string
       detail: string
       from_claude?: boolean
+      claude_read?: boolean
       email_heading?: string
       email_body?: string
       email_review?: { is_discussed: boolean; is_closed: boolean }
@@ -591,7 +592,10 @@ export function DevelopmentMeetingAnswer({
                   </span>
                 )}
               </div>
-              {row.from_claude && <div className="mt-1"><ClaudeSourceBadge /></div>}
+              {row.from_claude && <div className="mt-1"><ClaudeSourceBadge
+                read={row.claude_read}
+                label={row.claude_read === undefined ? undefined : row.claude_read ? "Nga Claude · E lexuar" : "Nga Claude · E palexuar"}
+              /></div>}
               {row.task_assignees?.length ? (
                 <div className="mt-1 flex flex-wrap gap-1">
                   {row.task_assignees.map((name) => (

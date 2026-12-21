@@ -36,6 +36,10 @@ class GaNote(Base):
     mira_shared_to_px: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     mira_dictation_source: Mapped[str | None] = mapped_column(String(16))
     from_claude: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    claude_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    claude_read_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", name="fk_ga_notes_claude_read_by", ondelete="SET NULL")
+    )
     one_h_marker: Mapped[str | None] = mapped_column(String(32), nullable=True)
     one_h_marker_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     one_h_marker_by_ga: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")

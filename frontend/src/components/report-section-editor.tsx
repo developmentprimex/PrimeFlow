@@ -380,9 +380,9 @@ function rowTone(label: string, cells: string[], headers: string[], colorEightAm
   }
   if (normalizedLabel.startsWith("WFC INT") || normalizedLabel.includes("WAITING")) return "bg-teal-100 text-teal-900"
   if (normalizedLabel.includes("DONE") || normalizedLabel.includes("DET E KRYERA NE AM")) return "bg-green-100"
-  // NOTES stay blue; DISK yes/no colors only the DISK cell (see diskCellTone).
   if (normalizedLabel.includes("NOTES") || headers.some((header) => normalizeHeader(header) === "NOTE")) {
-    return "bg-blue-100"
+    const note = cells[headers.findIndex((header) => normalizeHeader(header) === "NOTE")]
+    return note?.includes("[Nga Claude · E lexuar]") ? "bg-slate-50" : "bg-blue-100"
   }
   return "bg-white"
 }
@@ -999,9 +999,10 @@ export function ReportSectionPreview({
                     {collapsed ? <td colSpan={visible.cells.length} className="border-b border-slate-200" /> : visible.cells.map((cell, cellIndex) => {
                       const header = normalizeHeader(visible.headers[cellIndex] || headers[cellIndex] || "")
                       const narrow = isNarrowTableHeader(header)
-                      const sourceToken = `[${CLAUDE_SOURCE_LABEL}]`
-                      const fromClaude = (header === "TITLE" || header === "NOTE") && cell.includes(sourceToken)
-                      const displayedCell = previewTableCell(fromClaude ? cell.replace(sourceToken, "") : cell, header)
+                      const sourceToken = (header === "TITLE" || header === "NOTE")
+                        ? cell.match(/\[Nga Claude(?: · (E lexuar|E palexuar))?\]/) : null
+                      const readStatus = sourceToken?.[1]
+                      const displayedCell = previewTableCell(sourceToken ? cell.replace(sourceToken[0], "") : cell, header)
                       const customCell = renderCell?.(row.label, visible.cells[0]?.trim() ?? "", header, displayedCell)
                       const stackedDate = displayedCell.includes("\n")
                       const meetingFrame = highlightedMeeting
@@ -1063,7 +1064,7 @@ export function ReportSectionPreview({
                               ? <DiscordReplyFiles key={`${discordReplyReport.date}:${displayedCell}`} value={displayedCell} report={discordReplyReport} />
                               : renderPreviewTableCell(displayedCell, header, eightAmTask && tone === "bg-red-600 text-white")
                           ))}
-                          {fromClaude && <> <ClaudeSourceBadge /></>}
+                          {sourceToken && <> <ClaudeSourceBadge label={readStatus ? `${CLAUDE_SOURCE_LABEL} · ${readStatus}` : undefined} read={readStatus === "E lexuar"} /></>}
                         </td>
                       )
                     })}

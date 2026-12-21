@@ -141,7 +141,9 @@ def development_note_answers(notes):
         if INFO_PX_EMAIL_PREFIX.match(content.lstrip()):
             continue
         row = {"id": note_id, "title": content, "detail": " · ".join(filter(None, (author, created))), "color": "#E0F2FE"}
-        row["from_claude"] = source == ["claude"]
+        row["from_claude"] = source in (["claude"], ["claude_read"])
+        if row["from_claude"]:
+            row["claude_read"] = source == ["claude_read"]
         if is_email_note_content(content):
             # The report preview appends the subject and sender after the saved title.
             row["email_heading"] = content.partition(" · ")[0].partition(" Dërguesi:")[0]

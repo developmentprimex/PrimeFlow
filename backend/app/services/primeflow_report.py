@@ -30,7 +30,7 @@ from app.services.email_recipients import is_blocked_recipient
 from app.services.common_leave import SPECIAL_LEAVE_TITLE, special_leave_rows
 from app.services.one_h_ga_summary import GaTaskCounts, build_ga_summary, summary_html, summary_text, TITLE as GA_SUMMARY_TITLE
 from app.services.px_note_email import EMAIL_NOTE_ICON, draw_email_note_icon, email_note_html, email_note_kind, email_note_lines, format_email_note_docx, is_email_note_content
-from app.services.claude_report_label import append_claude_source, claude_source_badge
+from app.services.claude_report_label import append_claude_source, claude_note_token, claude_source_badge
 from app.services.morning_task_follow_up import (
     FOLLOW_UP_BY_SLOT, is_open_follow_up, local_task_day, report_follow_up_groups, task_row_groups,
 )
@@ -199,9 +199,16 @@ class ReportReminderQuestion(BaseModel):
 class ReportUndiscussedNote(BaseModel):
     content: str
     from_claude: bool = False
+    claude_read: bool | None = None
     author: str = "-"
     created_at: datetime | None = None
     note_id: str | None = Field(default=None, exclude=True)
+
+
+def _report_note_content(note: ReportUndiscussedNote) -> str:
+    if note.from_claude and note.claude_read is not None:
+        return f"{note.content} {claude_note_token(note.claude_read)}"
+    return append_claude_source(note.content, note.from_claude)
 
 
 def _board_reminder_questions(report_day: date | None = None) -> list[ReportReminderQuestion]:
@@ -1071,7 +1078,7 @@ def render_plain_text(document: ReportDocument) -> str:
         note_lines = [UNDISCUSSED_NOTES_SECTION_TITLE, "NR | NOTE | KUSH | DATA"]
         for index, note in enumerate(document.undiscussed_notes, 1):
             created = note.created_at.astimezone(report_timezone()).strftime("%d.%m %H:%M") if note.created_at else "-"
-            note_lines.append(f"{index} | {append_claude_source(note.content, note.from_claude)} | {note.author} | {created}")
+            note_lines.append(f"{index} | {_report_note_content(note)} | {note.author} | {created}")
         blocks.append("\n".join(note_lines))
     if document.staff_discord_interval:
         table = [" | ".join(document.staff_discord_columns)]
@@ -1310,13 +1317,14 @@ def render_html(
         for index, note in enumerate(notes, 1):
             created = note.created_at.astimezone(report_timezone()).strftime("%d.%m %H:%M") if note.created_at else "-"
             content_html = email_note_html(note.content, html.escape(note.content).replace(chr(10), "<br>"))
-            content_html += claude_source_badge(note.from_claude)
+            content_html += claude_source_badge(note.from_claude, read=note.claude_read)
+            note_fill = "#f8fafc" if note.claude_read else "#dbeafe"
             rows.append(
-                '<tr bgcolor="#dbeafe" style="background-color:#dbeafe;">'
-                f'<td bgcolor="#dbeafe" style="background-color:#dbeafe;padding:8px;border:1px solid #93c5fd;text-align:center;font-family:Arial,sans-serif;vertical-align:top;">{index}</td>'
-                f'<td bgcolor="#dbeafe" style="background-color:#dbeafe;padding:8px;border:1px solid #93c5fd;font-family:Arial,sans-serif;vertical-align:top;white-space:pre-wrap;">{content_html}</td>'
-                f'<td bgcolor="#dbeafe" style="background-color:#dbeafe;padding:8px;border:1px solid #93c5fd;font-family:Arial,sans-serif;vertical-align:top;">{html.escape(note.author)}</td>'
-                f'<td bgcolor="#dbeafe" style="background-color:#dbeafe;padding:8px;border:1px solid #93c5fd;font-family:Arial,sans-serif;vertical-align:top;white-space:nowrap;">{created}</td>'
+                f'<tr bgcolor="{note_fill}" style="background-color:{note_fill};">'
+                f'<td bgcolor="{note_fill}" style="background-color:{note_fill};padding:8px;border:1px solid #93c5fd;text-align:center;font-family:Arial,sans-serif;vertical-align:top;">{index}</td>'
+                f'<td bgcolor="{note_fill}" style="background-color:{note_fill};padding:8px;border:1px solid #93c5fd;font-family:Arial,sans-serif;vertical-align:top;white-space:pre-wrap;">{content_html}</td>'
+                f'<td bgcolor="{note_fill}" style="background-color:{note_fill};padding:8px;border:1px solid #93c5fd;font-family:Arial,sans-serif;vertical-align:top;">{html.escape(note.author)}</td>'
+                f'<td bgcolor="{note_fill}" style="background-color:{note_fill};padding:8px;border:1px solid #93c5fd;font-family:Arial,sans-serif;vertical-align:top;white-space:nowrap;">{created}</td>'
                 "</tr>"
             )
         return (
@@ -1817,7 +1825,7 @@ def render_docx(document: ReportDocument) -> bytes:
         for index, note in enumerate(document.undiscussed_notes, 1):
             cells = table.add_row().cells
             created = note.created_at.astimezone(report_timezone()).strftime("%d.%m %H:%M") if note.created_at else "-"
-            for cell, value in zip(cells, (str(index), append_claude_source(note.content, note.from_claude), note.author, created)):
+            for cell, value in zip(cells, (str(index), _report_note_content(note), note.author, created)):
                 cell.text = value
                 for run in cell.paragraphs[0].runs:
                     run.font.size = Pt(9)
@@ -2025,7 +2033,7 @@ def render_png(document: ReportDocument) -> bytes:
             for employee in section.employees
         )
         + sum(2 + len(email_note_lines(note.content, textwrap.wrap(
-            append_claude_source(note.content, note.from_claude), 68,
+            _report_note_content(note), 68,
         ))) for note in document.undiscussed_notes)
     )
     height = max(650, 140 + estimated_lines * 30)
@@ -2177,7 +2185,7 @@ def render_png(document: ReportDocument) -> bytes:
             draw.text((x + 7, y + 7), label, fill="#0f172a", font=bold)
         y += header_height
         for index, note in enumerate(document.undiscussed_notes, 1):
-            note_text = append_claude_source(note.content, note.from_claude)
+            note_text = _report_note_content(note)
             note_lines = email_note_lines(note.content, textwrap.wrap(note_text, 68) or [""])
             row_height = max(32, 26 * len(note_lines))
             draw.rectangle((table_left, y, table_right, y + row_height), fill="#ffffff", outline="#cbd5e1", width=1)

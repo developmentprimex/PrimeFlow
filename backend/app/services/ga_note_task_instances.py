@@ -399,7 +399,9 @@ def apply_ga_note_shared_task_fields(
     for task in tasks:
         changed = False
         if title is not None and task.title != title:
-            task.title = title
+            from app.services.task_marker_comment_title import preserve_claude_task_notes
+
+            task.title = preserve_claude_task_notes(task.title, title)
             changed = True
         if description_is_set and task.description != description:
             task.description = description

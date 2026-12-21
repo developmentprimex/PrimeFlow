@@ -13,7 +13,7 @@ import re
 import textwrap
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.encoders import jsonable_encoder
@@ -74,7 +74,8 @@ from app.services.daily_report_logic import (
 )
 from app.services.ga_time_table import get_ga_time_table_rows, get_ga_time_table_tasks
 from app.services.development_m1 import DEVELOPMENT_CHECKLIST_KEY, build_development_m1
-from app.services.claude_report_label import append_claude_source
+from app.services.claude_report_label import append_claude_source, claude_note_token
+from app.services.claude_note_read import unread_claude_notes
 from app.services.meeting_palette import meeting_block_title, meeting_report_tone
 from app.services.development_reorganization import read_development_reorganization
 from app.services.report_reorganization_reasons import append_reorganization_summary, load_reorganization_reasons
@@ -4036,7 +4037,10 @@ async def export_department_internal_meetings_xlsx(
                         "Diskutuar" if email_review.get("is_discussed") else None,
                         "Closed" if email_review.get("is_closed") else None,
                     )))
-                    row_title = append_claude_source(row["title"], bool(row.get("from_claude")))
+                    if "claude_read" in row:
+                        row_title = f"{row['title']} {claude_note_token(row['claude_read'])}"
+                    else:
+                        row_title = append_claude_source(row["title"], bool(row.get("from_claude")))
                     if meeting := row.get("meeting"):
                         row_title = meeting_block_title(
                             row_title, meeting_report_tone(meeting, meeting_type=meeting["type"]),
@@ -5245,6 +5249,20 @@ async def export_daily_report_xlsx(
     ws.oddFooter.center.text = "Page &P / &N"
     user_initials = _initials(user.full_name or user.username or "")
     ws.oddFooter.right.text = f"PUNOI: {user_initials or '____'}"
+
+    if not all_open:
+        unread_notes = await unread_claude_notes(db, user)
+        if unread_notes:
+            notes_sheet = wb.create_sheet("Të palexuara nga Claude")
+            notes_sheet.append(["Shënimi", "Krijuar"])
+            notes_sheet.column_dimensions["A"].width = 80
+            notes_sheet.column_dimensions["B"].width = 23
+            notes_sheet.freeze_panes = "A2"
+            for note in unread_notes:
+                notes_sheet.append([note.title, note.created_at.isoformat()])
+                title_cell = notes_sheet.cell(notes_sheet.max_row, 1)
+                title_cell.data_type = "s"
+                title_cell.fill = PatternFill("solid", fgColor="FFE0F2FE")
 
     bio = io.BytesIO()
     wb.save(bio)
@@ -7540,6 +7558,7 @@ async def export_ga_notes_xlsx(
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
     from_claude: bool = False,
+    claude_read: Literal["read", "unread"] | None = None,
 ):
     """Export PX Notes, including task-linked PX JAV notes, to Excel."""
     from datetime import timedelta
@@ -7712,7 +7731,7 @@ async def export_ga_notes_xlsx(
         return "TODO"
     
     # Build rows
-    headers = ["NR", "SHENIMI", "DATA,ORA", "NGA", "PER", "DEP", "PRJK", "KRIJO DETYRE", "DISKUTUAR YES/JO?", "MBYLL SHENIM"]
+    headers = ["NR", "SHENIMI", "DATA,ORA", "NGA", "PER", "DEP", "PRJK", "KRIJO DETYRE", "DISKUTUAR YES/JO?", "MBYLL SHENIM", "LEXUAR"]
     rows = []
     row_shenimi_fills: list[PatternFill] = []
 
@@ -7727,6 +7746,11 @@ async def export_ga_notes_xlsx(
     
     if from_claude:
         notes = [note for note in notes if getattr(note, "from_claude", False) or note.id in claude_task_note_ids]
+    if claude_read:
+        notes = [
+            note for note in notes if getattr(note, "from_claude", False)
+            and bool(getattr(note, "claude_read_at", None)) == (claude_read == "read")
+        ]
 
     for idx, note in enumerate(notes, start=1):
         creator_initials = get_user_initials(note.created_by)
@@ -7757,18 +7781,26 @@ async def export_ga_notes_xlsx(
         
         # Clean content (remove HTML if any)
         email = email_preview(note)
-        note_content = meeting_note_heading(note.content) if note.from_mira and not note.from_mira_desktop else note.content
+        note_content = (
+            meeting_note_heading(note.content)
+            if getattr(note, "from_mira", False) and not getattr(note, "from_mira_desktop", False)
+            else note.content
+        )
         content = email_preview_text(email) if email else (_strip_html(note_content) if note_content else "")
         content = append_mira_dictation_label(content, getattr(note, "mira_dictation_source", None))
-        if getattr(note, "from_claude", False) or note.id in claude_task_note_ids:
+        from_claude_note = bool(getattr(note, "from_claude", False))
+        claude_read_at = getattr(note, "claude_read_at", None)
+        if from_claude_note or note.id in claude_task_note_ids:
             content = "\n".join(filter(None, (content, "Nga Claude")))
         if email or is_email_note_content(note_content):
             content = email_note_xlsx(content, email_note_kind(content, email.get("subject", "") if email else ""))
 
-        if note.status == GaNoteStatus.CLOSED:
+        if from_claude_note and not claude_read_at:
+            shenimi_fill = shenimi_fills["NO_TASK"]
+        elif note.status == GaNoteStatus.CLOSED:
             shenimi_fill = shenimi_fills["CLOSED"]
         elif not has_task:
-            shenimi_fill = shenimi_fills["NO_TASK"]
+            shenimi_fill = PatternFill("solid", fgColor="FFF8FAFC") if claude_read_at else shenimi_fills["NO_TASK"]
         else:
             statuses = task_info["statuses"] if task_info else []
             if len(statuses) > 1:
@@ -7788,6 +7820,7 @@ async def export_ga_notes_xlsx(
             task_status,
             "YES" if getattr(note, "is_discussed", False) else "JO",
             note_status,
+            ("E lexuar" if claude_read_at else "E palexuar") if from_claude_note else "—",
         ])
         row_shenimi_fills.append(shenimi_fill)
     
@@ -7851,7 +7884,9 @@ async def export_ga_notes_xlsx(
     ws.column_dimensions["F"].width = 8   # DEP
     ws.column_dimensions["G"].width = 20  # PRJK
     ws.column_dimensions["H"].width = 15  # KRIJO DETYRE
-    ws.column_dimensions["I"].width = 15  # MBYLL SHENIM
+    ws.column_dimensions["I"].width = 19  # DISKUTUAR
+    ws.column_dimensions["J"].width = 15  # MBYLL SHENIM
+    ws.column_dimensions["K"].width = 14  # LEXUAR
     
     # Freeze panes: freeze column A (NR) and header row
     ws.freeze_panes = "B5"

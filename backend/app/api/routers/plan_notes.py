@@ -499,7 +499,10 @@ async def update_plan_note_in_session(note_id, payload, db, user, *, preserve_ta
 
         for task in linked_tasks:
             previous_title = task.title
+            from app.services.task_marker_comment_title import preserve_claude_task_notes
+
             task.title = preserve_title_comment_block(previous_title, new_task_title) if preserve_task_comments else new_task_title
+            task.title = preserve_claude_task_notes(previous_title, task.title)
             record_title_strike_events(
                 db,
                 task_id=task.id,

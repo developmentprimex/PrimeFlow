@@ -57,7 +57,7 @@ def test_excel_includes_px_jav_task_with_assignee_and_status():
     )
     task = SimpleNamespace(
         ga_note_origin_id=None, plan_note_origin_id=note_id, assigned_to=owner_id,
-        assignees=[], status=TaskStatus.IN_PROGRESS,
+        assignees=[], status=TaskStatus.IN_PROGRESS, is_active=True, from_claude=False,
     )
     owner = SimpleNamespace(id=owner_id, full_name="Test Person", username="test")
     def result(values):
@@ -78,4 +78,6 @@ def test_excel_includes_px_jav_task_with_assignee_and_status():
     assert sheet["B5"].value == "Detyra nga PX JAV"
     assert sheet["E5"].value == "TP"
     assert sheet["H5"].value == "Task Created"
+    assert sheet["K4"].value == "LEXUAR"
+    assert sheet["K5"].value == "—"
     assert sheet["B5"].fill.fgColor.rgb.endswith("FDE68A")

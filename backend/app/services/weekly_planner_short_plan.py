@@ -256,6 +256,7 @@ class ShortTask(BaseModel):
     task_id: UUID
     title: str
     from_claude: bool = False
+    claude_read: bool | None = None
     project_id: UUID | None
     project_title: str | None
     department_id: UUID | None
@@ -693,6 +694,7 @@ async def load_cards(db, references, placements=None, *, week_start=None):
                 cards.append(ShortTask(
                     kind=kind, reference_id=note.id, task_id=note.id, title=note.content,
                     from_claude=bool(getattr(note, "from_claude", False)),
+                    claude_read=bool(getattr(note, "claude_read_at", None)) if getattr(note, "from_claude", False) else None,
                     project_id=note.project_id, project_title=project_title, department_id=note.department_id,
                     assignments=assignments or [Assignment(user_id=None, name=None, department_id=note.department_id, task_id=note.id, due_date=note.due_date,
                         status="TODO", one_h_marker=marker, one_h_marker_by_ga=bool(marker and note.one_h_marker_by_ga),

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 from app.services.department_order import DEPARTMENT_ORDER, canonical_department_code
-from app.services.claude_report_label import CLAUDE_SOURCE_TOKEN, append_claude_source, claude_source_badge, report_claude_title
+from app.services.claude_report_label import (
+    CLAUDE_NOTE_READ_TOKEN, CLAUDE_NOTE_UNREAD_TOKEN, CLAUDE_SOURCE_TOKEN,
+    append_claude_source, render_claude_report_badges, report_claude_title,
+)
 from app.services.px_note_email import (
     EMAIL_NOTE_ICON, draw_email_note_icon, email_note_html, email_note_kind, email_note_lines,
     format_email_note_docx, is_email_note_content,
@@ -1149,9 +1152,11 @@ def _task_line_with_late_days(task: Task, names: dict[Any, str]) -> str:
 def _wrap_fixed_width(value: str, width: int) -> list[str]:
     cleaned = re.sub(r"\s+", " ", value).strip()
     plain = TECHNICAL_TAG.sub("", cleaned) if "[done]]" in cleaned else cleaned
-    token = CLAUDE_SOURCE_TOKEN.replace(" ", "\u00a0")
-    lines = textwrap.wrap(plain.replace(CLAUDE_SOURCE_TOKEN, token), width=width, break_long_words=False, break_on_hyphens=False) or ["-"]
-    lines = [line.replace(token, CLAUDE_SOURCE_TOKEN) for line in lines]
+    tokens = (CLAUDE_SOURCE_TOKEN, CLAUDE_NOTE_READ_TOKEN, CLAUDE_NOTE_UNREAD_TOKEN)
+    for token in tokens:
+        plain = plain.replace(token, token.replace(" ", "\u00a0"))
+    lines = textwrap.wrap(plain, width=width, break_long_words=False, break_on_hyphens=False) or ["-"]
+    lines = [line.replace("\u00a0", " ") for line in lines]
     return mark_wrapped_title_lines(cleaned, lines)
 
 
@@ -3973,8 +3978,10 @@ def _render_ascii_table_html(lines: list[str], tone: str = "", caption: str = ""
             )
             if tone == "notes" and _normalized_table_header(header[index]) == "NOTE":
                 cell_html = email_note_html(current_cell, cell_html)
+                if CLAUDE_NOTE_READ_TOKEN in current_cell:
+                    cell_style = _append_cell_style_attribute(cell_style, "background-color:#f8fafc!important;")
             if _normalized_table_header(header[index]) in {"TITLE", "NOTE"}:
-                cell_html = cell_html.replace(CLAUDE_SOURCE_TOKEN, claude_source_badge(True))
+                cell_html = render_claude_report_badges(cell_html)
             row_cells.append(
                 f"<td{_email_column_width_attr(column_widths[index])}{cell_style} class=\"{' '.join(filter(None, cell_classes))}\">"
                 f"{cell_html}</td>"
