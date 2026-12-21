@@ -14,6 +14,7 @@ from app.models.task_daily_progress import TaskDailyProgress
 from app.schemas.ga_note import GaNoteTaskBundleUpdate
 from app.schemas.plan_note import PlanNoteTaskBundleUpdate
 from app.schemas.task import TaskUpdate
+from app.services.task_marker_comment_title import CLAUDE_TASK_NOTE_PREFIX
 from tests.test_ga_note_task_instances import _task
 
 
@@ -52,7 +53,12 @@ class TestNoteTaskFinishPeriodSync(unittest.IsolatedAsyncioTestCase):
                         "pause_from": start, "pause_days": 2, "pause_comment": "Presim dokumentet.",
                     })
 
-    async def _edit_and_check(self, source, editor, next_status, pause=None):
+    async def test_authenticated_claude_notes_keep_the_label_and_request_source(self):
+        for source in ("GA_KA", "PX_JAV"):
+            with self.subTest(source=source):
+                await self._edit_and_check(source, "department", None, claude_note="Kontrollo materialet.")
+
+    async def _edit_and_check(self, source, editor, next_status, pause=None, claude_note=None):
         note_id, owner_id = uuid.uuid4(), uuid.uuid4()
         task = _task(note_id, owner_id, TaskStatus.TODO)
         task.finish_period = TaskFinishPeriod.AM
@@ -98,7 +104,8 @@ class TestNoteTaskFinishPeriodSync(unittest.IsolatedAsyncioTestCase):
             for module in (tasks, router):
                 stack.enter_context(patch.object(module, "ensure_daily_baselines_for_departments", new=AsyncMock()))
                 stack.enter_context(patch.object(module, "record_task_semantic_events"))
-                stack.enter_context(patch.object(module, "add_audit_log"))
+            task_audit = stack.enter_context(patch.object(tasks, "add_audit_log"))
+            stack.enter_context(patch.object(router, "add_audit_log"))
             stack.enter_context(patch.object(tasks, "_is_user_assigned_to_task", new=AsyncMock(return_value=True)))
             stack.enter_context(patch.object(tasks, "_clear_task_planner_exclusions_for_current_plan", new=AsyncMock()))
             stack.enter_context(patch.object(tasks, "_validate_pcm_control_origin", new=AsyncMock()))
@@ -112,9 +119,16 @@ class TestNoteTaskFinishPeriodSync(unittest.IsolatedAsyncioTestCase):
             stack.enter_context(patch.object(router, "GaNoteTaskBundleResponse" if source == "GA_KA" else "PlanNoteTaskBundleResponse"))
 
             if editor == "department":
+                if claude_note:
+                    stack.enter_context(patch.object(tasks.reporting_choices, "lock_task_group", new=AsyncMock(return_value=(task, []))))
                 await tasks.update_task(
-                    task.id, TaskUpdate(finish_period="PM", status=next_status, **(pause or {})), db, user,
+                    task.id, TaskUpdate(finish_period="PM", status=next_status, claude_note=claude_note, **(pause or {})), db, user,
+                    via_claude=bool(claude_note),
                 )
+                (updated,) = [call.kwargs for call in task_audit.call_args_list if call.kwargs["action"] == "updated"]
+                self.assertEqual(updated["after"].get("source"), "claude" if claude_note else None)
+                if claude_note:
+                    self.assertIn(CLAUDE_TASK_NOTE_PREFIX + claude_note, updated["after"]["title"])
             else:
                 payload_type = GaNoteTaskBundleUpdate if source == "GA_KA" else PlanNoteTaskBundleUpdate
                 endpoint = router.update_ga_note_task_bundle if source == "GA_KA" else router.update_plan_note_task_bundle

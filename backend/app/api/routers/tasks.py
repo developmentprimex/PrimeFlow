@@ -3057,13 +3057,14 @@ async def update_task(
     return await update_task_in_session(
         task_id, payload, db, user, coordinate_reporting=True, slot_reminder=slot_reminder,
         from_admin_tasks=from_admin_tasks and payload.model_fields_set == {"status"},
+        via_claude=via_claude,
     )
 
 
 async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: AsyncSession, user,
                                  *, before_update=None, before_commit=None, return_dto=True,
                                  coordinate_reporting=False, slot_reminder: str | None = None,
-                                 from_admin_tasks: bool = False) -> TaskOut | Task:
+                                 from_admin_tasks: bool = False, via_claude: bool = False) -> TaskOut | Task:
     """Internal hooks allow a reviewed proposal and the normal task edit to commit together."""
     task = (await db.execute(select(Task).where(Task.id == task_id))).scalar_one_or_none()
     if task is None:
@@ -3178,10 +3179,12 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Task title changed. Reload it before saving.")
 
     from app.services.task_marker_comment_title import add_claude_task_note, preserve_claude_task_notes
+    # Keep a task annotation distinct from a request to replace a shared note title.
+    updated_title = payload.title
     if payload.claude_note:
-        payload.title = add_claude_task_note(task.title, payload.claude_note)
+        updated_title = add_claude_task_note(task.title, payload.claude_note)
     elif payload.title is not None:
-        payload.title = preserve_claude_task_notes(task.title, payload.title)
+        updated_title = preserve_claude_task_notes(task.title, payload.title)
 
     if before_update is not None:
         await before_update(task)
@@ -3388,8 +3391,8 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
                 reason_code=payload.postponement_reason_code, comment=payload.postponement_comment,
             )
 
-    if payload.title is not None:
-        task.title = payload.title
+    if updated_title is not None:
+        task.title = updated_title
     description_set = _payload_has_field(payload, "description")
     internal_notes_set = _payload_has_field(payload, "internal_notes")
     if description_set:
@@ -3903,7 +3906,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
             )
         )
 
-    mentions = _extract_mentions(payload.title) | _extract_mentions(payload.description)
+    mentions = _extract_mentions(updated_title) | _extract_mentions(payload.description)
     if mentions:
         mentioned_users = await _users_by_usernames(db, mentions)
         for mu in mentioned_users:
@@ -3925,7 +3928,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
     # - assignees updates manage group membership (add copies / deactivate removed)
     if is_fast_group_task and task.fast_task_group_id is not None:
         shared_values: dict[str, object] = {}
-        if payload.title is not None:
+        if updated_title is not None:
             shared_values["title"] = task.title
         if description_set:
             shared_values["description"] = task.description
@@ -4168,7 +4171,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
           entity_id=task.id,
           action="updated",
           before=before,
-          after=after,
+          after={**after, "source": "claude"} if via_claude else after,
       )
 
     # Keep an append-only history of checklist-point strikes. 1H reports use
