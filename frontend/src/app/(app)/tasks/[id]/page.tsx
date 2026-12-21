@@ -31,6 +31,7 @@ import { loadGaNoteTaskAssigneeIds, replaceGaNoteTaskAssignees } from "@/lib/ga-
 import { getPlainMarkedText, renderMarkedNoteContent } from "@/lib/note-markup"
 import { TaskTitleStrikeEditor } from "@/components/task-title-strike-editor"
 import { SourceNoteTaskEditDialog } from "@/components/comment-task-edit-dialog"
+import { TaskAttachments } from "@/components/task-attachments"
 import { getConfirmerCandidates, isWaitingConfirmation, validateWaitingConfirmation } from "@/lib/task-confirmation"
 import type { GaNoteAttachment, Task, TaskFinishPeriod, User, UserLookup } from "@/lib/types"
 
@@ -264,6 +265,7 @@ export default function TaskDetailsPage() {
   React.useEffect(() => {
     let cancelled = false
     const loadAttachments = async () => {
+      if (sourceEditorOpen) return
       if (!task?.ga_note_origin_id) {
         setGaNoteAttachments([])
         return
@@ -287,7 +289,7 @@ export default function TaskDetailsPage() {
     return () => {
       cancelled = true
     }
-  }, [apiFetch, task?.ga_note_origin_id])
+  }, [apiFetch, sourceEditorOpen, task?.ga_note_origin_id])
 
   React.useEffect(() => {
     return () => {
@@ -618,7 +620,7 @@ export default function TaskDetailsPage() {
             <CardHeader>
               <CardTitle className="text-sm">Update Task</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="space-y-4" data-task-attachment-editor>
               {isNoteOriginTask ? (
                 <div className="rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-800">
                   This is your independent note task copy. Edit its status and scheduling here; shared details are managed in {task.plan_note_origin_id ? "PX JAV" : "GA Notes"}.
@@ -886,6 +888,7 @@ export default function TaskDetailsPage() {
                 </label>
               </div>
 
+              <TaskAttachments taskId={task.id} />
               <div className="flex justify-end">
                 <Button
                   disabled={saving || (requiresConfirmer && !confirmationAssigneeId)}

@@ -1,5 +1,6 @@
 "use client"
 
+import { TaskAttachments } from "@/components/task-attachments"
 import { ProjectActivityControl } from "@/components/project-activity"
 
 import * as React from "react"
@@ -3663,6 +3664,7 @@ export default function ProjectPage() {
                   <DialogTitle>Edit Task</DialogTitle>
                 </DialogHeader>
                 <div className="space-y-4">
+                  {editingTaskId && <TaskAttachments taskId={editingTaskId} />}
                   <div className="space-y-2">
                     <Label>Title <span className="text-red-500">*</span></Label>
                     <Input value={editTitle} onChange={(e) => setEditTitle(e.target.value.toUpperCase())} />

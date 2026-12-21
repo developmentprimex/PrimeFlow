@@ -274,3 +274,4 @@ from app.models.ga_discord_sent_message import GaDiscordSentMessage  # noqa: E40
 from app.models.ga_device_reaction import GaDeviceReaction  # noqa: E402,F401
 from app.models.ga_1h_comment_receipt import GaOneHCommentReceipt  # noqa: E402,F401
 from app.models.tak_int_recording import TakIntRecording  # noqa: E402,F401
+from app.models.task_attachment import TaskAttachment  # noqa: E402,F401

@@ -3,6 +3,7 @@
 import { titleHasEightAmIndicator, normalizeEmailTaskTitle } from "@/lib/task-title-rules"
 import * as React from "react"
 import { TaskTitleStrikeEditor } from "@/components/task-title-strike-editor"
+import { TaskAttachments } from "@/components/task-attachments"
 import { getPlainMarkedText } from "@/lib/note-markup"
 import { TaskPauseField } from "@/components/task-pause-field"
 import { currentTaskPauseDay, editableTaskPause, isPauseRangeOnDay, taskPausePayload, type TaskPauseRange } from "@/lib/task-pause"
@@ -116,6 +117,7 @@ export function TaskEditDialog({
   showDescriptionField = false,
   embedded = false,
   enableTitleStrike = false,
+  allowAttachments = true,
   onEditSource,
 }: {
   task: Task | null
@@ -125,6 +127,7 @@ export function TaskEditDialog({
   showDescriptionField?: boolean
   embedded?: boolean
   enableTitleStrike?: boolean
+  allowAttachments?: boolean
   onEditSource?: (task: Task) => void
 }) {
   const { apiFetch, user } = useAuth()
@@ -533,6 +536,7 @@ export function TaskEditDialog({
               </div>
             ) : null}
           </div>
+          {allowAttachments && open && <TaskAttachments taskId={task.id} />}
         </div>
 
         <DialogFooter className="shrink-0 border-t bg-background pt-4">

@@ -1,5 +1,6 @@
 "use client"
 
+import { TaskAttachments } from "@/components/task-attachments"
 import { EmailTaskMarker } from "@/components/note-email-preview"
 
 import { departmentRank, OTHER_DEPARTMENT_RANK } from "@/lib/department-name"
@@ -9007,6 +9008,7 @@ export default function AdminTasksPage() {
             <DialogTitle>Edit Fast Task</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
+            {fastEditTaskId && <TaskAttachments taskId={fastEditTaskId} />}
             <div className="space-y-2">
               <Label>Title</Label>
               <Input value={fastEditTitle} onChange={(event) => setFastEditTitle(event.target.value)} />

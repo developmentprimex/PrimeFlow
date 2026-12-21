@@ -1034,6 +1034,29 @@ function formatFileSize(bytes: number) {
   return `${gb.toFixed(2)} GB`
 }
 
+function PendingNoteFiles({ files, disabled, onRemove }: {
+  files: File[]
+  disabled: boolean
+  onRemove: (index: number) => void
+}) {
+  if (!files.length) return null
+  return (
+    <div className="space-y-2 rounded-md border bg-slate-50 p-2">
+      {files.map((file, index) => (
+        <div key={`${file.name}-${index}`} className="flex items-center justify-between gap-2 text-xs">
+          <div className="min-w-0 break-all">
+            <div className="font-medium text-slate-700">{file.name}</div>
+            <div className="text-slate-500">{formatFileSize(file.size)}</div>
+          </div>
+          <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={() => onRemove(index)}>
+            Remove
+          </Button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function getTaskTypeLabels(task: Task) {
   const labels: string[] = []
   if (task.is_1h_report) labels.push("1H")
@@ -1146,12 +1169,13 @@ function isGraphicDesignDepartment(dept?: Department | null) {
   return name === "GRAPHIC DESIGN" || code === "GD" || code === "GDS"
 }
 
-export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSaved, embeddedEditor = false,
+export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSaved, embeddedEditor = false, allowAttachmentPaste = false,
   reportTaskNote, onReportTaskClose, onReportTaskCreated, onReportTaskUnavailable }: {
   editorNote?: GaNote & { source?: "GA_KA" | "PX_JAV" }
   onEditorClose?: () => void
   onEditorSaved?: () => void
   embeddedEditor?: boolean
+  allowAttachmentPaste?: boolean
   reportTaskNote?: GaNote
   onReportTaskClose?: () => void
   onReportTaskCreated?: () => void
@@ -1211,6 +1235,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   const notesRequestInFlightRef = React.useRef(false)
   const [posting, setPosting] = React.useState(false)
   const [selectedFiles, setSelectedFiles] = React.useState<File[]>([])
+  const [editFiles, setEditFiles] = React.useState<File[]>([])
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const [attachmentUploadFiles, setAttachmentUploadFiles] = React.useState<File[]>([])
   const attachmentUploadInputRef = React.useRef<HTMLInputElement | null>(null)
@@ -1807,6 +1832,17 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     }
   }
 
+  const pasteAttachmentFiles = (
+    event: React.ClipboardEvent,
+    setFiles: React.Dispatch<React.SetStateAction<File[]>>,
+  ) => {
+    const files = Array.from(event.clipboardData.files)
+    if (files.length === 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    setFiles((current) => validateAttachmentSelection(current, files))
+  }
+
   const removeSelectedFile = (index: number) => {
     setSelectedFiles((prev) => prev.filter((_, idx) => idx !== index))
   }
@@ -1897,7 +1933,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     user?.id,
   ])
 
-  const uploadNoteAttachments = async (noteId: string, files: File[]) => {
+  const uploadNoteAttachments = async (noteId: string, files: File[], notePath: "ga-notes" | "plan-notes" = "ga-notes") => {
     const buildFormData = (includeNoteId: boolean) => {
       const formData = new FormData()
       if (includeNoteId) {
@@ -1908,13 +1944,13 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     }
 
     const encodedNoteId = encodeURIComponent(noteId)
-    let res = await apiFetch(`/ga-notes/${encodedNoteId}/attachments`, {
+    let res = await apiFetch(`/${notePath}/${encodedNoteId}/attachments`, {
       method: "POST",
       body: buildFormData(false),
     })
 
     if (res?.status === 404) {
-      res = await apiFetch("/ga-notes/attachments", {
+      res = await apiFetch(`/${notePath}/attachments`, {
         method: "POST",
         body: buildFormData(true),
       })
@@ -2130,7 +2166,11 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
           setSelectedFiles([])
         } catch (error) {
           console.error("Attachment upload failed:", error)
-          toast.error("Note saved, attachments failed")
+          setAttachmentUploadFiles(selectedFiles)
+          setSelectedFiles([])
+          setAttachmentsDialogNoteId(created.id)
+          setAttachmentsDialogOpen(true)
+          toast.error("Note saved. Retry uploading its attachments.")
         }
       }
       return created
@@ -2184,6 +2224,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
       const doneRanges = adjustTextRangesForTextChange(parsedContent.text, normalizedText, parsedContent.doneRanges)
       const addedRanges = adjustTextRangesForTextChange(parsedContent.text, normalizedText, parsedContent.addedRanges)
       editNoteVersionRef.current = editNote.updated_at || null
+      setEditFiles([])
       setEditNoteId(note.id)
       editContentLatestRef.current = normalizedText
       editDictationSelectionRef.current = {
@@ -2469,7 +2510,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   }
 
   const saveEditNote = async (keepOpen = false) => {
-    if (!editNoteId) return
+    if (!editNoteId || savingEdit) return
     const trimmed = editContent.trim()
     if (!trimmed) {
       toast.error("Note text cannot be empty")
@@ -2578,9 +2619,22 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
           await loadNoteTasks([editNoteId])
         }
 
+        if (!keepOpen && editFiles.length > 0) {
+          try {
+            const attachments = await uploadNoteAttachments(editNoteId, editFiles, noteBasePath)
+            mergeNoteAttachments(editNoteId, attachments)
+            setEditFiles([])
+          } catch (error) {
+            console.error("Attachment upload failed:", error)
+            editNoteVersionRef.current = updated.updated_at || null
+            toast.error("Note saved. Retry uploading its attachments with Save changes.")
+            return
+          }
+        }
         toast.success("Note updated")
         if (!keepOpen) {
-          onEditorSaved?.()
+          if (onEditorSaved) onEditorSaved()
+          else if (editorNote) onEditorClose?.()
           setEditNoteId(null)
           setEditDoneRanges([])
           setEditAddedRanges([])
@@ -3531,13 +3585,20 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
 
   const noteInEdit = notes.find((note) => note.id === editNoteId)
   const taskInEdit = editNoteId ? noteTaskInfo.get(editNoteId) : undefined
+  const editTaskStatus = taskInEdit && (taskInEdit.taskStatuses?.length ?? 0) > 1
+    ? aggregateTaskStatus(taskInEdit.taskStatuses)
+    : normalizeTaskStatus(taskInEdit?.taskStatus)
+  const canPasteEditFiles = (!embeddedEditor || allowAttachmentPaste)
+    && Boolean(noteInEdit && noteInEdit.status !== "CLOSED")
+    && editTaskStatus !== "DONE"
   const editDialogContent = (
     <>
           <DialogHeader className="shrink-0">
             <DialogTitle>Edit Note</DialogTitle>
           </DialogHeader>
           <PxNotesMiraControls {...miraControls} />
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1">
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1"
+            onPasteCapture={canPasteEditFiles && !savingEdit ? (event) => pasteAttachmentFiles(event, setEditFiles) : undefined}>
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Label>Note text</Label>
@@ -3606,6 +3667,26 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                 onKeyUp={(event) => rememberEditDictationCursor(event.currentTarget)}
                 className="min-h-[180px] max-h-[42vh] resize-y overflow-y-auto text-sm leading-normal"
               />
+              {canPasteEditFiles && (
+                <div className="space-y-2">
+                  <Label>Attachments</Label>
+                  <Input
+                    aria-label="Attachments"
+                    type="file"
+                    multiple
+                    disabled={savingEdit}
+                    onChange={(event) => {
+                      const files = Array.from(event.currentTarget.files ?? [])
+                      event.currentTarget.value = ""
+                      setEditFiles((current) => validateAttachmentSelection(current, files))
+                    }}
+                  />
+                  <p className="text-xs text-muted-foreground">Ctrl+V to attach copied files.</p>
+                  <PendingNoteFiles files={editFiles} disabled={savingEdit} onRemove={(index) => {
+                    setEditFiles((current) => current.filter((_, fileIndex) => fileIndex !== index))
+                  }} />
+                </div>
+              )}
               <div className="flex justify-end sm:hidden">
                 <Button type="button" onClick={() => void saveEditNote()} disabled={savingEdit}>
                   {savingEdit ? "Saving..." : "Save changes"}
@@ -3933,7 +4014,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
             )}
           </div>
             <div className="flex shrink-0 justify-end gap-2 border-t bg-background pt-3">
-              <Button variant="outline" onClick={() => {
+              <Button variant="outline" disabled={savingEdit} onClick={() => {
                 stopMira()
                 setEditNoteId(null)
                 setEditDoneRanges([])
@@ -3954,7 +4035,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   )
 
   const editDialog = <Dialog open={Boolean(editNoteId)} onOpenChange={(open) => {
-    if (!open) {
+    if (!open && !savingEdit) {
       stopMira()
       setEditNoteId(null)
       setEditDoneRanges([])
@@ -3999,7 +4080,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         </div>
       </div>
 
-      <Card>
+      <Card onPasteCapture={!posting ? (event) => pasteAttachmentFiles(event, setSelectedFiles) : undefined}>
         <CardHeader>
           <CardTitle className="text-sm">New Note</CardTitle>
         </CardHeader>
@@ -4106,26 +4187,16 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
               ref={fileInputRef}
               type="file"
               multiple
+              disabled={posting}
               onChange={handleFileSelection}
             />
+            <p className="text-xs text-muted-foreground">Ctrl+V to attach copied files.</p>
             {selectedFiles.length === 0 ? (
               <div className="text-xs text-muted-foreground">
                 No files selected. Max {MAX_ATTACHMENT_FILES} files, {MAX_ATTACHMENT_MB}MB each.
               </div>
             ) : (
-              <div className="rounded-md border bg-slate-50 p-2 space-y-2">
-                {selectedFiles.map((file, idx) => (
-                  <div key={`${file.name}-${idx}`} className="flex items-center justify-between gap-2 text-xs">
-                    <div className="flex flex-col">
-                      <span className="font-medium text-slate-700">{file.name}</span>
-                      <span className="text-slate-500">{formatFileSize(file.size)}</span>
-                    </div>
-                    <Button variant="ghost" size="sm" onClick={() => removeSelectedFile(idx)}>
-                      Remove
-                    </Button>
-                  </div>
-                ))}
-              </div>
+              <PendingNoteFiles files={selectedFiles} disabled={posting} onRemove={removeSelectedFile} />
             )}
           </div>
           <div className="hidden justify-start sm:flex">
@@ -5426,7 +5497,10 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
       </Card>
 
       <Dialog open={attachmentsDialogOpen} onOpenChange={setAttachmentsDialogOpen}>
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className="sm:max-w-xl"
+          onPasteCapture={attachmentsDialogCanAddFiles && !uploadingAttachments
+            ? (event) => pasteAttachmentFiles(event, setAttachmentUploadFiles)
+            : undefined}>
           <DialogHeader>
             <DialogTitle>Manage Attachments</DialogTitle>
           </DialogHeader>
@@ -5466,7 +5540,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                   />
                   {attachmentUploadFiles.length === 0 ? (
                     <div className="text-xs text-muted-foreground">
-                      Select files from your computer or from the locally synchronized OneDrive folder. Max {MAX_ATTACHMENT_FILES} files, {MAX_ATTACHMENT_MB}MB each.
+                      Select files or press Ctrl+V to attach copied files. Max {MAX_ATTACHMENT_FILES} files, {MAX_ATTACHMENT_MB}MB each.
                     </div>
                   ) : (
                     <div className="space-y-2 rounded-md border bg-slate-50 p-2">

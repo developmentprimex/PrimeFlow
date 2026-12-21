@@ -1,5 +1,6 @@
 "use client"
 
+import { TaskAttachments } from "@/components/task-attachments"
 import * as React from "react"
 import { Check, Pencil, RefreshCw } from "lucide-react"
 import { toast } from "sonner"
@@ -420,6 +421,7 @@ export default function WaitingConfirmationGaPage() {
             <DialogTitle>Edit Task</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
+            {editingTaskId && <TaskAttachments taskId={editingTaskId} />}
             <div className="space-y-2">
               <Label htmlFor="waiting-ga-title">Title</Label>
               <Input

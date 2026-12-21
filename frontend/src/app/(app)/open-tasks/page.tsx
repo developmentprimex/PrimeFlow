@@ -1,5 +1,7 @@
 "use client"
 
+import { TaskAttachments } from "@/components/task-attachments"
+
 import { EmailTaskMarker } from "@/components/note-email-preview"
 import { getPlainMarkedText } from "@/lib/note-markup"
 
@@ -929,6 +931,7 @@ export default function OpenTasksPage() {
           </DialogHeader>
           {selectedTask ? (
             <div className="space-y-4">
+              {dialogMode === "edit" && <TaskAttachments taskId={selectedTask.id} />}
               {selectedTask.ga_note_origin_id || selectedTask.plan_note_origin_id ? (
                 <div className="rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-800">
                   {selectedTask.plan_note_origin_id

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 
 const user = { id: "22222222-2222-4222-8222-222222222222", full_name: "Arta Krasniqi", email: "arta@example.com", role: "STAFF", is_active: true, department_id: null }
 const meetingId = "11111111-1111-4111-8111-111111111111"
@@ -60,6 +60,80 @@ test("the meeting list opens Desktop notes and sharing persists", async ({ page 
   expect(writes).toEqual([`POST /api/mira/notes/PX_NOTE/${noteId}/show-in-px-notes`])
   await page.reload()
   await expect(page.getByRole("link", { name: "Shfaqet në PX Notes" })).toBeVisible()
+})
+
+async function pasteFile(target: Locator, name: string, type: string) {
+  return target.evaluate((element, file) => {
+    const clipboardData = new DataTransfer()
+    clipboardData.items.add(new File(["attachment"], file.name, { type: file.type }))
+    return !element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }))
+  }, { name, type })
+}
+
+test("PX Notes attaches clipboard files when creating and editing", async ({ page }) => {
+  await shell(page)
+  await page.route("**/api/marker-comments?*", (route) => route.fulfill({ json: { items: [] } }))
+  const date = new Date().toISOString()
+  let savedNote = { id: noteId, status: "OPEN", note_type: "GA", created_at: date, updated_at: date, content: "Test clipboard", attachments: [] }
+  const uploaded: Array<string | null> = []
+  await page.route(/\/api\/ga-notes(?:\/[^/?]+(?:\/attachments)?)?(?:\?.*)?$/, async (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === `/api/ga-notes/${noteId}/attachments`) {
+      uploaded.push(request.postData())
+      return route.fulfill({ status: 201, json: [] })
+    }
+    if (request.method() === "POST" || request.method() === "PATCH") {
+      savedNote = { ...savedNote, content: request.postDataJSON().content }
+      return route.fulfill({ json: savedNote })
+    }
+    return route.fulfill({ json: path.endsWith(noteId) ? savedNote : [] })
+  })
+  await page.goto("/ga-ka-notes")
+  const newNote = page.getByRole("textbox", { name: "Shënimi i ri" })
+  await newNote.fill("Test clipboard")
+  expect(await newNote.evaluate((element) => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData("text/plain", "ordinary text")
+    return element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }))
+  })).toBe(true)
+  expect(await pasteFile(newNote, "screenshot.png", "image/png")).toBe(true)
+  await expect(page.getByText("screenshot.png", { exact: true })).toBeVisible()
+  await page.getByRole("button", { name: "Save note", exact: true }).filter({ visible: true }).click()
+  await expect.poll(() => uploaded[0]).toContain('filename="screenshot.png"')
+
+  await page.goto(`/ga-ka-notes?noteId=${noteId}`)
+  const editor = page.getByRole("dialog", { name: "Edit Note" })
+  expect(await pasteFile(editor.locator("textarea").first(), "document.pdf", "application/pdf")).toBe(true)
+  await expect(editor.getByText("document.pdf", { exact: true })).toBeVisible()
+  await editor.getByRole("button", { name: "Save changes", exact: true }).filter({ visible: true }).click()
+  await expect.poll(() => uploaded[1]).toContain('filename="document.pdf"')
+})
+
+test("Task Details uploads pasted files to the task", async ({ page }) => {
+  await shell(page)
+  const date = new Date().toISOString()
+  const attachment = { id: archiveId, filename: "document.pdf", size_bytes: 10 }
+  let uploaded = false
+  await page.route(`**/api/tasks/${noteId}`, (route) => route.fulfill({ json: {
+    id: noteId, title: "Task clipboard", status: "TODO", task_type: "regular", created_at: date, updated_at: date,
+  } }))
+  await page.route(`**/api/tasks/${noteId}/attachments`, (route) => {
+    if (route.request().method() === "POST") {
+      expect(route.request().postData()).toContain('filename="document.pdf"')
+      uploaded = true
+      return route.fulfill({ status: 201, json: [attachment] })
+    }
+    return route.fulfill({ json: uploaded ? [attachment] : [] })
+  })
+  await page.goto(`/tasks/${noteId}`)
+  const editor = page.locator("[data-task-attachment-editor]")
+  await expect(editor.getByLabel("Attachments")).toBeVisible()
+  await expect.poll(() => pasteFile(editor.locator("#task-title"), "document.pdf", "application/pdf")).toBe(true)
+  await editor.getByRole("button", { name: "Upload files" }).click()
+  await expect(editor.getByRole("button", { name: "document.pdf" })).toBeVisible()
+  await page.reload()
+  await expect(editor.getByRole("button", { name: "document.pdf" })).toBeVisible()
 })
 
 test("PX Notes displays and filters Claude provenance in the table and print", async ({ page }) => {

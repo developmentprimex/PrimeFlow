@@ -178,6 +178,35 @@ for (const { slug, name, code } of [
     await expect(systemRow.getByRole("img", { name: "Email", exact: true })).toHaveCount(0)
   })
 
+  test(`${slug} My View pastes files into the task editor`, async ({ page }) => {
+    const { tasks } = await fixture(page)
+    const task = Object.assign(tasks[0], {
+      title: "Clipboard task", start_date: "2026-11-30", due_date: "2026-11-30",
+    })
+    await page.route("**/api/departments", route => route.fulfill({ json: [{ ...department, name, code }] }))
+    await page.route(/\/api\/reports\/daily\?/, route => route.fulfill({ json: {
+      tasks_today: [{ task }], tasks_overdue: [], system_today: [], system_overdue: [],
+    } }))
+    await page.route(`**/api/tasks/${task.id}/attachments`, (route) => {
+      if (route.request().method() === "GET") return route.fulfill({ json: [] })
+      expect(route.request().postData()).toContain('filename="copied.pdf"')
+      return route.fulfill({ status: 201, json: [{ id: task.id, filename: "copied.pdf", size_bytes: 3 }] })
+    })
+    await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+    await page.goto(`/departments/${slug}?view=mine&daily=full`)
+    const row = page.locator("table.daily-report-table:visible").first().getByRole("row").filter({ hasText: "Clipboard task" }).first()
+    await row.getByRole("button", { name: slug === "finance" ? "Edit" : "Edit task", exact: true }).click()
+    const editor = page.getByRole("dialog", { name: "Edit task", exact: true })
+    await expect(editor.getByLabel("Attachments")).toBeVisible()
+    await expect.poll(() => editor.evaluate((element) => {
+      const clipboardData = new DataTransfer()
+      clipboardData.items.add(new File(["PDF"], "copied.pdf", { type: "application/pdf" }))
+      return !element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }))
+    })).toBe(true)
+    await editor.getByRole("button", { name: "Upload files" }).click()
+    await expect(editor.getByRole("button", { name: "copied.pdf" })).toBeVisible()
+  })
+
   test(`${slug} saves a colleague's task from the Daily Report and department task list`, async ({ page }) => {
     const { tasks, writes } = await fixture(page, "oneH", false, owners[0].email, {
       role: "STAFF", department_id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
@@ -314,9 +343,17 @@ test("My View edits a PX JAV task through the source note for all assignees", as
     is_converted_to_task: true,
   }
   for (const task of tasks) Object.assign(task, { title: note.content, plan_note_origin_id: note.id })
+  await page.route(/\/api\/reports\/daily\?/, (route) => route.fulfill({ json: {
+    tasks_today: [{ task: tasks[0] }], tasks_overdue: [], system_today: [], system_overdue: [],
+  } }))
   const noteWrites: Record<string, unknown>[] = []
+  const noteUploads: Array<string | null> = []
   await page.route("**/api/tasks/by-ga-notes/summary", (route) => route.fulfill({ json: tasks }))
   await page.route(`**/api/plan-notes/${note.id}`, (route) => route.fulfill({ json: note }))
+  await page.route(`**/api/plan-notes/${note.id}/attachments`, (route) => {
+    noteUploads.push(route.request().postData())
+    return route.fulfill({ status: 201, json: [] })
+  })
   await page.route(`**/api/plan-notes/${note.id}/task-bundle`, (route) => {
     const draft = route.request().postDataJSON()
     noteWrites.push(draft)
@@ -327,24 +364,30 @@ test("My View edits a PX JAV task through the source note for all assignees", as
 
   await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
   await page.goto("/departments/development?view=mine&daily=full")
-  await page.getByRole("button", { name: /Edit Shared PX JAV task/ }).first().click()
-  await page.getByRole("button", { name: "Edit in PX JAV" }).click()
-  const editor = page.getByRole("dialog", { name: "Edit Note" })
+  const taskRow = page.locator("table.daily-report-table:visible").first().getByRole("row").filter({ hasText: "Shared PX JAV task" }).first()
+  await taskRow.getByRole("button", { name: "Edit task", exact: true }).click()
+  const editor = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Edit Note", exact: true }) })
   const content = editor.locator("textarea").first()
   await expect(content).toHaveValue("Shared PX JAV task\nCOM: Keep this comment\n1. Complete the draft")
+  expect(await content.evaluate((element) => {
+    const clipboardData = new DataTransfer()
+    clipboardData.items.add(new File(["PDF"], "plan.pdf", { type: "application/pdf" }))
+    return !element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }))
+  })).toBe(true)
+  await expect(editor.getByText("plan.pdf", { exact: true })).toBeVisible()
   await content.fill("Shared PX JAV task\n1. Complete the revised draft")
   await content.press("End")
   await editor.getByRole("button", { name: "Mark / undo selected done" }).click()
   await editor.getByRole("button", { name: "Save changes", exact: true }).filter({ visible: true }).click()
   await expect.poll(() => noteWrites.length).toBe(1)
+  await expect.poll(() => noteUploads[0]).toContain('filename="plan.pdf"')
   expect(noteWrites[0]).toMatchObject({ expected_updated_at: note.updated_at })
   expect(note.content).toContain("[[done]]")
   expect(note.content).toContain("revised")
   expect(note.content).not.toContain("COM:")
   expect(writes).toEqual([])
   await expect(editor).toBeHidden()
-  await page.getByRole("button", { name: /Edit Shared PX JAV task/ }).first().click()
-  await page.getByRole("button", { name: "Edit in PX JAV" }).click()
+  await taskRow.getByRole("button", { name: "Edit task", exact: true }).click()
   await expect(editor.locator("textarea").first()).toHaveValue(/Complete the revised draft/)
   const revisedItem = editor.getByRole("listitem").filter({ hasText: "Complete the revised draft" })
   await expect(revisedItem.locator(".line-through").first()).toBeVisible()

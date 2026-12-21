@@ -23,7 +23,10 @@ export function SourceNoteTaskEditDialog({ taskId, onClose, onSaved }: {
   return (
     <Dialog open={Boolean(taskId)} onOpenChange={(open) => { if (!open) onClose() }}>
       <DialogContent className="flex max-h-[90dvh] flex-col sm:max-w-4xl">
-        {taskId && <CommentTaskEditDialog taskId={taskId} onClose={onClose} onSaved={onSaved} />}
+        {taskId && <CommentTaskEditDialog taskId={taskId} onClose={onClose} onSaved={() => {
+          onSaved()
+          onClose()
+        }} allowAttachmentPaste />}
       </DialogContent>
     </Dialog>
   )
@@ -42,10 +45,11 @@ export async function loadCommentTaskEditor(apiFetch: ReturnType<typeof useAuth>
   return { task, note: { ...note, source: isPlan ? "PX_JAV" : "GA_KA" } }
 }
 
-export function CommentTaskEditDialog({ taskId, onClose, onSaved }: {
+export function CommentTaskEditDialog({ taskId, onClose, onSaved, allowAttachmentPaste = false }: {
   taskId: string
   onClose: () => void
   onSaved: () => void
+  allowAttachmentPaste?: boolean
 }) {
   const { apiFetch } = useAuth()
   const [data, setData] = React.useState<EditorData | null>(null)
@@ -71,7 +75,7 @@ export function CommentTaskEditDialog({ taskId, onClose, onSaved }: {
 
   return <React.Suspense fallback={<LoadingEditor />}>
     {data.note
-      ? <PxNotesWorkspace key={`${data.note.source}:${data.note.id}`} editorNote={data.note} onEditorClose={onClose} onEditorSaved={onSaved} embeddedEditor />
-      : <TaskEditDialog task={data.task} open onOpenChange={(open) => { if (!open) onClose() }} onUpdated={onSaved} showDescriptionField embedded />}
+      ? <PxNotesWorkspace key={`${data.note.source}:${data.note.id}`} editorNote={data.note} onEditorClose={onClose} onEditorSaved={onSaved} embeddedEditor allowAttachmentPaste={allowAttachmentPaste} />
+      : <TaskEditDialog task={data.task} open onOpenChange={(open) => { if (!open) onClose() }} onUpdated={onSaved} showDescriptionField embedded allowAttachments={allowAttachmentPaste} />}
   </React.Suspense>
 }

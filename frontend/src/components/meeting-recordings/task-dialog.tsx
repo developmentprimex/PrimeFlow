@@ -1,5 +1,7 @@
 "use client"
 
+import { TaskAttachments } from "@/components/task-attachments"
+
 import * as React from "react"
 import { TaskMarkerSelect } from "@/components/task-marker-select"
 import { useAuth } from "@/lib/auth"
@@ -122,6 +124,7 @@ export function RecordingTaskDialog({ action, recordingId, people, departments, 
     <DialogHeader><DialogTitle>{task ? "Edit task" : "Krijo detyrë nga regjistrimi"}</DialogTitle></DialogHeader>
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-2"><fieldset disabled={busy} className="min-w-0 space-y-4">
       <div className="space-y-2"><Label htmlFor="recording-task-title">Titulli i detyrës</Label><Textarea id="recording-task-title" value={title} maxLength={6000} className="h-24 min-h-24 max-h-24 resize-none" onChange={e => setTitle(recordingTaskTitle(e.target.value))} /><TaskTitleLimitHint title={title} /></div>
+      {task && <TaskAttachments taskId={task.id} />}
       <div className="grid gap-3 md:grid-cols-2">
         {task && <div><Label htmlFor="recording-task-status">Status</Label><select id="recording-task-status" className={selectClass} value={status} onChange={e => setStatus(e.target.value)}><option value="TODO">To do</option><option value="IN_PROGRESS">In progress</option><option value="WAITING_CLIENT">WFE</option><option value="WAITING_CONFIRMATION">WFC INT</option><option value="DONE">Done</option></select></div>}
         {task && isWaitingConfirmation(status) && <div><Label htmlFor="recording-task-confirmer">Confirm by</Label><select id="recording-task-confirmer" className={selectClass} value={confirmer} onChange={e => setConfirmer(e.target.value)}><option value="">Select confirmer</option>{getConfirmerCandidates(people.map(p => ({ ...p, role: p.role || "STAFF" }))).map(p => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select></div>}

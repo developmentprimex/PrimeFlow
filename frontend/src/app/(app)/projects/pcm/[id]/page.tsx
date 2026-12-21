@@ -1,5 +1,7 @@
 "use client"
 
+import { TaskAttachments } from "@/components/task-attachments"
+
 import { ProjectActivityControl } from "@/components/project-activity"
 
 import * as React from "react"
@@ -4978,6 +4980,7 @@ export default function PcmProjectPage() {
                       return (
                         <div
                           key={task.id}
+                          data-task-attachment-editor
                           className={`rounded-lg border bg-white transition-shadow hover:shadow-sm ${isLocked
                               ? "border-amber-200 bg-amber-50/20"
                               : "border-slate-300 shadow-[0_0_0_1px_#cbd5e1]"
@@ -5186,6 +5189,7 @@ export default function PcmProjectPage() {
                           {/* Expandable Details - Only when editing */}
                           {isEditing && (
                             <div className="border-t border-slate-100 p-2.5 space-y-2 bg-slate-50/30">
+                              {!isLocked && <TaskAttachments taskId={task.id} />}
                               <div className="grid gap-2 md:grid-cols-[2fr_1fr]">
                                 <div>
                                   <Label className="text-[10px] font-medium text-slate-600 mb-1 block">Description</Label>

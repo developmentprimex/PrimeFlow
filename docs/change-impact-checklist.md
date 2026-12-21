@@ -843,6 +843,19 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Tomorrow mbajnë ID-në e Note-s. Raportet e vjetra përputhen me tekstin, inicialet
   dhe orën kur ka një burim të vetëm. Emaili, printimi dhe eksportet ruajnë formatin e tyre.
 
+- Ctrl+V shton skedarët që clipboard-i i jep shfletuesit në New Note,
+  Edit Note dhe Manage Attachments. Kontrollo tekstin e ngjitur, foton,
+  dokumentin, anulimin dhe riprovimin pas gabimit. Editori i burimit
+  nga Task Details dhe My View ruan skedarët në shënimin burimor të
+  PX Notes ose PX JAV.
+  Editorët e detyrave në My View (Development, Graphic Design, Product
+  Content), Finance, Task Details, Projects, Open Tasks, Admin Tasks,
+  WFC INT dhe Regjistrimet përdorin bashkëngjitjet e detyrës. Kontrollo ngarkimin,
+  shkarkimin dhe fshirjen e tyre në Task Details, plus që Comments dhe
+  Simbolet të hapin editorët pa veprimin e ngjitjes së skedarëve.
+  Raportet që shfaqin bashkëngjitjet e shënimeve lexojnë vetëm skedarët
+  e ruajtur në shënimin burimor.
+
 - Veprimet e PX Notes në raporte lidhen me ID-në e shënimit origjinal.
   Kontrollo Close dhe Create Task te M1 Start of Day,
   M2 Post-Break, M1 PIKAT, Development M1/M2/M3 dhe 1H Reports (edhe Vetëm
