@@ -7365,7 +7365,7 @@ export default function DepartmentKanban() {
                                 {row.typeLabel === "SYS" ? (
                                   <span className="text-xs font-semibold text-slate-600">SYS</span>
                                 ) : (
-                                  <TaskOneHMarkerEditor taskId={filteredDepartmentReport && !canEditDepartmentReport ? undefined : row.taskId} subjectUserId={filteredDepartmentReport ? dailyReportUserId : undefined} onSaved={() => { void refreshDailyReport(); void taskDelivery.refresh() }} marker={row.oneHMarker} className="mx-auto shrink-0" />
+                                  <TaskOneHMarkerEditor fitCell taskId={filteredDepartmentReport && !canEditDepartmentReport ? undefined : row.taskId} subjectUserId={filteredDepartmentReport ? dailyReportUserId : undefined} onSaved={() => { void refreshDailyReport(); void taskDelivery.refresh() }} marker={row.oneHMarker} className="mx-auto shrink-0" />
                                 )}
                               </td>
                               <td

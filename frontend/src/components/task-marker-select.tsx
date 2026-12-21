@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
 
-export function TaskMarkerSelect({ value, onValueChange, disabled, className, style, id, byGa, "aria-label": ariaLabel = "Simbolet (maksimumi 2)", title }: {
+export function TaskMarkerSelect({ value, onValueChange, disabled, className, style, id, byGa, wrap = false, "aria-label": ariaLabel = "Simbolet (maksimumi 2)", title }: {
   value?: string | null
   onValueChange: (value: string) => void
   disabled?: boolean
@@ -17,6 +17,7 @@ export function TaskMarkerSelect({ value, onValueChange, disabled, className, st
   "aria-label"?: string
   title?: string
   byGa?: boolean
+  wrap?: boolean
 }) {
   const [open, setOpen] = React.useState(false)
   const [draft, setDraft] = React.useState(value || "")
@@ -25,7 +26,7 @@ export function TaskMarkerSelect({ value, onValueChange, disabled, className, st
     <Button id={id} type="button" variant="outline" disabled={disabled} aria-label={ariaLabel} aria-haspopup="dialog" title={title}
       className={cn("w-full justify-between border-blue-300 bg-blue-50 font-black text-red-600", className)} style={style}
       onClick={() => { setDraft(value || ""); setOpen(true) }}>
-      <TaskMarkerDisplay value={value} byGa={byGa} /><span aria-hidden="true" className="ml-1 text-xs text-blue-950">⌄</span>
+      <TaskMarkerDisplay value={value} byGa={byGa} wrap={wrap} /><span aria-hidden="true" className={wrap ? "shrink-0 text-xs text-blue-950" : "ml-1 text-xs text-blue-950"}>⌄</span>
     </Button>
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent onClick={event => event.stopPropagation()}>

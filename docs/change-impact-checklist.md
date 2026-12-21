@@ -3034,6 +3034,10 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   raportet që përdorin HTML të gjeneruar), email-et dhe eksportet kanë stile
   të veçanta dhe nuk trashëgojnë temën e faqes prind.
 
+- Në Daily Report të Development, Graphic Design, Product Content dhe Finance,
+  dy simbolet kalojnë në rresht tjetër kur qeliza është e ngushtë. Kontrollo që
+  ikona e komentit të mbetet brenda kolonës SIMBOLI, edhe në My View.
+  Printimi, Excel-i dhe raportet 1H, M1, M2 dhe M3 kanë paraqitje të veçanta.
 - Vendosja direkte e simboleve: Weekly Planner (kartat e projekteve, sistemore,
   të shpejta dhe kutia e planifikimit), Common View javore, Monthly Planner,
   Open Tasks, Admin Tasks, WFC INT, Projects, Task Details, PX JAV dhe preview i 1H Reports përdorin

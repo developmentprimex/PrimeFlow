@@ -178,6 +178,39 @@ for (const { slug, name, code } of [
     await expect(systemRow.getByRole("img", { name: "Email", exact: true })).toHaveCount(0)
   })
 
+  test(`${slug} keeps paired symbols inside the Daily Report cell`, async ({ page }) => {
+    const { tasks } = await fixture(page)
+    const task = Object.assign(tasks[0], {
+      title: "Paired symbol task", start_date: "2026-11-30", due_date: "2026-11-30",
+      one_h_marker: "SHARE,BZ1N1", one_h_marker_by_ga: true,
+    })
+    await page.route("**/api/departments", route => route.fulfill({ json: [{ ...department, name, code }] }))
+    await page.route(/\/api\/reports\/daily\?/, route => route.fulfill({ json: {
+      tasks_today: [{ task }], tasks_overdue: [], system_today: [], system_overdue: [],
+    } }))
+    await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+    await page.goto(`/departments/${slug}?view=mine&daily=full`)
+    const row = page.locator("table.daily-report-table:visible").first().getByRole("row").filter({ hasText: task.title }).first()
+    const trigger = row.getByRole("button", { name: "Task symbols (maximum 2)" })
+    const comment = row.getByRole("button", { name: "View task comment" })
+    await expect(comment).toBeVisible()
+    await expect(trigger.locator("[data-task-marker-symbol]")).toHaveCount(2)
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 })
+      const fits = await trigger.evaluate((button) => {
+        const bounds = button.closest("td")!.getBoundingClientRect()
+        return [button, ...button.querySelectorAll("[data-task-marker-symbol]"), button.parentElement!.querySelector('button[aria-label="View task comment"]')!]
+          .every((element) => {
+            const rect = element.getBoundingClientRect()
+            return rect.left >= bounds.left && rect.right <= bounds.right
+          })
+      })
+      expect(fits).toBe(true)
+    }
+    await comment.click()
+    await expect(page.getByRole("dialog", { name: "Task comment" }).getByRole("textbox")).toHaveValue("Keep this comment")
+  })
+
   test(`${slug} My View pastes files into the task editor`, async ({ page }) => {
     const { tasks } = await fixture(page)
     const task = Object.assign(tasks[0], {

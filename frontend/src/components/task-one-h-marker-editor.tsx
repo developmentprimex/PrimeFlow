@@ -18,7 +18,7 @@ type TaskMarker = NonNullable<Task["one_h_marker"]>
 const NONE = "__none__"
 const MARKER_UPDATED_EVENT = "primeflow:task-marker-updated"
 
-export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", onSaved, marker, markerByGa, markerComment, className, subjectUserId }: {
+export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", onSaved, marker, markerByGa, markerComment, className, subjectUserId, fitCell = false }: {
   taskId?: string | null
   subjectUserId?: string
   noteId?: string | null
@@ -28,6 +28,7 @@ export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", 
   markerByGa?: boolean
   markerComment?: string | null
   className?: string
+  fitCell?: boolean
 }) {
   const { apiFetch, user } = useAuth()
   const isGa = isGaMarkerUser(user?.email)
@@ -195,20 +196,23 @@ export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", 
     <>
     <span data-task-marker-print={taskId || noteId} className="hidden font-black text-red-600 print:inline-flex">{taskMarkerLabel(value, byGa)}</span>
     <div data-task-marker-id={taskId || noteId} data-task-marker-resource={taskId ? "task" : "note"}
-      className={`relative inline-flex items-center print:hidden ${wrapperPositionClasses}`}
+      className={cn("relative inline-flex items-center print:hidden", wrapperPositionClasses, fitCell && "max-w-full gap-0.5 align-middle")}
       onPointerDown={event => event.stopPropagation()} onClick={(event) => { event.preventDefault(); event.stopPropagation() }}>
-      <TaskMarkerSelect value={value} byGa={byGa} onValueChange={chooseMarker} disabled={(!taskId && !noteId) || saving}
-        className={`h-7 min-w-[64px] w-auto px-2 py-0 text-base font-black ${className || ""}`}
+      <TaskMarkerSelect value={value} byGa={byGa} wrap={fitCell} onValueChange={chooseMarker} disabled={(!taskId && !noteId) || saving}
+        className={cn("h-7 min-w-[64px] w-auto px-2 py-0 text-base font-black", className,
+          fitCell && "h-auto min-h-7 min-w-0 max-w-full shrink gap-0.5 px-1 py-0.5 text-sm")}
         style={{ color: value === NONE ? "#0F2A5F" : "#DC2626", ...compactCommonViewStyle }} aria-label="Task symbols (maximum 2)" title={displayedComment || "Edit task symbols"} />
       {taskId || noteId ? (
         <button
           type="button"
           disabled={saving}
           className={cn(
-            "absolute z-10 flex items-center justify-center rounded-full p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700",
+            "z-10 flex shrink-0 items-center justify-center rounded-full p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700",
+            !fitCell && (hasComment ? "absolute -right-2 -top-2" : "absolute -right-1 -top-1"),
             hasComment
-              ? "-right-2 -top-2 h-6 w-6 border-2 border-blue-950 bg-[#0055FF] text-white shadow-md ring-2 ring-white hover:bg-blue-700"
-              : "-right-1 -top-1 h-4 w-4 border border-blue-300 bg-white text-blue-400 shadow-sm hover:bg-blue-50"
+              ? "h-6 w-6 border-2 border-blue-950 bg-[#0055FF] text-white shadow-md ring-2 ring-white hover:bg-blue-700"
+              : "h-4 w-4 border border-blue-300 bg-white text-blue-400 shadow-sm hover:bg-blue-50",
+            fitCell && hasComment && "h-5 w-5"
           )}
           title={hasComment ? displayedComment : "Add task comment"}
           aria-label={hasComment ? "View task comment" : "Add task comment"}

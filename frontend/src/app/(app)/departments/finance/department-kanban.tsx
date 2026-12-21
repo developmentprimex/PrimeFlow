@@ -1033,7 +1033,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                           {row.typeLabel === "SYS" ? (
                             <span className="text-xs font-semibold text-slate-600">SYS</span>
                           ) : (
-                            <TaskOneHMarkerEditor taskId={filteredDepartmentReport && !canEditDepartmentReport ? undefined : row.task.id} subjectUserId={filteredDepartmentReport ? dailyReportUserId : undefined} onSaved={() => { void refreshDailyReport(); void taskDelivery.refresh() }} marker={row.task.one_h_marker} className="mx-auto shrink-0" />
+                            <TaskOneHMarkerEditor fitCell taskId={filteredDepartmentReport && !canEditDepartmentReport ? undefined : row.task.id} subjectUserId={filteredDepartmentReport ? dailyReportUserId : undefined} onSaved={() => { void refreshDailyReport(); void taskDelivery.refresh() }} marker={row.task.one_h_marker} className="mx-auto shrink-0" />
                           )}
                         </TableCell>
                         <TableCell>
