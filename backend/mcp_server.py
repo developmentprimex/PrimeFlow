@@ -3744,9 +3744,9 @@ async def todo_set_steps(id: str, steps: list[dict[str, Any]]) -> Any:
 @_tool(read_only=True)
 async def ga_time_table(week_start: str | None = None) -> Any:
     """
-    The GA Time Table of /admin-tasks for one work week, as GA sees it: the time rows (with
-    their notes) and, per day Monday-Friday, the entries in each row - weekly template
-    entries, GA's PrimeFlow tasks, and the iPhone Sync rows ("R: HH:MM: ..." reminders, "CALENDAR ..." events).
+    The GA Time Table of /admin-tasks for one week (Monday-Sunday): the time rows and their
+    notes, weekly template entries, GA's PrimeFlow tasks, and iPhone Sync rows. "R:" reminders
+    include the weekend. Imported "CALENDAR" events are shown Monday-Friday.
     week_start: any date of the week (YYYY-MM-DD or sot/neser; default this week).
     Use ga_agenda for meetings and the rest of GA's agenda.
     """
@@ -3769,8 +3769,8 @@ async def ga_time_table(week_start: str | None = None) -> Any:
             text = re.sub(r"^\s*REMINDER\s*:?\s*", "R: ", text, flags=re.IGNORECASE)
         return text
 
-    days = [monday + timedelta(days=offset) for offset in range(5)]
-    names = ["H", "M", "MR", "E", "P"]
+    days = [monday + timedelta(days=offset) for offset in range(7)]
+    names = ["H", "M", "MR", "E", "P", "S", "D"]
     grid = []
     for row in sorted(rows or [], key=lambda item: item.get("sort_order") or 0):
         start, end = str(row.get("start_time") or "")[:5], str(row.get("end_time") or "")[:5]

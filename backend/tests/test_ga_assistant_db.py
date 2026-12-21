@@ -691,6 +691,57 @@ class GaAssistantDbTests(unittest.IsolatedAsyncioTestCase):
                          "GA_ASSISTANT_TODO_STEPS"} <= actions)
 
 
+    async def test_weekend_iphone_reminders_in_time_table_agenda_and_leftovers(self) -> None:
+        from app.api.routers import ga_assistant
+        from app.models.ga_icloud_sync_connection import GaIcloudSyncConnection
+        from app.models.ga_time_slot_entry import GaTimeSlotEntry
+
+        saturday, sunday, monday = date(2026, 12, 19), date(2026, 12, 20), date(2026, 12, 21)
+        async with self.SessionLocal() as db:
+            connection = GaIcloudSyncConnection(
+                ga_user_id=self.ga.id, calendar_name="Calendar", reminder_list_name="REMINDER",
+                token_hash="x" * 64, last_synced_at=self.at(monday, 8),
+            )
+            db.add(connection)
+            await db.flush()
+            db.add_all([
+                GaTimeSlotEntry(
+                    user_id=self.ga.id, sync_connection_id=connection.id, day_date=day,
+                    source_type=source, source_external_id=key, content=content,
+                    start_time=start, end_time=end, is_completed=completed,
+                )
+                for day, source, key, content, start, end, completed in (
+                    (saturday, "reminder", "saturday", "REMINDER 15:00: Saturday", time(15), time(16), False),
+                    (sunday, "reminder", "sunday", "REMINDER: Sunday", time(0), time(0, 1), False),
+                    (sunday, "reminder", "done", "REMINDER: Done", time(0), time(0, 1), True),
+                    (sunday, "calendar", "event", "CALENDAR: Weekend event", time(0), time(0, 1), False),
+                )
+            ])
+            await db.commit()
+
+        response = await self.client.get(
+            "/api/ga-time-slots", params={"week_start": "2026-12-14"}, headers=self.h(),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            {(row["occurrence_date"], row["content"], row["is_completed"]) for row in response.json()},
+            {("2026-12-19", "REMINDER 15:00: Saturday", False), ("2026-12-20", "REMINDER: Sunday", False),
+             ("2026-12-20", "REMINDER: Done", True)},
+        )
+
+        with (
+            patch.object(ga_assistant, "_now", return_value=self.at(monday, 12)),
+            patch.object(ga_assistant.svc, "collect_microsoft_items", AsyncMock(return_value=([], []))),
+        ):
+            agenda = await self.get("/agenda", start=str(saturday), end=str(monday), include_untimed="true")
+            leftovers = await self.get("/leftovers", as_of=self.at(monday, 12).isoformat())
+
+        for result in (agenda, leftovers):
+            reminders = {item["id"]: item for item in result["items"] if item["source"] == "iphone_sync"}
+            self.assertEqual(set(reminders), {"tt:saturday", "tt:sunday"})
+            self.assertEqual(reminders["tt:saturday"]["start"][11:16], "15:00")
+            self.assertIsNone(reminders["tt:sunday"]["start"])
+
     async def test_iphone_reminders_discord_mentions_and_dedupe(self) -> None:
         from sqlalchemy import select
         from app.models.discord_assistant import DiscordLink

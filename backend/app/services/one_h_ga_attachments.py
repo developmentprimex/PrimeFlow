@@ -178,9 +178,9 @@ async def _add_timetable_meetings(
 
 
 async def render_ga_time_table_png(db: AsyncSession, report_day: date) -> bytes:
-    """Render the Admin Tasks GA timetable for the report day's work week."""
+    """Render the Admin Tasks GA timetable for the report day's week."""
     week_start = _week_start(report_day)
-    week_dates = [week_start + timedelta(days=index) for index in range(5)]
+    week_dates = [week_start + timedelta(days=index) for index in range(7)]
     rows = list(await get_ga_time_table_rows(db))
     ga_user = await _ga_user(db)
     entries = []
@@ -216,6 +216,7 @@ async def render_ga_time_table_png(db: AsyncSession, report_day: date) -> bytes:
                     GaTimeSlotEntry.user_id == ga_user.id,
                     GaTimeSlotEntry.sync_connection_id.is_not(None),
                     GaTimeSlotEntry.is_completed.is_(False),
+                    GaTimeSlotEntry.visible_in_time_table(),
                     GaTimeSlotEntry.day_date >= week_dates[0],
                     GaTimeSlotEntry.day_date <= week_dates[-1],
                 )
@@ -231,11 +232,11 @@ async def render_ga_time_table_png(db: AsyncSession, report_day: date) -> bytes:
             "bold": False,
         })
 
-    await _add_timetable_meetings(db, cell_items, rows, week_dates)
+    await _add_timetable_meetings(db, cell_items, rows, week_dates[:5])
     await _add_timetable_tasks(db, ga_user, cell_items, rows, week_dates)
 
     margin = 30
-    column_widths = [54, 140, 230, 260, 260, 260, 260, 260, 230]
+    column_widths = [54, 140, 230, *([260] * len(week_dates)), 230]
     table_width = sum(column_widths)
     try:
         regular = ImageFont.truetype(os.getenv("PRIMEFLOW_REPORT_FONT_PATH", r"C:\Windows\Fonts\segoeui.ttf"), 16)
@@ -283,12 +284,12 @@ async def render_ga_time_table_png(db: AsyncSession, report_day: date) -> bytes:
     layout: list[tuple[Any, int]] = []
     for row in rows:
         cell_heights = [24]
-        for column, index in (("start", 2), ("end", 8)):
+        for column, index in (("start", 2), ("end", -1)):
             cell_heights.append(sum(
                 item_layout(comment, column_widths[index], comment=True)[3] + 5
                 for comment in comments_for(row, column)
             ))
-        for day_index in range(5):
+        for day_index in range(len(week_dates)):
             cell_heights.append(sum(
                 item_layout(item, column_widths[3 + day_index])[3] + 5
                 for item in cell_items.get((day_index, row.start_time), [])
@@ -347,10 +348,10 @@ async def render_ga_time_table_png(db: AsyncSession, report_day: date) -> bytes:
             x = right
         draw_rich_cell(x, y, column_widths[2], row_height, comments_for(row, "start"), comment=True)
         x += column_widths[2]
-        for day_index in range(5):
+        for day_index in range(len(week_dates)):
             draw_rich_cell(x, y, column_widths[3 + day_index], row_height, cell_items.get((day_index, row.start_time), []))
             x += column_widths[3 + day_index]
-        draw_rich_cell(x, y, column_widths[8], row_height, comments_for(row, "end"), comment=True)
+        draw_rich_cell(x, y, column_widths[-1], row_height, comments_for(row, "end"), comment=True)
         y += row_height
 
     output = io.BytesIO()
@@ -404,7 +405,7 @@ def _email_section_title(title: str) -> str:
 async def render_ga_time_table_html(db: AsyncSession, report_day: date) -> str:
     """Native email-table version of the GA timetable."""
     week_start = _week_start(report_day)
-    week_dates = [week_start + timedelta(days=index) for index in range(5)]
+    week_dates = [week_start + timedelta(days=index) for index in range(7)]
     rows = list(await get_ga_time_table_rows(db))
     ga_user = await _ga_user(db)
     entries = []
@@ -441,6 +442,7 @@ async def render_ga_time_table_html(db: AsyncSession, report_day: date) -> str:
                     GaTimeSlotEntry.user_id == ga_user.id,
                     GaTimeSlotEntry.sync_connection_id.is_not(None),
                     GaTimeSlotEntry.is_completed.is_(False),
+                    GaTimeSlotEntry.visible_in_time_table(),
                     GaTimeSlotEntry.day_date >= week_dates[0],
                     GaTimeSlotEntry.day_date <= week_dates[-1],
                 )
@@ -456,7 +458,7 @@ async def render_ga_time_table_html(db: AsyncSession, report_day: date) -> str:
             "bold": False,
             "italic": False,
         })
-    await _add_timetable_meetings(db, cell_items, rows, week_dates)
+    await _add_timetable_meetings(db, cell_items, rows, week_dates[:5])
     await _add_timetable_tasks(db, ga_user, cell_items, rows, week_dates)
 
     def comments_for(row: Any, column: str) -> list[dict[str, Any]]:
@@ -513,9 +515,9 @@ async def render_ga_time_table_html(db: AsyncSession, report_day: date) -> str:
             )
         return "".join(blocks) or "&nbsp;"
 
-    day_codes = ("H", "M", "MR", "E", "P")
+    day_codes = ("H", "M", "MR", "E", "P", "S", "D")
     headers = ["NR", "Time", "Koment", *[f"{day_codes[index]} = {day:%d.%m.%Y}" for index, day in enumerate(week_dates)], "Koment"]
-    column_widths = (30, 46, 180, 153, 153, 153, 153, 152, 180)
+    column_widths = (30, 46, 180, *([153] * len(week_dates)), 180)
     colgroup = "<colgroup>" + "".join(
         f'<col width="{width}" style="width:{width}px;">' for width in column_widths
     ) + "</colgroup>"
@@ -551,7 +553,7 @@ async def render_ga_time_table_html(db: AsyncSession, report_day: date) -> str:
             f'<td width="{column_widths[3 + day_index]}" style="width:{column_widths[3 + day_index]}px;'
             f'border:1px solid #e2e8f0;padding:6px;vertical-align:top;">'
             f'{rich_blocks(cell_items.get((day_index, row.start_time), []))}</td>'
-            for day_index in range(5)
+            for day_index in range(len(week_dates))
         )
         cells.append(
             '<td width="180" style="width:180px;border:1px solid #e2e8f0;padding:6px;'

@@ -1298,7 +1298,7 @@ async def list_ga_time_slots(
                 GaTimeSlotEntry.sync_connection_id.is_not(None),
                 GaTimeSlotEntry.day_date >= week_start,
                 GaTimeSlotEntry.day_date <= week_end,
-                GaTimeSlotEntry.falls_on_weekday(),
+                GaTimeSlotEntry.visible_in_time_table(),
             )
             .order_by(GaTimeSlotEntry.day_date, GaTimeSlotEntry.start_time, GaTimeSlotEntry.created_at)
         )

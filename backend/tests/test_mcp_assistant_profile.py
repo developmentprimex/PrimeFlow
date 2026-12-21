@@ -69,6 +69,21 @@ class AssistantProfileTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(tools["ga_iphone_notes"].annotations.readOnlyHint)
         self.assertFalse(tools["ga_iphone_note_mark"].annotations.readOnlyHint)
 
+    async def test_time_table_includes_weekend_reminders(self) -> None:
+        rows = [{"start_time": "00:00", "end_time": "00:01"}]
+        entries = [
+            {"start_time": "00:00", "end_time": "00:01", "source_type": "reminder",
+             "occurrence_date": day, "content": f"REMINDER: {title}"}
+            for day, title in (("2026-12-19", "Saturday"), ("2026-12-20", "Sunday"))
+        ]
+        with patch.object(self.server, "_request", new=AsyncMock(side_effect=[rows, entries, []])):
+            result = await self.server.ga_time_table("2026-12-19")
+
+        self.assertEqual(result["days"][-2:], ["S 2026-12-19", "D 2026-12-20"])
+        weekend_cells = result["rows"][0]["days"]
+        self.assertEqual(weekend_cells["S 2026-12-19"][0]["text"], "R: Saturday")
+        self.assertEqual(weekend_cells["D 2026-12-20"][0]["text"], "R: Sunday")
+
     async def test_private_iphone_notes_tools_use_the_private_api(self) -> None:
         with patch.object(self.server, "_request", new_callable=AsyncMock) as request:
             await self.server.ga_iphone_notes(since="2026-12-04T10:00:00Z", folder="ASISTENTI", include_deleted=True)

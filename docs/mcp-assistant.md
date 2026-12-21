@@ -107,7 +107,7 @@ Koha është në `GA_TIMEZONE` (`Europe/Belgrade`).
 | `ga_item_remove_from_day(item_id, reason, date?)` | E fsheh elementin nga agjenda e GA-së për atë ditë (soft; s'fshihet asgjë) |
 | `ga_add_comment(item_id, text)` | Detyrë → shtohet te komenti i GA-së; To Do → te shënimet |
 | `todo_list / todo_create / todo_update / todo_complete / todo_set_steps` | Microsoft To Do i `info@` |
-| `ga_time_table(week_start?)` | GA Time Table e javës (H–P), me shënimet, hyrjet e template-it, taskat e GA-së nga PrimeFlow dhe hyrjet e iPhone Sync (“R: …”, “CALENDAR …”). Taskat shfaqen te dita e planifikuar, sipas orës nga `ga_item_set_time` ose nga vetë tasku. Për takimet dhe pjesën tjetër të agjendës përdor `ga_agenda`. |
+| `ga_time_table(week_start?)` | GA Time Table e javës (H–D), me shënimet, hyrjet e template-it, taskat e GA-së nga PrimeFlow dhe Reminders nga iPhone Sync (“R: …”). Hyrjet “CALENDAR …” të iPhone Sync shfaqen H–P. Taskat shfaqen te dita e planifikuar, sipas orës nga `ga_item_set_time` ose nga vetë tasku. Për takimet dhe pjesën tjetër të agjendës përdor `ga_agenda`. |
 | `ga_iphone_notes(since?, folder?, include_deleted=false)` | Lexon shënimet private të GA-së nga iPhone. `since` filtron ndryshimet e importit pas një timestamp-i ISO 8601 me zonë kohore. |
 | `ga_iphone_note_mark(id, status)` | Ruan `SEEN` ose `DONE` në PrimeFlow për një shënim aktiv, me ID-në nga `ga_iphone_notes`. |
 | `ga_discord_mentions(since?, until?, only_open=true)` | Mesazhet në kanalet e serverit që e përmendin GA-në, një rol të saj, ose i përgjigjen asaj: kush (emri + inicialet), kanali, koha, teksti, linku, bashkëngjitjet, statusi |

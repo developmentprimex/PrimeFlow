@@ -18,7 +18,11 @@ class GaTimeExportFilterTests(unittest.IsolatedAsyncioTestCase):
             SimpleNamespace(day_of_week=day, start_time=time(8), content=f"Day {day}")
             for day in range(7)
         ]
-        imported = [SimpleNamespace(day_date=date(2026, 10, 28), start_time=time(8), content="Wednesday import")]
+        imported = [
+            SimpleNamespace(day_date=date(2026, 10, 28), start_time=time(8), content="Wednesday import", source_type="calendar"),
+            SimpleNamespace(day_date=date(2026, 10, 31), start_time=time(8), content="REMINDER 08:10: Saturday reminder", source_type="reminder"),
+            SimpleNamespace(day_date=date(2026, 11, 1), start_time=time(8), content="REMINDER 08:20: Sunday reminder", source_type="reminder"),
+        ]
         results = []
         for entries in (templates, imported):
             result = MagicMock()
@@ -45,7 +49,7 @@ class GaTimeExportFilterTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(role=role, selected=selected):
                     ws, response = await self.export(selected, role=role)
                     self.assertEqual(response.status_code, 200)
-                    self.assertEqual(ws.max_column, 4 if selected else 9)
+                    self.assertEqual(ws.max_column, 4 if selected else 11)
 
     async def test_selected_wednesday_exports_four_columns_and_correct_entries(self):
         ws, response = await self.export(date(2026, 10, 28))
@@ -63,6 +67,12 @@ class GaTimeExportFilterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ws.max_column, 4)
         self.assertEqual(ws["D5"].value, "Day 4")
 
+    async def test_selected_sunday_includes_its_reminder(self):
+        ws, _ = await self.export(date(2026, 11, 1))
+        self.assertEqual(ws.max_column, 4)
+        self.assertEqual(ws["D4"].value, "D = 01.11.2026")
+        self.assertEqual(ws["D5"].value, "Day 6\nR: 08:20: Sunday reminder")
+
     async def test_selected_day_includes_the_ga_task_in_its_time_row(self):
         wednesday = date(2026, 10, 28)
         task = GaTimeTableTask(uuid.uuid4(), wednesday, time(8), time(8, 15), "08:15 Review order")
@@ -71,9 +81,12 @@ class GaTimeExportFilterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unfiltered_export_keeps_week_and_end_comments(self):
         ws, _ = await self.export()
-        self.assertEqual(ws.max_column, 9)
+        self.assertEqual(ws.max_column, 11)
         self.assertEqual(ws["D5"].value, "Day 0")
         self.assertEqual(ws["H5"].value, "Day 4")
-        self.assertEqual(ws["I4"].value, "KOMENT")
-        self.assertEqual(ws["I5"].value, "End comment")
-        self.assertEqual(ws["A1"].value, "GA TIME TABLE (26.10.2026 - 30.10.2026)")
+        self.assertEqual(ws["I4"].value, "S = 31.10.2026")
+        self.assertEqual(ws["I5"].value, "Day 5\nR: 08:10: Saturday reminder")
+        self.assertEqual(ws["J5"].value, "Day 6\nR: 08:20: Sunday reminder")
+        self.assertEqual(ws["K4"].value, "KOMENT")
+        self.assertEqual(ws["K5"].value, "End comment")
+        self.assertEqual(ws["A1"].value, "GA TIME TABLE (26.10.2026 - 01.11.2026)")

@@ -1600,7 +1600,7 @@ async def export_ga_time_xlsx(
     if ga_user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="GA user not found")
 
-    week_dates = [selected_date] if selected_date else [week_start + timedelta(days=i) for i in range(5)]
+    week_dates = [selected_date] if selected_date else [week_start + timedelta(days=i) for i in range(7)]
 
     entries = (
         await db.execute(
@@ -1623,7 +1623,7 @@ async def export_ga_time_xlsx(
                 GaTimeSlotEntry.is_completed.is_(False),
                 GaTimeSlotEntry.day_date >= week_dates[0],
                 GaTimeSlotEntry.day_date <= week_dates[-1],
-                GaTimeSlotEntry.falls_on_weekday(),
+                GaTimeSlotEntry.visible_in_time_table(),
             )
             .order_by(GaTimeSlotEntry.day_date, GaTimeSlotEntry.start_time, GaTimeSlotEntry.created_at)
         )
@@ -1656,7 +1656,10 @@ async def export_ga_time_xlsx(
         day_value = entry.day_date.weekday()
         start_label = resolve_row_start(entry.start_time)
         key = (day_value, start_label)
-        entry_map.setdefault(key, []).append(_ga_time_plain_text(entry.content))
+        content = _ga_time_plain_text(entry.content)
+        if entry.source_type == "reminder":
+            content = re.sub(r"^\s*REMINDER\s*:?\s*", "R: ", content, flags=re.IGNORECASE)
+        entry_map.setdefault(key, []).append(content)
     for task in await get_ga_time_table_tasks(db, ga_user, week_dates[0], week_dates[-1], table_rows):
         key = (task.day.weekday(), _format_time(task.row_start))
         entry_map.setdefault(key, []).append(task.text)

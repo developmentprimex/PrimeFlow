@@ -9,7 +9,7 @@ const source = readFileSync(new URL("../src/app/(app)/admin-tasks/page.tsx", imp
 const transpile = code => ts.transpileModule(code, {
   compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2020 },
 }).outputText
-const dates = ["2026-10-26", "2026-10-27", "2026-10-28", "2026-10-29", "2026-10-30"]
+const dates = ["2026-10-26", "2026-10-27", "2026-10-28", "2026-10-29", "2026-10-30", "2026-10-31", "2026-11-01"]
 
 test("print table includes only the selected day's column and entries", () => {
   const start = source.indexOf('<table className={cn("ga-time-table-table",')
@@ -20,7 +20,7 @@ test("print table includes only the selected day's column and entries", () => {
     { id: date, content: `REMINDER: ${date}`, source_type: "reminder", is_completed: day === 1 },
   ]]))
   const tasks = new Map([[`${dates[1]}|08:00`, [{ task_id: "task-1", text: "08:10 Review order" }]]])
-  for (const selected of ["", dates[1], dates[4]]) {
+  for (const selected of ["", dates[1], dates[4], dates[5], dates[6]]) {
     const args = {
       React, cn: (...classes) => classes.filter(Boolean).join(" "),
       gaTimeSelectedDate: selected, gaTimeVisibleDates: selected ? [selected] : dates,
@@ -34,8 +34,8 @@ test("print table includes only the selected day's column and entries", () => {
     }
     const render = new Function(...Object.keys(args), `${code}; return render;`)(...Object.values(args))
     const html = renderToStaticMarkup(React.createElement(render))
-    assert.equal((html.match(/<th\s/g) || []).length, selected ? 4 : 9)
-    assert.equal((html.match(/<td\s/g) || []).length, selected ? 4 : 9)
+    assert.equal((html.match(/<th\s/g) || []).length, selected ? 4 : 11)
+    assert.equal((html.match(/<td\s/g) || []).length, selected ? 4 : 11)
     assert.equal((html.match(/✓ Done/g) || []).length, !selected || selected === dates[1] ? 1 : 0)
     for (const date of dates) {
       assert.equal(html.includes(date), !selected || date === selected)
@@ -48,7 +48,7 @@ test("print table includes only the selected day's column and entries", () => {
 test("Excel request passes the selected date and leaves weekly requests unfiltered", async () => {
   const start = source.indexOf("  const exportGaTime = async () => {")
   const code = transpile(source.slice(start, source.indexOf("  // Direct link for phones:", start)))
-  for (const selected of ["", "2026-10-28"]) {
+  for (const selected of ["", dates[2], dates[6]]) {
     let requested
     const args = {
       exportingGaTime: false, setExportingGaTime: () => {}, commonWeekStart: dates[0],

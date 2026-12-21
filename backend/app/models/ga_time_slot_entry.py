@@ -58,5 +58,5 @@ class GaTimeSlotEntry(Base):
     )
 
     @classmethod
-    def falls_on_weekday(cls):
-        return extract("dow", cls.day_date).between(1, 5)
+    def visible_in_time_table(cls):
+        return (cls.source_type == "reminder") | extract("dow", cls.day_date).between(1, 5)

@@ -2298,7 +2298,9 @@ export default function AdminTasksPage() {
   const [commonWeekStart, setCommonWeekStart] = React.useState<Date>(() => getMonday(new Date()))
   const commonWeekISOs = React.useMemo(() => getWeekdays(commonWeekStart).map(toISODate), [commonWeekStart])
   const [gaTimeSelectedDate, setGaTimeSelectedDate] = React.useState("")
-  const gaTimeVisibleDates = gaTimeSelectedDate ? [gaTimeSelectedDate] : commonWeekISOs
+  const gaTimeWeekISOs = [...commonWeekISOs, toISODate(addDays(commonWeekStart, 5)), toISODate(addDays(commonWeekStart, 6))]
+  const gaTimeVisibleDates = gaTimeSelectedDate ? [gaTimeSelectedDate] : gaTimeWeekISOs
+  const gaTimeTitleRange = `${formatDateHuman(gaTimeWeekISOs[0])} - ${formatDateHuman(gaTimeWeekISOs[6])}`
   const selectGaTimeDate = (iso: string) => {
     setGaTimeSelectedDate(iso)
     if (iso) setCommonWeekStart(getMonday(fromISODate(iso)))
@@ -7741,7 +7743,7 @@ export default function AdminTasksPage() {
             <div className="print-page">
               <div className="print-header">
                 <div />
-                <div className="print-title">GA TIME TABLE{gaTimeSelectedDate ? ` (${formatDateHuman(gaTimeSelectedDate)})` : weekTitleRange ? ` (${weekTitleRange})` : ""}</div>
+                <div className="print-title">GA TIME TABLE ({gaTimeSelectedDate ? formatDateHuman(gaTimeSelectedDate) : gaTimeTitleRange})</div>
                 <div className="print-datetime">{formatDateTimeDMY(printedAt)}</div>
               </div>
               <div className="ga-time-table">
@@ -7882,7 +7884,7 @@ export default function AdminTasksPage() {
             sectionId="ga-time"
             isCollapsed={collapsedAdminSections["ga-time"]}
             onToggle={toggleAdminSection}
-            title={`GA TIME TABLE${gaTimeSelectedDate ? ` (${formatDateHuman(gaTimeSelectedDate)})` : weekTitleRange ? ` (${weekTitleRange})` : ""}`}
+            title={`GA TIME TABLE (${gaTimeSelectedDate ? formatDateHuman(gaTimeSelectedDate) : gaTimeTitleRange})`}
             description=""
             actions={
               <div className="flex flex-wrap items-center gap-2 print:hidden">
@@ -9624,7 +9626,10 @@ export default function AdminTasksPage() {
           border-spacing: 0;
         }
         .admin-week-table .ga-time-table-scroll {
-          overflow: visible;
+          overflow-x: auto;
+        }
+        .admin-week-table .ga-time-table-live:not(.ga-time-single-day) {
+          min-width: 1220px;
         }
         @media (max-width: 1023px) {
           .admin-week-table .ga-time-table-scroll {
@@ -9650,7 +9655,7 @@ export default function AdminTasksPage() {
           width: 150px;
         }
         .admin-week-table .ga-time-day-column {
-          width: calc((100% - 376px) / 5);
+          width: calc((100% - 376px) / 7);
         }
         .admin-week-table .ga-time-table-live.ga-time-single-day {
           width: calc(226px + (100% - 376px) / 5);
@@ -10253,7 +10258,7 @@ export default function AdminTasksPage() {
             width: 14% !important;
           }
           .admin-week-table .ga-time-day-column {
-            width: 13.1% !important;
+            width: 9.357% !important;
           }
           .admin-week-table .ga-time-comment {
             min-width: 0 !important;
