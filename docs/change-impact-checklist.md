@@ -2928,6 +2928,10 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   nga `GET /ga-notes/{id}` dhe përdor versionin nga hapja gjatë ruajtjes me
   `task-bundle`. Kontrollo ruajtjen menjëherë pas Create Task, pa rifreskuar
   faqen, dhe refuzimin kur shënimi ndryshon pasi editori është hapur.
+  `POST /tasks/by-ga-notes/summary` ngarkon detyrat e lidhura para hapjes së
+  editorit. Kontrolloje me shënime që kanë së paku një detyrë të lidhur në PX
+  Notes, PX JAV, Weekly Planner Short, Task Details dhe editorin e shënimit
+  burimor nga Daily Report në Department / My View.
 
 - Editimi i titullit dhe strike nga **Department / My View** (Development,
   Graphic Design, Product Content, Finance) dhe Task Details përdor formatin e

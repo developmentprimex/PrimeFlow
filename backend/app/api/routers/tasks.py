@@ -965,7 +965,7 @@ def _task_to_out(
     late_days: int | None = None,
     moved_days: int | None = None,
 ) -> TaskOut:
-    from app.services.task_marker_comment_title import claude_task_note_lines, task_comment_history, update_comment_in_title
+    from app.services.task_marker_comment_title import task_comment_history, update_comment_in_title
 
     active_comment = active_one_h_marker_comment(task)
     title = task.title
@@ -1771,7 +1771,7 @@ async def list_task_summaries_by_ga_notes(
     stmt = _ga_note_task_batch_stmt(payload)
     if stmt is None:
         return []
-    from app.services.task_marker_comment_title import task_comment_history, update_comment_in_title
+    from app.services.task_marker_comment_title import claude_task_note_lines, task_comment_history, update_comment_in_title
 
     def marker_comment_history(task: Task) -> list[str]:
         if not payload.include_marker_comment_history:
@@ -1831,7 +1831,7 @@ async def list_task_summaries_by_ga_notes(
             confirmation_assignee_id=task.confirmation_assignee_id,
             assignees=assignee_map.get(task.id, []),
             ga_note_origin_id=task.ga_note_origin_id,
-            from_claude=task.from_claude,
+            from_claude=bool(task.from_claude),
             plan_note_origin_id=task.plan_note_origin_id,
             status=task.status,
             pause_until=pause_until_on_day(task.pause_periods, today) if task.status != TaskStatus.DONE else None,
