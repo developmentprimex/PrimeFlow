@@ -255,6 +255,9 @@ jobs:
     needs: [plan, build_frontend]
     if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.tests_only != 'true' || needs.plan.outputs.frontend == 'true') && (needs.build_frontend.result == 'success' || needs.build_frontend.result == 'skipped') }}
     runs-on: [self-hosted, Windows, X64]
+    permissions:
+      contents: read
+      actions: read
     env:
       PM2_HOME: B:\02_PRIMEFLOW\.PRIMEXEU.COM\ops\pm2
       RUNNER_TRACKING_ID: ""
@@ -271,11 +274,13 @@ jobs:
           "mira_restart=${{ needs.plan.outputs.mira_restart }}" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "frontend_changed=${{ needs.plan.outputs.frontend }}" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - name: Download verified frontend package
-        uses: actions/download-artifact@v4
         if: ${{ needs.plan.outputs.frontend == 'true' }}
-        with:
-          name: frontend-${{ github.sha }}
-          path: ${{ runner.temp }}
+        shell: powershell
+        timeout-minutes: 6
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FRONTEND_ARTIFACT_ID: ${{ needs.build_frontend.outputs.artifact_id }}
+        run: ./deploy/download-frontend-artifact.ps1
 
       - name: Verify public deployment gateways
         if: ${{ steps.changes.outputs.backend_changed == 'true' || steps.changes.outputs.frontend_changed == 'true' }}
@@ -431,8 +436,8 @@ jobs:
           MIRA_RESTART: ${{ steps.changes.outputs.mira_restart }}
         run: |
           cd backend
-          REM The API's own pinned dependencies were never installed by this workflow.
-          REM Off by default; set the Actions variable INSTALL_BACKEND_REQUIREMENTS=true to enable it.
+          "B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe" -c "import pyotp, webauthn" >nul 2>&1
+          if errorlevel 1 set "INSTALL_BACKEND_REQUIREMENTS=true"
           if /I "%INSTALL_BACKEND_REQUIREMENTS%"=="true" (
             "B:\02_PRIMEFLOW\.PRIMEXEU.COM\runtime\Python313\python.exe" -m pip install -r requirements.txt
             if errorlevel 1 exit /b 1

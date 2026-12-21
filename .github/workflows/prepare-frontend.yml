@@ -1,6 +1,9 @@
 name: Prepare PrimeFlow frontend
 on:
   workflow_call:
+    outputs:
+      artifact_id:
+        value: ${{ jobs.prepare.outputs.artifact_id }}
     inputs:
       publish_artifact:
         type: boolean
@@ -10,6 +13,8 @@ permissions:
 jobs:
   prepare:
     runs-on: windows-2022
+    outputs:
+      artifact_id: ${{ steps.publish.outputs.artifact-id }}
     concurrency:
       group: primeflow-frontend-package-${{ github.sha }}
       queue: max
@@ -18,7 +23,7 @@ jobs:
         id: cache
         with:
           path: ${{ runner.temp }}/frontend-${{ github.sha }}.zip
-          key: primeflow-standalone-windows-v1-${{ github.sha }}
+          key: primeflow-standalone-windows-v2-${{ github.sha }}
       - name: Checkout exact frontend source
         if: steps.cache.outputs.cache-hit != 'true'
         shell: powershell
@@ -65,8 +70,9 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/frontend-${{ github.sha }}.zip
-          key: primeflow-standalone-windows-v1-${{ github.sha }}
+          key: primeflow-standalone-windows-v2-${{ github.sha }}
       - uses: actions/upload-artifact@v4
+        id: publish
         if: inputs.publish_artifact
         with:
           name: frontend-${{ github.sha }}
