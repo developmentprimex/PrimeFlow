@@ -60,10 +60,11 @@ class AnalysisApiTests(unittest.TestCase):
     def auth(self, who='owner'):
         return {'Authorization': 'Bearer ' + self.fixture[who]['token']}
 
-    def saved(self):
+    def saved(self, source='browser', meeting_id=None, day=None):
         response = self.client.post('/api/meeting-recordings', headers=self.auth(), json={
-            'title': 'AI ' + str(uuid.uuid4()), 'mime_type': 'video/webm', 'capture_source_type': 'browser',
-            'consent_acknowledged': True, 'has_system_audio': True, 'meeting_id': self.fixture['meeting_id']})
+            'title': 'AI ' + str(uuid.uuid4()), 'mime_type': 'video/webm', 'capture_source_type': source,
+            'consent_acknowledged': True, 'has_system_audio': source == 'browser',
+            'meeting_id': meeting_id or self.fixture['meeting_id'], 'occurrence_date': day.isoformat() if day else None})
         self.assertEqual(response.status_code, 201, response.text)
         sid = response.json()['id']
         response = self.client.put(f'/api/meeting-recordings/{sid}/chunks/0', headers={**self.auth(),
@@ -82,6 +83,54 @@ class AnalysisApiTests(unittest.TestCase):
     def tick(self):
         from app.jobs.recording_analysis import process_recording_analyses
         return asyncio.run(process_recording_analyses())
+
+    def test_uploaded_video_uses_shared_media_and_analysis_with_server_detected_audio(self):
+        silent = Path(self.tmp.name) / 'silent.mp4'
+        subprocess.run([self.settings.MEETING_RECORDINGS_FFMPEG, '-nostdin', '-v', 'error', '-f', 'lavfi',
+                        '-i', 'color=size=160x90:rate=10', '-t', '1', '-c:v', 'libx264', str(silent)], check=True)
+        for mime, media, has_audio in [('video/webm', self.media, True), ('video/mp4', silent.read_bytes(), False)]:
+            with self.subTest(mime=mime):
+                sid = str(uuid.uuid4())
+                path = f'/api/meeting-recordings/{sid}'
+                payload = {'title': 'Uploaded video', 'capture_source_type': 'upload', 'mime_type': mime,
+                           'consent_acknowledged': True, 'recording_started_at': datetime.now(timezone.utc).isoformat(),
+                           'meeting_id': self.fixture['meeting_id']}
+                for _ in range(2):
+                    response = self.client.put(f'{path}/session', headers=self.auth(), json=payload)
+                    self.assertEqual(response.status_code, 201, response.text)
+                for index, part in enumerate((media[:100], media[100:])):
+                    response = self.client.put(f'{path}/chunks/{index}', headers={**self.auth(),
+                        'Content-Type': 'application/octet-stream', 'X-Chunk-SHA256': hashlib.sha256(part).hexdigest()}, content=part)
+                    self.assertEqual(response.status_code, 200, response.text)
+                response = self.client.post(f'{path}/complete', headers=self.auth(), json={'chunks': 1, 'partial': True})
+                self.assertEqual(response.status_code, 422, response.text)
+                response = self.client.post(f'{path}/complete', headers=self.auth(), json={'chunks': 2})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()['status'], 'READY')
+                self.assertEqual(response.json()['has_system_audio'], has_audio)
+                meeting = self.client.get(f"/api/meeting-notes/meetings/{self.fixture['meeting_id']}", headers=self.auth())
+                self.assertEqual(meeting.status_code, 200, meeting.text)
+                linked = [recording for session in meeting.json()['sessions'] for recording in session['recordings']]
+                self.assertTrue(any(row['id'] == sid and row['capture_source_type'] == 'upload' for row in linked))
+                playback = self.client.get(f'{path}/stream', headers={**self.auth(), 'Range': 'bytes=0-31'})
+                self.assertEqual(playback.status_code, 206, playback.text)
+                self.assertEqual(len(playback.content), 32)
+                analysis = self.get(sid).json()
+                self.assertEqual(analysis['no_audio'], not has_audio)
+                self.assertEqual(analysis['can_start_analysis'], has_audio)
+                if not has_audio:
+                    self.assertEqual(self.start(sid).status_code, 422)
+                    continue
+                with patch.object(self.settings, 'RECORDING_ANALYSIS_ENABLED', True):
+                    self.assertEqual(self.start(sid).status_code, 202)
+                from app.models.recording_analysis import RecordingAnalysis
+
+                async def clear_test_job():
+                    async with self.session() as db:
+                        await db.delete(await db.get(RecordingAnalysis, uuid.UUID(sid)))
+                        await db.commit()
+
+                asyncio.run(clear_test_job())
 
     def test_meeting_points_suggest_both_owners_and_link_once_below_com(self):
         from app.models.meeting import Meeting
@@ -471,9 +520,21 @@ class AnalysisApiTests(unittest.TestCase):
             self.assertEqual(self.start(sid).status_code, 503)
 
     def test_durable_failure_retry_summary_and_atomic_task_confirmation(self):
-        sid = self.saved()
+        from app.models.meeting import Meeting
+
+        day = date(2026, 10, 20)
+
+        async def past_meeting():
+            async with self.session() as db:
+                base = await db.get(Meeting, uuid.UUID(self.fixture['meeting_id']))
+                meeting = Meeting(title='Takimi i regjistruar', department_id=base.department_id, created_by=base.created_by,
+                                  starts_at=datetime(2026, 10, 20, 9, tzinfo=timezone.utc))
+                db.add(meeting)
+                await db.commit()
+                return str(meeting.id)
+
+        sid = self.saved(source='upload', meeting_id=asyncio.run(past_meeting()), day=day)
         self.assertEqual(self.start(sid).status_code, 202)
-        from datetime import date
         notes = {'summary': 'Përmbledhja e takimit', 'decisions': ['Raporti dërgohet nesër'], 'actions': [{'title': 'Dërgo raportin',
             'description': 'Dërgo raportin e takimit.', 'evidence': 'Do ta dërgoj raportin @other nesër.', 'assignee_text': 'Owner',
             'deadline_text': 'nesër', 'due_date': date(2026, 10, 21)}]}
@@ -493,8 +554,9 @@ class AnalysisApiTests(unittest.TestCase):
             self.assertEqual(data['segments'][0]['text'], 'Do ta dërgoj raportin @other nesër.')
             self.assertEqual(self.tick(), 0, 'Backoff delays the automatic retry')
             asyncio.run(expire_backoff())
-            with patch('app.services.recording_analysis_provider.analyze_meeting', new=AsyncMock(return_value=notes)):
+            with patch('app.services.recording_analysis_provider.analyze_meeting', new=AsyncMock(return_value=notes)) as summarize:
                 self.tick()
+            self.assertEqual(summarize.await_args.kwargs['meeting_day'], day)
             self.assertEqual(transcribe.await_count, 1, 'Persisted transcript must survive worker restart/retry')
         data = self.get(sid).json()
         self.assertEqual(data['analysis']['status'], 'READY', data)

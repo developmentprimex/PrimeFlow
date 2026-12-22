@@ -36,6 +36,7 @@ export type MeetingNote = {
   recording_action_id: string | null
   recording_seconds: number | null
   recording_mime_type?: string | null
+  recording_capture_source_type?: string | null
   assignee_user_id: string | null
   due_date: string | null
   ga_note_id: string | null
@@ -58,7 +59,7 @@ export type MeetingOverviewRow = {
   counts: { open_notes: number; TODO: number; IN_PROGRESS: number; WAITING: number; DONE: number }
   recording_day?: Pick<MeetingSession, "date" | "status">
   recordings?: {
-    id: string; title: string; mime_type: string; status: string
+    id: string; title: string; mime_type: string; status: string; capture_source_type?: string
     occurrence_date: string; recording_started_at: string
   }[]
 }
@@ -68,7 +69,7 @@ export type MeetingSession = {
   note_page_id?: string | null
   status: "planned" | "held" | "canceled" | string | null
   is_today: boolean
-  recordings: { id: string; title: string; status: string; duration_seconds: number | null; mime_type: string }[]
+  recordings: { id: string; title: string; status: string; duration_seconds: number | null; mime_type: string; capture_source_type?: string }[]
 }
 
 export type MeetingDetail = {

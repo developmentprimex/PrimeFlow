@@ -9,7 +9,7 @@ import type { MeetingRecording } from "@/lib/recording-types"
 export function RecoverRetainedButton({ recording }: { recording: MeetingRecording }) {
   const { user } = useAuth()
   const { manifest, recoveries, busy, saving, recoverRetained } = useRecorder()
-  if (recording.created_by !== user?.id || recording.status !== "FAILED" || recording.chunks_received <= 0
+  if (recording.capture_source_type === "upload" || recording.created_by !== user?.id || recording.status !== "FAILED" || recording.chunks_received <= 0
       || [manifest, ...recoveries].some(local => local?.id === recording.id)) return null
 
   const recover = async () => {

@@ -324,6 +324,39 @@ class MemoryOutbox {
   async remove() { this.removed = true }
 }
 const { RecordingUploader, RetryableRecordingUploadError } = load("recording-outbox")
+
+test("video upload resumes the same file and session after losing the final response", async () => {
+  const outboxModule = load("recording-outbox")
+  const { createVideoUploader } = load("recording-video-upload", {
+    require: name => { assert.equal(name, "./recording-outbox"); return outboxModule },
+  })
+  const file = new Blob([new Uint8Array(4 * 1024 * 1024), "last bytes"])
+  const chunks = []
+  const progress = []
+  let registrations = 0
+  let finalizations = 0
+  const uploader = createVideoUploader(file, "owner", { title: "Uploaded video", capture_source_type: "upload" }, async (path, init) => {
+    const base = `/meeting-recordings/${uploader.id}`
+    if (path === `${base}/session`) {
+      registrations++
+      return Response.json({ id: uploader.id })
+    }
+    if (path === `${base}/complete`) {
+      assert.equal(JSON.parse(init.body).chunks, 2)
+      if (++finalizations === 1) throw new Error("Connection lost")
+      return Response.json({ id: uploader.id, status: "READY" })
+    }
+    const index = Number(path.replace(`${base}/chunks/`, ""))
+    chunks.push([index, init.body.size])
+    return Response.json({ index, size_bytes: init.body.size, sha256: init.headers["X-Chunk-SHA256"] })
+  }, value => progress.push(value))
+  await assert.rejects(uploader.complete(), outboxModule.RetryableRecordingUploadError)
+  assert.equal((await uploader.complete()).id, uploader.id)
+  assert.equal(registrations, 1)
+  assert.equal(finalizations, 2)
+  assert.deepEqual(chunks, [[0, 4 * 1024 * 1024], [1, 10]])
+  assert.equal(progress.at(-1), 1)
+})
 function receipt(index, options) { return Response.json({ index, sha256: options.headers["X-Chunk-SHA256"], size_bytes: options.body.size }) }
 test("a lost session registration response preserves local data and retries the same ID after reload", async () => {
   const outbox = new MemoryOutbox()

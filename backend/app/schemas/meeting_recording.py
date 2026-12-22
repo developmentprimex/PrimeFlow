@@ -12,7 +12,7 @@ class RecordingCreate(BaseModel):
     occurrence_date: date | None = None
     note_page_id: UUID | None = None
     project_id: UUID | None = None
-    capture_source_type: Literal["monitor", "window", "browser", "unknown", "microphone"]
+    capture_source_type: Literal["monitor", "window", "browser", "unknown", "microphone", "upload"]
     mime_type: Literal["video/webm", "video/mp4", "audio/webm", "audio/mp4"]
     has_microphone_audio: bool = False
     has_system_audio: bool = False
@@ -25,6 +25,8 @@ class RecordingCreate(BaseModel):
             raise ValueError("Recording format does not match the capture source")
         if audio_only and (not self.has_microphone_audio or self.has_system_audio):
             raise ValueError("Audio-only recordings require microphone audio")
+        if self.capture_source_type == "upload" and (self.has_microphone_audio or self.has_system_audio):
+            raise ValueError("Audio tracks for uploaded videos are detected by the server")
         return self
 
     @field_validator("title")

@@ -119,7 +119,7 @@ class LocalMeetingStorage:
             return self._finalize(key, chunks, mime, ffmpeg, ffprobe, max_duration)
 
     def _finalize(self, key: str, chunks, mime: str, ffmpeg: str, ffprobe: str, max_duration: int) -> dict:
-        """Reassemble fragments from ONE MediaRecorder, then remux and probe.
+        """Assemble byte ranges of one uploaded file or one MediaRecorder, then remux and probe.
 
         Individual timeslices are not independently playable files. Never use
         FFmpeg's concat demuxer on them or concatenate independent recordings.

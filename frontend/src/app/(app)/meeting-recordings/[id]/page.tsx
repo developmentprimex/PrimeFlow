@@ -120,9 +120,9 @@ export default function RecordingDetailPage() {
       <RecordingMeetingLink key={`${row.id}:${row.meeting_id}:${row.occurrence_date}`} recording={row} onLinked={setRow} />
       {row.is_partial && <p role="alert" className="text-sm text-amber-700 dark:text-amber-300">Pjesë e rikuperuar nga një regjistrim i ndërprerë. Fundi i takimit mund të mungojë.</p>}
       <div className="flex flex-wrap items-center gap-3">
-        <p className="text-sm">{recordingKindLabel(row.mime_type)} · {recordingTime(row.duration_seconds)} · {recordingSize(row.size_bytes)} · {row.mime_type}{!audioOnly && row.video_width && row.video_height ? ` · ${row.video_width} × ${row.video_height}` : ""}</p>
+        <p className="text-sm">{recordingKindLabel(row.mime_type, false, row.capture_source_type)} · {recordingTime(row.duration_seconds)} · {recordingSize(row.size_bytes)} · {row.mime_type}{!audioOnly && row.video_width && row.video_height ? ` · ${row.video_width} × ${row.video_height}` : ""}</p>
         <RecoverRetainedButton recording={row} />
-        {row.status === "READY" && <Button asChild className="shadow-sm">
+        {row.status === "READY" && (row.capture_source_type !== "upload" || row.has_system_audio) && <Button asChild className="shadow-sm">
           <a href="#recording-tasks"><ListTodo aria-hidden="true" />Shiko detyrat</a>
         </Button>}
       </div>

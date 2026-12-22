@@ -59,7 +59,7 @@ function MeetingRecordings({ recordings, english }: {
       </Link>
       <div className="ml-[22px] text-xs text-muted-foreground">
         <span className="whitespace-nowrap">
-          {dmy(recording.occurrence_date)} · {recordingKindLabel(recording.mime_type, english)} · <time title={t("Ora e nisjes")} dateTime={recording.recording_started_at}>{time}</time>
+          {dmy(recording.occurrence_date)} · {recordingKindLabel(recording.mime_type, english, recording.capture_source_type)} · <time title={t("Ora e nisjes")} dateTime={recording.recording_started_at}>{time}</time>
         </span>
         {recording.status !== "READY" && <div>{t(RECORDING_STATUS[recording.status] ?? recording.status)}</div>}
       </div>

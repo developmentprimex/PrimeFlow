@@ -21,7 +21,7 @@ export type RecordingAction = { id: string; segment_index: number; title: string
 type Segment = { index: number; start_seconds: number; duration_seconds: number; text: string; corrected_text?: string | null }
 type CitationTime = { start: number | null; end: number | null; approximate: boolean }
 type Timing = { status: string; completed?: number; total?: number; error?: string | null; results?: Record<string, CitationTime> }
-type Analysis = { timing_configured?: boolean; timing?: Timing | null; transcript_review?: { status: string; completed: number } | null; configured: boolean; can_manage: boolean; can_start_analysis: boolean; analysis: null | { status: string; language: string; total_segments: number; segments_done: number; summary: string | null; error_message: string | null; decisions: string[] }; segments: Segment[]; actions: RecordingAction[]; meeting_id?: string | null }
+type Analysis = { timing_configured?: boolean; timing?: Timing | null; transcript_review?: { status: string; completed: number } | null; configured: boolean; can_manage: boolean; can_start_analysis: boolean; no_audio?: boolean; analysis: null | { status: string; language: string; total_segments: number; segments_done: number; summary: string | null; error_message: string | null; decisions: string[] }; segments: Segment[]; actions: RecordingAction[]; meeting_id?: string | null }
 export type RecordingPerson = { id: string; full_name: string; department_id: string | null; role?: "ADMIN" | "MANAGER" | "STAFF" }
 export type RecordingDepartment = { id: string; name: string }
 const STATUS: Record<string, string> = { QUEUED: "Në pritje të përpunimit", TRANSCRIBING: "Duke transkriptuar", SUMMARIZING: "Duke përgatitur përmbledhjen dhe propozimet", READY: "Përpunimi përfundoi", FAILED: "Përpunimi dështoi" }
@@ -190,7 +190,8 @@ export function RecordingAnalysisPanel({ recordingId, onSeek }: { recordingId: s
     {!data && !error && <p role="status">Duke ngarkuar…</p>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {data && <>
-      {!data.configured && <p role="alert" className="text-sm text-amber-700 dark:text-amber-300">Shërbimi AI nuk është konfiguruar. Administratori duhet të vendosë OPENAI_API_KEY në server dhe të nisë worker-in e përpunimit.</p>}
+      {data.no_audio && <p className="text-sm text-muted-foreground">Videoja nuk ka pistë audio për transkriptim.</p>}
+      {!data.no_audio && !data.configured && <p role="alert" className="text-sm text-amber-700 dark:text-amber-300">Shërbimi AI nuk është konfiguruar. Administratori duhet të vendosë OPENAI_API_KEY në server dhe të nisë worker-in e përpunimit.</p>}
       {data.analysis && <div role="status" className="space-y-2">
         <p>{reviewProcessing ? "Transkriptimi fillestar përfundoi" : STATUS[data.analysis.status]} · {data.analysis.segments_done}/{data.analysis.total_segments} pjesë</p>
         {processing && <progress className="w-full" max={data.analysis.total_segments} value={data.analysis.segments_done} aria-label="Progresi i transkriptimit" />}

@@ -53,6 +53,10 @@ def available():
     return bool(settings.RECORDING_ANALYSIS_ENABLED and settings.OPENAI_API_KEY)
 
 
+def uploaded_video_has_no_audio(recording):
+    return getattr(recording, 'capture_source_type', None) == 'upload' and not recording.has_system_audio
+
+
 @router.get('/{recording_id}/analysis')
 async def get_analysis(recording_id: uuid.UUID, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     row = await load_recording(db, recording_id, user)
@@ -66,7 +70,9 @@ async def get_analysis(recording_id: uuid.UUID, db: AsyncSession = Depends(get_d
     if job:
         audit(db, user, row, 'recording_analysis_viewed')
         await db.commit()
-    return {'configured': available(), 'can_manage': row.created_by == user.id, 'can_start_analysis': True,
+    no_audio = row.status == 'READY' and uploaded_video_has_no_audio(row)
+    return {'configured': available(), 'can_manage': row.created_by == user.id, 'can_start_analysis': not no_audio,
+        'no_audio': no_audio,
         'timing_configured': bool(settings.RECORDING_TIMING_ENABLED and settings.RECORDING_TIMING_PYTHON),
         'timing': job.timing if job else None,
         'transcript_review': {'status': review['status'], 'completed': review.get('completed', 0)} if review else None,
@@ -94,6 +100,8 @@ async def queue_recording_analysis(db, user, row, payload: AnalysisStart):
     """Queue or reuse the analysis while the caller holds the recording lock."""
     if row.status != 'READY':
         raise HTTPException(409, 'Regjistrimi ende nuk është ruajtur.')
+    if uploaded_video_has_no_audio(row):
+        raise HTTPException(422, 'Videoja nuk ka pistë audio për transkriptim.')
     if not available():
         raise HTTPException(503, 'Transkriptimi kërkon konfigurimin e OPENAI_API_KEY në server.')
     job = await db.get(Analysis, row.id)

@@ -23,6 +23,7 @@ export default function MeetingRecordingsPage() {
   const [rows, setRows] = React.useState<MeetingRecording[]>([])
   const [error, setError] = React.useState("")
   const [offset, setOffset] = React.useState(0)
+  const [savedUploadId, setSavedUploadId] = React.useState<string | null>(null)
   const [loading, setLoading] = React.useState(true)
   const [deletingId, setDeletingId] = React.useState<string | null>(null)
   const [editingId, setEditingId] = React.useState<string | null>(null)
@@ -80,10 +81,10 @@ export default function MeetingRecordingsPage() {
   React.useEffect(() => {
     const timer = window.setTimeout(() => { void load() }, 0)
     return () => window.clearTimeout(timer)
-  }, [load, savedId, saving])
+  }, [load, savedId, saving, savedUploadId])
   return <div className="w-full space-y-6">
     <h1 className="text-2xl font-semibold">Regjistrimet e takimeve</h1>
-    <RecorderPanel />
+    <RecorderPanel onUploadSaved={setSavedUploadId} />
     <Card><CardHeader className="flex flex-row items-center justify-between"><CardTitle>Historiku i regjistrimeve</CardTitle><Button variant="outline" disabled={loading} onClick={() => void load()}>Rifresko</Button></CardHeader>
       <CardContent className="space-y-4">
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -98,7 +99,7 @@ export default function MeetingRecordingsPage() {
               {projectsError && <p role="alert" className="text-sm text-destructive">{projectsError}</p>}
               <div className="flex gap-2"><Button size="sm" type="submit" disabled={savingTitle || !editTitle.trim()}>{savingTitle ? "Duke ruajtur…" : "Ruaj"}</Button><Button size="sm" type="button" variant="outline" disabled={savingTitle} onClick={() => setEditingId(null)}>Anulo</Button></div>
               {titleError && <p role="alert" className="text-sm text-destructive">{titleError}</p>}
-            </form> : <Link className="font-medium underline" href={`/meeting-recordings/${row.id}`}>{row.title}</Link>}<p className="text-xs text-muted-foreground">{recordingKindLabel(row.mime_type)}</p>{row.project_id && <p className="text-muted-foreground">Projekti: <Link className="underline" href={`/projects/${row.project_id}`}>{row.project_title || row.project_id}</Link></p>}</td>
+            </form> : <Link className="font-medium underline" href={`/meeting-recordings/${row.id}`}>{row.title}</Link>}<p className="text-xs text-muted-foreground">{recordingKindLabel(row.mime_type, false, row.capture_source_type)}</p>{row.project_id && <p className="text-muted-foreground">Projekti: <Link className="underline" href={`/projects/${row.project_id}`}>{row.project_title || row.project_id}</Link></p>}</td>
             {editingLinkId === row.id ? <HistoryLinkCells recording={row}
               onCancel={() => setEditingLinkId(null)} onLinked={updated => {
                 setRows(current => current.map(item => item.id === updated.id ? updated : item))
@@ -148,7 +149,14 @@ export default function MeetingRecordingsPage() {
                   <Button type="button" size="icon-sm" variant="ghost" title="Braktis sesionin" aria-label={`Braktis sesionin · ${row.title}`}
                     disabled={saving} onClick={async () => {
                       if (!window.confirm("Braktis këtë sesion të papërfunduar? Mos e përdorni për një regjistrim aktiv në një pajisje tjetër.")) return
-                      await discard(row.id)
+                      if (row.capture_source_type === "upload") {
+                        try {
+                          await recordingJson(await apiFetch(`/meeting-recordings/${row.id}/fail`, { method: "POST" }))
+                        } catch (e) {
+                          setError(e instanceof Error ? e.message : String(e))
+                          return
+                        }
+                      } else await discard(row.id)
                       await load()
                     }}><CircleX aria-hidden="true" /></Button>}
               </div>

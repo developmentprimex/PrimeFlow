@@ -24,7 +24,8 @@ export function isAudioRecording(mime: string | null | undefined): boolean {
   return mime?.startsWith("audio/") ?? false
 }
 
-export function recordingKindLabel(mime: string | null | undefined, english = false): string {
+export function recordingKindLabel(mime: string | null | undefined, english = false, source?: string): string {
+  if (source === "upload") return english ? "Uploaded video" : "Video e ngarkuar"
   if (!mime) return english ? "Recording" : "Regjistrimi"
   return isAudioRecording(mime) ? "Audio" : english ? "Screen" : "Ekran"
 }

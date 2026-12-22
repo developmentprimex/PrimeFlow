@@ -141,7 +141,7 @@ export function LinkRecordingDialog({ meetingId, meetingTitle, occurrence, engli
                     </span>
                     {linked && <span className="block break-words text-xs">{recording.meeting_title} · {dmy(recording.occurrence_date)}</span>}
                     <span className="block break-words text-xs text-muted-foreground">
-                      {recordingKindLabel(recording.mime_type, english)}
+                      {recordingKindLabel(recording.mime_type, english, recording.capture_source_type)}
                       {recording.duration_seconds != null && ` · ${recordingTime(recording.duration_seconds)}`}
                       {recording.recorded_by_name && ` · ${recording.recorded_by_name}`}
                     </span>

@@ -1,9 +1,10 @@
 import { test, expect, type Page } from "@playwright/test"
+import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import ts from "typescript"
 
-const fixture = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../tmp/recorder-fixture.json"), "utf8"))
+const fixture = JSON.parse(fs.readFileSync(process.env.RECORDINGS_TEST_FIXTURE_FILE || path.resolve(__dirname, "../../../tmp/recorder-fixture.json"), "utf8"))
 const source = (name: string) => ts.transpileModule(fs.readFileSync(path.resolve(__dirname, `../../src/lib/${name}.ts`), "utf8"), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
   .replace(/^export /gm, "")
 
@@ -75,6 +76,48 @@ test("external session summary reviews transcript answers before saving", async 
   expect(note.answer).toBe("Waiting for the list.")
   await page.getByRole("button", { name: "Save Answer" }).click()
   await expect.poll(() => note.answer).toContain("will send the list on Friday")
+})
+
+test("video upload from meeting details preselects its meeting and session", async ({ page }) => {
+  await login(page)
+  const day = "2025-12-08"
+  const meeting = { id: fixture.meeting_id, title: "FRG review", meeting_type: "external" }
+  await page.route(`**/api/meeting-notes/meetings/${meeting.id}`, route => route.fulfill({ json: {
+    meeting, today: day, kind: "EXTERNAL", note_page_id: null, note_pages: [],
+    sessions: [{ date: day, status: "held", recordings: [] }],
+  } }))
+  await page.route(`**/api/meeting-notes/meetings/${meeting.id}/session-summary?*`, route => route.fulfill({ json: {
+    status: "NONE", configured: true, has_transcript: false, recordings: [], result: null,
+  } }))
+  await page.goto(`/meetings/${meeting.id}?date=${day}`)
+  await page.getByRole("link", { name: "Upload video" }).click()
+  await expect(page.getByLabel("Skedari i videos (MP4 ose WebM)")).toBeVisible()
+  await expect(page.getByLabel("Titulli", { exact: true })).toHaveValue("FRG review")
+  await expect(page.getByLabel("Data e seancës")).toHaveValue(day)
+})
+
+test("an existing WebM uploads to history and uses the recording player and analysis panel", async ({ page }) => {
+  const video = execFileSync(process.env.MEETING_RECORDINGS_FFMPEG || "ffmpeg", ["-nostdin", "-v", "error",
+    "-f", "lavfi", "-i", "color=size=160x90:rate=10", "-f", "lavfi", "-i", "sine=frequency=440",
+    "-t", "1.2", "-c:v", "libvpx", "-c:a", "libopus", "-f", "webm", "pipe:1"])
+  await login(page)
+  await page.getByRole("button", { name: "Ngarko video", exact: true }).click()
+  await page.getByLabel("Skedari i videos (MP4 ose WebM)").setInputFiles({ name: "Takimi nga skedari.webm", mimeType: "video/webm", buffer: video })
+  await expect(page.getByLabel("Titulli", { exact: true })).toHaveValue("Takimi nga skedari")
+  const submit = page.getByRole("button", { name: "Fillo ngarkimin" })
+  await expect(submit).toBeDisabled()
+  await page.getByLabel("Kam autorizim për ta ngarkuar dhe ndarë këtë video në PrimeFlow.").check()
+  await submit.click()
+  await expect(page.getByText("Videoja u ruajt.", { exact: false })).toBeVisible()
+  await expect(page.getByRole("row").filter({ hasText: "Takimi nga skedari" })).toContainText("Video e ngarkuar")
+  await page.getByRole("link", { name: "Hap regjistrimin", exact: true }).click()
+  await expect(page.getByText("Takimi nga skedari", { exact: true })).toBeVisible()
+  await page.getByRole("button", { name: "Shfaq videon", exact: true }).click()
+  await expect.poll(() => page.locator("video").evaluate((element: HTMLVideoElement) => element.duration)).toBeGreaterThan(0)
+  await expect(page.getByRole("button", { name: "Transkripto dhe përmblidh" })).toBeVisible()
+  const download = await page.request.get((await page.getByRole("link", { name: "Shkarko regjistrimin" }).getAttribute("href"))!)
+  expect(download.status()).toBe(200)
+  expect(download.headers()["content-type"]).toContain("video/webm")
 })
 
 test("screen capture continues with slow uploads and yields playable video after manual stop", async ({ page, request, context }) => {

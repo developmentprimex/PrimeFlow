@@ -37,6 +37,7 @@ def prepare_database(*, full_schema=False):
     from app.models.meeting import Meeting, MeetingParticipant
     from app.models.meeting_client import MeetingClient
     from app.models.meeting_note import MeetingNote, MeetingNoteAttachment, MeetingNoteChange, MeetingNotePage
+    from app.models.meeting_occurrence_status import MeetingOccurrenceStatus
     from app.models.audit_log import AuditLog
     from app.models.enums import UserRole
     from app.auth.security import create_access_token
@@ -62,6 +63,7 @@ def prepare_database(*, full_schema=False):
             connection.execute(sa.text("CREATE TABLE projects (id UUID PRIMARY KEY, title VARCHAR(200), is_template BOOLEAN NOT NULL DEFAULT false)"))
             Meeting.__table__.create(connection)
             MeetingParticipant.__table__.create(connection)
+            MeetingOccurrenceStatus.__table__.create(connection)
             AuditLog.__table__.create(connection)
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     config.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))

@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from recording_test_support import configure_test_environment, prepare_database
 
 configure_test_environment()
-fixture_path = Path(__file__).resolve().parents[2] / "tmp/recorder-fixture.json"
+fixture_path = Path(os.environ.get("RECORDINGS_TEST_FIXTURE_FILE") or Path(__file__).resolve().parents[2] / "tmp/recorder-fixture.json")
 if "--prepare" in sys.argv:
     fixture_path.write_text(json.dumps(prepare_database(full_schema=True)), encoding="utf-8")
     print("Isolated recorder browser fixture prepared")

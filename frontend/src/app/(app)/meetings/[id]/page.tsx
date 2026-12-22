@@ -8,7 +8,7 @@ import * as React from "react"
 import Link from "next/link"
 import { recordingKindLabel } from "@/lib/recording-types"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
-import { ChevronDown, ChevronLeft, ChevronRight, ImagePlus, Mic } from "lucide-react"
+import { ChevronDown, ChevronLeft, ChevronRight, ImagePlus, Mic, Upload } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/lib/auth"
 import {
@@ -398,7 +398,7 @@ function MeetingDetailPage() {
               <Link href={recordingHref(recording.id)} className="flex-col items-start gap-0.5">
                 <span className="w-full truncate font-medium">{recording.title}</span>
                 <span className="text-xs text-muted-foreground">
-                  {dmy(date)} · {recordingKindLabel(recording.mime_type, english)}
+                  {dmy(date)} · {recordingKindLabel(recording.mime_type, english, recording.capture_source_type)}
                   {recording.duration_seconds !== null ? ` · ${clock(recording.duration_seconds)}` : ""}
                 </span>
               </Link>
@@ -408,6 +408,9 @@ function MeetingDetailPage() {
       </DropdownMenu>
       {(english || !currentSession?.recordings.length) && <Button asChild size="sm" variant={currentSession?.recordings.length ? "outline" : "default"}>
         <Link href={`/meeting-recordings?meeting_id=${id}${session ? `&date=${session}` : ""}`}><Mic aria-hidden="true" />{t("Nis regjistrimin")}</Link>
+      </Button>}
+      {session && session <= detail.today && currentSession?.status !== "canceled" && <Button asChild size="sm" variant="outline">
+        <Link href={`/meeting-recordings?upload=1&meeting_id=${id}&date=${session}`}><Upload aria-hidden="true" />{english ? "Upload video" : "Ngarko video"}</Link>
       </Button>}
       {canceled.length > 0 && <span className="text-xs text-muted-foreground">{t("Seancat e anuluara: shënimet e hapura kalojnë vetë te seanca e radhës.")}</span>}
     </div>

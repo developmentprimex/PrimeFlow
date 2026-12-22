@@ -29,15 +29,18 @@ async def summary_inputs(db, meeting, day, session):
         .where(MeetingNote.meeting_id == meeting.id, MeetingNote.occurrence_date == day)
         .order_by(MeetingNote.position, MeetingNote.id))).all()
     rows = (await db.execute(select(MeetingRecording.id, MeetingRecording.title,
-        MeetingRecording.status, MeetingRecording.is_partial, RecordingAnalysis.status,
-        RecordingAnalysis.created_at, RecordingAnalysis.language)
+        MeetingRecording.status.label("media_status"), MeetingRecording.is_partial,
+        RecordingAnalysis.status.label("analysis_status"), RecordingAnalysis.created_at, RecordingAnalysis.language,
+        MeetingRecording.capture_source_type, MeetingRecording.has_system_audio)
         .outerjoin(RecordingAnalysis, RecordingAnalysis.recording_id == MeetingRecording.id)
         .where(MeetingRecording.meeting_id == meeting.id, MeetingRecording.deleted_at.is_(None),
                recording_session_date_sql() == day)
         .order_by(MeetingRecording.recording_started_at, MeetingRecording.id))).all()
-    recordings = [{"id": str(r[0]), "title": r[1], "media_status": r[2], "partial": r[3],
-                   "analysis_status": r[4], "analysis_created_at": r[5].isoformat() if r[5] else None,
-                   "analysis_language": r[6]} for r in rows]
+    recordings = [{"id": str(r.id), "title": r.title, "media_status": r.media_status, "partial": r.is_partial,
+                   "analysis_status": r.analysis_status, "analysis_created_at": r.created_at.isoformat() if r.created_at else None,
+                   "analysis_language": r.language,
+                   "no_audio": r.media_status == "READY" and r.capture_source_type == "upload" and not r.has_system_audio}
+                  for r in rows]
     return {
         "version": SUMMARY_VERSION, "title": meeting.title, "date": day.isoformat(),
         "page_id": str(page_id) if page_id else None,
@@ -49,7 +52,7 @@ async def summary_inputs(db, meeting, day, session):
 def fingerprint(source):
     # Retry settings are UI metadata; they do not change transcript evidence or older fingerprints.
     inputs = {**source, "recordings": [
-        {key: value for key, value in recording.items() if key != "analysis_language"}
+        {key: value for key, value in recording.items() if key not in ("analysis_language", "no_audio")}
         for recording in source["recordings"]
     ]}
     return hashlib.sha256(json.dumps(inputs, sort_keys=True, ensure_ascii=False).encode()).hexdigest()

@@ -318,6 +318,11 @@ async def upload_chunk(recording_id: uuid.UUID, request: Request, index: int = P
 async def complete_recording(recording_id: uuid.UUID, payload: RecordingComplete,
                              db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     row = await load_recording(db, recording_id, user, write=True)
+    if row.capture_source_type == "upload":
+        if payload.partial:
+            raise HTTPException(422, "Videoja e ngarkuar duhet të ruhet e plotë.")
+        if row.status == "FAILED":
+            raise HTTPException(409, row.error_message or "Ngarkimi i videos është mbyllur.")
     if payload.recover_retained and (not payload.partial or row.status not in {"FAILED", "READY"}):
         raise HTTPException(409, "Only failed recordings can be recovered from retained server fragments")
     if payload.chunks != row.chunks_received:
@@ -339,13 +344,18 @@ async def complete_recording(recording_id: uuid.UUID, payload: RecordingComplete
         raise HTTPException(409, str(exc))
     except StorageError:
         row.status = "FAILED"
-        row.error_message = "Media validation failed. Retained server chunks can be finalized again."
+        row.error_message = ("Videoja nuk kaloi verifikimin. Kontrollo skedarin MP4 ose WebM."
+                             if row.capture_source_type == "upload"
+                             else "Media validation failed. Retained server chunks can be finalized again.")
         audit(db, user, row, "recording_validation_failed")
         await db.commit()
         raise HTTPException(422, row.error_message)
     for key in ("duration_seconds", "size_bytes", "video_width", "video_height", "mime_type"):
         setattr(row, key, result[key])
-    if not result["has_audio"]:
+    if row.capture_source_type == "upload":
+        # For file uploads this flag describes embedded audio, with no microphone attribution.
+        row.has_system_audio = result["has_audio"]
+    elif not result["has_audio"]:
         row.has_microphone_audio = row.has_system_audio = False
     # Audio-source attribution is a browser declaration, not a forensic claim.
     row.status, row.error_message = "READY", None
@@ -365,7 +375,9 @@ async def fail_recording(recording_id: uuid.UUID, db: AsyncSession = Depends(get
     row = await load_recording(db, recording_id, user, write=True)
     if row.status == "READY":
         raise HTTPException(409, "A saved recording cannot be abandoned")
-    row.status, row.error_message = "FAILED", "Capture interrupted or abandoned; never confirmed as saved."
+    row.status = "FAILED"
+    row.error_message = ("Ngarkimi i videos u braktis." if row.capture_source_type == "upload"
+                         else "Capture interrupted or abandoned; never confirmed as saved.")
     details = {"reason": payload.reason} if payload else {}
     audit(db, user, row, "recording_abandoned", **details)
     await db.commit()

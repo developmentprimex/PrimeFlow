@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { ChevronDown, Mic, MicOff, Monitor, Pause, Play, Square, Video } from "lucide-react"
+import { ChevronDown, Mic, MicOff, Monitor, Pause, Play, Square, Upload, Video } from "lucide-react"
 import { useAuth } from "@/lib/auth"
 import type { Department, Meeting, Project } from "@/lib/types"
 import { dmy, isoDate, type MeetingOverviewRow } from "@/lib/meeting-notes"
@@ -17,11 +17,14 @@ import { Label } from "@/components/ui/label"
 import { Command, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { useRecorder } from "./recorder-provider"
 import { RecordingSessionFields, useRecordingSession } from "./session-fields"
+import { VideoUploadControls } from "./video-upload-controls"
 
-export function RecorderPanel() {
+export function RecorderPanel({ onUploadSaved }: { onUploadSaved: (id: string) => void }) {
   const recorder = useRecorder()
   const { apiFetch } = useAuth()
   const [customTitle, setCustomTitle] = React.useState<string | null>(null)
+  const [uploadTitle, setUploadTitle] = React.useState("")
+  const [upload, setUpload] = React.useState(false)
   const [now, setNow] = React.useState(() => new Date())
   const today = isoDate(now)
   const [todayRows, setTodayRows] = React.useState<MeetingOverviewRow[]>([])
@@ -37,7 +40,7 @@ export function RecorderPanel() {
   const session = useRecordingSession(meetingId, sessionDay)
   const [meetings, setMeetings] = React.useState<Meeting[]>([])
   const selectedMeeting = session.detail?.meeting ?? meetings.find(item => item.id === meetingId)
-  const title = customTitle ?? selectedMeeting?.title.slice(0, 200) ?? "Regjistrim i ri"
+  const title = customTitle ?? selectedMeeting?.title.slice(0, 200) ?? (upload && uploadTitle ? uploadTitle : "Regjistrim i ri")
   const [meetingError, setMeetingError] = React.useState("")
   const [meetingSearch, setMeetingSearch] = React.useState("")
   const [meetingOpen, setMeetingOpen] = React.useState(false)
@@ -58,6 +61,8 @@ export function RecorderPanel() {
   const [isIPhone, setIsIPhone] = React.useState(false)
   const [screenAvailable, setScreenAvailable] = React.useState(true)
   const [consent, setConsent] = React.useState(true)
+  const [uploadConsent, setUploadConsent] = React.useState(false)
+  const [uploadActive, setUploadActive] = React.useState(false)
   React.useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     const timer = window.setTimeout(() => {
@@ -69,6 +74,7 @@ export function RecorderPanel() {
       if (params.get("project_id")) setProjectId(params.get("project_id")!)
       if (params.get("meeting_id")) setMeetingId(params.get("meeting_id")!)
       if (params.get("date")) setSessionDay(params.get("date")!)
+      if (params.get("upload") === "1") setUpload(true)
       if (!params.get("meeting_id") && params.get("title")) setCustomTitle(params.get("title")!.slice(0, 200))
     }, 0)
     void navigator.mediaDevices?.enumerateDevices().then(all => setDevices(all.filter(d => d.kind === "audioinput"))).catch(() => {})
@@ -112,7 +118,8 @@ export function RecorderPanel() {
   const active = ["recording", "paused", "stopping"].includes(recorder.state)
   const audioCapture = recorder.info.source === "microphone"
   const microphoneOn = recorder.inputs.microphone === "on"
-  const locked = active || recorder.busy || recorder.saving || recorder.state === "selecting" || !!recorder.manifest
+  const captureLocked = active || recorder.busy || recorder.saving || recorder.state === "selecting" || !!recorder.manifest
+  const locked = captureLocked || uploadActive
   const percent = recorder.manifest?.bytes ? Math.floor(recorder.manifest.uploadedBytes / recorder.manifest.bytes * 100) : 0
   const normalizeSearch = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase().trim()
   const searchTerms = normalizeSearch(meetingSearch).split(/\s+/).filter(Boolean)
@@ -151,7 +158,15 @@ export function RecorderPanel() {
     meetingTriggerRef.current?.focus()
   }
   return <Card>
-    <CardHeader><CardTitle className="flex items-center gap-2"><Video className="size-5" /> Regjistrim i ri</CardTitle></CardHeader>
+    <CardHeader>
+      <CardTitle className="flex items-center gap-2"><Video className="size-5" aria-hidden="true" /> Regjistrim i ri</CardTitle>
+      <div role="group" aria-label="Burimi i regjistrimit" className="flex flex-wrap gap-2">
+        <Button type="button" variant={upload ? "outline" : "default"} aria-pressed={!upload}
+          disabled={uploadActive} onClick={() => setUpload(false)}><Video aria-hidden="true" />Regjistro në PrimeFlow</Button>
+        <Button type="button" variant={upload ? "default" : "outline"} aria-pressed={upload}
+          disabled={captureLocked || recorder.state === "prepared"} onClick={() => setUpload(true)}><Upload aria-hidden="true" />Ngarko video</Button>
+      </div>
+    </CardHeader>
     <CardContent className="space-y-4">
       <div className="grid gap-4 md:grid-cols-2">
         <div className="space-y-2"><Label htmlFor="recording-title">Titulli</Label><Input id="recording-title" maxLength={200} value={title} disabled={locked} onChange={e => setCustomTitle(e.target.value)} /></div>
@@ -184,15 +199,16 @@ export function RecorderPanel() {
             </div>}
           </div>
           {meetingError && <p role="alert" className="text-sm text-destructive">{meetingError}</p>}</div>
-        {meetingId && <RecordingSessionFields session={session} idPrefix="recording-session" disabled={locked} setDay={setSessionDay} />}
+        {meetingId && <RecordingSessionFields session={session} idPrefix="recording-session" disabled={locked} setDay={setSessionDay} allowOtherDate={upload} />}
         {pastSession && session.ready && <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={confirmedSession === sessionKey} disabled={locked}
             onChange={event => setConfirmedSession(event.target.checked ? sessionKey : "")} />
-          Konfirmoj lidhjen e regjistrimit të sotëm me seancën e {dmy(session.day)}.
+          {upload ? "Konfirmoj lidhjen e videos me seancën e" : "Konfirmoj lidhjen e regjistrimit të sotëm me seancën e"} {dmy(session.day)}.
         </label>}
         <div className="space-y-2"><Label htmlFor="recording-project">Projekti (opsional)</Label><select id="recording-project" className="h-9 w-full rounded-md border bg-background px-3 text-sm" value={projectId} disabled={locked} onChange={e => setProjectId(e.target.value)}>
           <option value="">Pa projekt të lidhur</option><RecordingProjectOptions projects={projects} departments={departments} />
         </select>{projectError && <p role="alert" className="text-sm text-destructive">{projectError}</p>}</div>
+        {!upload && <>
         {!isIPhone && <div className="space-y-2"><Label htmlFor="recording-mode">Lloji i regjistrimit</Label><select id="recording-mode" className="h-9 w-full rounded-md border bg-background px-3 text-sm" disabled={locked || recorder.state === "prepared"} value={mode} onChange={e => {
           const next = e.target.value === "audio" ? "audio" : "screen"
           setMode(next)
@@ -211,11 +227,22 @@ export function RecorderPanel() {
           {mode === "screen" && <option value="none">Pa mikrofon — nuk regjistron zërin nga mikrofoni</option>}
           {devices.filter(d => d.deviceId && d.deviceId !== "default").map((d, i) => <option key={d.deviceId} value={d.deviceId}>{d.label || `Mikrofoni ${i + 1}`} — regjistron zërin nga kjo pajisje</option>)}
         </select></div>
+        </>}
       </div>
       <details className="text-sm">
         <summary className="w-fit cursor-pointer text-muted-foreground">Përshkrimi (opsional)</summary>
         <div className="mt-2"><Label htmlFor="recording-description" className="sr-only">Përshkrimi (opsional)</Label><Input id="recording-description" maxLength={2000} value={description} disabled={locked} onChange={e => setDescription(e.target.value)} /></div>
       </details>
+      {upload ? <>
+        <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={uploadConsent} disabled={locked} onChange={e => setUploadConsent(e.target.checked)} />
+          <span>Kam autorizim për ta ngarkuar dhe ndarë këtë video në PrimeFlow.</span>
+        </label>
+        <VideoUploadControls fields={{ title: title.trim(), description: description.trim() || null,
+          meeting_id: meetingId || null, project_id: projectId || null, ...session.registration }}
+          canUpload={uploadConsent && !locked && validSession && !!title.trim()}
+          onChoose={setUploadTitle}
+          onActiveChange={setUploadActive} onSaved={onUploadSaved} />
+      </> : <>
       <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={consent} disabled={locked} onChange={e => setConsent(e.target.checked)} />
         <span>Konfirmoj se kam njoftuar pjesëmarrësit dhe kam autorizim për regjistrimin.</span>
       </label>
@@ -283,6 +310,7 @@ export function RecorderPanel() {
         <Button size="sm" variant="ghost" disabled={recorder.saving || active} onClick={() => { if (window.confirm("Hiq fragmentet lokale dhe braktis sesionin?")) void recorder.discard(m.id) }}>Braktis</Button>
       </div>)}
       {(active || recorder.state === "prepared" || recorder.manifest) && <p className="text-xs text-muted-foreground">Mos e rifreskoni ose mbyllni këtë skedë deri në ruajtjen e regjistrimit.</p>}
+      </>}
     </CardContent>
   </Card>
 }

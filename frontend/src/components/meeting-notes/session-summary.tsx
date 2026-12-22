@@ -27,7 +27,7 @@ type Summary = {
   has_transcript: boolean
   partial: boolean
   transcript_failed?: boolean
-  recordings: { id: string; title: string; media_status: string; analysis_status: string | null; analysis_language?: string | null }[]
+  recordings: { id: string; title: string; media_status: string; analysis_status: string | null; analysis_language?: string | null; no_audio?: boolean }[]
   result: SummaryResult | null
   result_sq?: SummaryResult | null
   result_version?: string | null
@@ -183,7 +183,7 @@ export function SessionSummaryPanel({ summary, meetingId, day, notes, recordingH
   const answers = summaryPoints(findings, item => item.status === "ANSWERED" && !item.remaining ? item.answer : null, seen)
   const discussion = open.length || answers.length ? [] : summaryPoints(findings, item => item.answer || item.discussion || item.topic, seen)
   const title = shqip ? "Përmbledhja e seancës" : "Session Summary"
-  const readyMedia = data?.recordings.filter(recording => recording.media_status === "READY") ?? []
+  const readyMedia = data?.recordings.filter(recording => recording.media_status === "READY" && !recording.no_audio) ?? []
   const generateLabel = data?.status === "WAIT_TRANSCRIPT" ? (shqip ? "Duke transkriptuar…" : "Transcribing…")
     : data?.status === "QUEUED" ? (shqip ? "Në radhë…" : "Queued…")
     : busy || polling ? (shqip ? "Duke përgatitur…" : "Generating…")
@@ -233,7 +233,8 @@ export function SessionSummaryPanel({ summary, meetingId, day, notes, recordingH
     </p>}
     {data?.recordings.filter(recording => recording.media_status === "READY" && recording.analysis_status !== "READY")
       .map(recording => <p key={recording.id}><Link href={recordingHref(recording.id)} className="underline">
-        {recording.title} · {shqip ? "Hap regjistrimin për transkriptimin ose ecurinë" : "Open recording to transcribe or check progress"}
+        {recording.title} · {recording.no_audio ? (shqip ? "Video pa audio" : "Video without audio")
+          : (shqip ? "Hap regjistrimin për transkriptimin ose ecurinë" : "Open recording to transcribe or check progress")}
       </Link></p>)}
     {data?.partial && data.has_transcript && <p role="status" className="text-muted-foreground">
       {shqip ? "Përmbledhja përdor transkriptin e disponueshëm. Mund të mungojnë pjesë të audios."

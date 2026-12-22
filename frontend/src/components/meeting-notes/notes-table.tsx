@@ -136,7 +136,7 @@ export function SourceCell({ note, users, english, recordingHref }: {
 }) {
   if (note.source === "RECORDING") {
     const content = <>
-      <span className="inline-flex items-center gap-1 text-xs font-bold"><Mic className="size-3.5" aria-hidden="true" />{recordingKindLabel(note.recording_mime_type, english)}</span>
+      <span className="inline-flex items-center gap-1 text-xs font-bold"><Mic className="size-3.5" aria-hidden="true" />{recordingKindLabel(note.recording_mime_type, english, note.recording_capture_source_type ?? undefined)}</span>
       {note.recording_seconds != null && <span className="text-xs underline">▶ {clock(note.recording_seconds)}</span>}
     </>
     if (!note.recording_id) return <span className="flex flex-col gap-0.5 text-violet-800">{content}</span>

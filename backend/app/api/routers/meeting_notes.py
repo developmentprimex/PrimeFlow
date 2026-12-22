@@ -86,6 +86,7 @@ class MeetingNoteOut(BaseModel):
     source: str
     recording_id: uuid.UUID | None = None
     recording_mime_type: str | None = None
+    recording_capture_source_type: str | None = None
     recording_action_id: uuid.UUID | None = None
     recording_seconds: float | None = None
     assignee_user_id: uuid.UUID | None = None
@@ -276,7 +277,8 @@ async def _task_map(db: AsyncSession, ga_note_ids: list[uuid.UUID]) -> dict[uuid
     }
 
 
-def _note_out(note: MeetingNote, tasks: dict, recording_mime_type: str | None = None) -> MeetingNoteOut:
+def _note_out(note: MeetingNote, tasks: dict, recording_mime_type: str | None = None,
+              recording_capture_source_type: str | None = None) -> MeetingNoteOut:
     task_status, task_ids = tasks.get(note.ga_note_id, (None, [])) if note.ga_note_id else (None, [])
     return MeetingNoteOut(
         id=note.id,
@@ -289,6 +291,7 @@ def _note_out(note: MeetingNote, tasks: dict, recording_mime_type: str | None = 
         source=note.source,
         recording_id=note.recording_id,
         recording_mime_type=recording_mime_type,
+        recording_capture_source_type=recording_capture_source_type,
         recording_action_id=note.recording_action_id,
         recording_seconds=note.recording_seconds,
         assignee_user_id=note.assignee_user_id,
@@ -317,11 +320,11 @@ async def _notes_out(db: AsyncSession, notes: list[MeetingNote], tasks: dict | N
     ids = {note.recording_id for note in notes if note.recording_id}
     recording_formats = {}
     if ids:
-        rows = await db.execute(select(MeetingRecording.id, MeetingRecording.mime_type).where(
+        rows = await db.execute(select(MeetingRecording.id, MeetingRecording.mime_type, MeetingRecording.capture_source_type).where(
             MeetingRecording.id.in_(ids), MeetingRecording.deleted_at.is_(None),
         ))
-        recording_formats = dict(rows.all())
-    return [_note_out(note, tasks, recording_formats.get(note.recording_id)) for note in notes]
+        recording_formats = {id: (mime, source) for id, mime, source in rows}
+    return [_note_out(note, tasks, *recording_formats.get(note.recording_id, ())) for note in notes]
 
 
 def _is_open(note: MeetingNote, tasks: dict) -> bool:
@@ -516,14 +519,14 @@ async def meetings_overview(db: AsyncSession = Depends(get_db), user=Depends(get
         recordings = await db.execute(
             select(MeetingRecording.meeting_id, MeetingRecording.id, MeetingRecording.title,
                    MeetingRecording.mime_type, MeetingRecording.status, session_date,
-                   MeetingRecording.recording_started_at)
+                   MeetingRecording.recording_started_at, MeetingRecording.capture_source_type)
             .where(MeetingRecording.meeting_id.in_(ids), MeetingRecording.deleted_at.is_(None))
             .order_by(session_date.desc(), MeetingRecording.recording_started_at.desc(), MeetingRecording.id)
         )
-        for meeting_id, recording_id, title, mime_type, status, day, started_at in recordings:
+        for meeting_id, recording_id, title, mime_type, status, day, started_at, source in recordings:
             recordings_by_meeting[meeting_id].append({
                 "id": recording_id, "title": title, "mime_type": mime_type, "status": status,
-                "occurrence_date": day, "recording_started_at": started_at,
+                "occurrence_date": day, "recording_started_at": started_at, "capture_source_type": source,
             })
     out = []
     for meeting in meetings:
@@ -706,7 +709,8 @@ async def meeting_detail(meeting_id: uuid.UUID, db: AsyncSession = Depends(get_d
         if day is None:
             continue
         days.add(day)
-        rec_by_day[day].append({"id": rec.id, "title": rec.title, "status": rec.status, "duration_seconds": rec.duration_seconds, "mime_type": rec.mime_type})
+        rec_by_day[day].append({"id": rec.id, "title": rec.title, "status": rec.status, "duration_seconds": rec.duration_seconds,
+                                "mime_type": rec.mime_type, "capture_source_type": rec.capture_source_type})
     session_pages = {}
     if _meeting_kind(meeting) == "EXTERNAL":
         session_pages = dict((await db.execute(select(MeetingSessionSummary.occurrence_date, MeetingSessionSummary.note_page_id)
@@ -1518,7 +1522,8 @@ async def client_history(
             )
         )).scalars().all():
             day = recording_session_date(rec)
-            session(rec.meeting_id, day)["recordings"].append({"id": rec.id, "duration_seconds": rec.duration_seconds, "mime_type": rec.mime_type})
+            session(rec.meeting_id, day)["recordings"].append({"id": rec.id, "duration_seconds": rec.duration_seconds,
+                                                               "mime_type": rec.mime_type, "capture_source_type": rec.capture_source_type})
     rows = sorted(sessions.values(), key=lambda s: (s["date"], s["meeting"]["title"]), reverse=True)
     return {
         "project": {"id": project.id, "title": getattr(project, "title", None) or getattr(project, "name", None)},

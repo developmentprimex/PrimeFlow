@@ -99,7 +99,7 @@ export class RecordingUploader {
   private running?: Promise<void>
   private registered = false
   error: string | null = null
-  constructor(readonly id: string, private outbox: RecordingOutbox, private apiFetch: RecordingApiFetch,
+  constructor(readonly id: string, private outbox: Pick<RecordingOutbox, "get" | "next" | "acknowledge" | "remove">, private apiFetch: RecordingApiFetch,
               private change: () => void, private sleep = (ms: number) => new Promise(r => setTimeout(r, ms))) {}
   pump(): Promise<void> {
     if (this.running) return this.running
@@ -156,7 +156,7 @@ export class RecordingUploader {
       throw new RetryableRecordingUploadError("Regjistrimi ruhet lokalisht. Serveri nuk e ka konfirmuar ende sesionin.")
     }
     // A meeting can be canceled while an offline capture waits to upload.
-    if (response.status === 422 && registration.meeting_id) {
+    if (response.status === 422 && registration.meeting_id && registration.capture_source_type !== "upload") {
       return this.register({ ...registration, meeting_id: null, occurrence_date: undefined, note_page_id: undefined })
     }
     const session = await recordingJson(response)
