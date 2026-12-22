@@ -519,7 +519,7 @@ test("a staff member can approve a 1H reason once from the report inbox", async 
     const filters = new URL(route.request().url()).searchParams
     const previous = { ...item, id: "previous", meeting_date: "2026-11-28",
       reference: "Projekt i mëparshëm", suggested_task_title: "Projekt i mëparshëm", task_id: null }
-    const rows = [saved ? { ...item, task_id: taskId } : item, previous].filter(row =>
+    const rows = [{ ...item, task_id: saved ? taskId : null }, previous].filter(row =>
       (!filters.has("day") || filters.get("day") === row.meeting_date)
       && (filters.get("status") === "all" || (filters.get("status") === "saved" ? row.task_id : !row.task_id)))
     return route.fulfill({ json: { items: rows, has_more: false, recordings: [] } })

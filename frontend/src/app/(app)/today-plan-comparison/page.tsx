@@ -71,7 +71,11 @@ const scheduleLabels = { type: "Task Type", slot: "1H slot", period: "AM/PM" } a
 const scheduleFields = ["slot", "period", "type"] as const
 const scheduleFallbacks = { type: "Pa lloj", slot: "Pa slot", period: "Pa periudhë" }
 const changeLineClass = "-mx-3 border-t px-3 py-1 first:border-t-0 first:pt-0 last:pb-0"
-const changeFilterOptions = [...Object.values(dateFields), ...Object.values(scheduleLabels), "Assignee", ...Object.values(changeLabels)]
+const assigneeLabel = "Assignee"
+const valueChangeLabels = [...Object.values(dateFields), ...Object.values(scheduleLabels), assigneeLabel] as const
+const changeFilterOptions = [...valueChangeLabels, ...Object.values(changeLabels)]
+
+type ValueChange = { label: (typeof valueChangeLabels)[number]; before: string; after: string }
 
 function AssigneeInitials({ names, fallback }: { names: string[]; fallback: string }) {
   return names.length ? names.map((name, index) => (
@@ -101,7 +105,7 @@ function describeChange(row: Change, compareNames: (a: string, b: string) => num
   })
   const status = row.kind === "added" || row.kind === "missing" || row.kind === "absent" ? changeLabels[row.kind] : null
   if (!status && !userChanged && !changedFields.length && !dateChanges.length) return null
-  const valueRows = [
+  const valueRows: ValueChange[] = [
     ...dateChanges,
     ...(["period", "slot", "type"] as const).filter((field) => changedFields.includes(field)).map((field) => ({
       label: scheduleLabels[field],
@@ -109,7 +113,7 @@ function describeChange(row: Change, compareNames: (a: string, b: string) => num
       after: after[field] || scheduleFallbacks[field],
     })),
   ]
-  if (userChanged) valueRows.push({ label: "Assignee", before: "", after: "" })
+  if (userChanged) valueRows.push({ label: assigneeLabel, before: "", after: "" })
   return { row, before, after, beforeAssignees, afterAssignees, userChanged, valueRows, status }
 }
 
