@@ -55,6 +55,13 @@ from app.schemas.task import (
 from app.schemas.plan_note import PxJavPlanningBrief
 from pydantic import BaseModel, Field
 from app.services.audit import add_audit_log
+from app.services.email_task_completion import (
+    email_completion_entries,
+    has_email_heading,
+    is_email_task,
+    record_email_completion,
+    require_email_completion_comment,
+)
 from app.services.task_pause import pause_starts_today, pause_until_on_day, update_pause_periods, validate_pause_explanation
 from app.services.notifications import add_notification, notification_task_preview, publish_notification
 from app.services.ko_task_assignee_sync import ensure_ko_user_is_task_assignee
@@ -977,6 +984,7 @@ def _task_to_out(
             task.title,
             is_system_task=(task.system_template_origin_id is not None or task.system_task_slot_id is not None),
         ),
+        is_email_task=not (task.system_template_origin_id or task.system_task_slot_id) and has_email_heading(task.title),
         description=task.description,
         internal_notes=task.internal_notes,
         skill_category=task.skill_category,
@@ -1947,6 +1955,15 @@ async def get_task(
         status_override = question_status_overrides[task.id]
 
     dto = _task_to_out(task, dto_assignees or [], status_override=status_override)
+    dto.is_email_task = await is_email_task(db, task)
+    if task.status == TaskStatus.DONE:
+        entry = (await email_completion_entries(db, [task.id])).get(task.id)
+        if entry:
+            from app.schemas.task import EmailCompletionComment
+
+            if entry["actor_id"] is not None:
+                entry["author"] = await db.scalar(select(User.full_name).where(User.id == entry["actor_id"]))
+            dto.email_completion_comment = EmailCompletionComment.model_validate(entry)
     if reporting_choices.shared_assignees(task, assignee_map.get(task.id, [])):
         choices = await reporting_choices.personal_choices(
             db, [task.id], current_effective_slot_date(), user_id=user.id, marker_day=current_effective_marker_date(),
@@ -2012,7 +2029,11 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
     short_week = payload.weekly_planner_short_week
     short_interval = payload.weekly_planner_short_interval
 
-    async def finish_creation(notifications=()):
+    async def finish_creation(notifications=(), created_tasks=()):
+        for created_task in created_tasks:
+            if created_task.status == TaskStatus.DONE and await is_email_task(db, created_task):
+                comment = require_email_completion_comment(payload.email_completion_comment)
+                record_email_completion(db, created_task, user, comment)
         if short_week is not None and payload.plan_note_origin_id is not None:
             from app.services.weekly_planner_short_plan import include_created_px_jav_tasks
 
@@ -2511,7 +2532,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
             await record_initial_marker_comments(db, created_tasks, actor_email=user.email)
             if before_commit is not None:
                 before_commit(created_tasks[0])
-            await finish_creation(created_notifications)
+            await finish_creation(created_notifications, created_tasks)
 
             first = created_tasks[0]
             await db.refresh(first)
@@ -2641,7 +2662,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
                     await record_initial_marker_comments(db, created_tasks, actor_email=user.email)
                     if before_commit is not None:
                         before_commit(created_tasks[0])
-                    await finish_creation(created_notifications)
+                    await finish_creation(created_notifications, created_tasks)
 
                     first = created_tasks[0]
                     await db.refresh(first)
@@ -2750,7 +2771,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
         await record_initial_marker_comments(db, created_tasks, actor_email=user.email)
         if before_commit is not None:
             before_commit(created_tasks[0])
-        await finish_creation(created_notifications)
+        await finish_creation(created_notifications, created_tasks)
 
         first = created_tasks[0]
         await db.refresh(first)
@@ -2855,7 +2876,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
         await record_initial_marker_comments(db, created_tasks, actor_email=user.email)
         if before_commit is not None:
             before_commit(created_tasks[0])
-        await finish_creation(created_notifications)
+        await finish_creation(created_notifications, created_tasks)
 
         # Return the first created task; clients typically refetch lists.
         first = created_tasks[0]
@@ -3026,7 +3047,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
     await record_initial_marker_comments(db, [task], actor_email=user.email)
     if before_commit is not None:
         before_commit(task)
-    await finish_creation(created_notifications)
+    await finish_creation(created_notifications, [task])
 
     await db.refresh(task)
     assignee_map = await _assignees_for_tasks(db, [task.id])
@@ -3309,17 +3330,25 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
     old_start_day = _as_local_date(task.start_date)
     old_due_day = _as_local_date(task.due_date)
 
+    email_completion = None
+    closing_requested = payload.status == TaskStatus.DONE or question_status_requested == TaskStatus.DONE
+    if closing_requested and before["status"] != TaskStatus.DONE and await is_email_task(
+        db, task, previous_title=payload.title
+    ):
+        email_completion = require_email_completion_comment(payload.email_completion_comment)
+
     if question_status_requested is not None:
         if question_status_requested == TaskStatus.DONE:
-            await _require_rlz_completion_comment(
-                db,
-                task=task,
-                user=user,
-                actor_is_assignee=True,
-                override_reason=payload.completion_override_reason,
-                from_admin_tasks=from_admin_tasks,
-                subject_id=report_subject_id,
-            )
+            if email_completion is None:
+                await _require_rlz_completion_comment(
+                    db,
+                    task=task,
+                    user=user,
+                    actor_is_assignee=True,
+                    override_reason=payload.completion_override_reason,
+                    from_admin_tasks=from_admin_tasks,
+                    subject_id=report_subject_id,
+                )
         question_status_override = await _set_question_task_user_completion(
             db,
             task=task,
@@ -3542,6 +3571,7 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
     if (
         payload.status == TaskStatus.DONE
         and current_status_raw != TaskStatus.DONE.value
+        and email_completion is None
         and _requires_rlz_completion_comment(task)
     ):
         completion_override_used = await _require_rlz_completion_comment(
@@ -4104,6 +4134,12 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
         )
         if pause_today:
             await reporting_choices.clear_marker_for_pause(db, task, user, pause_day, owner_id=report_subject_id)
+
+    if before["status"] != TaskStatus.DONE and task.status == TaskStatus.DONE:
+        if email_completion is None and await is_email_task(db, task, previous_title=before["title"]):
+            email_completion = require_email_completion_comment(payload.email_completion_comment)
+        if email_completion is not None:
+            record_email_completion(db, task, user, email_completion)
 
     after = {
         "title": task.title,

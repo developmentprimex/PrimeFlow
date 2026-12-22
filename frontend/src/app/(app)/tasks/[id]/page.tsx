@@ -694,6 +694,15 @@ export default function TaskDetailsPage() {
                 )}
               </div>
 
+              {task.email_completion_comment && <section aria-label="Komenti i mbylljes" className="space-y-1">
+                <h2 className="text-sm font-semibold">Komenti i mbylljes</h2>
+                <p className="whitespace-pre-wrap break-words text-sm">{task.email_completion_comment.comment}</p>
+                <p className="text-xs text-muted-foreground">
+                  {[task.email_completion_comment.author, new Date(task.email_completion_comment.created_at).toLocaleString("sq-AL")]
+                    .filter(Boolean).join(" · ")}
+                </p>
+              </section>}
+
               {!!task.mira_updates?.length && <section aria-label="Komente nga Mira">
                 <h2 className="text-sm font-semibold">Komente nga Mira</h2>
                 <MiraTaskUpdates updates={task.mira_updates} showDate />

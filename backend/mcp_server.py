@@ -2032,6 +2032,7 @@ async def create_task(
     is_deadline_important: bool | None = None,
     is_1h_report: bool | None = None,
     one_h_report_slot: str | None = None,
+    email_completion_comment: str | None = None,
 ) -> Any:
     """
     Create a Primeflow task.
@@ -2042,6 +2043,7 @@ async def create_task(
     - "1H" means set is_1h_report=true, not "due in one hour".
     - one_h_report_slot, when known, must be one of 10:00, 11:00, 11:50, 14:20, 16:00.
     - due_date should be an ISO datetime string.
+    - If creating an email task as DONE, require the user's explanation of what the email contained and why it is closed.
     """
     if len(title.strip()) < 2:
         raise ValueError("title must contain at least 2 characters")
@@ -2081,6 +2083,7 @@ async def create_task(
             "department_id": resolved_department,
             "assigned_to": resolved_assignees[0] if resolved_assignees else None,
             "assignees": resolved_assignees or None,
+            "email_completion_comment": email_completion_comment,
             "start_date": start_date,
             "due_date": due_date,
             "priority": normalized_priority,
@@ -2141,8 +2144,14 @@ async def update_task(
     internal_notes: str | None = None,
     is_deadline_important: bool | None = None,
     claude_note: str | None = None,
+    email_completion_comment: str | None = None,
 ) -> Any:
-    """Update selected fields on a Primeflow task. Claude uses claude_note to add a visible note below the symbol comment, without sending title. Use add_task_step for checklist items."""
+    """Update selected fields on a Primeflow task.
+
+    To close an email task, ask the user what the email contained and why it is being closed.
+    Pass their explanation as email_completion_comment. Claude uses claude_note for a visible
+    note below the symbol comment. Use add_task_step for checklist items.
+    """
     resolved_assignees = list(assignee_ids or [])
     resolved_assignee = await _resolve_user_id(assignee_name or assigned_to)
     if resolved_assignee and resolved_assignee not in resolved_assignees:
@@ -2150,6 +2159,7 @@ async def update_task(
     payload = {
         "title": title,
         "claude_note": claude_note,
+        "email_completion_comment": email_completion_comment,
         "description": description,
         "status": status,
         "priority": priority,

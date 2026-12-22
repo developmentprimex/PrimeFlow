@@ -523,18 +523,21 @@ async def item_done(payload: ItemDoneIn, db: AsyncSession = Depends(get_db), use
     if prefix == svc.PREFIX_TASK:
         from app.api.routers.tasks import TaskCommentUpdate, update_task_in_session, update_task_user_comment_in_session
         from app.schemas.task import TaskUpdate
+        from app.services.email_task_completion import is_email_task
 
         task = await _load_task(db, _task_uuid(raw))
         if not svc.task_is_open(task):
             return {"item_id": payload.item_id, "result": "already_done", "status": "DONE"}
         relation = await _relation(db, task, user)
         if relation == "owner":
-            if payload.comment and payload.comment.strip():
+            update = TaskUpdate(status=TaskStatus.DONE)
+            if await is_email_task(db, task):
+                update.email_completion_comment = payload.comment
+            elif payload.comment and payload.comment.strip():
                 # Same transaction as the status change: the comment is committed only if closing succeeds.
                 await update_task_user_comment_in_session(
                     task.id, TaskCommentUpdate(comment=payload.comment.strip()), db, user, append=True
                 )
-            update = TaskUpdate(status=TaskStatus.DONE)
             update.completion_override_reason = payload.override_reason
             await update_task_in_session(
                 task.id, update, db, user,

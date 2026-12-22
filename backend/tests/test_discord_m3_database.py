@@ -77,6 +77,45 @@ class M3DatabaseTests(unittest.IsolatedAsyncioTestCase):
         async with self.sessions() as db:
             return await api.open_question(uuid.UUID(job['id']), actor or self.actor, db)
 
+    async def test_email_completion_is_atomic_and_requires_a_new_comment_after_reopening(self):
+        from app.api.routers.tasks import get_task, update_task_in_session
+        from app.models.enums import UserRole
+        from app.schemas.task import TaskUpdate
+        from app.services.email_task_completion import email_completion_entries
+
+        async with self.sessions() as db:
+            task = await db.get(Task, self.task_id)
+            task.title = 'EM INFO PX: 08:00 OFERTË'
+            user = await db.get(User, self.uid)
+            user.role = UserRole.ADMIN
+            await db.commit()
+
+        async with self.sessions() as db:
+            user = await db.get(User, self.uid)
+            with self.assertRaises(HTTPException) as rejected:
+                await update_task_in_session(self.task_id, TaskUpdate(
+                    status='DONE', title='OFERTË', completion_override_reason='Administrative approval',
+                    email_completion_comment='Reklamë.',
+                ), db, user)
+            self.assertEqual(rejected.exception.detail['code'], 'EMAIL_TASK_COMPLETION_COMMENT_REQUIRED')
+            await db.rollback()
+
+        comment = 'Dërguesi ofroi reklama SEO. Ishte ofertë e pakërkuar dhe nuk kërkonte përgjigje.'
+        async with self.sessions() as db:
+            task = await db.get(Task, self.task_id)
+            self.assertEqual(task.status, 'TODO')
+            self.assertFalse(await email_completion_entries(db, [self.task_id]))
+            user = await db.get(User, self.uid)
+            await update_task_in_session(self.task_id, TaskUpdate(status='DONE', email_completion_comment=comment), db, user)
+            details = await get_task(self.task_id, db, user)
+            self.assertEqual(details.status, 'DONE')
+            self.assertEqual(details.email_completion_comment.comment, comment)
+            self.assertEqual(details.email_completion_comment.author, user.full_name)
+            await update_task_in_session(self.task_id, TaskUpdate(status='TODO'), db, user)
+            with self.assertRaises(HTTPException) as rejected:
+                await update_task_in_session(self.task_id, TaskUpdate(status='DONE'), db, user)
+            self.assertEqual(rejected.exception.detail['code'], 'EMAIL_TASK_COMPLETION_COMMENT_REQUIRED')
+
     async def reply(self, job, action, actor=None, **fields):
         async with self.sessions() as db:
             return await api.answer(uuid.UUID(job['id']), api.Answer(**(actor or self.actor).model_dump(),

@@ -2,6 +2,7 @@
 
 import { TaskAttachments } from "@/components/task-attachments"
 import { EmailTaskMarker } from "@/components/note-email-preview"
+import { hasEmailTaskHeading } from "@/lib/task-title-rules"
 
 import { departmentRank, OTHER_DEPARTMENT_RANK } from "@/lib/department-name"
 import { NextWorkdayTaskFeedback } from "@/components/next-workday-task-feedback"
@@ -855,6 +856,7 @@ type GaIcloudSyncPairing = GaIcloudSyncConnection & {
 
 function taskRequiresRlzCompletionComment(task: Task) {
   if (task.system_template_origin_id) return true
+  if (task.is_email_task || hasEmailTaskHeading(task.title)) return false
   if (task.ga_note_origin_id || task.plan_note_origin_id) return false
   return !Boolean(task.is_bllok || task.is_1h_report || task.is_r1 || task.is_personal)
 }

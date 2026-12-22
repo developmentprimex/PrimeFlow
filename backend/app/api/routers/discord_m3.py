@@ -560,7 +560,7 @@ async def answer(question_id: uuid.UUID, value: Answer, db: AsyncSession = Depen
     elif value.action in {'done', 'progress'}:
         from app.api.routers.tasks import update_task_in_session
         from app.schemas.task import TaskUpdate
-        updates = {'status': 'DONE', 'progress_percentage': 100} if value.action == 'done' else {
+        updates = {'status': 'DONE', 'progress_percentage': 100, 'email_completion_comment': value.comment} if value.action == 'done' else {
             'status': 'IN_PROGRESS', 'progress_percentage': value.progress}
         async def recheck(task):
             await task_owned(db, user.id, q.task_id)

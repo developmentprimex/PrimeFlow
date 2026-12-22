@@ -325,6 +325,13 @@ export interface MiraTaskUpdate {
 }
 
 export interface Task {
+  is_email_task?: boolean
+  email_completion_comment?: {
+    comment: string
+    actor_id: string | null
+    author: string | null
+    created_at: string
+  } | null
   mira_updates?: MiraTaskUpdate[]
   pause_until?: string | null
   pause_periods?: import("./task-pause").TaskPausePeriod[]

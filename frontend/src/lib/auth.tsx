@@ -5,6 +5,7 @@ import { toast } from "sonner"
 import { useTaskPostponement } from "@/components/task-postponement-dialog"
 import { withPostponementExplanation } from "@/lib/task-postponement"
 import { useTaskPauseExplanation, withPauseExplanation } from "@/components/task-pause-explanation"
+import { useEmailTaskCompletion, withEmailTaskCompletion } from "@/components/email-task-completion-dialog"
 import { useTaskReportingChoice } from "@/components/task-reporting-choice-dialog"
 import { withTaskReportingChoice } from "@/lib/task-reporting-choice"
 
@@ -292,6 +293,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const userId = user?.id ?? null
   const { requestExplanation, postponementDialog } = useTaskPostponement(userId)
   const { requestPauseExplanation, pauseDialog } = useTaskPauseExplanation(userId)
+  const { requestEmailCompletion, emailCompletionDialog } = useEmailTaskCompletion(userId)
   const { requestChoiceExplanation, requestSlotReminder, reportingChoiceDialog } = useTaskReportingChoice(userId)
 
   React.useEffect(() => {
@@ -702,10 +704,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const canShareRequest = method === "GET" && init.body == null && init.signal == null
       if (!canShareRequest) {
         return withTaskReportingChoice(path, init, (request, noteActualRequest) => withPauseExplanation(
-          path, request, updated => withPostponementExplanation(path, updated, finalRequest => {
-            noteActualRequest(finalRequest)
-            return executeRequest(finalRequest)
-          }, requestExplanation), requestPauseExplanation,
+          path, request, updated => withPostponementExplanation(path, updated, finalRequest => withEmailTaskCompletion(
+            path, finalRequest, completionRequest => {
+              noteActualRequest(completionRequest)
+              return executeRequest(completionRequest)
+            }, requestEmailCompletion,
+          ), requestExplanation), requestPauseExplanation,
         ), requestChoiceExplanation, requestSlotReminder)
       }
 
@@ -743,7 +747,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [requestExplanation, requestChoiceExplanation, requestSlotReminder, requestPauseExplanation]
+    [requestExplanation, requestChoiceExplanation, requestSlotReminder, requestPauseExplanation, requestEmailCompletion]
   )
 
   const prefetchApiFetch = React.useCallback(
@@ -802,6 +806,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       {children}
       {postponementDialog}
       {pauseDialog}
+      {emailCompletionDialog}
       {reportingChoiceDialog}
       {activeMeetingAlarm ? (
         <div

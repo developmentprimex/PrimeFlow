@@ -134,6 +134,7 @@ class GaNoteTaskAssigneeStateUpdate(BaseModel):
 
 
 class GaNoteTaskBundleUpdate(TaskPostponementExplanations):
+    email_completion_comment: str | None = Field(default=None, max_length=2000)
     """Atomic update for a GA note and its independent assignee copies."""
 
     reporting_choice_confirmations: dict[str, dict[str, str]] = Field(default_factory=dict, exclude=True)

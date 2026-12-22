@@ -3,7 +3,7 @@
 import { TaskAttachments } from "@/components/task-attachments"
 import { DepartmentUserFilter } from "@/components/department-user-filter"
 
-import { taskRowHasEightAmIndicator } from "@/lib/task-title-rules"
+import { hasEmailTaskHeading, taskRowHasEightAmIndicator } from "@/lib/task-title-rules"
 import { TaskReportSlotField } from "@/components/task-report-slot-field"
 import { DailyProjectCoverageNotices } from "@/components/daily-project-coverage-notices"
 import * as React from "react"
@@ -118,6 +118,7 @@ const PHASE_LABELS: Record<string, string> = {
 function taskRequiresRlzCompletionComment(task?: Task | null) {
   if (!task) return false
   if (task.system_template_origin_id) return true
+  if (task.is_email_task || hasEmailTaskHeading(task.title)) return false
   if (task.ga_note_origin_id || task.plan_note_origin_id) return false
   return !Boolean(task.is_bllok || task.is_1h_report || task.is_r1 || task.is_personal)
 }

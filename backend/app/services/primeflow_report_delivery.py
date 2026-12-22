@@ -617,7 +617,7 @@ async def generate_fresh(
     title_overrides, description_overrides = report_text_overrides(
         snapshot, interval_start=slot_start, interval_end=window_end,
     )
-    return build_report_document(
+    document = build_report_document(
         data,
         day,
         slot,
@@ -633,6 +633,26 @@ async def generate_fresh(
         morning_follow_up_task_ids=frozen_ids,
         slot_activity_task_ids=activity_ids,
     )
+    from app.services.email_task_completion import email_completion_report_comments
+
+    completed = {}
+    for section in document.sections:
+        for employee in section.employees:
+            for task in employee.tasks:
+                if task.status != "DONE":
+                    continue
+                try:
+                    task_id = uuid.UUID(task.task_id)
+                except ValueError:
+                    continue
+                completed.setdefault(task_id, []).append(task)
+    if completed:
+        async with SessionLocal() as db:
+            comments = await email_completion_report_comments(db, list(completed))
+        for task_id, comment in comments.items():
+            for task in completed[task_id]:
+                task.email_completion_comment = comment
+    return document
 
 
 async def render_ga_recipient_email_html(

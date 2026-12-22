@@ -159,6 +159,7 @@ class PlanNoteTaskAssigneeStateUpdate(BaseModel):
 
 
 class PlanNoteTaskBundleUpdate(TaskPostponementExplanations):
+    email_completion_comment: str | None = Field(default=None, max_length=2000)
     reporting_choice_confirmations: dict[str, dict[str, str]] = Field(default_factory=dict, exclude=True)
     content: str | None = None
     description: str | None = None

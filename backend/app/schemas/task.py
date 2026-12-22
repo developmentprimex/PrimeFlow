@@ -19,6 +19,13 @@ class TaskAssigneeOut(BaseModel):
     full_name: str | None = None
 
 
+class EmailCompletionComment(BaseModel):
+    comment: str
+    actor_id: uuid.UUID | None
+    author: str | None = None
+    created_at: datetime
+
+
 class MiraTaskUpdate(BaseModel):
     id: str
     date: date
@@ -86,6 +93,8 @@ class TaskOut(BaseModel):
     fast_task_order: int | None = None
     is_active: bool
     user_comment: str | None = None
+    is_email_task: bool = False
+    email_completion_comment: EmailCompletionComment | None = None
     mira_updates: list[MiraTaskUpdate] = Field(default_factory=list)
     alignment_user_ids: list[uuid.UUID] | None = None
     created_at: datetime
@@ -169,6 +178,7 @@ class TaskCreate(BaseModel):
     fast_task_order: int | None = Field(default=None, ge=1)
     alignment_user_ids: list[uuid.UUID] | None = None
     completion_override_reason: str | None = Field(default=None, max_length=2000, exclude=True)
+    email_completion_comment: str | None = Field(default=None, max_length=2000, exclude=True)
 
 
 class TaskRemoveFromDayRequest(BaseModel):
@@ -219,3 +229,4 @@ class TaskUpdate(BaseModel):
     fast_task_order: int | None = Field(default=None, ge=1)
     alignment_user_ids: list[uuid.UUID] | None = None
     completion_override_reason: str | None = Field(default=None, max_length=2000, exclude=True)
+    email_completion_comment: str | None = Field(default=None, max_length=2000, exclude=True)

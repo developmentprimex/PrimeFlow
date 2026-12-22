@@ -412,6 +412,7 @@ def _done_am_task_rows(
     report_day: date,
     timezone: ZoneInfo,
     department_codes: dict[Any, str] | None = None,
+    completion_comments: dict[Any, str] | None = None,
 ) -> list[list[str]]:
     done_am: list[tuple[Task, datetime]] = []
     for task in tasks:
@@ -441,6 +442,7 @@ def _done_am_task_rows(
             _m3_am_pm_label(task),
             _m3_task_type_label(task),
             report_claude_title(task, _display_title(task.title, marked=True)),
+            *([completion_comments.get(task.id, "-")] if completion_comments else []),
         ]
         for index, (task, _completed_at) in enumerate(done_am, start=1)
     ]
@@ -1523,6 +1525,14 @@ async def build_after_break_report_sections(db: AsyncSession, report_day: date) 
         db, unfinished_priority_rows, tasks, report_day, names, assignee_ids_by_task,
         include_morning_progress=True,
     )
+    from app.services.email_task_completion import email_completion_report_comments
+
+    completion_comments = await email_completion_report_comments(
+        db, [task.id for task in tasks
+             if task.status == TaskStatus.DONE and (completed := _as_timezone(task.completed_at, cutoff_timezone))
+             and completed.date() == report_day and completed.hour < 12],
+    )
+    done_am_columns = [*DONE_AM_COLUMNS, ("KOMENT", 36)] if completion_comments else DONE_AM_COLUMNS
     done_am_rows = _done_am_task_rows(
         tasks,
         names,
@@ -1530,6 +1540,7 @@ async def build_after_break_report_sections(db: AsyncSession, report_day: date) 
         report_day,
         cutoff_timezone,
         department_codes,
+        completion_comments,
     )
     entry_dates = await _waiting_client_entry_dates(db, tasks)
     waiting_client_rows = _waiting_client_task_rows(
@@ -1602,7 +1613,7 @@ async def build_after_break_report_sections(db: AsyncSession, report_day: date) 
         {
             "title": SECTION_TITLES[5],
             "body": _normalize_section(
-                _ascii_table(DONE_AM_TABLE_LABEL, DONE_AM_COLUMNS, done_am_rows)
+                _ascii_table(DONE_AM_TABLE_LABEL, done_am_columns, done_am_rows)
             ),
         },
         {

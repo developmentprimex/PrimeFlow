@@ -144,9 +144,14 @@ class ReportTask(BaseModel):
     strike_count: int | None = None
     slot_strike_count: int | None = None
     follow_up_comment: str = ""
+    email_completion_comment: str = ""
     due_date: date | None = None
     planned_slot: str | None = None
     from_claude: bool = False
+
+    @property
+    def report_comment(self) -> str:
+        return "\n".join(filter(None, (self.follow_up_comment, self.email_completion_comment)))
 
     @property
     def planned_slot_label(self) -> str:
@@ -1099,7 +1104,7 @@ def render_plain_text(document: ReportDocument) -> str:
                 title = " ".join(filter(None, (slot_label, task.one_h_marker, heading, *details, task.description)))
                 lines.append(" | ".join((str(number), employee, task.department,
                     task.due_date_label(document.report_date), " ".join(title.splitlines()), task.marker,
-                    " / ".join(task.follow_up_comment.splitlines()) or "—")))
+                    " / ".join(task.report_comment.splitlines()) or "—")))
             blocks.append("\n".join(lines))
             continue
         for employee in section.employees:
@@ -1113,6 +1118,8 @@ def render_plain_text(document: ReportDocument) -> str:
                 lines.extend(detail_lines)
                 if task.description:
                     lines.append(task.description)
+                if task.email_completion_comment:
+                    lines.append(f"KOMENT: {task.email_completion_comment}")
                 if task.strike_count is not None:
                     lines.append(strike_count_label(task.strike_count, document))
         blocks.append("\n".join(lines))
@@ -1255,7 +1262,7 @@ def render_html(
                 due_date_cell = ""
                 follow_up_cells = ""
                 if follow_up:
-                    comment = html.escape(task.follow_up_comment or "—").replace("\n", "<br>")
+                    comment = html.escape(task.report_comment or "—").replace("\n", "<br>")
                     due_today = task.due_date == document.report_date and not task.is_paused
                     date_fill = f' bgcolor="{background}"' if task.is_paused else (
                         f' bgcolor="{MORNING_TASK_DUE_TODAY_BACKGROUND}"' if due_today else ""
@@ -1570,6 +1577,8 @@ def render_html(
                     detail_html += detail_row(
                         marked_html(task.description, task.marked_description)
                     )
+                if task.email_completion_comment:
+                    detail_html += detail_row(f"<strong>KOMENT</strong> {html.escape(task.email_completion_comment)}")
                 detail_html += strike_badge(task)
                 body_chunks.append(
                     task_card(
@@ -1891,7 +1900,7 @@ def render_docx(document: ReportDocument) -> bytes:
                 for cell in (number_cell, who, department, title, status):
                     shade(cell, background)
                 status.text = task.marker
-                comment.text = task.follow_up_comment or "—"
+                comment.text = task.report_comment or "—"
                 heading, details = task.display_title()
                 if task.one_h_marker:
                     title.paragraphs[0].add_run(f"{task.one_h_marker} ").font.color.rgb = RGBColor.from_string("DC2626")
@@ -1939,6 +1948,8 @@ def render_docx(document: ReportDocument) -> bytes:
                     add_marked_runs(
                         description, task.description, task.marked_description, bold=False, color="#64748b"
                     )
+                if task.email_completion_comment:
+                    card_cell.add_paragraph(f"KOMENT: {task.email_completion_comment}")
                 if task.strike_count is not None:
                     count_run = card_cell.add_paragraph(strike_count_label(task.strike_count, document)).runs[0]
                     count_run.bold = True
@@ -2026,7 +2037,8 @@ def render_png(document: ReportDocument) -> bytes:
             3 + sum(
                 (5 + bool(task.planned_slot_label) + bool(task.from_claude) + len(textwrap.wrap(task.title, 85)) + len(wrap_description(task.description, 90))
                  + (3 + len(wrap_description(task.title, 36)) + len(wrap_description(task.description, 36))
-                    + len(wrap_description(task.follow_up_comment, 35)) if section.morning_follow_up else 0))
+                    + len(wrap_description(task.report_comment, 35)) if section.morning_follow_up
+                    else len(wrap_description(task.email_completion_comment, 95))))
                 for task in employee.tasks
             )
             for section in document.sections
@@ -2258,7 +2270,7 @@ def render_png(document: ReportDocument) -> bytes:
                 detail_lines = [line for detail in details for line in wrap_description(detail, 36)]
                 description_lines = wrap_description(task.description, 36)
                 strike_lines = wrap_description(strike_count_label(task.strike_count, document), 36) if task.strike_count is not None else []
-                comment = wrap_description(task.follow_up_comment or "—", 35)
+                comment = wrap_description(task.report_comment or "—", 35)
                 status_lines = textwrap.wrap(task.marker, 14)
                 row_height = 16 + 26 * max(1, len(slot_lines) + len(title_lines) + len(detail_lines) + len(description_lines) + len(strike_lines),
                                            len(status_lines), len(comment))
@@ -2305,9 +2317,12 @@ def render_png(document: ReportDocument) -> bytes:
                     for line in (textwrap.wrap(item, 105, subsequent_indent="   ") or [""])
                 ]
                 description_lines = wrap_description(task.description, 105)
+                comment_lines = wrap_description(f"KOMENT: {task.email_completion_comment}", 105) if task.email_completion_comment else []
                 count_lines = [strike_count_label(task.strike_count, document)] if task.strike_count is not None else []
                 slot_height = 36 if task.planned_slot_label else 0
-                card_height = 25 + slot_height + 28 * (len(title_lines) + len(detail_lines) + len(description_lines) + len(count_lines))
+                card_height = 25 + slot_height + 28 * (
+                    len(title_lines) + len(detail_lines) + len(description_lines) + len(comment_lines) + len(count_lines)
+                )
                 draw.rounded_rectangle((margin + 5, y, width - margin, y + card_height), radius=8, fill=background, outline=accent, width=2)
                 draw.rectangle((margin + 5, y + 4, margin + 11, y + card_height - 4), fill=accent)
                 line_y = y + 12
@@ -2332,6 +2347,9 @@ def render_png(document: ReportDocument) -> bytes:
                     line_y += 28
                 for line in description_lines:
                     draw_line_with_marks(margin + 25, line_y, line, task.marked_description, font, "#64748b")
+                    line_y += 28
+                for line in comment_lines:
+                    draw.text((margin + 25, line_y), line, fill="#64748b", font=font)
                     line_y += 28
                 for line in count_lines:
                     draw.text((margin + 25, line_y), line, fill="#1e40af" if task.strike_count else "#475569", font=bold)

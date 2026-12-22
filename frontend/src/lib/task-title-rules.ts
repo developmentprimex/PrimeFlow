@@ -5,6 +5,10 @@ function taskTitleHeading(title?: string | null) {
   return title?.split(/\r\n?|\n/).find((line) => line.trim())?.trim() ?? ""
 }
 
+export function hasEmailTaskHeading(title?: string | null) {
+  return EMAIL_TASK_TITLE_RE.test(taskTitleHeading(title))
+}
+
 export function titleHasEightAmIndicator(title?: string | null, isSystemTask = false) {
   const heading = taskTitleHeading(title)
   return EIGHT_AM_TITLE_RE.test(heading) || (!isSystemTask && EMAIL_TASK_TITLE_RE.test(heading))

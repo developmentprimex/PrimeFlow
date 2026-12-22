@@ -36,6 +36,7 @@ from app.schemas.plan_note import (
     PlanNoteUpdate,
 )
 from app.services.audit import add_audit_log
+from app.services.email_task_completion import EmailCompletionInput, record_email_completion_if_required
 from app.services.daily_realization_baseline import ensure_daily_baselines_for_departments
 from app.services.daily_realization_events import record_task_semantic_events, task_semantic_state
 from app.services.task_postponement import check_note_postponement_explanations, save_postponement_daily_explanation
@@ -590,6 +591,7 @@ async def update_plan_note_task_bundle(
 
     existing_tasks = (await db.execute(select(Task).where(Task.plan_note_origin_id == note.id)
         .order_by(Task.id).with_for_update().execution_options(populate_existing=True))).scalars().all()
+    previous_titles = {task.id: task.title for task in existing_tasks}
     if any(task.department_id and task.department_id not in affected_department_ids for task in existing_tasks):
         raise HTTPException(status_code=409, detail="Përgjegjësi ndryshoi. Rifresko dhe provo përsëri.")
     postponements = await check_note_postponement_explanations(
@@ -782,6 +784,11 @@ async def update_plan_note_task_bundle(
                             finish_period=next_period,
                         )
                     continue
+                if item.status == TaskStatus.DONE:
+                    await record_email_completion_if_required(
+                        db, matching_task, user, payload.email_completion_comment,
+                        previous_title=previous_titles.get(matching_task.id),
+                    )
                 await upsert_explicit_task_daily_status(
                     db,
                     task_id=matching_task.id,
@@ -1048,15 +1055,24 @@ async def update_plan_note_task_deadline(
 @router.post("/{note_id}/mark-waiting-done", response_model=MarkWaitingDoneResponse)
 async def mark_plan_note_waiting_tasks_done(
     note_id: uuid.UUID,
+    payload: EmailCompletionInput | None = None,
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
 ) -> MarkWaitingDoneResponse:
     note = await _get_note_or_404(note_id, db)
     await _ensure_note_access(note, user, db)
 
-    tasks = (await db.execute(select(Task).where(Task.plan_note_origin_id == note_id))).scalars().all()
+    tasks = (await db.execute(
+        select(Task).where(Task.plan_note_origin_id == note_id).order_by(Task.id).with_for_update()
+    )).scalars().all()
 
     waiting = [task for task in tasks if task.status == TaskStatus.WAITING_CONFIRMATION]
+    email_tasks = {
+        task.id for task in waiting
+        if await record_email_completion_if_required(
+            db, task, user, payload.email_completion_comment if payload else None
+        )
+    }
     comments = {
         row.task_id: (row.comment or "").strip()
         for row in (
@@ -1068,7 +1084,7 @@ async def mark_plan_note_waiting_tasks_done(
             )
         ).scalars().all()
     } if waiting else {}
-    if any(task.assigned_to != user.id or not comments.get(task.id) for task in waiting):
+    if any(task.assigned_to != user.id or (task.id not in email_tasks and not comments.get(task.id)) for task in waiting):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={

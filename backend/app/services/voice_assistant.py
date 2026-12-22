@@ -44,6 +44,7 @@ class VersionedTask(TaskRef):
 
 class Status(VersionedTask):
     status: Literal["TODO", "IN_PROGRESS", "PAUSED", "WAITING_CLIENT", "WAITING_CONFIRMATION", "DONE"]
+    email_completion_comment: str | None = Field(default=None, max_length=2000)
 
 
 class Points(VersionedTask):
@@ -61,7 +62,7 @@ TOOL_MODELS = {
     "list_my_schedule": (Schedule, "Read my assigned tasks for a date and optional 1H time slot or AM/PM. Uses the selected day's saved slot overrides. For '1H at 10' use slot=10:00; for today use day=null. Use ALL for today's tasks. Paginate with offset."),
     "search_tasks": (Search, "Find tasks by title or description. Use short keywords; empty query lists tasks. mine=true filters to the current user's assignments. Returns at most 10 matches; paginate with offset."),
     "get_task": (TaskRef, "Read a task, its numbered title/description points and checklist items. Always read before changing it. Returns expected_version for the next edit."),
-    "set_task_status": (Status, "Set a task's status. DONE closes it, striking open text points and adding Kryer if a completion comment is missing. Use only after the user clearly requests closing or a status change."),
+    "set_task_status": (Status, "Set a task's status when requested. For an email task being closed, ask the user what the email contained and why they are closing it, then pass their words as email_completion_comment."),
     "set_task_points": (Points, "Strike or reopen specific numbered points from get_task, preserving other text and historical timestamps. Ask if title vs description or point selection is ambiguous."),
     "set_checklist_item": (Checklist, "Check or uncheck one existing checklist item belonging to this task, using its exact item_id from get_task."),
 }
@@ -185,13 +186,18 @@ async def execute_tool(user, name: str, raw: dict, *, db=None) -> dict:
         return {"success": False, "changed": False, "error": "Detyra ndryshoi ndërkohë. Lexoje përsëri dhe kërko sqarim para riprovimit."}
 
     if isinstance(args, Status):
-        action = tasks.ToolAction(tool="update_task", arguments_json=json.dumps({"status": args.status}))
+        updates = {"status": args.status}
+        if args.status == "DONE" and args.email_completion_comment and tasks.is_email_completion_task(before):
+            updates["email_completion_comment"] = args.email_completion_comment
+        action = tasks.ToolAction(tool="update_task", arguments_json=json.dumps(updates))
     elif isinstance(args, Points):
         action = tasks.ToolAction(tool="set_points", arguments_json=json.dumps({"field": args.field, "numbers": args.numbers, "done": args.done}))
     else:
         uuid.UUID(args.item_id)
         action = tasks.ToolAction(tool="checklist_item", arguments_json=json.dumps({"item_id": args.item_id, "is_checked": args.done}))
     plan = tasks.with_closing_steps(tasks.TaskPlan(question=None, actions=[action]), before)
+    if plan.question:
+        return {"success": False, "changed": False, "error": plan.question}
     operations = tasks.compile_actions(plan, before, checklists, [], "", datetime.now(ZoneInfo(settings.APP_TIMEZONE)), user_id=str(user.id))
     applied = []
     # Each route enforces permissions and owns its transaction. Report partial

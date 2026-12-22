@@ -751,6 +751,7 @@ def _ga_task_role_label(assigned: bool, bz: bool) -> str:
 
 async def _hv_done_section(db: AsyncSession, report_day: date) -> tuple[str, int]:
     from app.services.after_break_report import _ascii_table
+    from app.services.email_task_completion import email_completion_report_comments
     from app.services.task_reporting_choices import shared_task_assignee_ids
 
     tz = report_timezone()
@@ -795,6 +796,10 @@ async def _hv_done_section(db: AsyncSession, report_day: date) -> tuple[str, int
     shared_assignees = await shared_task_assignee_ids(
         db, [task for task, _, assigned, _ in tasks if not assigned],
     ) if ga_id is not None else {}
+    comments = await email_completion_report_comments(db, [task.id for task, *_ in tasks])
+    columns = [("NR", 3), ("LLOJI", 7), ("TITULLI", 64), ("GA", 22), ("ORA", 5)]
+    if comments:
+        columns.append(("KOMENT", 36))
     rows = []
     for index, (task, completed_at, assigned, bz) in enumerate(tasks, 1):
         assigned = assigned or ga_id in shared_assignees.get(task.id, ())
@@ -804,9 +809,10 @@ async def _hv_done_section(db: AsyncSession, report_day: date) -> tuple[str, int
             report_claude_title(task, _clean_task_title(task.title, is_system_task=_is_system_task(task), marked=True).replace("|", "¦") or "-"),
             _ga_task_role_label(assigned, bz),
             completed_at.astimezone(tz).strftime("%H:%M"),
+            *([comments.get(task.id, "-")] if comments else []),
         ])
     return _normalize_section(_ascii_table(
-        HV_DONE_TITLE, [("NR", 3), ("LLOJI", 7), ("TITULLI", 64), ("GA", 22), ("ORA", 5)], rows, show_empty_table=True,
+        HV_DONE_TITLE, columns, rows, show_empty_table=True,
     )), len(rows)
 
 
@@ -1922,6 +1928,9 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
     for task_id, update in mira_included.items():
         daily_rlz_by_task[task_id] = report_fallback(*daily_rlz_by_task.get(task_id, ("-", "-")), update)
     done_today = _completed_tasks_for_report_day(completed_tasks, report_day)
+    from app.services.email_task_completion import email_completion_report_comments
+
+    completion_comments = await email_completion_report_comments(db, [task.id for task in done_today])
     hv_done_body, hv_done_count = await _hv_done_section(db, report_day)
     postponed_today, postponed_date_ranges, postponed_both_today, postponed_both_date_ranges = await _postponed_tasks_for_m3_day(
         db, report_day, tasks
@@ -2167,6 +2176,7 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
                 include_department=True,
                 include_am_pm=True,
                 department_codes=department_codes,
+                comments_by_task=completion_comments or None,
                 **table_kwargs,
             )
         ),

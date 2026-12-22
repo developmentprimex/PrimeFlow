@@ -23,6 +23,7 @@ from app.models.enums import CommonCategory
 from app.models.meeting import Meeting
 from app.models.task import Task
 from app.models.task_symbol_comment_event import TaskSymbolCommentEvent
+from app.services.email_task_completion import email_completion_report_comments
 from app.models.user import User
 from app.services.report_ga_task_bz import ga_task_bz_labels
 from app.services.after_break_report import (
@@ -981,7 +982,10 @@ def _marker_task_table(
     names: dict[Any, str],
     assignee_ids_by_task: dict[Any, set[Any]],
     department_codes: dict[Any, str],
+    completion_comments: dict[Any, str] | None = None,
 ) -> str:
+    comments = {task.id: completion_comments[task.id] for task in tasks
+                if completion_comments and task.id in completion_comments}
     return _normalize_section(_m3_status_table(
         caption, tasks, names,
         with_status=True,
@@ -991,19 +995,24 @@ def _marker_task_table(
         department_codes=department_codes,
         assignee_ids_by_task=assignee_ids_by_task,
         show_all_assignees=True,
+        comments_by_task=comments or None,
     ))
 
 
-def _morning_unslotted_table(payload: dict, report_day: date | None, department_codes: dict) -> tuple[str, int]:
+def _morning_unslotted_table(payload: dict, report_day: date | None, department_codes: dict,
+                            completion_comments: dict | None = None) -> tuple[str, int]:
     from app.services.tomorrow_print_report import _assignees, _task_period_label, _task_status, _task_title, unslotted_one_h_rows
 
     items = unslotted_one_h_rows(payload, report_day, include_completed_today=True) if report_day else []
     codes = {str(key): value for key, value in department_codes.items()}
     columns = [("NR", 3), ("KUSH", 12), ("DEP", 5), ("AM/PM", 5), ("STATUS", 12), ("TITULLI", 58)]
+    if completion_comments:
+        columns.append(("KOMENT", 36))
     rows = [
         [str(index), " / ".join(_assignees(item)) or "-", codes.get(str(item.get("department_id"))) or "-",
          _task_period_label(item), _task_status(item).replace("_", " "),
-         _task_title(item, personal=True).replace("|", "¦")]
+         _task_title(item, personal=True).replace("|", "¦"),
+         *([completion_comments.get(str(item.get("task_id") or item.get("id")), "-")] if completion_comments else [])]
         for index, item in enumerate(items, 1)
     ]
     return _normalize_section(_ascii_table(MORNING_UNSLOTTED_TITLE, columns, rows, show_empty_table=True)), len(rows)
@@ -1011,13 +1020,23 @@ def _morning_unslotted_table(payload: dict, report_day: date | None, department_
 
 async def _load_morning_unslotted_table(db: AsyncSession, report_day: date, department_codes: dict) -> tuple[str, int]:
     from app.api.routers.common_view import load_report_common_view
+    from app.services.tomorrow_print_report import _task_status, unslotted_one_h_rows
 
     payload = await load_report_common_view(db, report_day, freeze_one_h_slots=True)
-    return _morning_unslotted_table(payload, report_day, department_codes)
+    task_ids = [
+        item.get("task_id") or item.get("id")
+        for item in unslotted_one_h_rows(payload, report_day, include_completed_today=True)
+        if _task_status(item) == "DONE"
+    ]
+    comments = await email_completion_report_comments(db, task_ids)
+    return _morning_unslotted_table(payload, report_day, department_codes, {
+        str(task_id): comment for task_id, comment in comments.items()
+    })
 
 
-def _morning_follow_up_tables(tasks, names, owners, department_codes, report_day, comments=None):
+def _morning_follow_up_tables(tasks, names, owners, department_codes, report_day, comments=None, completion_comments=None):
     comments = comments or {}
+    completion_comments = {str(task_id): comment for task_id, comment in (completion_comments or {}).items()}
     rows = []
     if report_day is not None:
         zone = report_timezone()
@@ -1033,6 +1052,8 @@ def _morning_follow_up_tables(tasks, names, owners, department_codes, report_day
                 f"{slot}: {answer}" for slot in FOLLOW_UP_BY_SLOT
                 if (answer := comments.get(slot, {}).get(task_id))
             ]
+            if completion_comment := completion_comments.get(task_id):
+                answers.append(completion_comment)
             if marker := markers.get(task_id):
                 cells[7] = f"{marker} {cells[7]}"
             rows.append([*cells, (" / ".join(answers) or "-").replace("|", "¦")])
@@ -1209,14 +1230,17 @@ async def refresh_morning_task_tables(
     if report_day == datetime.now(report_timezone()).date():
         bodies[MORNING_UNSLOTTED_TITLE], _ = await _load_morning_unslotted_table(db, report_day, department_codes)
     comments = await load_follow_up_comments(db, report_day, FOLLOW_UP_BY_SLOT)
+    completion_comments = await email_completion_report_comments(
+        db, [task.id for task in tasks if _normalize_report_status(task.status) == "DONE"],
+    )
     bodies[MORNING_FOLLOW_UP_TITLE], _ = _morning_follow_up_tables(
-        tasks, names, assignee_ids_by_task, department_codes, report_day, comments,
+        tasks, names, assignee_ids_by_task, department_codes, report_day, comments, completion_comments,
     )
     for title, (markers, caption) in MARKER_TASK_SECTIONS.items():
         marked_tasks, owners = _group_marked_tasks(
             _marked_tasks_for_day(tasks, report_day, markers), names, assignee_ids_by_task,
         )
-        bodies[title] = _marker_task_table(caption, marked_tasks, names, owners, department_codes)
+        bodies[title] = _marker_task_table(caption, marked_tasks, names, owners, department_codes, completion_comments)
     return [
         {
             **section,
@@ -1543,6 +1567,9 @@ async def build_morning_report_sections(
             PAUSED_TODAY_TITLE: paused_count,
         },
     }
+    completion_comments = await email_completion_report_comments(
+        db, [task.id for task in tasks if _normalize_report_status(task.status) == "DONE"],
+    )
     for title, (markers, caption) in MARKER_TASK_SECTIONS.items():
         marked_tasks, owners = _group_marked_tasks(
             _marked_tasks_for_day(tasks, report_day, markers), names, assignee_ids_by_task,
@@ -1550,12 +1577,12 @@ async def build_morning_report_sections(
         sections.append({
             "section_key": title,
             "title": title,
-            "body": _marker_task_table(caption, marked_tasks, names, owners, department_codes),
+            "body": _marker_task_table(caption, marked_tasks, names, owners, department_codes, completion_comments),
         })
         snapshot["counts"][title] = len(marked_tasks)
     comments = await load_follow_up_comments(db, report_day, FOLLOW_UP_BY_SLOT)
     follow_up_body, follow_up_count = _morning_follow_up_tables(
-        tasks, names, assignee_ids_by_task, department_codes, report_day, comments,
+        tasks, names, assignee_ids_by_task, department_codes, report_day, comments, completion_comments,
     )
     sections.append({"section_key": MORNING_FOLLOW_UP_TITLE, "title": MORNING_FOLLOW_UP_TITLE, "body": follow_up_body})
     snapshot["counts"][MORNING_FOLLOW_UP_TITLE] = follow_up_count

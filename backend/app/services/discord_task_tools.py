@@ -8,6 +8,7 @@ from datetime import datetime, time, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
+from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.services.task_strike_events import _point_entries, _struck_points_by_identity, split_strike_timestamp
@@ -135,6 +136,15 @@ EDITABLE_FIELDS = {
 DONE_COMMENT = "Kryer"
 
 
+def is_email_completion_task(task: dict) -> bool:
+    from app.services.email_task_completion import has_email_heading
+
+    return bool(task.get("is_email_task") or (
+        not (task.get("system_template_origin_id") or task.get("system_task_slot_id"))
+        and has_email_heading(task.get("title"))
+    ))
+
+
 def with_closing_steps(plan: TaskPlan, task: dict) -> TaskPlan:
     """Closing ("mbylle") strikes every open point and adds the comment "Kryer"
     when the task has no comment, so nobody has to do those steps by hand."""
@@ -142,6 +152,28 @@ def with_closing_steps(plan: TaskPlan, task: dict) -> TaskPlan:
                   for action in plan.actions)
     if not closing:
         return plan
+    actions = plan.actions
+    email_task = is_email_completion_task(task)
+    if email_task and task.get("status") != "DONE":
+        from app.services.email_task_completion import PROMPT, require_email_completion_comment
+
+        submitted_comments = [
+            json.loads(action.arguments_json).get("comment", "")
+            for action in actions if action.tool == "comment"
+        ]
+        closing_action = next(action for action in actions if action.tool == "update_task"
+                              and json.loads(action.arguments_json).get("status") == "DONE")
+        patch = json.loads(closing_action.arguments_json)
+        try:
+            patch["email_completion_comment"] = require_email_completion_comment(
+                patch.get("email_completion_comment") or "\n".join(submitted_comments)
+            )
+        except HTTPException:
+            return TaskPlan(question=PROMPT, actions=[])
+        actions = [
+            ToolAction(tool="update_task", arguments_json=json.dumps(patch)) if action is closing_action else action
+            for action in actions if action.tool != "comment"
+        ]
     steps = []
     explicit = {json.loads(action.arguments_json).get("field") for action in plan.actions if action.tool == "set_points"}
     for field in ("title", "description"):
@@ -157,9 +189,9 @@ def with_closing_steps(plan: TaskPlan, task: dict) -> TaskPlan:
         numbers = [point["number"] for point in points if not point["done"]]
         if numbers:
             steps.append(ToolAction(tool="set_points", arguments_json=json.dumps({"field": field, "numbers": numbers, "done": True})))
-    if not any(action.tool == "comment" for action in plan.actions) and not (task.get("user_comment") or "").strip():
+    if not email_task and not any(action.tool == "comment" for action in actions) and not (task.get("user_comment") or "").strip():
         steps.append(ToolAction(tool="comment", arguments_json=json.dumps({"comment": DONE_COMMENT})))
-    return TaskPlan(question=None, actions=steps + plan.actions)
+    return TaskPlan(question=None, actions=steps + actions)
 
 
 def plain_text(value: str | None) -> str:
@@ -286,7 +318,8 @@ Mund të kombinosh disa veprime të kërkuara. Mos ndrysho asgjë tjetër. WFE =
 në progres ose vazhdo = IN_PROGRESS; pauzo ose ndalo = PAUSED; mbylle = DONE; në pritje konfirmimi = WAITING_CONFIRMATION.
 Mos e zëvendëso DONE me konfirmim vetë; backend-i zbaton rrjedhën dhe lejet.
 Për DONE mos kërko koment dhe mos bëj strike vetë: sistemi i bën strike të gjitha pikat e hapura dhe shton
-komentin "Kryer" kur mungon. Shto comment vetëm nëse përdoruesi e jep komentin në kërkesë.
+komentin "Kryer" kur mungon për detyrat e zakonshme. Për një detyrë email-i kërko nga përdoruesi çfarë
+përmbante emaili dhe pse po mbyllet. Shto comment vetëm me tekstin e dhënë nga përdoruesi.
 hape / rihape / ktheje në to do = TODO. Nëse statusi i kërkuar është ai aktual, mos pyet: kthe veprimin.
 Për WAITING_CONFIRMATION kërko personin e konfirmimit nëse mungon në detyrë dhe në kërkesë.
 Nëse numrat e pikave mund të referojnë si titullin ashtu edhe përshkrimin, pyet cilën fushë.
@@ -335,7 +368,10 @@ def compile_actions(plan: TaskPlan, task: dict, checklists: list, users: list, i
         if not isinstance(args, dict):
             raise ValueError("Veprimi duhet të ketë argumente objekt JSON.")
         if action.tool == "update_task":
-            if not args or args.keys() - EDITABLE_FIELDS:
+            allowed_fields = EDITABLE_FIELDS
+            if args.get("status") == "DONE" and is_email_completion_task(task):
+                allowed_fields = EDITABLE_FIELDS | {"email_completion_comment"}
+            if not args or args.keys() - allowed_fields:
                 raise ValueError("Veprimi përmban fusha të palejuara.")
             if "one_h_report_slot" in args:
                 raise ValueError("Ndryshimi i slotit duhet të përfshijë datën e raportimit.")
