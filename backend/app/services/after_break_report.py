@@ -1242,6 +1242,7 @@ def order_blue_notes_table(body: str) -> str:
 async def load_blue_notes(
     db: AsyncSession, *, created_before: datetime | None = None, created_from: datetime | None = None,
     compact_email: bool = True, show_claude_source: bool = False, include_source_metadata: bool = False,
+    include_created_date: bool = False,
 ) -> list[tuple[str, list[str]]]:
     """All eligible PX Notes that have not yet been discussed."""
     statement = (
@@ -1300,7 +1301,7 @@ async def load_blue_notes(
                 if show_claude_source and getattr(note, "from_claude", False) else None,
             ))),
             _initials(names.get(note.created_by)),
-            _local_time(note.created_at),
+            _local_time(note.created_at, include_date=include_created_date),
             *([("claude_read" if getattr(note, "claude_read_at", None) else "claude")
                if getattr(note, "from_claude", False) else ""] if include_source_metadata else []),
         ])

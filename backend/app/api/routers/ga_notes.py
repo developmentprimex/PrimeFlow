@@ -491,13 +491,18 @@ async def update_ga_note(
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
     only_if_unconverted: bool = False,
+    via_claude: Annotated[bool, Depends(is_claude_request)] = False,
 ) -> GaNoteOut:
-    return await update_ga_note_in_session(note_id, payload, db, user, only_if_unconverted=only_if_unconverted)
+    return await update_ga_note_in_session(
+        note_id, payload, db, user, only_if_unconverted=only_if_unconverted, via_claude=via_claude,
+    )
 
 
 async def update_ga_note_in_session(note_id, payload, db, user, *, only_if_unconverted=False,
-                                    preserve_task_comments=False):
-    from app.services.task_marker_comment_title import preserve_claude_task_notes, preserve_title_comment_block
+                                    preserve_task_comments=False, via_claude=False):
+    from app.services.task_marker_comment_title import (
+        annotate_claude_insertions, preserve_claude_task_notes, preserve_title_comment_block,
+    )
 
     note_query = select(GaNote).where(GaNote.id == note_id)
     guarded_close = only_if_unconverted and payload.status == GaNoteStatus.CLOSED
@@ -514,7 +519,7 @@ async def update_ga_note_in_session(note_id, payload, db, user, *, only_if_uncon
 
     old_content = note.content
     if payload.content is not None:
-        note.content = payload.content
+        note.content = annotate_claude_insertions(old_content, payload.content) if via_claude else payload.content
     if payload.status is not None:
         note.status = payload.status
         if payload.status == GaNoteStatus.CLOSED:
@@ -531,7 +536,7 @@ async def update_ga_note_in_session(note_id, payload, db, user, *, only_if_uncon
             marker_comment=payload.one_h_marker_comment,
         )
 
-    if (payload.content is not None and (payload.content != old_content or preserve_task_comments)
+    if (payload.content is not None and (note.content != old_content or preserve_task_comments)
             and note.knowledge_type not in ("PROMPT", "DEFINITION", "REGULATION")):
         # Knowledge PX prompt-note tasks keep their "PROMPT: <prompt title>" titles.
         new_task_title = _title_for_note_task(note, note.content)

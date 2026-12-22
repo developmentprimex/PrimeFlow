@@ -107,16 +107,17 @@ def test_m1_shows_company_external_meetings_and_development_internal_meetings_wi
         patch("app.services.development_m1._build_common_view", new=AsyncMock(return_value=common)),
         patch("app.services.development_m1.load_blue_notes", new=AsyncMock(
             return_value=[
-                ("note-id", ["1", "NO", "Shënim", "DP", "08:00"]),
-                ("email-id", ["2", "NO", "EM IT: 08:00 PURIS · Puris follow-up · Sender", "-", "09:02"]),
+                ("note-id", ["1", "NO", "Shënim", "DP", "24.11.2026 08:00"]),
+                ("email-id", ["2", "NO", "EM IT: 08:00 PURIS · Puris follow-up · Sender", "-", "24.11.2026 09:02"]),
                 ("legacy-id", ["3", "NO", "EM: GMAIL: Inbox subject Dërguesi: Sender Original body", "-", "09:07"]),
                 ("info-id", ["4", "NO", "EM INFO PX: 08:00 POROSI", "-", "09:10"]),
             ]
-        )),
+        )) as notes,
     ):
         clock.now.return_value = now
         report = asyncio.run(build_development_m1(db, staff, checklist_items=[ka_tasks, ka_meetings]))
 
+    notes.assert_awaited_once_with(db, created_before=now, include_source_metadata=True, include_created_date=True)
     rows = {section["key"]: section["rows"] for section in report["sections"]}
     assert report["date"] == day
     assert [row["id"] for row in rows["attendance"]] == ["absence"]
@@ -150,7 +151,9 @@ def test_m1_shows_company_external_meetings_and_development_internal_meetings_wi
     assert rows["physical"][0]["task_status_labels"] == ["To do"]
     assert [row["id"] for row in rows["notes"]] == ["note-id", "email-id", "legacy-id"]
     assert "email_heading" not in rows["notes"][0]
+    assert rows["notes"][0]["detail"] == "DP · 24.11.2026 08:00"
     assert rows["notes"][1]["email_heading"] == "EM IT: 08:00 PURIS"
+    assert rows["notes"][1]["detail"] == "- · 24.11.2026 09:02"
     assert rows["notes"][1]["title"] == "EM IT: 08:00 PURIS · Puris follow-up · Sender"
     assert rows["notes"][2]["email_heading"] == "EM: GMAIL: Inbox subject"
     assert rows["plan"] == []

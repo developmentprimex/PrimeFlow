@@ -339,7 +339,9 @@ async def build_development_m1(db, user, *, checklist_items=None):
         if is_physical:
             physical.setdefault(identity, []).append(task)
 
-    notes = development_note_answers(await load_blue_notes(db, created_before=now, include_source_metadata=True))
+    notes = development_note_answers(await load_blue_notes(
+        db, created_before=now, include_source_metadata=True, include_created_date=True,
+    ))
     sections = [
         ("attendance", "Vonesa, mungesa dhe pushime", attendance, "Ndryshimet e planit diskutohen në takim."),
         ("external", "Takime externe", external, None),

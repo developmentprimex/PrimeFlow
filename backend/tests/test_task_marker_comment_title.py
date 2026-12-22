@@ -1,11 +1,15 @@
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
+from app.api.routers import ga_notes
+from app.schemas.ga_note import GaNoteUpdate
 from app.services.note_markup import parse_marked_note_content
 from app.services.meetings_report import _clean_task_title
 from app.services.task_marker import sync_task_marker_comment
 from app.services.task_marker_comment_title import (
+    add_claude_task_note, annotate_claude_insertions, claude_task_note_lines,
     insert_below_title_comments, preserve_title_comment_block, task_comment_history, update_comment_in_title,
 )
 from app.services.tomorrow_print_report import _html_table
@@ -20,6 +24,54 @@ def test_unchanged_old_comments_are_not_backfilled():
     content = "Old task\nDetails"
     assert update_comment_in_title(content, "Existing comment", "Existing comment") == content
     assert update_comment_in_title(content, None, None) == content
+
+
+def test_claude_full_edit_attributes_each_new_point_and_keeps_existing_lines():
+    previous = "Task\r\nCOM: Earlier\r\n[[added]]Old point[[/added]]\r\nLast point"
+    content = "Renamed task\r\nCOM: Earlier\r\n[[added]]First point[[/added]]\r\nSecond point\r\n[[added]]Old point[[/added]]\r\nLast point"
+    updated = annotate_claude_insertions(previous, content)
+    assert parse_marked_note_content(updated).text.splitlines() == [
+        "Renamed task", "COM: Earlier", "Shtuar nga Claude · First point",
+        "Shtuar nga Claude · Second point", "Old point", "Last point",
+    ]
+    assert updated.count("\r\n") == content.count("\r\n")
+    assert annotate_claude_insertions(updated, content) == updated
+
+
+def test_claude_step_annotations_distinguish_new_points_from_reordered_text():
+    previous = "Task\nPoint A\nPoint B"
+    assert annotate_claude_insertions(previous, "Task\nPoint B\nPoint A") == "Task\nPoint B\nPoint A"
+    updated = add_claude_task_note(previous, "Next A\n\nNext B")
+    assert len(claude_task_note_lines(updated)) == 2
+    assert add_claude_task_note(updated, "Next A\nNext B") == updated
+
+
+def test_px_note_edit_attributes_claude_points_without_changing_note_origin():
+    async def edit(via_claude):
+        note = SimpleNamespace(id=uuid4(), content="Task\nExisting point", from_claude=False, knowledge_type=None)
+        linked_task = SimpleNamespace(id=uuid4(), title=note.content, description=note.content)
+        db = AsyncMock()
+        db.execute.side_effect = [
+            SimpleNamespace(scalar_one_or_none=lambda: note),
+            SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [linked_task])),
+        ]
+        with (
+            patch.object(ga_notes, "_ensure_note_access", new_callable=AsyncMock),
+            patch.object(ga_notes, "_note_out", side_effect=lambda note: note),
+            patch.object(ga_notes, "_with_short_assignments", new=AsyncMock(return_value=[note])),
+            patch.object(ga_notes, "record_title_strike_events"),
+            patch.object(ga_notes, "record_description_strike_events"),
+        ):
+            await ga_notes.update_ga_note(
+                note.id, GaNoteUpdate(content=f"{note.content}\nNext A\nNext B"),
+                db, SimpleNamespace(id=uuid4()), via_claude=via_claude,
+            )
+        assert note.from_claude is False
+        assert linked_task.title == note.content
+        assert len(claude_task_note_lines(note.content)) == (2 if via_claude else 0)
+
+    asyncio.run(edit(True))
+    asyncio.run(edit(False))
 
 
 def test_bz_title_addition_preserves_the_heading_and_existing_content():

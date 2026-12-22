@@ -44,8 +44,17 @@ def test_m3_live_answers_and_excel_share_the_development_checklist():
                "assigneeUserIds": [str(gent.id)]}
     leave = {"id": "entry:pv", "person": "Dev Person", "userId": str(staff.id),
              "startDate": friday.isoformat(), "endDate": monday.isoformat(), "fullDay": True}
+    absence = {
+        "id": "entry:absence", "person": "Dev Person", "userId": str(staff.id),
+        "date": friday.isoformat(), "from": "09:00", "to": "11:00", "note": "Me njoftim",
+    }
     first_week = SimpleNamespace(
         leave=[leave],
+        absent=[
+            absence,
+            {**absence, "id": "entry:other-team", "userId": str(gent.id)},
+            {**absence, "id": "entry:today", "date": now.date().isoformat()},
+        ],
         external=[{**meeting, "id": f"meeting:{external_id}:{friday}", "title": "Klienti",
                    "calendarImported": True, "occurrenceStatus": "canceled"},
                   {**meeting, "id": f"meeting:{external_id}:{monday}", "title": "Dita e gabuar", "date": monday.isoformat()}],
@@ -61,23 +70,31 @@ def test_m3_live_answers_and_excel_share_the_development_checklist():
     with (
         patch("app.services.development_m3.datetime") as clock,
         patch("app.services.development_m3.load_blue_notes", new=AsyncMock(return_value=[
-            ("note-id", ["1", "NO", "Shënim për diskutim", "DP", "08:00"]),
+            ("note-id", ["1", "NO", "Shënim për diskutim", "DP", "26.11.2026 08:00"]),
             ("info-id", ["2", "NO", "EM INFO PX: 08:00 POROSI", "-", "08:05"]),
             ("it-id", ["3", "NO", "EM IT: 08:00 PROJEKTI", "-", "08:06"]),
         ])) as notes,
         patch("app.services.development_m3.load_development_common_view", new=AsyncMock(
-            side_effect=[first_week, SimpleNamespace(leave=[leave])],
+            side_effect=[first_week, SimpleNamespace(leave=[leave], absent=[
+                {**absence, "id": "entry:monday-absence", "date": monday.isoformat()},
+            ])],
         )) as common_view,
     ):
         clock.now.return_value = now
         report = asyncio.run(build_development_m3(db, staff, checklist_items=items))
 
     assert common_view.await_args_list == [call(db, friday), call(db, monday)]
-    notes.assert_awaited_once_with(db, created_before=now, include_source_metadata=True)
+    notes.assert_awaited_once_with(db, created_before=now, include_source_metadata=True, include_created_date=True)
     assert list(report["item_sections"].values()) == ["notes", "leave", "delivery", "internal", "external"]
     sections = {section["key"]: section["rows"] for section in report["sections"]}
     assert [row["id"] for row in sections["notes"]] == ["note-id", "it-id"]
-    assert [row["labels"][0] for row in sections["leave"]] == ["27.11.2026", "30.11.2026"]
+    assert [row["labels"] for row in sections["leave"]] == [
+        ["27.11.2026", "Pushim", "08:00–16:30 · Gjithë ditën"],
+        ["27.11.2026", "Mungesë", "09:00–11:00"],
+        ["30.11.2026", "Pushim", "08:00–16:30 · Gjithë ditën"],
+        ["30.11.2026", "Mungesë", "09:00–11:00"],
+    ]
+    assert sections["leave"][1]["detail"] == "Me njoftim"
     assert [row["title"] for row in sections["delivery"]] == ["Dokumenti M3", "Dokumenti M2/3"]
     assert report["item_titles"] == {
         str(items[0].id): "A KA SHENIME TE REJA PF PX NOTES / Discord #zhvillim-text?",
@@ -109,9 +126,11 @@ def test_m3_live_answers_and_excel_share_the_development_checklist():
     rows = list(load_workbook(io.BytesIO(data)).active.values)
     manual = rows.index((2, titles[1], "✓"))
     assert rows[manual + 1][1] == titles[2]
+    assert rows[manual + 3][1] == "Dev Person\n27.11.2026 · Mungesë · 09:00–11:00 · Me njoftim"
+    assert rows[manual + 5][1] == "Dev Person\n30.11.2026 · Mungesë · 09:00–11:00 · Me njoftim"
     internal = rows.index((5, INTERNAL_MEETINGS_TITLE, None))
     assert rows[internal + 2][1].startswith("Takim i Finance\n")
-    assert any(str(row[1]).startswith("Shënim për diskutim") for row in rows)
+    assert any(row[1] == "Shënim për diskutim\nDP · 26.11.2026 08:00" for row in rows)
     assert any(str(row[1]).startswith("EM IT: 08:00 PROJEKTI") for row in rows)
     assert all("EM INFO PX" not in str(row[1]) for row in rows)
     assert any(str(row[1]).startswith("Klienti\n") and "Anuluar" in row[1] for row in rows)

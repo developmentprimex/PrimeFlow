@@ -73,8 +73,8 @@ def test_development_m2_uses_existing_questions_for_live_answers_and_excel():
             "original_email_url": "https://outlook.office.com/mail/inbox/id/test",
         }]}}
         read_notes.return_value = [
-            ("note", ["1", "NO", "Shënim i ri", "DP", "10:35", "claude"]),
-            ("mail-note", ["2", "NO", "EM IT: 08:00 PROJEKTI · Subjekti · Dërguesi", "-", "10:40"]),
+            ("note", ["1", "NO", "Shënim i ri", "DP", f"{received:%d.%m.%Y} 10:35", "claude"]),
+            ("mail-note", ["2", "NO", "EM IT: 08:00 PROJEKTI · Subjekti · Dërguesi", "-", f"{received:%d.%m.%Y} 10:40"]),
             ("info-note", ["3", "NO", "EM INFO PX: 08:00 POROSI", "-", "10:45"]),
         ]
         read_delivery.return_value = [{"id": "task", "title": "Dorëzo projektin", "detail": "", "marker": "M2"}]
@@ -88,7 +88,10 @@ def test_development_m2_uses_existing_questions_for_live_answers_and_excel():
         report = asyncio.run(build_development_m2(db, user))
         cutoff = received.replace(hour=12, minute=0)
         read_mail.assert_awaited_once_with(cutoff.date(), cutoff, sources=("it",))
-        read_notes.assert_awaited_once_with(db, created_from=cutoff.replace(hour=8), created_before=cutoff, include_source_metadata=True)
+        read_notes.assert_awaited_once_with(
+            db, created_from=cutoff.replace(hour=8), created_before=cutoff,
+            include_source_metadata=True, include_created_date=True,
+        )
         data = asyncio.run(download())
         read_reorg.assert_awaited_once_with(db, "m2", cutoff.date())
 
@@ -111,8 +114,8 @@ def test_development_m2_uses_existing_questions_for_live_answers_and_excel():
     questions = {row[1]: index for index, row in enumerate(rows) if row[0] in range(1, 6)}
     assert rows[questions[titles[0]]][2] == "✓"
     assert rows[questions[titles[0]] + 1][1] == "Email për projektin\n10:30 · Klienti · Diskutuar · Closed"
-    assert rows[questions[notes_title] + 1][1] == "Shënim i ri [Nga Claude · E palexuar]\nDP · 10:35"
-    assert rows[questions[notes_title] + 2][1] == "EM IT: 08:00 PROJEKTI · Subjekti · Dërguesi\n- · 10:40"
+    assert rows[questions[notes_title] + 1][1] == f"Shënim i ri [Nga Claude · E palexuar]\nDP · {received:%d.%m.%Y} 10:35"
+    assert rows[questions[notes_title] + 2][1] == f"EM IT: 08:00 PROJEKTI · Subjekti · Dërguesi\n- · {received:%d.%m.%Y} 10:40"
     discord_cell = sheet.cell(questions[notes_title] + 5, 2)
     assert "Shënimi nga zhvillim-text" in discord_cell.value
     assert "Skedarë: foto.png" in discord_cell.value

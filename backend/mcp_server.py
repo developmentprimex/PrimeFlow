@@ -1784,7 +1784,10 @@ async def update_ga_note(
     is_discussed: bool | None = None,
     is_converted_to_task: bool | None = None,
 ) -> Any:
-    """Update the content, status, priority, discussed state, or conversion state of an existing GA/KA note."""
+    """Update an existing PX Note. Keep old content when adding points and put each new point on its own line.
+
+    PrimeFlow attributes inserted lines to the verified Claude session.
+    """
     payload = {
         "content": content,
         "status": status,
@@ -2149,8 +2152,9 @@ async def update_task(
     """Update selected fields on a Primeflow task.
 
     To close an email task, ask the user what the email contained and why it is being closed.
-    Pass their explanation as email_completion_comment. Claude uses claude_note for a visible
-    note below the symbol comment. Use add_task_step for checklist items.
+    Pass their explanation as email_completion_comment. Use claude_note for visible points below
+    the symbol comment and put each point on its own line. When editing the full title, keep
+    existing text and put inserted points on separate lines. Use add_task_step for checklist items.
     """
     resolved_assignees = list(assignee_ids or [])
     resolved_assignee = await _resolve_user_id(assignee_name or assigned_to)

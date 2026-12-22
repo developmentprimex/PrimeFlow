@@ -4,7 +4,7 @@ import * as React from "react"
 import { toast } from "sonner"
 import { useAuth } from "@/lib/auth"
 import { ClaudeSourceBadge } from "@/components/claude-source-badge"
-import { getPlainMarkedText, parseMarkedNoteContent, renderParsedMarkedRange, taskTitleWithoutComments, toggleMarkedTextSelection, withTaskTitleComments, type TextMarkRange } from "@/lib/note-markup"
+import { getPlainMarkedText, parseMarkedNoteContent, renderMarkedNoteContent, renderParsedMarkedRange, taskTitleWithoutComments, toggleMarkedTextSelection, withTaskTitleComments, type TextMarkRange } from "@/lib/note-markup"
 import type { Task } from "@/lib/types"
 import { TableCell } from "@/components/ui/table"
 import { EmailTaskMarker } from "@/components/note-email-preview"
@@ -56,6 +56,14 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
   const previewStart = firstLine ? (firstLine.index ?? 0) + firstLine[0].indexOf(preview) : 0
   const start = expanded ? 0 : previewStart
   const end = expanded ? parsed.text.length : previewStart + preview.length
+  const visibleLines = new Set(parsed.text.slice(start, end).split("\n").map(line => line.trim()))
+  const claudeAdditions = new Map<string, string>()
+  for (const line of [shown, task?.title ?? ""].join("\n").split(/\r?\n/)) {
+    const text = getPlainMarkedText(line).trim()
+    if (text.startsWith("Shtuar nga Claude · ") && !visibleLines.has(text)) {
+      claudeAdditions.set(text, line)
+    }
+  }
   const notePath = noteId ? `/${task?.ga_note_origin_id ? "ga-notes" : "plan-notes"}/${noteId}` : null
   const canExpand = preview !== parsed.text || Boolean(notePath)
   const canStrike = Boolean(task && task.is_active !== false && user?.id && (
@@ -221,6 +229,11 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
           </div>
         )}
       </div>
+      {Array.from(claudeAdditions, ([text, line]) => (
+        <div key={text} className="mt-0.5 whitespace-pre-wrap normal-case">
+          {renderMarkedNoteContent(line)}
+        </div>
+      ))}
       {canStrike && (selection || expanded) && (
         <button
           type="button"

@@ -287,6 +287,11 @@ class NewSystemTaskRowsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows[0][1], "NO")
         self.assertIn("Created before the former M2 window", rows[0][2])
         self.assertNotIn("Nga Claude", rows[0][2])
+        self.assertEqual(rows[0][4], "09:00")
+        included.created_at = datetime(2026, 8, 10, 23, 30, tzinfo=ZoneInfo("UTC"))
+        with patch("app.services.meetings_report.report_timezone", return_value=ZoneInfo("Europe/Tirane")):
+            _, dated_values = (await load_blue_notes(FakeDb(), include_created_date=True))[0]
+        self.assertEqual(dated_values[4], "11.08.2026 01:30")
         _, shtypi_values = (await load_blue_notes(FakeDb(), show_claude_source=True))[0]
         self.assertIn("[Nga Claude · E palexuar]", shtypi_values[2])
         included.claude_read_at = included.created_at

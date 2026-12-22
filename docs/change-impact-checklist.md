@@ -96,7 +96,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 | Checklista takimesh | Projects, Meetings, Common View, Department Views, My View, Exports |
 | PX Notes | PX Notes, My View, Department Views, Finance View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, 1H Reports, Projects, Weekly Planner, Reports, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT |
 | Claude → PX Notes dhe detyrat | Sesioni MCP identifikon Claude nga callback-et e klientit të regjistruar në OAuth. Krijimet ruajnë `from_claude` dhe detyrat e krijuara nga PX Notes trashëgojnë burimin. Kontrollo etiketën dhe filtrin Burimi në PX Notes, printimin dhe Excel-in, Task Details, Common View, Development, Graphic Design dhe Product Content (My View dhe kolona TITULLI në Daily Report) dhe Finance. Provo të njëjtën llogari në Claude, në ChatGPT dhe gjatë krijimit manual. |
-| Claude → shtesat te detyrat ekzistuese | Mjeti MCP `update_task` përdor `claude_note` për të shtuar tekst me prefiksin “Shtuar nga Claude”. Historiku i përditësimit ruan `source: claude` nga sesioni i verifikuar. Kontrollo shtesën dhe historikun me të njëjtën llogari nga Claude dhe nga aplikacioni. |
+| Claude → pikat në PX Notes dhe detyrat ekzistuese | `update_ga_note` dhe redaktimi i titullit me `update_task` shënojnë rreshtat e rinj nga sesioni i verifikuar me “Shtuar nga Claude”. `claude_note` vendos të njëjtin prefiks për çdo pikë në rresht më vete. Detyrat e lidhura trashëgojnë pikat nga PX Notes. Historiku i detyrës ruan `source: claude`. Kontrollo PX Notes, Task Details, Common View, Daily Report për Development, Graphic Design, Product Content dhe Finance, 1H dhe M1/M2/M3. Provo një pikë, disa pika, një redaktim manual dhe riprovimin e së njëjtës kërkesë. |
 | Claude → leximi i PX Notes | `claude_read_at` dhe `claude_read_by` ruhen në shënim dhe ndahen nga të gjithë. Punonjësi mund ta shënojë një shënim të caktuar në detyrë ose në Weekly Planner Short. Menaxheri dhe admini mund ta bëjnë për të gjitha shënimet nga Claude. Kontrollo filtrin, kolonën LEXUAR në ekran, printim e Excel të PX Notes, kolonën LEXUAR në listën e palexuarave të Daily Report dhe paraqitjen e listës në printim e Excel. Kontrollo edhe Weekly Planner Short, shënimet në M1/M2, M1 PIKAT, tabet e Development dhe 1H. Leximi dhe diskutimi kanë gjendje të veçanta. |
 | Claude → 1H | 1H SHTYPI Sot/Nesër lexon burimin e detyrës nga Common View. 1H Reports shënon detyrat dhe shënimet e padiskutuara që ruajnë burimin Claude. Kontrollo preview, printim dhe eksportet. Tabela e simboleve te M3 End of Day përdor gjeneruesin e SHTYPI Nesër me etiketën e burimit të çaktivizuar. |
 | Claude → planifikimi javor | Common View e shfaq burimin në tabelën javore, pamjen ditore, printim dhe Excel. Weekly Planner dhe snapshot-et e reja marrin `from_claude` nga `/planners/weekly-table` dhe e shfaqin në kartela, printim e Excel. Weekly Planner Short mban burimin për çdo detyrë të caktuar dhe shënim të planifikuar, me paraqitje në plan, printim, PNG dhe Excel. Kontrollo të njëjtin titull manual dhe nga Claude, si dhe një detyrë të kthyer nga PX Notes. |
@@ -450,8 +450,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 - Development → Meetings → M3 dhe Export Excel përdorin raportin ditor të
   Development M3. Pika e punës së përfunduar dhe planit të nesërm plotësohet
   manualisht. PX Notes përdorin filtrin e shënimeve të padiskutuara të M1
-  dhe në ekran kanë “YES” dhe “Close”. PV lexon Common View për dy ditët e
-  ardhshme të punës, për ekipin Development dhe pushimet për të gjithë.
+  dhe në ekran kanë “YES” dhe “Close”. Pika PV lexon pushimet dhe mungesat
+  nga Common View për dy ditët e ardhshme të punës, për ekipin Development
+  dhe pushimet për të gjithë. Department, My View dhe Export Excel tregojnë
+  datën dhe orarin e secilit rresht, me etiketën e llojit përkatës.
   Dorëzimet lexojnë detyrat e Development që mbulojnë ditën e raportit me
   `M3` ose `M2_M3`. Takimet për ditën e ardhshme të punës përdorin kartat e
   M1 dhe statusin sipas datës së takimit. Takimet interne dhe externe janë
@@ -460,6 +462,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   dhëna, përgjigjja shfaqet pranë pyetjes dhe klikimi
   në rresht ndryshon ✓ në Department dhe My View. Meetings Report dhe
   M3 PIKAT përdorin rrjedhat e tyre.
+
+- Development → Meetings → M1/M2/M3 shfaq autorin, datën dhe orën e krijimit
+  për PX Notes (edhe grupin “Email-et”) në Department, My View dhe Export
+  Excel. Data dhe ora përdorin zonën kohore të raportit, si postimet Discord.
 
 - Development → Meetings → M1/M2/M3 lexon postimet nga kanali tekst
   i vetëm me emrin `#zhvillim-text` në serverin Discord të konfiguruar.

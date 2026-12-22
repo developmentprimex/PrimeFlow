@@ -52,23 +52,28 @@ def development_m3_item_sections(items):
     return mapped
 
 
-def _leave_rows(buckets, day, team):
+def _leave_and_absence_rows(buckets, day, team):
     date_key = day.isoformat()
-    for row in buckets.leave:
-        if not (row["startDate"] <= date_key <= row["endDate"]):
-            continue
-        if row.get("userId") not in team and not row.get("isAllUsers"):
-            continue
-        hours = "08:00–16:30 · Gjithë ditën" if row.get("fullDay") else "–".join(
-            value for key in ("from", "to") if (value := row.get(key))
-        )
-        yield {
-            "id": f"{row['id']}:{date_key}",
-            "title": "Të gjithë" if row.get("isAllUsers") else row["person"],
-            "detail": " · ".join(filter(None, (row.get("leaveLabel"), row.get("note")))),
-            "labels": list(filter(None, (day.strftime("%d.%m.%Y"), hours))),
-            "color": "#E9F9EF", "border": "#22C55E",
-        }
+    leave = (row for row in buckets.leave if row["startDate"] <= date_key <= row["endDate"])
+    absences = (row for row in buckets.absent if row["date"] == date_key)
+    for rows, label, color, border in (
+        (leave, "Pushim", "#E9F9EF", "#22C55E"),
+        (absences, "Mungesë", "#FFE9E9", "#EF4444"),
+    ):
+        for row in rows:
+            if row.get("userId") not in team and not row.get("isAllUsers"):
+                continue
+            hours = "08:00–16:30 · Gjithë ditën" if row.get("fullDay") else "–".join(
+                value for key in ("from", "to") if (value := row.get(key))
+            )
+            yield {
+                "id": f"{row['id']}:{date_key}",
+                "title": "Të gjithë" if row.get("isAllUsers") else row["person"],
+                "detail": row.get("note") or "",
+                "labels": list(filter(None, (day.strftime("%d.%m.%Y"), row.get("leaveLabel") or label, hours))),
+                "color": color,
+                "border": border,
+            }
 
 
 async def _delivery_rows(db, department, day, people_by_id, team_ids):
@@ -116,7 +121,9 @@ async def build_development_m3(db, user, *, checklist_items=None):
             sections.append({"key": key, "title": title, "rows": rows, "message": None if rows else empty_message})
 
     if "notes" in active_sections:
-        notes = development_note_answers(await load_blue_notes(db, created_before=now, include_source_metadata=True))
+        notes = development_note_answers(await load_blue_notes(
+            db, created_before=now, include_source_metadata=True, include_created_date=True,
+        ))
         add_section("notes", "PX Notes të padiskutuara", notes, "S’ka PX Notes të padiskutuara.")
 
     if active_sections & {"leave", "delivery"}:
@@ -129,9 +136,10 @@ async def build_development_m3(db, user, *, checklist_items=None):
     if "leave" in active_sections:
         following_buckets = (buckets if following_day.weekday() > tomorrow.weekday()
                              else await load_development_common_view(db, following_day))
-        add_section("leave", "Pushimet në dy ditët e ardhshme të punës", [
-            *_leave_rows(buckets, tomorrow, team), *_leave_rows(following_buckets, following_day, team),
-        ], "Nuk ka pushime.")
+        add_section("leave", "Pushimet dhe mungesat në dy ditët e ardhshme të punës", [
+            *_leave_and_absence_rows(buckets, tomorrow, team),
+            *_leave_and_absence_rows(following_buckets, following_day, team),
+        ], "Nuk ka pushime ose mungesa.")
 
     if "delivery" in active_sections:
         delivery = await _delivery_rows(db, department, day, people_by_id, team_ids)

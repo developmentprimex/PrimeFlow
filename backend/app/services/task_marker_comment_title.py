@@ -1,6 +1,9 @@
 """Keep newly written symbol comments immediately below the task headline."""
 from __future__ import annotations
 
+from collections import Counter
+from difflib import SequenceMatcher
+
 from sqlalchemy import select
 from sqlalchemy.orm import noload
 
@@ -93,8 +96,47 @@ def preserve_claude_task_notes(previous: str, content: str) -> str:
 
 
 def add_claude_task_note(title: str, text: str) -> str:
-    addition = f"[[added]]{CLAUDE_TASK_NOTE_PREFIX}{' '.join(NOTE_MARK_TOKEN_RE.sub('', text).split())}[[/added]]"
-    return title if addition in claude_task_note_lines(title) else insert_below_title_comments(title, addition)
+    existing = set(claude_task_note_lines(title))
+    additions = dict.fromkeys(
+        f"[[added]]{CLAUDE_TASK_NOTE_PREFIX}{' '.join(line.split())}[[/added]]"
+        for line in NOTE_MARK_TOKEN_RE.sub("", text).splitlines()
+        if line.strip()
+    )
+    missing = [line for line in additions if line not in existing]
+    return insert_below_title_comments(title, "\n".join(missing)) if missing else title
+
+
+def annotate_claude_insertions(previous: str, content: str) -> str:
+    """Attribute inserted body lines in a full-content edit from a verified Claude session."""
+    def plain_line(line: str) -> str:
+        return NOTE_MARK_TOKEN_RE.sub("", line).strip().removeprefix(CLAUDE_TASK_NOTE_PREFIX)
+
+    previous_heading, _, _ = split_title_comment_block(previous)
+    current_heading, _, _ = split_title_comment_block(content)
+    old_lines = previous.splitlines()[len(previous_heading):]
+    lines = content.splitlines(keepends=True)
+    heading = lines[:len(current_heading)]
+    lines = lines[len(current_heading):]
+    old_text = [plain_line(line) for line in old_lines]
+    new_text = [plain_line(line) for line in lines]
+    new_occurrences = Counter(new_text) - Counter(old_text)
+    for operation, old_start, _, start, end in SequenceMatcher(
+        None, old_text, new_text, autojunk=False,
+    ).get_opcodes():
+        for index in range(start, end):
+            if not new_text[index] or new_text[index].startswith("COM: "):
+                continue
+            if operation == "insert" and new_occurrences[new_text[index]]:
+                new_occurrences[new_text[index]] -= 1
+            elif operation != "equal" or not NOTE_MARK_TOKEN_RE.sub(
+                "", old_lines[old_start + index - start],
+            ).lstrip().startswith(CLAUDE_TASK_NOTE_PREFIX):
+                continue
+            raw = lines[index].rstrip("\r\n")
+            if NOTE_MARK_TOKEN_RE.sub("", raw).lstrip().startswith(CLAUDE_TASK_NOTE_PREFIX):
+                continue
+            lines[index] = f"[[added]]{CLAUDE_TASK_NOTE_PREFIX}{raw.strip()}[[/added]]{lines[index][len(raw):]}"
+    return "".join(heading + lines)
 
 
 def preserve_title_comment_block(previous: str, content: str) -> str:

@@ -664,11 +664,11 @@ async def _postponed_tasks_for_m3_day(
     return postponed, date_ranges, postponed_both, both_date_ranges
 
 
-def _local_time(value: datetime | None) -> str:
+def _local_time(value: datetime | None, *, include_date: bool = False) -> str:
     if value is None:
         return "-"
     local = value.astimezone(report_timezone()) if value.tzinfo else value
-    return local.strftime("%H:%M")
+    return local.strftime("%d.%m.%Y %H:%M" if include_date else "%H:%M")
 
 
 def _task_day(task: Task) -> date | None:

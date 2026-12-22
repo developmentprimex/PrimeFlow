@@ -3199,13 +3199,17 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
     if payload.expected_title is not None and payload.expected_title != task.title:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Task title changed. Reload it before saving.")
 
-    from app.services.task_marker_comment_title import add_claude_task_note, preserve_claude_task_notes
+    from app.services.task_marker_comment_title import (
+        add_claude_task_note, annotate_claude_insertions, preserve_claude_task_notes,
+    )
     # Keep a task annotation distinct from a request to replace a shared note title.
     updated_title = payload.title
     if payload.claude_note:
         updated_title = add_claude_task_note(task.title, payload.claude_note)
     elif payload.title is not None:
-        updated_title = preserve_claude_task_notes(task.title, payload.title)
+        if via_claude:
+            updated_title = annotate_claude_insertions(task.title, payload.title)
+        updated_title = preserve_claude_task_notes(task.title, updated_title)
 
     if before_update is not None:
         await before_update(task)

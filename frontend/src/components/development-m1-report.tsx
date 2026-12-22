@@ -605,7 +605,7 @@ export function DevelopmentMeetingAnswer({
                   ))}
                 </div>
               ) : null}
-              {row.detail && !row.email_heading && !isEmailMessage ? <p className="whitespace-pre-line text-xs">{row.detail}</p> : null}
+              {row.detail && !isEmailMessage ? <p className="whitespace-pre-line text-xs">{row.detail}</p> : null}
               {discord && row.attachments?.length ? <DiscordAttachmentFiles files={row.attachments} /> : null}
               {row.meeting_url && !row.canceled ? (
                 <a href={row.meeting_url} target="_blank" rel="noreferrer" className="text-xs font-medium underline">
