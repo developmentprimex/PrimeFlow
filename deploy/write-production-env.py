@@ -46,12 +46,16 @@ def production_values(existing, actions, root):
         "MEETING_RECORDINGS_FFPROBE": str(root / "runtime/ffmpeg/ffprobe.exe"),
         "KNOWLEDGE_PROPOSALS_INTERNAL_SECRET_FILE": str(root / "knowledge/secrets/review-secret.txt"),
         "MCP_KNOWLEDGE_INTROSPECTION_SECRET_FILE": str(root / "knowledge/secrets/introspection-secret.txt"),
-        "FILES_SERVER_STORAGE_ROOT": values.get("FILES_SERVER_STORAGE_ROOT", r"\\192.168.10.8\FILES"),
         "PRIMEFLOW_API_BASE_URL": "http://127.0.0.1:" + actions.get("PRIMEFLOW_API_GATEWAY_PORT", "18080"),
     })
+    # Switch installed shares explicitly after verifying the local copies.
+    storage = values.get("FILES_SERVER_STORAGE_ROOT") or r"B:\01_PRIMEX\Files"
+    values["FILES_SERVER_STORAGE_ROOT"] = storage
+    values.setdefault("DEVELOPMENT_CLIENTS_PATH", storage.rstrip("\\/") + r"\10_ZHVILLIM\05_CLIENTS")
+    values.setdefault("PRODUCT_CLIENTS_PATH", r"B:\01_PRIMEX\Klientat\05_CLIENTS")
     structure = values.get("KNOWLEDGE_STRUCTURE_ROOT", "")
     if structure.replace("\\", "/").upper().startswith("F:/FILES/"):
-        values["KNOWLEDGE_STRUCTURE_ROOT"] = "\\\\192.168.10.8\\FILES\\" + structure[9:]
+        values["KNOWLEDGE_STRUCTURE_ROOT"] = storage.rstrip("\\/") + "\\" + structure[9:]
     # Preserve the existing database credentials, signing keys, integrations and
     # feature switches. Missing Actions secrets must never erase working values.
     for key in ("DATABASE_URL", "JWT_SECRET"):

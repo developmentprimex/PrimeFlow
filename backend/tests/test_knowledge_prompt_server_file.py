@@ -40,6 +40,14 @@ def test_files_server_unc_path_resolves_to_storage_drive() -> None:
     assert resolved == r"F:\FILES\10_ZHVILLIM\prompt.txt"
 
 
+@pytest.mark.parametrize("source", [r"F:\FILES", r"\\192.168.10.8\FILES", r"\\192.168.10.20\Files"])
+def test_prompt_paths_follow_production_storage(monkeypatch: pytest.MonkeyPatch, source: str) -> None:
+    monkeypatch.setattr(settings, "FILES_SERVER_STORAGE_ROOT", r"B:\01_PRIMEX\Files")
+    assert _resolve_files_server_path(source + r"\Prompts\a.txt") == r"B:\01_PRIMEX\Files\Prompts\a.txt"
+    outside = source + r"_backup\Prompts\a.txt"
+    assert _resolve_files_server_path(outside) == outside
+
+
 def test_save_prompt_text_to_explicit_file(prompt_storage: Path) -> None:
     destination = prompt_storage / "amazon-prompt.txt"
 

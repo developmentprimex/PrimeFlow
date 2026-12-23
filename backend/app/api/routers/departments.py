@@ -164,19 +164,13 @@ def _clients_path_for_department(department: Department) -> Path | None:
     configured_path = os.getenv(f"CLIENTS_PATH_{lookup_key}")
     identity = f"{department.code or ''} {department.name or ''}".upper()
     if not configured_path and "DEVELOP" in identity:
-        configured_path = os.getenv(
-            "DEVELOPMENT_CLIENTS_PATH",
-            r"\\192.168.10.8\Files\10_ZHVILLIM\05_CLIENTS",
-        )
+        configured_path = settings.DEVELOPMENT_CLIENTS_PATH
     uses_shared_client_files = any(
         marker in identity
         for marker in ("PRODUCT", "PROJECT CONTENT", "PCM", "GRAPHIC DESIGN")
     )
     if not configured_path and uses_shared_client_files:
-        configured_path = os.getenv(
-            "PRODUCT_CLIENTS_PATH",
-            r"\\192.168.10.8\Klientat\05_CLIENTS",
-        )
+        configured_path = settings.PRODUCT_CLIENTS_PATH
     return Path(configured_path) if configured_path else None
 
 

@@ -87,7 +87,8 @@ private local storage. This corresponds to the user's
 `Z:\10_ZHVILLIM\04_PROJECTS\26_PRIMEFLOW\08_TAKIMET`
 share; the API uses the same server-side `FILES_SERVER_STORAGE_ROOT` as prompts
 (default `F:\FILES`), without depending on a user's mapped Z: drive.
-On workstations without `F:\FILES`, set `FILES_SERVER_STORAGE_ROOT=\\192.168.10.8\files`
+Production uses `B:\01_PRIMEX\Files` on `192.168.10.20`.
+On workstations without `F:\FILES`, set `FILES_SERVER_STORAGE_ROOT=\\192.168.10.20\Files`
 in `backend/.env` and restart the API (or let the development reloader reload it).
 
 The database can contain recordings created by a different API host. Export
