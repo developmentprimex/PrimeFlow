@@ -203,7 +203,9 @@ class Settings(BaseSettings):
     FILE_ACCESS_API_BASE_URL: str = "http://192.168.10.8:5080"
     FILE_ACCESS_API_KEY: str | None = "XeiMrYgncS2EkpQZ4tTqs73RfIU8Cub91oAwB5zPxyjOJDVd"
     FILES_SERVER_STORAGE_ROOT: str = r"F:\FILES"
-    FILES_SERVER_PATH_ALIASES: str = r"Y:;Z:;F:\FILES;\\192.168.10.8\FILES"
+    FILES_SERVER_PATH_ALIASES: str = r"Y:;Z:;F:\FILES;\\192.168.10.8\FILES;\\192.168.10.20\Files"
+    DEVELOPMENT_CLIENTS_PATH: str = r"\\192.168.10.20\Files\10_ZHVILLIM\05_CLIENTS"
+    PRODUCT_CLIENTS_PATH: str = r"\\192.168.10.20\Klientat\05_CLIENTS"
 
     GA_NOTES_UPLOAD_DIR: str = "uploads/ga-notes"
     PLAN_NOTES_UPLOAD_DIR: str = "uploads/plan_notes"

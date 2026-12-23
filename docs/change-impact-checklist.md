@@ -1045,6 +1045,19 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Karta e shënimeve në ASISTENTI DV hap `/mira/shenime-private` me sesionin
   e PrimeFlow. Kontrollo kthimin pas hyrjes, kërkimin e takimit, krahasimin
   me origjinalin dhe rikthimin e tekstit privat.
+- Në serverin `192.168.10.20`, Klasifikimet lexojnë klientët dhe
+  `03_PLATFORMS` përmes `/departments/{id}/file-clients`. Kontrollo
+  `DEVELOPMENT_CLIENTS_PATH` te `B:\01_PRIMEX\Files\10_ZHVILLIM\05_CLIENTS`
+  dhe `PRODUCT_CLIENTS_PATH` te `B:\01_PRIMEX\Klientat\05_CLIENTS` për
+  Product Content dhe Graphic Design. `CLIENTS_PATH_<kodi>` ka përparësi.
+  Krahaso listat e kthyera, sepse gabimet e leximit japin listë bosh.
+- Promptet dhe arkiva e Regjistrimeve përdorin `FILES_SERVER_STORAGE_ROOT`.
+  Kontrollo edhe aliaset e shtigjeve historike, skedarët e arkivuar dhe
+  `KNOWLEDGE_STRUCTURE_ROOT` bashkë me `structure_root` e `mirror_root`
+  te `knowledge/config.json`. Verifiko të dy API-të, shërbimin Knowledge,
+  konfigurimin e PM2 dhe nisjen pas deploy-it. File Access dhe zgjedhësi i
+  dosjeve të prompteve përdorin veçmas `FILE_ACCESS_API_BASE_URL`. Kontrollo
+  rrënjët, ID-të e dosjeve dhe lejet para kalimit të atij shërbimi.
 - Propozimet e Knowledge PX vijnë nga Claude dhe shqyrtohen në Knowledge PX →
   Propozimet nga administratorët dhe menaxherët. Për vendimin, kontrollo versionin
   e shfaqur, refuzimin me koment, historikun dhe publikimin në bibliotekën e

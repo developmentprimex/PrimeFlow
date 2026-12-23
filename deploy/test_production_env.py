@@ -25,8 +25,26 @@ class ProductionEnvironmentTest(unittest.TestCase):
         self.assertEqual(result["FRAGMENTO_PRIMEFLOW_M1_API_KEY"], "test-m1-key")
         self.assertEqual(result["APP_BUILD_SHA"], "b" * 40)
         self.assertEqual(result["PRIMEFLOW_API_BASE_URL"], "http://127.0.0.1:18081")
-        self.assertEqual(result["KNOWLEDGE_STRUCTURE_ROOT"], r"\\192.168.10.8\FILES\80_PX AI KNOWLEDGE")
+        self.assertEqual(result["FILES_SERVER_STORAGE_ROOT"], r"B:\01_PRIMEX\Files")
+        self.assertEqual(result["DEVELOPMENT_CLIENTS_PATH"], r"B:\01_PRIMEX\Files\10_ZHVILLIM\05_CLIENTS")
+        self.assertEqual(result["PRODUCT_CLIENTS_PATH"], r"B:\01_PRIMEX\Klientat\05_CLIENTS")
+        self.assertEqual(result["KNOWLEDGE_STRUCTURE_ROOT"], r"B:\01_PRIMEX\Files\80_PX AI KNOWLEDGE")
         self.assertEqual(result["MEETING_RECORDINGS_ROOT"], str(Path("production/data/MeetingRecordings")))
+
+    def test_custom_storage_and_client_paths_survive_redeployment(self):
+        existing = {
+            "DATABASE_URL": "installed", "JWT_SECRET": "installed",
+            "FILES_SERVER_STORAGE_ROOT": "D:\\Documents\\",
+            "DEVELOPMENT_CLIENTS_PATH": r"D:\Development",
+            "PRODUCT_CLIENTS_PATH": r"D:\Shared",
+            "KNOWLEDGE_STRUCTURE_ROOT": r"F:\FILES\Knowledge",
+        }
+        actions = {"GITHUB_SHA": "c" * 40}
+        result = module.production_values(existing, actions, Path("production"))
+        self.assertEqual(result["KNOWLEDGE_STRUCTURE_ROOT"], r"D:\Documents\Knowledge")
+        for key in ("FILES_SERVER_STORAGE_ROOT", "DEVELOPMENT_CLIENTS_PATH", "PRODUCT_CLIENTS_PATH"):
+            self.assertEqual(result[key], existing[key])
+        self.assertEqual(module.production_values(result, actions, Path("production")), result)
 
     def test_missing_installed_database_fails_before_writing(self):
         with self.assertRaisesRegex(ValueError, "DATABASE_URL"):

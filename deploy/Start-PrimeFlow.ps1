@@ -4,10 +4,7 @@ $env:PATH="$root\ops\bin;$root\runtime\node;$root\runtime\Python313;$root\runtim
 $env:PM2_HOME="$root\ops\pm2"
 $env:RUNNER_TRACKING_ID=''
 $env:PRIMEFLOW_GATEWAY_STATE="$root\ops\gateway-state"
-$shareCredential=Import-Clixml -LiteralPath "$root\ops\source-share.credential.xml"
-& "$env:SystemRoot\System32\cmdkey.exe" '/add:192.168.10.8' ('/user:'+$shareCredential.UserName) ('/pass:'+$shareCredential.GetNetworkCredential().Password) > "$root\logs\file-credential-status.log"
-if($LASTEXITCODE -ne 0){throw 'Application file access credential initialization failed'}
-New-PSDrive -Name PrimeFlowFiles -PSProvider FileSystem -Root '\\192.168.10.8\FILES' -Credential $shareCredential -Scope Script | Out-Null
+# Files and Klientat are local to this host. Boot must not depend on SMB.
 $node="$root\runtime\node\node.exe"
 $pm2="$root\runtime\pm2\node_modules\pm2\bin\pm2"
 # Every successful deployment saves its actual release directories. Never
