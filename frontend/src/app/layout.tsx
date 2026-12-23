@@ -23,7 +23,8 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <head><script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} /></head>
-      <body className="antialiased">
+      {/* Browser extensions can add attributes to body before React hydrates. */}
+      <body className="antialiased" suppressHydrationWarning>
         <AuthProvider>
           <ConfirmDialogProvider>
             {children}

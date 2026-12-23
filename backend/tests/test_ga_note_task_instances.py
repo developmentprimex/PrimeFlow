@@ -237,7 +237,7 @@ class TestGaNoteTaskInstances(unittest.IsolatedAsyncioTestCase):
         task_a = _task(note_id, owner_a, TaskStatus.TODO)
         task_b = _task(note_id, owner_b, TaskStatus.IN_PROGRESS)
         task_c = _task(note_id, owner_c, TaskStatus.DONE)
-        note = SimpleNamespace(id=note_id, department_id=uuid.uuid4(), is_converted_to_task=True)
+        note = SimpleNamespace(id=note_id, department_id=uuid.uuid4(), is_converted_to_task=True, from_claude=True)
         users = [
             SimpleNamespace(id=value, department_id=uuid.uuid4(), is_active=True)
             for value in (owner_a, owner_c, owner_d)
@@ -256,6 +256,7 @@ class TestGaNoteTaskInstances(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(active_by_owner[owner_a].status, TaskStatus.TODO)
         self.assertEqual(active_by_owner[owner_c].status, TaskStatus.DONE)
         self.assertEqual(active_by_owner[owner_d].status, TaskStatus.TODO)
+        self.assertTrue(active_by_owner[owner_d].from_claude)
         self.assertFalse(task_b.is_active)
         self.assertEqual(result.created_count, 1)
         self.assertEqual(result.deactivated_count, 1)

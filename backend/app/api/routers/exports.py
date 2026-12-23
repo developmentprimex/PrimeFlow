@@ -7641,12 +7641,17 @@ async def export_ga_notes_xlsx(
 
     note_task_info: dict[uuid.UUID, dict[str, object]] = {}
     claude_task_note_ids: set[uuid.UUID] = set()
+    from app.services.task_marker_comment_title import claude_task_note_lines
+    claude_points: dict[uuid.UUID, dict[str, None]] = {}
     for task in tasks:
         origin_id = task.ga_note_origin_id or task.plan_note_origin_id
         if not origin_id:
             continue
         if task.is_active and task.from_claude:
             claude_task_note_ids.add(origin_id)
+        if task.is_active:
+            for line in claude_task_note_lines(task.title):
+                claude_points.setdefault(origin_id, {})[_strip_html(line)] = None
         info = note_task_info.setdefault(
             origin_id,
             {"assignee_ids": set(), "statuses": [], "has_task": True},
@@ -7745,7 +7750,8 @@ async def export_ga_notes_xlsx(
     }
     
     if from_claude:
-        notes = [note for note in notes if getattr(note, "from_claude", False) or note.id in claude_task_note_ids]
+        notes = [note for note in notes if getattr(note, "from_claude", False) or note.id in claude_task_note_ids
+                 or note.id in claude_points or claude_task_note_lines(note.content or "")]
     if claude_read:
         notes = [
             note for note in notes if getattr(note, "from_claude", False)
@@ -7787,6 +7793,10 @@ async def export_ga_notes_xlsx(
             else note.content
         )
         content = email_preview_text(email) if email else (_strip_html(note_content) if note_content else "")
+        points = dict.fromkeys(_strip_html(line) for line in claude_task_note_lines(note.content or ""))
+        points.update(claude_points.get(note.id, {}))
+        visible = {line.strip() for line in content.splitlines()}
+        content = "\n".join([content, *(point for point in points if point not in visible)])
         content = append_mira_dictation_label(content, getattr(note, "mira_dictation_source", None))
         from_claude_note = bool(getattr(note, "from_claude", False))
         claude_read_at = getattr(note, "claude_read_at", None)

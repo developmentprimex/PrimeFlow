@@ -393,6 +393,7 @@ export interface Task {
   one_h_marker_by_ga?: boolean
   one_h_marker_comment?: string | null
   one_h_marker_comment_history?: string[]
+  claude_task_notes?: string[]
   is_r1?: boolean
   is_personal?: boolean
   fast_task_order?: number | null

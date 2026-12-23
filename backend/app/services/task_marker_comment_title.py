@@ -1,6 +1,7 @@
 """Keep newly written symbol comments immediately below the task headline."""
 from __future__ import annotations
 
+import re
 from collections import Counter
 from difflib import SequenceMatcher
 
@@ -12,6 +13,10 @@ from app.models.plan_note import PlanNote
 from app.services.note_markup import NOTE_MARK_TOKEN_RE
 
 CLAUDE_TASK_NOTE_PREFIX = "Shtuar nga Claude · "
+
+
+def claude_step_title(title: str) -> str:
+    return CLAUDE_TASK_NOTE_PREFIX + title.strip().removeprefix(CLAUDE_TASK_NOTE_PREFIX)
 
 
 def comment_title_line(comment: str | None) -> str | None:
@@ -90,8 +95,13 @@ def claude_task_note_lines(content: str) -> list[str]:
 
 
 def preserve_claude_task_notes(previous: str, content: str) -> str:
-    existing = set(claude_task_note_lines(content))
-    missing = [line for line in dict.fromkeys(claude_task_note_lines(previous)) if line not in existing]
+    def point_key(line: str) -> str:
+        text = NOTE_MARK_TOKEN_RE.sub("", line).strip().removeprefix(CLAUDE_TASK_NOTE_PREFIX)
+        return re.sub(r"^\d+[.)]\s+", "", " ".join(text.split()))
+
+    existing = {point_key(line) for line in content.splitlines()
+                if NOTE_MARK_TOKEN_RE.sub("", line).strip().startswith(CLAUDE_TASK_NOTE_PREFIX)}
+    missing = [line for line in dict.fromkeys(claude_task_note_lines(previous)) if point_key(line) not in existing]
     return insert_below_title_comments(content, "\n".join(missing)) if missing else content
 
 
@@ -117,16 +127,33 @@ def annotate_claude_insertions(previous: str, content: str) -> str:
     lines = content.splitlines(keepends=True)
     heading = lines[:len(current_heading)]
     lines = lines[len(current_heading):]
-    old_text = [plain_line(line) for line in old_lines]
-    new_text = [plain_line(line) for line in lines]
+
+    def match_key(line: str) -> str:
+        # Inserting a numbered point often renumbers the rest of the list.
+        return re.sub(r"^\d+[.)]\s+", "", " ".join(plain_line(line).split()))
+
+    old_text = [match_key(line) for line in old_lines]
+    new_text = [match_key(line) for line in lines]
     new_occurrences = Counter(new_text) - Counter(old_text)
-    for operation, old_start, _, start, end in SequenceMatcher(
+    for operation, old_start, old_end, start, end in SequenceMatcher(
         None, old_text, new_text, autojunk=False,
     ).get_opcodes():
         for index in range(start, end):
             if not new_text[index] or new_text[index].startswith("COM: "):
                 continue
-            if operation == "insert" and new_occurrences[new_text[index]]:
+            # A single replace block can include both edits and adjacent additions.
+            # Leave revisions of an existing line unmarked.
+            if operation in ("insert", "replace") and new_occurrences[new_text[index]]:
+                if operation == "replace":
+                    # Compare aligned positions from either end, so a large pasted
+                    # list doesn't require pairwise comparisons of every line.
+                    positions = {old_start + index - start, old_end - (end - index)}
+                    if any(
+                        old_start <= pos < old_end and old_text[pos]
+                        and SequenceMatcher(None, old_text[pos][:512], new_text[index][:512]).ratio() >= 0.75
+                        for pos in positions
+                    ):
+                        continue
                 new_occurrences[new_text[index]] -= 1
             elif operation != "equal" or not NOTE_MARK_TOKEN_RE.sub(
                 "", old_lines[old_start + index - start],

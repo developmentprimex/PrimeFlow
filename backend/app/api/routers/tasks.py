@@ -2133,6 +2133,9 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
             if short_notifications is None or not (payload.is_bllok or payload.is_r1 or payload.is_personal):
                 payload.is_1h_report = True
                 payload.one_h_report_slot = "10:00"
+        from app.services.task_marker_comment_title import preserve_claude_task_notes
+
+        payload.title = preserve_claude_task_notes(ga_note.content, payload.title)
         ga_note_department = None
         if ga_note.department_id is not None:
             ga_note_department = (

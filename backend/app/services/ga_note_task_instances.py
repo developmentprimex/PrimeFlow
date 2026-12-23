@@ -95,6 +95,7 @@ def _copy_for_new_assignee(
         confirmation_assignee_id=template.confirmation_assignee_id,
         created_by=actor_user_id,
         ga_note_origin_id=note.id,
+        from_claude=bool(template.from_claude or note.from_claude),
         plan_note_origin_id=None,
         system_template_origin_id=None,
         fast_task_group_id=None,

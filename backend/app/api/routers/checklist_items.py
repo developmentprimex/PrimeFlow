@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from typing import Annotated
 
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -12,7 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.access import ensure_department_access, ensure_manager_or_admin
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, is_claude_request
+from app.services.task_marker_comment_title import claude_step_title
 from app.db import get_db
 from app.models.department import Department
 from app.models.checklist import Checklist
@@ -1469,6 +1471,7 @@ async def create_checklist_item(
     payload: ChecklistItemCreateWithProject,
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
+    via_claude: Annotated[bool, Depends(is_claude_request)] = False,
 ) -> ChecklistItemOut:
     if payload.project_id is None and payload.checklist_id is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="project_id or checklist_id required")
@@ -1608,6 +1611,9 @@ async def create_checklist_item(
     if checklist is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Checklist resolution failed")
 
+    if via_claude and checklist.task_id and create_payload.item_type == ChecklistItemType.CHECKBOX and create_payload.title:
+        create_payload.title = claude_step_title(create_payload.title)
+
     # Idempotency guard: prevent duplicate inserts when multiple clients/tabs seed the same template at the same time.
     # We treat an item as duplicate if it matches (checklist_id, item_type, path, day, title, keyword, description) case-insensitively.
     if create_payload.item_type == ChecklistItemType.CHECKBOX and create_payload.title:
@@ -1671,6 +1677,11 @@ async def create_checklist_item(
     )
     db.add(item)
     await db.flush()
+    if via_claude and checklist.task_id:
+        from app.services.audit import add_audit_log
+
+        add_audit_log(db=db, actor_user_id=user.id, entity_type="checklist_item", entity_id=item.id,
+                      action="created", after={"source": "claude", "task_id": str(checklist.task_id)})
     if create_payload.position is not None:
         product_project_id = (
             project.id

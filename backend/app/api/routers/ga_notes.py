@@ -520,6 +520,11 @@ async def update_ga_note_in_session(note_id, payload, db, user, *, only_if_uncon
     old_content = note.content
     if payload.content is not None:
         note.content = annotate_claude_insertions(old_content, payload.content) if via_claude else payload.content
+        if via_claude and note.content != old_content:
+            from app.services.audit import add_audit_log
+
+            add_audit_log(db=db, actor_user_id=user.id, entity_type="ga_note", entity_id=note.id,
+                          action="updated", after={"source": "claude", "field": "content"})
     if payload.status is not None:
         note.status = payload.status
         if payload.status == GaNoteStatus.CLOSED:

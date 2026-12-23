@@ -199,6 +199,7 @@ type NoteTaskInfo = {
   description: string | null
   taskId: string | null
   fromClaude: boolean
+  claudePoints: string[]
   taskDepartmentId: string | null
   taskProjectId: string | null
   taskStatus: string | null
@@ -1752,6 +1753,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         description: existing?.description ?? t.description ?? null,
         taskId: existing?.taskId ?? t.id,
         fromClaude: Boolean(existing?.fromClaude || t.from_claude),
+        claudePoints: Array.from(new Set([...(existing?.claudePoints ?? []), ...(t.claude_task_notes ?? [])])),
         taskDepartmentId: existing?.taskDepartmentId ?? t.department_id ?? null,
         taskProjectId: existing?.taskProjectId ?? t.project_id ?? null,
         taskStatus: existing?.taskStatus ?? t.status ?? null,
@@ -3381,7 +3383,11 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
       .filter(matchesTaskStatusFilter)
       .filter(matchesContentFilter)
       .filter(matchesOneHMarkerFilter)
-      .filter((note) => sourceFilter === "all" || note.from_claude || noteTaskInfo.get(note.id)?.fromClaude)
+      .filter((note) => {
+        const info = noteTaskInfo.get(note.id)
+        return sourceFilter === "all" || note.from_claude || info?.fromClaude ||
+          info?.claudePoints.length || note.content.includes("Shtuar nga Claude · ")
+      })
       .filter((note) => claudeReadFilter === "all" || (note.from_claude &&
         Boolean(note.claude_read_at) === (claudeReadFilter === "read")))
       .filter(matchesSearchQuery)
@@ -4941,6 +4947,17 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                     const showManualOnly = hasProject && !isDevLinked
                     const dictationSource = miraDictationLabel(note.mira_dictation_source)
                     const claudeSource = note.from_claude || taskInfo?.fromClaude ? CLAUDE_SOURCE_LABEL : undefined
+                    const manualEmail = note.email_preview ? null : splitManualEmailNote(note.content || "")
+                    const shownContent = note.email_preview ? "" : manualEmail?.body ?? note.content
+                    const linkedPoints = new Set((taskInfo?.claudePoints ?? []).map(getPlainMarkedText))
+                    if (note.email_preview) {
+                      for (const line of getPlainMarkedText(note.content).split(/\r?\n/)) {
+                        if (line.trim().startsWith("Shtuar nga Claude · ")) linkedPoints.add(line.trim())
+                      }
+                    }
+                    if (linkedPoints.size) {
+                      for (const line of getPlainMarkedText(shownContent).split(/\r?\n/)) linkedPoints.delete(line.trim())
+                    }
                     const claudeRead = Boolean(note.claude_read_at)
                     const claudeUnread = Boolean(note.from_claude) && !claudeRead
                     const shenimiCellClass = claudeUnread
@@ -4966,7 +4983,6 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                     // 2. We're currently filtering by department/project (on a specific page)
                     // 3. Note's department_id is different from user's department (explicitly set, not auto-assigned)
                     const miraCollapsed = Boolean(note.from_mira) && !expandedMiraNoteIds.has(note.id)
-                    const manualEmail = note.email_preview ? null : splitManualEmailNote(note.content || "")
                     const showEmailIcon = isEmailNote(note, manualEmail)
                     const isFilteredView = departmentId !== "ALL" || projectId !== "NONE"
                     const isExplicitDepartment = note.department_id && note.department_id !== user?.department_id
@@ -5076,6 +5092,9 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                       {note.email_preview ? <NoteEmailPreview email={note.email_preview} outlookClassic hideIcon /> : manualEmail
                                         ? <EmailNoteDisclosure title={manualEmail.title} sourceUrl={manualEmail.sourceUrl} kind={manualEmail.kind} hideIcon>{renderMarkedNoteContent(manualEmail.body, canViewStrikeTimestamps)}</EmailNoteDisclosure>
                                         : renderMarkedNoteContent(note.content, canViewStrikeTimestamps, commentLines, claudeSource, claudeRead)}
+                                      {Array.from(linkedPoints, (point) => (
+                                        <div key={point} className="mt-1 whitespace-pre-wrap bg-sky-100 normal-case">{point}</div>
+                                      ))}
                                       {(note.email_preview || manualEmail) && commentLines.length > 0 && (
                                         <div className="whitespace-pre-wrap">{commentLines.join("\n")}</div>
                                       )}

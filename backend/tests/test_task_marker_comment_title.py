@@ -1,6 +1,6 @@
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 from app.api.routers import ga_notes
@@ -9,7 +9,7 @@ from app.services.note_markup import parse_marked_note_content
 from app.services.meetings_report import _clean_task_title
 from app.services.task_marker import sync_task_marker_comment
 from app.services.task_marker_comment_title import (
-    add_claude_task_note, annotate_claude_insertions, claude_task_note_lines,
+    add_claude_task_note, annotate_claude_insertions, claude_task_note_lines, claude_step_title,
     insert_below_title_comments, preserve_title_comment_block, task_comment_history, update_comment_in_title,
 )
 from app.services.tomorrow_print_report import _html_table
@@ -46,11 +46,41 @@ def test_claude_step_annotations_distinguish_new_points_from_reordered_text():
     assert add_claude_task_note(updated, "Next A\nNext B") == updated
 
 
+def test_claude_mixed_edit_and_numbered_insertions():
+    old = "SMM AGENT\n1. FAZA\n2. Kontrollo faqen"
+    new = "SMM AGENT\n1. FAZA 5\n2. LIDH DASHBOARD\n3. SHTO EVENTET\n4. Kontrollo faqen"
+    result = annotate_claude_insertions(old, new)
+    assert parse_marked_note_content(result).text.splitlines() == [
+        "SMM AGENT", "1. FAZA 5", "Shtuar nga Claude · 2. LIDH DASHBOARD",
+        "Shtuar nga Claude · 3. SHTO EVENTET", "4. Kontrollo faqen",
+    ]
+    assert annotate_claude_insertions(result, new) == result
+
+
+def test_claude_step_label_is_idempotent():
+    title = claude_step_title(" Presim ofertën ")
+    assert title == "Shtuar nga Claude · Presim ofertën"
+    assert claude_step_title(title) == title
+
+
+def test_history_recovery_requires_proven_source_and_unchanged_title():
+    from scripts.backfill_claude_attribution import recovered_title
+
+    before = {"title": "Task"}
+    title = "Task\nNew point"
+    after = {"source": "claude", "title": title}
+    assert len(claude_task_note_lines(recovered_title(title, before, after))) == 1
+    assert recovered_title(title, before, {"title": title}) == title
+    assert recovered_title(title, None, after) == title
+    assert recovered_title(title + " edited", before, after) == title + " edited"
+
+
 def test_px_note_edit_attributes_claude_points_without_changing_note_origin():
     async def edit(via_claude):
         note = SimpleNamespace(id=uuid4(), content="Task\nExisting point", from_claude=False, knowledge_type=None)
         linked_task = SimpleNamespace(id=uuid4(), title=note.content, description=note.content)
         db = AsyncMock()
+        db.add = Mock()
         db.execute.side_effect = [
             SimpleNamespace(scalar_one_or_none=lambda: note),
             SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [linked_task])),
@@ -67,6 +97,9 @@ def test_px_note_edit_attributes_claude_points_without_changing_note_origin():
                 db, SimpleNamespace(id=uuid4()), via_claude=via_claude,
             )
         assert note.from_claude is False
+        assert db.add.call_count == int(via_claude)
+        if via_claude:
+            assert db.add.call_args.args[0].after["source"] == "claude"
         assert linked_task.title == note.content
         assert len(claude_task_note_lines(note.content)) == (2 if via_claude else 0)
 
