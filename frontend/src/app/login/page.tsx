@@ -172,7 +172,8 @@ export default function LoginPage() {
                   <p className="text-sm">Add this key to your authenticator app as a time-based key for PrimeFlow.</p>
                   <Input aria-label="Authenticator setup key" value={setupKey} readOnly />
                 </>}
-                <Label htmlFor="authenticator-code">Authenticator code</Label>
+                {challenge.next_step === "email" && <p className="text-sm">Check {email} for your six-digit sign-in code.</p>}
+                <Label htmlFor="authenticator-code">{challenge.next_step === "email" ? "Email code" : "Authenticator code"}</Label>
                 <Input id="authenticator-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}"
                        maxLength={6} value={code} onChange={(e) => setCode(e.target.value)} required />
               </div>

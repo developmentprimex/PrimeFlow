@@ -15,7 +15,7 @@ from app.config import settings
 from app.models.auth_factor import AuthChallenge, AuthFactor
 from app.models.user import User
 
-FACTOR_METHODS = {"totp", "passkey"}
+FACTOR_METHODS = {"totp", "passkey", "email"}
 
 
 def now() -> datetime:
@@ -111,5 +111,7 @@ async def load_challenge(db: AsyncSession, challenge_id: UUID, *purposes: str) -
     if (factor is None or challenge is None or challenge.purpose not in purposes or challenge.expires_at <= now()
             or user is None or not user.is_active or not mfa_required(user, factor)):
         raise HTTPException(401, "Sign-in expired. Start again.")
+    if (challenge.purpose == "email") != (user.email.casefold() == settings.AUTH_EMAIL_CODE_ACCOUNT.strip().casefold()):
+        raise HTTPException(401, "Sign-in method changed. Start again.")
     check_factor_lock(factor)
     return challenge, factor, user

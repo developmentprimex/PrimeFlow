@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import hmac
 import json
+import secrets
+import smtplib
 import uuid
 
 from datetime import datetime, timedelta, timezone
@@ -76,6 +79,25 @@ async def login(payload: LoginRequest, response: Response, db: AsyncSession = De
             if factor is None:
                 raise HTTPException(403, "Contact your administrator for an authenticator setup code")
             factors.check_factor_lock(factor)
+            if user.email.casefold() == settings.AUTH_EMAIL_CODE_ACCOUNT.strip().casefold():
+                from app.services.primeflow_report import GmailService
+
+                pending = await db.scalar(select(AuthChallenge).where(
+                    AuthChallenge.user_id == user.id, AuthChallenge.purpose == "email",
+                    AuthChallenge.expires_at > factors.now() + timedelta(minutes=4),
+                ))
+                if pending:
+                    return FactorResponse(challenge_id=pending.id, next_step="email")
+                challenge = await factors.create_challenge(db, factor, "email")
+                code = f"{secrets.randbelow(1_000_000):06d}"
+                challenge.data = factors.factor_cipher().encrypt(code.encode())
+                try:
+                    await GmailService().send_verified("PrimeFlow sign-in code", [user.email],
+                                                       f"Your PrimeFlow sign-in code is {code}. It expires in 5 minutes.")
+                except (ValueError, OSError, smtplib.SMTPException) as exc:
+                    raise HTTPException(503, "Could not send the email code. Try again.") from exc
+                await db.commit()
+                return FactorResponse(challenge_id=challenge.id, next_step="email")
             purpose = "totp" if factor.totp_secret else "setup"
             challenge = await factors.create_challenge(db, factor, purpose)
             await db.commit()
@@ -125,7 +147,13 @@ async def start_totp_setup(payload: SetupRequest, response: Response, db: AsyncS
 
 @router.post("/factor/verify", response_model=TokenResponse)
 async def verify_totp(payload: TotpRequest, response: Response, db: AsyncSession = Depends(get_db)) -> TokenResponse:
-    challenge, factor, user = await factors.load_challenge(db, payload.challenge_id, "totp", "setup-totp")
+    challenge, factor, user = await factors.load_challenge(db, payload.challenge_id, "totp", "setup-totp", "email")
+    if challenge.purpose == "email":
+        if not challenge.data or not hmac.compare_digest(factors.factor_cipher().decrypt(challenge.data), payload.code.encode()):
+            await factors.reject_factor(db, factor, "Invalid email code")
+        factors.clear_factor_lock(factor)
+        await db.delete(challenge)
+        return await _start_session(db, response, user, "email")
     enrolling = challenge.purpose == "setup-totp"
     encrypted = challenge.data if enrolling else factor.totp_secret
     if not encrypted or (enrolling and (factor.totp_secret or not factor.setup_expires_at or factor.setup_expires_at <= factors.now())):

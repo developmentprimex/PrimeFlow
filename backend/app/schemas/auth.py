@@ -19,7 +19,7 @@ class TokenResponse(BaseModel):
 
 class FactorResponse(BaseModel):
     challenge_id: UUID
-    next_step: Literal["setup", "totp"]
+    next_step: Literal["setup", "totp", "email"]
 
 
 class SetupRequest(BaseModel):

@@ -28,7 +28,7 @@ type AuthContextValue = {
 }
 
 export type SignInToken = { access_token: string; offer_passkey?: boolean }
-export type SignInChallenge = { challenge_id: string; next_step: "setup" | "totp" }
+export type SignInChallenge = { challenge_id: string; next_step: "setup" | "totp" | "email" }
 
 const AuthContext = React.createContext<AuthContextValue | null>(null)
 
@@ -151,7 +151,7 @@ function initializeStoredLogoutAt(user: Pick<User, "username">, token: string, r
 function isServerTimedSession(token: string): boolean {
   try {
     const { amr } = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")))
-    return amr === "totp" || amr === "passkey"
+    return amr === "totp" || amr === "passkey" || amr === "email"
   } catch {
     return false
   }

@@ -160,6 +160,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   e pajisjeve GA PERSONAL, integrimet në Discord dhe tokenët e konektorëve
   kanë rrjedha të veçanta. Kontrollo gjithashtu gjeneruesin 1H SHTYPI që
   mund të hyjë automatikisht me `/api/auth/login`.
+- Kur llogaria pilot përdor kod me email, kontrollo hyrjen, dërgimin SMTP,
+  verifikimin njëpërdorimësh dhe rifreskimin e sesionit. Adresa e regjistruar
+  duhet të përputhet me AUTH_EMAIL_CODE_ACCOUNT.
 - 2FA aktivizohet fillimisht në `AUTH_MFA_MODE=pilot`, me çelësin Fernet
   `AUTH_MFA_ENCRYPTION_KEY` dhe `FRONTEND_URL` të domenit HTTPS ku hapet hyrja.
   Pas verifikimit të identitetit, operatori krijon kodin njëpërdorimësh me

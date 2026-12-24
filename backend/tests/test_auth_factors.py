@@ -137,6 +137,28 @@ def test_enrollment_session_and_passkey_options(monkeypatch):
                 assert claims["amr"] == "passkey"
                 assert claims["exp"] - claims["iat"] == 30 * 24 * 60 * 60
                 assert (await client.post("/api/auth/passkey/login", json={**purpose, "credential": credential})).status_code == 401
+
+                from unittest.mock import AsyncMock
+                from app.services.primeflow_report import GmailService
+
+                monkeypatch.setattr(settings, "AUTH_EMAIL_CODE_ACCOUNT", email)
+                monkeypatch.setattr(GmailService, "__init__", lambda self: None)
+                delivery = AsyncMock()
+                monkeypatch.setattr(GmailService, "send_verified", delivery)
+                await client.post("/api/auth/logout")
+                step = (await client.post("/api/auth/login", json=sign_in)).json()
+                assert step["next_step"] == "email"
+                assert (await client.post("/api/auth/login", json=sign_in)).json() == step
+                delivery.assert_awaited_once()
+                _, recipients, body = delivery.await_args.args
+                assert recipients == [email]
+                import re
+                delivered_code = re.search(r"\b[0-9]{6}\b", body).group()
+                verify = {"challenge_id": step["challenge_id"], "code": delivered_code}
+                assert (await client.post("/api/auth/factor/verify", json=verify)).status_code == 200
+                assert decode_token(client.cookies.get(auth.REFRESH_COOKIE_NAME))["amr"] == "email"
+                assert (await client.post("/api/auth/refresh")).status_code == 200
+                assert (await client.post("/api/auth/factor/verify", json=verify)).status_code == 401
         finally:
             async with sessions.begin() as db:
                 await db.execute(delete(User).where(User.email == email))
