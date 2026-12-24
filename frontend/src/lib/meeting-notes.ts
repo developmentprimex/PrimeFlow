@@ -54,6 +54,7 @@ export type MeetingOverviewRow = {
   meeting: Meeting
   kind: MeetingKind
   note_page_id?: string | null
+  note_page_manually_set?: boolean
   last_session: string | null
   next_session: string | null
   counts: { open_notes: number; TODO: number; IN_PROGRESS: number; WAITING: number; DONE: number }
@@ -87,6 +88,32 @@ export type MeetingDetail = {
 }
 
 export type LookupUser = { id: string; full_name?: string | null; username?: string | null; email?: string | null }
+
+export function meetingProtocolHref(meetingId: string, pageId?: string | null, date?: string | null) {
+  if (pageId) return `/meetings/pages/${pageId}`
+  return `/meetings/${meetingId}${date ? `?date=${date}` : ""}`
+}
+
+export type MeetingPageAssignment = {
+  meeting_id: string
+  expected_page_id: string | null
+  assign_page_client?: boolean
+}
+
+export async function linkMeetingsToPage(
+  apiFetch: (path: string, init?: RequestInit) => Promise<Response>,
+  pageId: string,
+  meetings: MeetingPageAssignment[],
+  automatic = false,
+) {
+  const response = await apiFetch(`/meeting-notes/pages/${pageId}/meetings`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ meetings, ...(automatic ? { automatic } : {}) }),
+  })
+  if (!response.ok) throw new Error(await readError(response, "Takimet nuk u lidhën."))
+  const { meeting_ids } = await response.json() as { meeting_ids: string[] }
+  return meeting_ids
+}
 
 export const KIND_LABEL: Record<MeetingKind, string> = { EXTERNAL: "EXT", INTERNAL: "INT", TRAINING: "TRAJNIM" }
 

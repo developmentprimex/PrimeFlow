@@ -2475,6 +2475,14 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   shënimet nga Regjistrimet dhe rregullin e bashkimit në PX për një takim të
   vetëm. Raportet dhe eksportet vazhdojnë të lexojnë orarin dhe statusin e
   seancës nga burimet ekzistuese.
+- Hyrjet e protokollit për takimet e lidhura hapin faqen e përbashkët me
+  të gjitha datat dhe statuset. Kjo vlen nga Takimet, Regjistrimet, Weekly
+  Planner Short, Historia e projektit dhe lidhjet e protokollit nga GA, M3
+  dhe MCP. Një lidhje e vjetër me datë mund të identifikojë faqen e caktuar
+  posaçërisht për atë seancë. Filtrat e faqes nisen pa datë. Ndryshimi i
+  statusit ruan pikën e përbashkët dhe historikun e seancës kur ka kontekst.
+  Veprimet e një seance të zgjedhur hapen brenda faqes. Kontrollo lidhjet e
+  posaçme për BZ ME dhe detajin e takimeve pa faqe.
 - Seritë javore përdorin faqen e përbashkët sipas titullit dhe klientit,
   ose sipas titullit, departamentit dhe llojit për takimet pa klient.
   Migrimi 0247 përfshin takimet me përsëritje javore dhe takimet me
@@ -2512,12 +2520,20 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   paralel të titullit, dërgimin në PX Notes, kopjet e PX Notes/PX JAV dhe
   pamjet që lexojnë titullin, përfshirë Task Details, Common View, Department
   Views, My View, Finance, 1H SHTYPI Today/Tomorrow dhe M1/M2/M3.
-- Kolonat **Klienti** dhe **Faqja e shënimeve** te Takimet ruajnë zgjedhjen
-  direkt nga dropdown-i dhe hapin formularin për klient ose faqe të re.
-  Përdorin të njëjtat API si
-  detajet e takimit. Filtri sipër listës ruan zgjedhjen e vet. Kur takimi ka
-  faqe, shkëputja i paraprin ndryshimit të klientit. Kontrollo të njëjtat
-  vlera te detajet dhe që lidhja nga Regjistrimet vazhdon të gjejë takimin.
+- Protokolli i takimeve rendit faqet sipas klientit dhe ka filtra për klientin
+  dhe faqen. Te **Takimet**, datat dhe veprimet individuale hapen nga numri i
+  takimeve. **Zgjidh takimet** lidh disa takime të të njëjtit klient me një
+  ruajtje dhe tregon faqen ekzistuese para zhvendosjes. Pas ruajtjes hapet
+  lista me të gjitha takimet e lidhura poshtë faqes përkatëse. Takimet pa faqe
+  grupohen te klienti i tyre. Kur hapet lista e protokollit, titulli i njëjtë
+  i faqes ose i një takimi të lidhur e cakton automatikisht faqen kur
+  përputhja është unike. Emri ose shkurtesa mund të identifikojë klientin.
+  Përputhjet vetëm nga ritmi javor/ditor mbeten sugjerime te **Lidh takime të tjera**,
+  poshtë listës së zgjeruar. Kontrollo titujt me prefiksin PX, dy klientë
+  ose dy faqe për të njëjtin klient dhe shkëputjet manuale. Ndryshimi individual i klientit ose faqes
+  përdor API-të e detajit. Kur takimi ka faqe, shkëputja i paraprin ndryshimit
+  të klientit. Kontrollo titujt identikë me data të ndryshme, faqen e
+  përbashkët pas ruajtjes dhe lidhjen e takimit nga Regjistrimet.
 - Shënimi / pyetja dhe vendimi redaktohen direkt në `NotesTable`, si te seanca e takimit ashtu edhe
   te Historia e klientit, me Ruaj/Anulo. PATCH dërgon vetëm `content` ose `answer`;
   teksti i shënimit nuk mund të ruhet bosh dhe lloji Pyetje/Shënim ruhet. Vendimi
@@ -2616,7 +2632,8 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   e projektit, taskat ose PX Notes; nuk dërgohet në Microsoft Calendar.
   `project_id` mbetet lidhje më vete, e përdorur nga historia ekzistuese dhe PX.
 - Shkurtesat e klientëve paraqiten përmes `meeting-client-label.ts` te kolona dhe
-  filtri i Takimeve dhe te `MeetingClientPicker` (detajet dhe Meeting Scheduler).
+  filtri i Takimeve, te kryerreshti i faqes së përbashkët të protokollit dhe te
+  `MeetingClientPicker` (detajet dhe Meeting Scheduler).
   Emri i plotë shfaqet në hover; kërkimi në Takimet pranon emrin dhe shkurtesën.
   ID-ja dhe emri i ruajtur mbeten të njëjtë; klientët pa shkurtim të përcaktuar
   shfaqen me emrin e plotë. Kjo paraqitje nuk klasifikon takime PARA/PAS dhe nuk

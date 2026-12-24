@@ -768,7 +768,7 @@ function MeetingPreview({ meeting, apiFetch, onClose, restoreFocus }: {
           ))}
         </dl>
         <div className="flex flex-wrap gap-2">
-          <Button asChild size="sm"><Link href={`/meetings/${meeting.id}?date=${date}`}>Hap seancën dhe shënimet</Link></Button>
+          <Button asChild size="sm"><Link href={`/meetings/${meeting.id}?date=${date}`}>Hap protokollin</Link></Button>
           {meetingUrl && <Button asChild size="sm" variant="outline"><a href={meetingUrl} target="_blank" rel="noopener noreferrer">Hap lidhjen e takimit</a></Button>}
           {source.project_id && <Button asChild size="sm" variant="outline"><Link href={`/meetings/client/${source.project_id}`}>Historia e projektit</Link></Button>}
         </div>

@@ -7,7 +7,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useAuth } from "@/lib/auth"
-import { dmy, isoDate, type MeetingOverviewRow } from "@/lib/meeting-notes"
+import { dmy, isoDate, meetingProtocolHref, type MeetingOverviewRow } from "@/lib/meeting-notes"
 import { meetingOverviewDateTime, sortMeetingOverviewRows } from "@/lib/meeting-overview-columns"
 import { recordingJson } from "@/lib/recording-outbox"
 import type { MeetingRecording } from "@/lib/recording-types"
@@ -75,7 +75,8 @@ export function RecordingMeetingLink({ recording, onLinked }: {
   const otherDays = filtered.filter(item => !item.sameDay && item.id !== recording.meeting_id)
   const otherSelected = otherDays.some(item => item.id === meetingId)
   const meetingTitle = recording.meeting_title || current?.title || "Hap takimin"
-  const meetingHref = `/meetings/${recording.meeting_id}${recording.occurrence_date ? `?date=${recording.occurrence_date}` : ""}`
+  const meetingHref = recording.meeting_id
+    ? meetingProtocolHref(recording.meeting_id, recording.meeting_note_page_id, recording.occurrence_date) : "/meetings"
   const currentDateTime = current?.dateTime && current.dateTime !== "—" ? current.dateTime : dmy(recording.occurrence_date)
 
   function selectMeeting(id: string) {

@@ -137,6 +137,17 @@ class NotePageSelection(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
 
 
+class NotePageMeetingSelection(BaseModel):
+    meeting_id: uuid.UUID
+    expected_page_id: uuid.UUID | None
+    assign_page_client: bool = False
+
+
+class NotePageMeetingsSelection(BaseModel):
+    meetings: list[NotePageMeetingSelection] = Field(min_length=1)
+    automatic: bool = False
+
+
 class SendToPxIn(BaseModel):
     note_ids: list[uuid.UUID] = Field(min_length=1, max_length=50)
     merge: bool = False
@@ -469,7 +480,8 @@ async def create_client(payload: MeetingClientCreate, db: AsyncSession = Depends
 
 @router.get("/overview")
 async def meetings_overview(db: AsyncSession = Depends(get_db), user=Depends(get_current_user),
-                            include_recordings: bool = False, recording_date: date | None = None):
+                            include_recordings: bool = False, recording_date: date | None = None,
+                            include_linked: bool = False):
     """Meetings for the Takimet list with next session and task counts."""
     today = _today()
     recent = datetime.now(timezone.utc) - timedelta(days=45)
@@ -479,6 +491,8 @@ async def meetings_overview(db: AsyncSession = Depends(get_db), user=Depends(get
         Meeting.starts_at >= recent,
         Meeting.id.in_(with_notes),
     ]
+    if include_linked:
+        criteria.append(Meeting.note_page_id.is_not(None))
     if recording_date:
         start = datetime.combine(recording_date, datetime.min.time(), tzinfo=_tz())
         end = start + timedelta(days=1)
@@ -543,6 +557,7 @@ async def meetings_overview(db: AsyncSession = Depends(get_db), user=Depends(get
             "meeting": meeting_to_out(meeting, participant_ids=participants.get(meeting.id, [])).model_dump(mode="json"),
             "kind": _meeting_kind(meeting),
             "note_page_id": meeting.note_page_id,
+            "note_page_manually_set": meeting.note_page_manually_set,
             "last_session": last,
             "next_session": nxt,
             "counts": counts[meeting.id],
@@ -575,14 +590,24 @@ async def note_page_detail(page_id: uuid.UUID, db: AsyncSession = Depends(get_db
     meetings = (await db.scalars(select(Meeting).where(
         Meeting.note_page_id == page.id, Meeting.client_id == page.client_id,
     ).order_by(Meeting.title, Meeting.id))).all()
-    if meeting_id and session and not any(meeting.id == meeting_id for meeting in meetings):
-        selected = await db.get(MeetingSessionSummary, (meeting_id, session))
-        meeting = await db.get(Meeting, meeting_id)
-        if selected is None or selected.note_page_id != page_id or meeting is None or meeting.client_id != page.client_id:
-            raise HTTPException(409, "The session is no longer linked to this notes page.")
-        meetings.append(meeting)
+    registered = (await db.execute(select(Meeting, MeetingSessionSummary.occurrence_date)
+        .join(MeetingSessionSummary, MeetingSessionSummary.meeting_id == Meeting.id)
+        .where(MeetingSessionSummary.note_page_id == page.id, MeetingSessionSummary.inherits_page.is_(False),
+               Meeting.client_id == page.client_id))).all()
+    by_id = {meeting.id: meeting for meeting in meetings}
+    registered_days = defaultdict(set)
+    for meeting, day in registered:
+        registered_days[meeting.id].add(day)
+    if meeting_id and session and meeting_id not in by_id and session not in registered_days.get(meeting_id, ()):
+        raise HTTPException(409, "The session is no longer linked to this notes page.")
+    note_scope = [MeetingNote.meeting_id.in_(list(by_id))]
+    for registered_id, days in registered_days.items():
+        if registered_id not in by_id:
+            note_scope.append(and_(MeetingNote.meeting_id == registered_id, MeetingNote.occurrence_date.in_(days)))
+    by_id.update((meeting.id, meeting) for meeting, _ in registered)
+    meetings = sorted(by_id.values(), key=lambda meeting: (meeting.title, meeting.id))
     notes = (await db.scalars(select(MeetingNote).where(
-        MeetingNote.meeting_id.in_([meeting.id for meeting in meetings]),
+        or_(*note_scope),
     ).order_by(MeetingNote.occurrence_date.desc(), MeetingNote.position, MeetingNote.created_at, MeetingNote.id))).all()
     history = defaultdict(list)
     if notes:
@@ -601,18 +626,14 @@ async def note_page_detail(page_id: uuid.UUID, db: AsyncSession = Depends(get_db
         "notes": await _notes_out(db, notes),
         "history": history,
     }
-    if meeting_id and session:
-        data["linked_sessions"] = await _linked_page_sessions(db, page, meetings, notes, history)
+    data["linked_sessions"] = await _linked_page_sessions(db, page, meetings, notes, history)
     return data
 
 
 async def _linked_page_sessions(db, page, meetings, notes, history):
     today = _today()
-    additional_meetings = (await db.scalars(select(Meeting).join(
-        MeetingSessionSummary, MeetingSessionSummary.meeting_id == Meeting.id,
-    ).where(MeetingSessionSummary.note_page_id == page.id, MeetingSessionSummary.inherits_page.is_(False),
-            Meeting.client_id == page.client_id, Meeting.id.not_in([meeting.id for meeting in meetings])).distinct())).all()
-    meetings = [*meetings, *additional_meetings]
+    if not meetings:
+        return []
     days_by_meeting = {meeting.id: _listed_occurrences(meeting, today) for meeting in meetings}
     for note in notes:
         days_by_meeting[note.meeting_id].add(note.occurrence_date)
@@ -666,6 +687,54 @@ async def set_note_page(meeting_id: uuid.UUID, payload: NotePageSelection, db: A
     meeting.note_page_id = page.id if page else None
     await db.commit()
     return _page_out(page) if page else None
+
+
+@router.patch("/pages/{page_id}/meetings")
+async def link_note_page_meetings(page_id: uuid.UUID, payload: NotePageMeetingsSelection,
+                                  db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    page = await db.get(MeetingNotePage, page_id)
+    if page is None:
+        raise HTTPException(404, "Faqja e shënimeve nuk u gjet.")
+    expected_pages = {item.meeting_id: item.expected_page_id for item in payload.meetings}
+    assign_client = {item.meeting_id for item in payload.meetings if item.assign_page_client}
+    if len(expected_pages) != len(payload.meetings):
+        raise HTTPException(422, "Çdo takim mund të zgjidhet vetëm një herë.")
+    meetings = (await db.scalars(select(Meeting).where(Meeting.id.in_(expected_pages))
+                                .order_by(Meeting.id).with_for_update())).all()
+    if len(meetings) != len(expected_pages):
+        raise HTTPException(404, "Një nga takimet nuk u gjet.")
+    if payload.automatic and any(
+        meeting.note_page_id != page_id and (meeting.note_page_id is not None or meeting.note_page_manually_set)
+        for meeting in meetings
+    ):
+        raise HTTPException(409, "Ky takim ka një zgjedhje të ruajtur për faqen e shënimeve.")
+    if any(meeting.note_page_id not in (page_id, expected_pages[meeting.id]) for meeting in meetings):
+        raise HTTPException(409, "Faqja e një takimi ka ndryshuar. Rifresko listën dhe zgjidhi përsëri takimet.")
+    without_client = [meeting for meeting in meetings if meeting.client_id != page.client_id]
+    if any(page.client_id is None or meeting.id not in assign_client or meeting.client_id is not None
+           or meeting.client_name or meeting.note_page_id is not None or meeting.note_page_manually_set
+           for meeting in without_client):
+        raise HTTPException(409, "Takimet duhet t’i përkasin të njëjtit klient si faqja.")
+    if without_client:
+        registered_page = await db.scalar(select(MeetingSessionSummary.meeting_id).where(
+            MeetingSessionSummary.meeting_id.in_([meeting.id for meeting in without_client]),
+            MeetingSessionSummary.inherits_page.is_(False),
+            MeetingSessionSummary.note_page_id.is_not(None),
+        ).limit(1))
+        if registered_page is not None:
+            raise HTTPException(409, "Një nga takimet ka një faqe të caktuar te seanca.")
+        client = await db.get(MeetingClient, page.client_id)
+        if client is None:
+            raise HTTPException(409, "Klienti i faqes nuk u gjet.")
+        for meeting in without_client:
+            meeting.client_id = client.id
+            meeting.client_name = client.name
+    for meeting in meetings:
+        if meeting.note_page_id != page_id:
+            meeting.note_page_id = page_id
+            meeting.note_page_manually_set = True
+    await db.commit()
+    return {"meeting_ids": list(expected_pages)}
 
 
 @router.get("/meetings/{meeting_id}")
@@ -1312,7 +1381,9 @@ async def update_note(note_id: uuid.UUID, payload: MeetingNoteUpdate, db: AsyncS
             if registered is None or registered.note_page_id != context.page_id:
                 raise HTTPException(409, "Lidhja e seancës me faqen ka ndryshuar. Rifresko faqen.")
         if origin.id != active_meeting.id and origin.note_page_id != context.page_id:
-            raise HTTPException(409, "Lidhja e shënimit me faqen ka ndryshuar. Rifresko faqen.")
+            registered_origin = await db.get(MeetingSessionSummary, (origin.id, note.occurrence_date))
+            if registered_origin is None or registered_origin.inherits_page or registered_origin.note_page_id != context.page_id:
+                raise HTTPException(409, "Lidhja e shënimit me faqen ka ndryshuar. Rifresko faqen.")
         day = context.occurrence_date
         if not _occurrences(active_meeting, day, day) and not await _has_session_evidence(db, active_meeting, day):
             raise HTTPException(422, "Data nuk i përket një seance të takimit.")

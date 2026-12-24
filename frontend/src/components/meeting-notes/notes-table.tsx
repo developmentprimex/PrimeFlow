@@ -152,7 +152,7 @@ export function SourceCell({ note, users, english, recordingHref }: {
 }
 
 export function NotesTable({
-  notes, kind, users, selected, onToggleSelect, onChanged, onRemoved, onTasksChanged, renderNoteContext, renderAnswerDetails, renderTaskActions, recordingHref,
+  notes, kind, users, selected, onToggleSelect, onChanged, onStatusChanged, statusSessionContext, onRemoved, onTasksChanged, renderNoteContext, renderAnswerDetails, renderTaskActions, recordingHref,
 }: {
   notes: MeetingNote[]
   kind: MeetingKind
@@ -160,6 +160,8 @@ export function NotesTable({
   selected?: Set<string>
   onToggleSelect?: (id: string) => void
   onChanged?: (note: MeetingNote) => void
+  onStatusChanged?: (note: MeetingNote) => void
+  statusSessionContext?: (note: MeetingNote) => NoteSessionContext | undefined
   onRemoved?: (id: string) => void
   onTasksChanged?: () => void
   renderNoteContext?: (note: MeetingNote) => React.ReactNode
@@ -177,11 +179,14 @@ export function NotesTable({
   const people = React.useMemo(() => [...users.values()].sort((a, b) => userName(users, a.id).localeCompare(userName(users, b.id), "sq")), [users])
 
   const setNoteStatus = async (note: MeetingNote, status: MeetingNoteTaskStatus) => {
+    if (busyId || status === note.manual_status) return
     setBusyId(note.id)
     try {
-      const response = await apiFetch(`/meeting-notes/${note.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ manual_status: status, session_context: sessionContext }) })
+      const response = await apiFetch(`/meeting-notes/${note.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ manual_status: status, session_context: statusSessionContext?.(note) ?? sessionContext }) })
       if (!response.ok) throw new Error(await readError(response, t("Statusi nuk u ndryshua.")))
-      onChanged?.((await response.json()) as MeetingNote)
+      const updated = (await response.json()) as MeetingNote
+      const notifyChange = onStatusChanged ?? onChanged
+      notifyChange?.(updated)
       onTasksChanged?.()
     } catch (error) { toast.error(error instanceof Error ? error.message : String(error)) }
     finally { setBusyId(null) }
@@ -260,7 +265,7 @@ export function NotesTable({
               <td className={td}>{onChanged ? <AssignmentCell english={english} key={`${note.id}:owner:${note.assignee_user_id || ""}`} note={note} field="assignee_user_id" people={people} users={users} onChanged={onChanged} /> : userName(users, note.assignee_user_id)}</td>
               <td className={`${td} tabular-nums`}>{onChanged ? <AssignmentCell english={english} key={`${note.id}:due:${note.due_date || ""}`} note={note} field="due_date" people={people} users={users} onChanged={onChanged} /> : dmy(note.due_date)}</td>
               <td className={`${td} p-1.5`}>
-                <select aria-label={english ? "Note status" : "Statusi i shënimit"} disabled={!onChanged || busyId === note.id}
+                <select aria-label={english ? "Note status" : "Statusi i shënimit"} disabled={!(onStatusChanged || onChanged) || busyId !== null}
                     className={`h-8 w-full rounded-md border border-slate-600 px-1.5 text-xs font-bold ${STATUS_STYLE[note.manual_status].cell}`}
                     value={note.manual_status} onChange={(event) => void setNoteStatus(note, event.target.value as MeetingNoteTaskStatus)}>
                     {[...new Set([note.manual_status, ...PICKABLE_STATUSES])].map((status) => <option key={status} value={status}>{english && status === "WAITING_CLIENT" ? "WAITING" : STATUS_STYLE[status].label}</option>)}

@@ -6,7 +6,7 @@ import { ArrowUpRight, CircleX, Link2, Pencil, Trash2 } from "lucide-react"
 import type { Department, Project } from "@/lib/types"
 import { RecordingProjectOptions } from "@/components/meeting-recordings/project-options"
 import { HistoryLinkCells } from "@/components/meeting-recordings/history-link-cells"
-import { dmy } from "@/lib/meeting-notes"
+import { dmy, meetingProtocolHref } from "@/lib/meeting-notes"
 import { RecorderPanel } from "@/components/meeting-recordings/recorder-panel"
 import { RecoverRetainedButton } from "@/components/meeting-recordings/recover-retained-button"
 import { useRecorder } from "@/components/meeting-recordings/recorder-provider"
@@ -109,7 +109,7 @@ export default function MeetingRecordingsPage() {
                 setEditingLinkId(null)
               }} /> : <>
               <td>{row.meeting_id ? <>
-                <Link className="font-medium underline underline-offset-2" href={`/meetings/${row.meeting_id}${row.occurrence_date ? `?date=${row.occurrence_date}` : ""}`}>
+                <Link className="font-medium underline underline-offset-2" href={meetingProtocolHref(row.meeting_id, row.meeting_note_page_id, row.occurrence_date)}>
                   {row.meeting_title || "Hap takimin"}
                 </Link>
                 {row.occurrence_date && <div className="text-xs tabular-nums text-muted-foreground">{dmy(row.occurrence_date)}</div>}
