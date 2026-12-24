@@ -22,7 +22,7 @@ import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { MyViewMarkerScope } from "@/components/marker-comments-context"
 import { miraDictationLabel } from "@/lib/mira"
 import { ClaudeSourceBadge } from "@/components/claude-source-badge"
-import { DailyReportClaudeNotes } from "@/components/daily-report-claude-notes"
+import { DailyReportClaudeNotes, DailyReadCell, useDailyReadColumn } from "@/components/daily-report-claude-notes"
 import { DailyReportClaudePreviewRows, DailyReportClaudePreviewTable } from "@/components/daily-report-claude-preview"
 import { TaskOneHMarkerLegend } from "@/components/task-one-h-marker-legend"
 import { useVisibleRefresh } from "@/lib/use-visible-refresh"
@@ -2169,6 +2169,7 @@ export default function DepartmentKanban() {
     user.role === "ADMIN" || user.role === "MANAGER" || (user.department_id && user.department_id === department?.id)
   ))
   const dailyReportUserId = filteredDepartmentReport ? selectedUserId : user?.id
+  const dailyRead = useDailyReadColumn(viewMode === "mine" && !claudePreview && dailyReportUserId === user?.id)
   const showingPersonDailyReport = filteredDepartmentReport || (viewMode === "mine" && showDailyUserReport)
   const dailyReportScope = [user?.id, department?.id, dailyReportUserId, selectedAllReportIso].join("|")
   const [dailyReport, setDailyReport] = useDailyReportScope<DailyReportResponse | null>(dailyReportScope, null)
@@ -6512,7 +6513,6 @@ export default function DepartmentKanban() {
 
   return (
     <MyViewMarkerScope.Provider value={viewMode === "mine" || filteredDepartmentReport}>
-      {viewMode === "mine" && <div className="print:hidden"><DailyReportClaudeNotes /></div>}
     <div className="min-h-screen">
       <SourceNoteTaskEditDialog
         taskId={sourceNoteTaskId}
@@ -7201,6 +7201,7 @@ export default function DepartmentKanban() {
                       <col className="w-[58px]" />
                       <col className="w-[76px]" />
                       <col />
+                      {dailyRead.enabled && <col className="w-[64px] print:hidden" />}
                       <col className="w-[100px]" />
                       <col className="w-[92px]" />
                       <col className="w-[86px]" />
@@ -7222,6 +7223,7 @@ export default function DepartmentKanban() {
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase whitespace-normal">NLL</th>
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase whitespace-nowrap">AM/PM</th>
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase">Titulli</th>
+                        {dailyRead.enabled && <th scope="col" className="border border-slate-200 bg-slate-50 px-1 py-2 text-center text-[11px] uppercase print:hidden">Lexuar</th>}
                         <th className="border border-slate-200 px-2 py-2 text-center text-xs uppercase">SIMBOLI</th>
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase">STATUSI</th>
                         <th className="border border-slate-200 px-2 py-2 text-left text-xs uppercase whitespace-normal">1H SLOT</th>
@@ -7362,6 +7364,7 @@ export default function DepartmentKanban() {
                                   void loadBootstrapData({ silent: true })
                                 }}
                               />
+                              {dailyRead.enabled && <DailyReadCell column={dailyRead} taskId={taskId} noteId={planningTask?.ga_note_origin_id} />}
                               <td className="border border-slate-200 w-[100px] min-w-[100px] px-2 py-2 text-center align-middle">
                                 {row.typeLabel === "SYS" ? (
                                   <span className="text-xs font-semibold text-slate-600">SYS</span>
@@ -7464,7 +7467,7 @@ export default function DepartmentKanban() {
                         })
                       ) : (
                         <tr>
-                          <td className="border border-slate-200 px-2 py-4 text-center italic text-slate-500" colSpan={14 + Number(showDeliveryColumn) + Number(claudePreview)}>
+                          <td className="border border-slate-200 px-2 py-4 text-center italic text-slate-500" colSpan={14 + Number(showDeliveryColumn) + Number(claudePreview) + Number(dailyRead.enabled)}>
                             No data available.
                           </td>
                         </tr>

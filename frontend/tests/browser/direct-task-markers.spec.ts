@@ -151,6 +151,34 @@ for (const { slug, name, code } of [
     })
   }
 
+  test(`${slug} keeps Claude confirmations inside Daily Report`, async ({ page }) => {
+    const { tasks } = await fixture(page)
+    const task = tasks[0]
+    let confirmed_at: string | null = null
+    const item = { id: task.id, task_id: task.id, title: task.title, version: "abc", created_at: task.created_at,
+      details: [], steps: ["Check materials"], points: [], source: false }
+    await page.route("**/api/departments", route => route.fulfill({ json: [{ ...department, name, code }] }))
+    await page.route(/\/api\/reports\/daily\?/, route => route.fulfill({ json: {
+      tasks_today: [{ task }], tasks_overdue: [], system_today: [], system_overdue: [],
+    } }))
+    await page.route("**/api/ga-notes/claude/unread*", route => route.fulfill({
+      json: confirmed_at && !route.request().url().includes("include_confirmed=true") ? [] : [{ ...item, confirmed_at }],
+    }))
+    await page.route(`**/api/ga-notes/${task.id}/claude-read?version=abc`, route => {
+      confirmed_at = new Date().toISOString()
+      return route.fulfill({ json: { claude_read_at: confirmed_at, claude_read_by: owners[0].id, confirmations: [] } })
+    })
+    await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+    await page.goto(`/departments/${slug}?view=mine&daily=full`)
+    const row = page.locator("table:visible tr").filter({ hasText: task.title }).first()
+    await expect(row.getByRole("checkbox", { name: /E lexova/ })).toBeVisible()
+    await expect(page.getByText(/Nga Claude · Për konfirmim/)).toHaveCount(0)
+    await row.getByRole("checkbox", { name: /E lexova/ }).click()
+    await expect(row.getByRole("img", { name: /Lexuar dhe kuptuar/ })).toBeVisible()
+    await page.reload()
+    await expect(row.getByRole("img", { name: /Lexuar dhe kuptuar/ })).toBeVisible()
+  })
+
   test(`${slug} hides the edit action on system task rows`, async ({ page }) => {
     const { tasks } = await fixture(page)
     tasks[0].title = "EM IT: 08:00 FW: Shared task"

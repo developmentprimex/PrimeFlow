@@ -35,7 +35,7 @@ import { miraDictationLabel } from "@/lib/mira"
 import { CLAUDE_SOURCE_LABEL } from "@/lib/task-source"
 import { ClaudeSourceBadge } from "@/components/claude-source-badge"
 import { ClaudePreviewReadControl, ClaudePreviewReset, ClaudePreviewTitle, claudeExamples, useClaudePreviewRead } from "@/components/daily-report-claude-preview"
-import { ClaudeConfirmationBody, ClaudeInbox } from "@/components/daily-report-claude-notes"
+import { ClaudeConfirmationBody, ClaudeReadControl } from "@/components/daily-report-claude-notes"
 import { CLAUDE_NOTE_READ_EVENT, useUnreadClaudeNotes, type ClaudeNoteRead } from "@/lib/use-unread-claude-notes"
 import { ClaudePointOffset, CLAUDE_POINT_PREFIX, ClaudePointBadge, renderClaudePoint, addInsertedTextRange, adjustTextRangesForTextChange, getPlainMarkedText, hasNewNoteContent, NEW_NOTE_TEMPLATE, normalizeAddedRanges, normalizeTextRanges, serializeMarkedNoteContent, toggleDoneRange } from "@/lib/note-markup"
 import { useNewNoteDraft } from "@/lib/use-new-note-draft"
@@ -1265,9 +1265,24 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   const [searchQuery, setSearchQuery] = React.useState("")
   const [sourceFilter, setSourceFilter] = React.useState("all")
   const [claudeReadFilter, setClaudeReadFilter] = React.useState("all")
+  const [onlyMyPending, setOnlyMyPending] = React.useState(false)
   const inbox = useUnreadClaudeNotes(!reportTaskNote)
   const { notes: unreadClaudeNotes } = inbox
   const pendingById = React.useMemo(() => new Map(unreadClaudeNotes.map(note => [note.id, note])), [unreadClaudeNotes])
+  const [focusedReceipt, setFocusedReceipt] = React.useState<string | null>(null)
+  const [standaloneId, setStandaloneId] = React.useState<string | null>(null)
+  const standalone = standaloneId ? pendingById.get(standaloneId) : undefined
+  const pinnedNote = React.useMemo(() => focusedReceipt ? notes.find(n => n.id === focusedReceipt) : undefined,
+    [focusedReceipt, notes])
+  React.useEffect(() => {
+    if (!focusedReceipt || loading || !pinnedNote) return
+    const frame = requestAnimationFrame(() => {
+      const cell = document.getElementById(`px-receipt-${focusedReceipt}`)
+      cell?.scrollIntoView({ block: "start", inline: "nearest" })
+      cell?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [focusedReceipt, loading, pinnedNote?.id])
   React.useEffect(() => {
     const onRead = (event: Event) => {
       const { id, confirmations, claude_read_at, claude_read_by } = (event as CustomEvent<ClaudeNoteRead>).detail
@@ -3429,21 +3444,26 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     return sorted
   }, [notes, rangeFilter, taskStatusFilter, contentFilter, oneHMarkerFilter, sourceFilter, claudeReadFilter, deferredSearchQuery, noteTaskInfo, users, departments, projects])
 
-  const visibleNotes = React.useMemo(() => {
+  const matchingNotes = React.useMemo(() => {
     if (assigneeFilter === "all") return notesMatchingExistingFilters
     return notesMatchingExistingFilters.filter((note) =>
       noteTaskInfo.get(note.id)?.assignees.some((person) => person.id === assigneeFilter)
     )
   }, [assigneeFilter, notesMatchingExistingFilters, noteTaskInfo])
+  const myPendingNotes = React.useMemo(() => matchingNotes.filter(note =>
+    note.source !== "PX_JAV" && pendingById.has(note.id)
+  ), [matchingNotes, pendingById])
+  const visibleNotes = onlyMyPending ? myPendingNotes : matchingNotes
 
   React.useEffect(() => {
     setNotesRenderLimit(INITIAL_NOTES_RENDER_LIMIT)
-  }, [assigneeFilter, contentFilter, deferredSearchQuery, departmentId, oneHMarkerFilter, projectId, rangeFilter, taskStatusFilter])
+  }, [assigneeFilter, contentFilter, deferredSearchQuery, departmentId, oneHMarkerFilter, projectId, rangeFilter, taskStatusFilter, onlyMyPending])
 
-  const renderedNotes = React.useMemo(
-    () => visibleNotes.slice(0, notesRenderLimit),
-    [notesRenderLimit, visibleNotes]
-  )
+  const renderedNotes = React.useMemo(() => {
+    const page = visibleNotes.slice(0, notesRenderLimit)
+    return pinnedNote && (!onlyMyPending || pendingById.has(pinnedNote.id))
+      ? [pinnedNote, ...page.filter(n => n.id !== pinnedNote.id)] : page
+  }, [notesRenderLimit, visibleNotes, pinnedNote, onlyMyPending, pendingById])
 
   const voiceAdapter = React.useRef<NotesVoiceAdapter | null>(null)
   const [runNotesTool] = React.useState(() => createNotesVoiceController({
@@ -4085,7 +4105,12 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   return (
     <div className={reportTaskNote ? undefined : "space-y-6"}>
       {!reportTaskNote && <>
-      {!renderingPrintTable && <div id="px-confirmations" className="print:hidden"><ClaudeInbox inbox={inbox} /></div>}
+      {standalone && <Dialog open onOpenChange={open => { if (!open) setStandaloneId(null) }}>
+        <DialogContent aria-describedby={undefined} className="max-h-[80vh] overflow-y-auto">
+          <DialogHeader><DialogTitle>{standalone.title}</DialogTitle></DialogHeader>
+          <ClaudeConfirmationBody inbox={inbox} note={standalone} />
+        </DialogContent>
+      </Dialog>}
       <audio ref={miraAudio} autoPlay className="hidden" />
       <div className={`rounded-2xl border bg-gradient-to-r from-amber-50 via-indigo-50 to-cyan-50 p-6 shadow-sm${quickMode ? " hidden" : ""}`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -4236,6 +4261,25 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
           <div className="flex flex-wrap items-center justify-between gap-2">
             <CardTitle className="text-sm">Notes</CardTitle>
             <div className="flex flex-wrap items-center gap-2">
+            {!renderingPrintTable && unreadClaudeNotes.length > 0 && (
+              <Select value="" onValueChange={id => {
+                if (!id) return
+                if (!notes.some(n => n.id === id)) {
+                  setStandaloneId(id)
+                } else if (focusedReceipt === id) {
+                  document.getElementById(`px-receipt-${id}`)?.scrollIntoView({ block: "start", inline: "nearest" })
+                } else setFocusedReceipt(id)
+              }}>
+                <SelectTrigger aria-label="Për konfirmim nga Claude" className="h-7! w-auto border-orange-300 bg-orange-50 text-xs font-semibold text-orange-900 print:hidden">
+                  <SelectValue placeholder={`Për konfirmim (${unreadClaudeNotes.length})`} />
+                </SelectTrigger>
+                <SelectContent className="max-w-[min(420px,90vw)]">
+                  {unreadClaudeNotes.map(item => (
+                    <SelectItem key={item.id} value={item.id} className="whitespace-normal text-xs">{item.title}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
             <TeamMarkerCommentsButton />
             <Button
               type="button"
@@ -4567,7 +4611,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                 aria-label="Search notes"
               />
             </div>
-            <div className="col-span-2 flex flex-wrap items-center gap-2">
+            <div className="col-span-2 flex w-full flex-wrap items-center gap-2 sm:relative sm:basis-full">
             <Button
               variant="outline"
               className="h-8 rounded-lg border-slate-300 bg-white px-3 text-sm text-slate-900 shadow-sm hover:bg-slate-50"
@@ -4829,13 +4873,28 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
             >
               {exportingDailyReport ? "Exporting..." : "Export Excel"}
             </Button>
+            <Button
+              type="button"
+              variant="outline"
+              aria-pressed={onlyMyPending}
+              title="Vetëm shënimet që presin konfirmimin tim"
+              className="h-8 gap-2 rounded-lg border-orange-300 px-3 text-xs text-orange-900 hover:bg-orange-50 aria-pressed:bg-orange-700 aria-pressed:text-white sm:absolute sm:left-1/2 sm:-translate-x-1/2 print:hidden"
+              onClick={() => {
+                setFocusedReceipt(null)
+                setOnlyMyPending(current => !current)
+              }}
+            >
+              Të miat ({myPendingNotes.length})
+            </Button>
             </div>
           </div>
           {loading ? (
             <div className="text-sm text-muted-foreground">Loading notes...</div>
           ) : notes.length === 0 && !claudePreview ? (
             <div className="text-sm text-muted-foreground">No notes yet.</div>
-          ) : !claudePreview && !renderingPrintTable && (assigneeFilter !== "all" || sourceFilter !== "all" || claudeReadFilter !== "all") && visibleNotes.length === 0 ? (
+          ) : onlyMyPending && !renderingPrintTable && !renderedNotes.length ? (
+            <div role="status" className="text-sm text-muted-foreground">Nuk ka shënime që presin konfirmimin tënd me filtrat aktualë.</div>
+          ) : !claudePreview && !renderingPrintTable && !pinnedNote && (assigneeFilter !== "all" || sourceFilter !== "all" || claudeReadFilter !== "all") && visibleNotes.length === 0 ? (
             <div className="text-sm text-muted-foreground">No notes match the selected filters.</div>
           ) : (
             <div
@@ -5012,7 +5071,9 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                       mobileDeptAbbrev === "DEV" || mobileDeptAbbrev === "GDS" || mobileDeptAbbrev === "PCM"
 
                     return (
-                      <tr key={note.id} className="hover:bg-muted/50 border-b transition-colors">
+                      <tr key={note.id} className={focusedReceipt === note.id && !renderingPrintTable
+                        ? "border-b bg-orange-50 outline-2 -outline-offset-2 outline-orange-400"
+                        : "hover:bg-muted/50 border-b transition-colors"}>
                         <td className="font-bold text-muted-foreground border border-slate-600 border-l-2 border-l-slate-800 p-2 align-middle whitespace-nowrap" style={{ verticalAlign: 'bottom' }}>{idx + 1}</td>
                         <td className={`min-w-[280px] w-[280px] max-w-[280px] sm:min-w-[320px] sm:w-[320px] sm:max-w-[320px] whitespace-pre-wrap break-words border border-slate-600 p-2 align-middle ${shenimiCellClass} ${showEmailIcon && !renderingPrintTable ? "relative pt-12" : ""}`} style={{ verticalAlign: 'bottom' }}>
                           {showEmailIcon && (renderingPrintTable
@@ -5378,7 +5439,16 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                               onToggle={() => void toggleNoteDiscussed(note.id, !note.is_discussed)} />
                           </div>
                         </td>
-                        <td className="border border-slate-600 p-1 text-center align-top text-xs text-slate-600">
+                        <td id={`px-receipt-${note.id}`} tabIndex={-1} className="scroll-mt-16 border border-slate-600 p-1 text-center align-top text-xs text-slate-600">
+                          {!renderingPrintTable && claudeUnread && (
+                            <div className="mb-1 rounded border border-orange-200 bg-orange-50 p-1 print:hidden">
+                              <ClaudeReadControl inbox={inbox} note={claudeUnread} />
+                            </div>
+                          )}
+                          {focusedReceipt === note.id && !renderingPrintTable && (
+                            <button type="button" className="mb-2 text-xs text-blue-700 underline print:hidden"
+                              onClick={() => setFocusedReceipt(null)}>Kthehu te lista</button>
+                          )}
                           {note.confirmations?.length ? note.confirmations.map(entry => (
                             <div key={entry.user_id} className="mb-1 text-left text-[11px] leading-snug">
                               <strong>{entry.name}</strong>
@@ -5391,11 +5461,6 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                               Konfirmimi personal nuk është ende aktiv në server.
                             </span>
                           ) : "—"}
-                          {!renderingPrintTable && claudeUnread && (
-                            <div key={claudeUnread.version} className="rounded border border-orange-200 bg-orange-50 p-2 print:hidden">
-                              <ClaudeConfirmationBody inbox={inbox} note={claudeUnread} />
-                            </div>
-                          )}
                         </td>
                         <td className="border border-slate-600 p-2 align-middle whitespace-nowrap w-[96px]" style={{ verticalAlign: 'bottom' }}>
                           {(() => {

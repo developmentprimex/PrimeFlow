@@ -1,6 +1,6 @@
 "use client"
 
-import { DailyReportClaudeNotes } from "@/components/daily-report-claude-notes"
+import { DailyReadCell, useDailyReadColumn } from "@/components/daily-report-claude-notes"
 import * as React from "react"
 import { TaskPauseBadge } from "@/components/task-pause-field"
 import { dailyReportTaskOrderRank, isTaskPausedOnDay, taskPauseLabelOnDay } from "@/lib/task-pause"
@@ -402,6 +402,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
   ))
   const showingPersonDailyReport = mine || filteredDepartmentReport
   const dailyReportUserId = selectedUserId === ALL_USERS_VALUE ? user?.id : selectedUserId
+  const dailyRead = useDailyReadColumn(mine && dailyReportUserId === user?.id)
   const dailyReportScope = [user?.id, department?.id, dailyReportUserId, todayIso].join("|")
   const [dailyReport, setDailyReport] = useDailyReportScope<DailyReportResponse | null>(dailyReportScope, null)
   const pmContinuation = useDailyPmContinuation(todayIso, showingPersonDailyReport && !showTomorrow && (!filteredDepartmentReport || canEditDepartmentReport), dailyReportUserId)
@@ -732,7 +733,6 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
 
   return (
     <MyViewMarkerScope.Provider value={showingPersonDailyReport}>
-      {mine && <DailyReportClaudeNotes />}
     <div className="space-y-6">
       <Card>
         <CardHeader className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
@@ -856,6 +856,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                 <colgroup>
                   <col className="w-[var(--finance-row-number-width)]" />{/* NR */}
                   <col />{/* Title fills the remaining space */}
+                  {dailyRead.enabled && <col className="w-[64px] print:hidden" />}
                   <col className="w-16" />{/* Freq. */}
                   <col className="w-[54px]" />{/* Type */}
                   {showingPersonDailyReport && <><col className="w-14" /><col className="w-16" /></>}
@@ -878,6 +879,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                   <TableRow className="bg-slate-50">
                     <TableHead className="sticky left-0 z-10 bg-slate-50 print:static">NR</TableHead>
                     <TableHead className="sticky left-[var(--finance-row-number-width)] z-10 border-r border-slate-200 bg-slate-50 print:static">Title</TableHead>
+                    {dailyRead.enabled && <th scope="col" className="border border-slate-200 bg-slate-50 px-1 py-2 text-center text-[11px] uppercase print:hidden">Lexuar</th>}
                     <TableHead className="px-0 text-center" title="Frequency">Freq.</TableHead>
                     <TableHead>Type</TableHead>
                     {showingPersonDailyReport && <><TableHead>NLL</TableHead><TableHead>AM/PM</TableHead></>}
@@ -936,6 +938,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                             </div>
                           </TableCell>
                         )}
+                        {dailyRead.enabled && <DailyReadCell column={dailyRead} taskId={row.task.id} noteId={row.task.ga_note_origin_id} />}
                         <TableCell className="px-0 text-center">
                           {row.systemFrequencyDisplayLabel ? (
                             <span
@@ -1104,7 +1107,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                     ))
                   ) : (
                     <TableRow>
-                      <TableCell colSpan={showingPersonDailyReport ? 19 : 16} className="py-8 text-center text-sm text-slate-500">
+                      <TableCell colSpan={(showingPersonDailyReport ? 19 : 16) + Number(showDeliveryColumn) + Number(dailyRead.enabled)} className="py-8 text-center text-sm text-slate-500">
                         No Finance tasks match the selected filters.
                       </TableCell>
                     </TableRow>

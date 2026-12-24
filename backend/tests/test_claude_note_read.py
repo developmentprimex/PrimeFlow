@@ -103,6 +103,10 @@ def test_personal_confirmations_postgres():
             db.commit = AsyncMock()
             await mark_claude_note_read(n,first.version,db,a)
             assert not await unread_claude_notes(db,a)
+            read, = await unread_claude_notes(db,a,include_confirmed=True)
+            assert read.confirmed_at and read.task_id == t
+            other, = await unread_claude_notes(db,b,include_confirmed=True)
+            assert other.confirmed_at is None
             assert len(await unread_claude_notes(db,b)) == 1
             assert not await db.scalar(text("SELECT claude_confirmed_at FROM ga_notes"))
             await mark_claude_note_read(n,first.version,db,b)

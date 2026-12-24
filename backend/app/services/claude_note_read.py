@@ -151,9 +151,10 @@ async def _items(db, *, person=None, scope=None):
     return items
 
 
-async def unread_claude_notes(db: AsyncSession, user) -> list[UnreadClaudeNoteOut]:
+async def unread_claude_notes(db: AsyncSession, user, *, include_confirmed=False) -> list[UnreadClaudeNoteOut]:
     items = await _items(db, person=user.id)
-    return sorted([UnreadClaudeNoteOut(**entry) for entry in items.values() if not entry.get("confirmed_at")],
+    return sorted([UnreadClaudeNoteOut(**entry) for entry in items.values()
+                   if include_confirmed or not entry.get("confirmed_at")],
                   key=lambda entry: entry.created_at, reverse=True)
 
 

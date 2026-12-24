@@ -458,8 +458,9 @@ async def list_ga_notes(
 
 
 @router.get("/claude/unread", response_model=list[UnreadClaudeNoteOut])
-async def list_unread_claude_notes(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
-    return await unread_claude_notes(db, user)
+async def list_unread_claude_notes(db: AsyncSession = Depends(get_db), user=Depends(get_current_user),
+                                   include_confirmed: bool = False):
+    return await unread_claude_notes(db, user, include_confirmed=include_confirmed)
 
 
 @router.put("/{note_id}/claude-read", response_model=ClaudeNoteReadOut)

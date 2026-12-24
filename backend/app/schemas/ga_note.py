@@ -63,6 +63,7 @@ class GaNoteOut(BaseModel):
 
 
 class UnreadClaudeNoteOut(BaseModel):
+    confirmed_at: datetime | None = None
     note_id: uuid.UUID | None
     task_id: uuid.UUID | None
     version: str

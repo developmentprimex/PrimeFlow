@@ -136,6 +136,56 @@ test("Task Details uploads pasted files to the task", async ({ page }) => {
   await expect(editor.getByRole("button", { name: "document.pdf" })).toBeVisible()
 })
 
+test("PX Notes compact confirmations jump to a row and require an explicit tick", async ({ page }) => {
+  await shell(page)
+  const date = new Date().toISOString()
+  const item = { id: noteId, task_id: null, version: "v1", title: "SMM DSHB", created_at: date,
+    source: false, points: ["1. AK: Kontrollo"], details: [], steps: [] }
+  const reader = { user_id: user.id, name: user.full_name, confirmed_at: null }
+  const colleague = { user_id: archiveId, name: "Other reader", confirmed_at: null }
+  let writes = 0
+  await page.route("**/api/marker-comments?*", route => route.fulfill({ json: { items: [] } }))
+  await page.route(/\/api\/ga-notes(?:\?.*)?$/, route => route.fulfill({ json: [{
+    id: noteId, content: "SMM DSHB\n[[added]]Shtuar nga Claude · 1. AK: Kontrollo[[/added]]",
+    status: "OPEN", note_type: "GA", created_at: date, updated_at: date, attachments: [], confirmations: [reader, colleague],
+  }, {
+    id: archiveId, content: "Other assignment", from_claude: true,
+    status: "OPEN", note_type: "GA", created_at: date, updated_at: date, attachments: [], confirmations: [colleague],
+  }] }))
+  await page.route("**/api/ga-notes/claude/unread", route => route.fulfill({ json: writes ? [] : [item] }))
+  await page.route(`**/api/ga-notes/${noteId}/claude-read?version=v1`, route => {
+    expect(route.request().method()).toBe("PUT")
+    writes++
+    return route.fulfill({ json: { claude_read_at: date, claude_read_by: user.id, confirmations: [{ ...reader, confirmed_at: date }, colleague] } })
+  })
+  await page.goto("/ga-ka-notes")
+  const picker = page.getByRole("combobox", { name: "Për konfirmim nga Claude" })
+  await expect(picker).toHaveText("Për konfirmim (1)")
+  const mine = page.getByRole("button", { name: /Të miat/ })
+  const other = page.getByRole("row").filter({ hasText: "Other assignment" })
+  await expect(other).toBeVisible()
+  await expect(mine).toHaveText("Të miat (1)")
+  await mine.click()
+  await expect(other).toHaveCount(0)
+  await expect(page.getByText("Nga Claude · Për konfirmim", { exact: false })).toHaveCount(0)
+  await picker.click()
+  await page.getByRole("option", { name: item.title }).click()
+  const row = page.getByRole("row").filter({ hasText: item.title })
+  await expect(row.getByText("Kthehu te lista")).toBeVisible()
+  await row.getByRole("button", { name: /Lexo pikat/ }).click()
+  await expect(page.getByRole("dialog")).toContainText("1. AK: Kontrollo")
+  await page.keyboard.press("Escape")
+  expect(writes).toBe(0)
+  await row.getByRole("checkbox", { name: /E lexova/ }).click()
+  await expect(mine).toHaveText("Të miat (0)")
+  await expect(row).toHaveCount(0)
+  await mine.click()
+  await expect(other).toBeVisible()
+  await expect(row).toContainText("Konfirmuar")
+  await expect(picker).toHaveCount(0)
+  expect(writes).toBe(1)
+})
+
 test("PX Notes displays and filters Claude provenance in the table and print", async ({ page }) => {
   await shell(page)
   await page.route("**/api/marker-comments?*", route => route.fulfill({ json: { items: [] } }))
