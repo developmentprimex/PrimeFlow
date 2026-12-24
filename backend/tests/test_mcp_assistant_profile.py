@@ -7,6 +7,7 @@ import importlib
 import os
 import sys
 import unittest
+from datetime import date
 from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
@@ -55,6 +56,45 @@ class AssistantProfileTests(unittest.IsolatedAsyncioTestCase):
         request.assert_awaited_once_with("GET", "/api/ga-assistant/agenda", params={
             "start": "2026-11-30", "end": "2026-12-01", "include_untimed": True, "include_client_urgent": True,
         })
+
+    async def test_meeting_protocol_search_keeps_same_title_sessions_separate(self) -> None:
+        meeting = {"title": "PX_NLP_DAILY MEETING", "client_name": "NLP"}
+        rows = [
+            {"meeting": {**meeting, "id": "earlier"}, "kind": "EXTERNAL", "last_session": "2026-12-23"},
+            {"meeting": {**meeting, "id": "today"}, "kind": "EXTERNAL", "next_session": "2026-12-24"},
+            {"meeting": {**meeting, "id": "other", "client_name": "Other"}, "kind": "EXTERNAL"},
+            {"meeting": {**meeting, "id": "paired", "paired_external_meeting_id": "today"}, "kind": "INTERNAL"},
+        ]
+        with patch.object(self.server, "_request", new=AsyncMock(return_value=rows)):
+            result = await self.server.find_meeting_protocols(client="nlp", meeting_title="NLP Daily")
+        self.assertEqual([item["meeting_id"] for item in result["items"]], ["earlier", "today"])
+
+    async def test_meeting_protocol_write_targets_selected_session(self) -> None:
+        meeting_id = UUID("00000000-0000-0000-0000-000000000001")
+        day = date(2026, 12, 24)
+        path = f"/api/meeting-notes/meetings/{meeting_id}"
+        detail = {
+            "meeting": {"title": "NLP Daily", "client_name": "NLP"},
+            "today": day.isoformat(),
+            "sessions": [{"date": day.isoformat(), "status": "canceled"}],
+        }
+        tools = {tool.name: tool for tool in await self.server.mcp.list_tools()}
+        self.assertTrue(tools["list_meeting_protocol_sessions"].annotations.readOnlyHint)
+        self.assertFalse(tools["add_meeting_protocol_point"].annotations.readOnlyHint)
+        self.assertFalse(tools["add_meeting_protocol_point"].annotations.idempotentHint)
+        with patch.object(self.server, "_request", new=AsyncMock(return_value=detail)) as request:
+            with self.assertRaisesRegex(ValueError, "Choose an available session"):
+                await self.server.add_meeting_protocol_point(meeting_id, date(2026, 12, 25), "Question?")
+            request.assert_awaited_once_with("GET", path)
+        with patch.object(self.server, "_request", new=AsyncMock(side_effect=[detail, {"id": "note", "kind": "QUESTION"}])) as request:
+            result = await self.server.add_meeting_protocol_point(meeting_id, day, " Question? ", "QUESTION")
+            request.assert_awaited_with(
+                "POST", path + "/notes",
+                json={"occurrence_date": day.isoformat(), "content": "Question?", "kind": "QUESTION"},
+                retry_transient=False,
+            )
+        self.assertEqual(result["id"], "note")
+        self.assertTrue(result["url"].endswith(f"/meetings/{meeting_id}?date={day}&notes=session#note-note"))
 
     async def test_annotations(self) -> None:
         tools = {tool.name: tool for tool in await self.server.mcp.list_tools()}

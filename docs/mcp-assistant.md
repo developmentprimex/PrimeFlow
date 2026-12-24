@@ -120,6 +120,16 @@ Koha është në `GA_TIMEZONE` (`Europe/Belgrade`).
 | `ga_discord_react(id, emoji, remove=false)` | Shton ose heq reagimin e botit për 👍, ✅, 👀 ose ❌. Kthen `id`, `emoji` dhe `removed` |
 | `ga_discord_mark(id, status)` | `seen` / `done` (ose `new`); në Discord s'ndryshon asgjë |
 
+## Protokolli i takimeve
+
+Në ChatGPT ose Claude, kërko shtimin e një pike në protokoll dhe jep tekstin.
+`find_meeting_protocols` kërkon sipas emrit të klientit dhe titullit.
+`list_meeting_protocol_sessions` kthen datat dhe statuset për takimin e zgjedhur.
+Kur mungon klienti, takimi ose data mes disa seancave, asistenti pyet para ruajtjes.
+`add_meeting_protocol_point` ruan shënimin ose pyetjen me llogarinë e përdoruesit
+dhe kthen lidhjen e seancës. Për screenshot, hap lidhjen dhe redakto pikën në
+PrimeFlow për ta bashkëngjitur.
+
 ## Raportet ASIST GA – DET GA
 
 | Mjeti | Fushat dhe përdorimi |

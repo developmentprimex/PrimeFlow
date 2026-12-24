@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { calendarMeetingTimeRange } from "@/lib/calendar-meeting-time";
 import { hasOutlookBlockCategory } from "@/lib/meeting-tone";
 import { MeetingBlockBadge } from "@/components/meeting-block-badge";
@@ -614,6 +615,7 @@ export default function MeetingSchedulerPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <Button asChild variant="outline"><Link href="/meetings">Protokolli i takimeve</Link></Button>
           {msCanManage ? (
             <Button
               variant="outline"

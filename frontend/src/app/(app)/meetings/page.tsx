@@ -236,7 +236,7 @@ export default function MeetingsPage() {
 
   return <div className="w-full min-w-0 space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-2xl font-semibold">{t("Takimet")}</h1>
+      <h1 className="text-2xl font-semibold">{t("Protokolli i takimeve")}</h1>
       <Button asChild><Link href="/meeting-scheduler">{t("+ Takim i ri")}</Link></Button>
     </div>
 

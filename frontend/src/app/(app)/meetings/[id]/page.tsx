@@ -313,7 +313,7 @@ function MeetingDetailPage() {
   return <div className="min-w-0 w-full space-y-2">
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div className="min-w-0 space-y-2">
-        <Link href="/meetings" className="text-xs text-muted-foreground">{t("← Takimet")}</Link>
+        <Link href="/meetings" className="text-xs text-muted-foreground">{t("← Protokolli i takimeve")}</Link>
         <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
           <h1 className="pb-1 text-xl font-semibold leading-tight">
             <MeetingBlockBadge show={hasOutlookBlockCategory(

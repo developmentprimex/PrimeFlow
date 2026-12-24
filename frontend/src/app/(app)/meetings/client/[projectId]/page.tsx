@@ -84,7 +84,7 @@ export default function ClientHistoryPage() {
 
   return <div className="w-full space-y-4">
     <div className="space-y-1">
-      <Link href="/meetings" className="text-sm text-muted-foreground">{t("← Takimet")}</Link>
+      <Link href="/meetings" className="text-sm text-muted-foreground">{t("← Protokolli i takimeve")}</Link>
       <h1 className="text-2xl font-semibold">{data?.project.title || t("Klienti")} · {t("Historia e klientit")}</h1>
       <p className="text-muted-foreground">{t("Shënimet dhe detyrat nga të gjitha takimet me këtë klient, sipas seancës.")}</p>
     </div>

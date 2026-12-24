@@ -55,7 +55,7 @@ PRIMEFLOW_GUIDE = """
 Primeflow is an internal task, project, planning, reporting, and operations system.
 
 Use the specific MCP tools first for common work. Use primeflow_api_request only when a specific tool does not cover the request.
-All API calls go through the existing Primeflow FastAPI backend and use the configured service account, so backend permissions still apply.
+All API calls go through the Primeflow backend. Remote assistant tools use the signed-in user's permissions. The internal profile uses its service account.
 
 Core language and business rules:
 - "1H" means a Primeflow 1H report task. It is not a request to set the deadline one hour from now. Set is_1h_report=true.
@@ -151,6 +151,7 @@ ASSISTANT_TOOLS = frozenset({
     "get_morning_report", "update_morning_report_feedback", "get_report_task_explanations", "get_discord_m3_questions",
     "create_ga_note", "update_ga_note", "create_task", "update_task", "schedule_task", "add_task_step",
     "set_task_step_done", "search_primeflow", "search", "fetch",
+    "find_meeting_protocols", "list_meeting_protocol_sessions", "add_meeting_protocol_point",
     "ga_agenda", "ga_leftovers", "ga_untimed_today", "ga_item_done", "ga_item_postpone", "ga_item_set_time",
     "ga_item_remove_from_day", "ga_add_comment",
     "todo_list", "todo_create", "todo_update", "todo_complete", "todo_set_steps",
@@ -174,6 +175,7 @@ M3_CONTROL_TOOLS = frozenset({
 # Tools that exist only in the assistant profile; the full profile stays as it was.
 ASSISTANT_ONLY_TOOLS = frozenset({
     *M3_CONTROL_TOOLS,
+    "find_meeting_protocols", "list_meeting_protocol_sessions", "add_meeting_protocol_point",
     "get_discord_m3_questions",
     "ga_agenda", "ga_leftovers", "ga_untimed_today", "ga_item_done", "ga_item_postpone", "ga_item_set_time",
     "ga_item_remove_from_day", "ga_add_comment",
@@ -1525,6 +1527,103 @@ async def list_meetings(
             "meeting_type": meeting_type,
         },
     )
+
+
+@_tool(read_only=True)
+async def find_meeting_protocols(
+    client: str | None = None,
+    meeting_title: str | None = None,
+    offset: Annotated[int, Field(ge=0)] = 0,
+) -> dict[str, Any]:
+    """Find protocols by saved client name and/or meeting title. Show the user the client,
+    meeting title and date options when the destination is unclear. For a missing client,
+    ask which client to use (or whether the meeting is without a client). A matching title
+    can include meetings with no saved client. Never assign or change the client here.
+    """
+    client_query = " ".join((client or "").casefold().split())
+    title_query = " ".join((meeting_title or "").casefold().replace("_", " ").split())
+    if not client_query and not title_query:
+        raise ValueError("Provide the client or meeting title first.")
+    rows = await _request("GET", "/api/meeting-notes/overview")
+    matches = []
+    for row in rows:
+        meeting = row["meeting"]
+        if meeting.get("pre_external_meeting_id") or meeting.get("paired_external_meeting_id"):
+            continue
+        title = meeting["title"]
+        normalized_title = " ".join(title.casefold().replace("_", " ").split())
+        client_name = meeting.get("client_name")
+        if client_query and client_query not in (client_name or "").casefold():
+            if client_name or client_query not in normalized_title:
+                continue
+        if title_query not in normalized_title:
+            continue
+        matches.append({
+            "meeting_id": meeting["id"],
+            "title": title,
+            "client_id": meeting.get("client_id"),
+            "client_name": client_name,
+            "kind": row["kind"],
+            "starts_at": meeting.get("starts_at"),
+            "last_session": row.get("last_session"),
+            "next_session": row.get("next_session"),
+            "url": _frontend_url(f"/meetings/{meeting['id']}"),
+        })
+    end = offset + 20
+    return {"items": matches[offset:end], "total": len(matches), "next_offset": end if end < len(matches) else None}
+
+
+@_tool(read_only=True)
+async def list_meeting_protocol_sessions(meeting_id: UUID) -> dict[str, Any]:
+    """List the available dates and statuses for the selected protocol. If the meeting
+    has multiple sessions and the user has not given a date, ask which session to use.
+    """
+    detail = await _request("GET", f"/api/meeting-notes/meetings/{meeting_id}")
+    meeting = detail["meeting"]
+    return {
+        "meeting_id": str(meeting_id),
+        "title": meeting["title"],
+        "client_name": meeting.get("client_name"),
+        "today": detail["today"],
+        "sessions": [{"date": session["date"], "status": session["status"]} for session in detail["sessions"]],
+    }
+
+
+@_tool(read_only=False, destructive=False, idempotent=False)
+async def add_meeting_protocol_point(
+    meeting_id: UUID,
+    occurrence_date: date,
+    content: Annotated[str, Field(min_length=1, max_length=10000)],
+    kind: Literal["NOTE", "QUESTION"] = "NOTE",
+) -> dict[str, Any]:
+    """Add a note or question to Protokolli i takimeve using the user's PrimeFlow account.
+    Use find_meeting_protocols and list_meeting_protocol_sessions to resolve the destination.
+    Ask for the client and meeting if missing, and ask for the date if several sessions fit.
+    Once the user has requested the write and the destination and text are clear, save the
+    point and share the returned URL. This tool saves text. Screenshots can be attached by
+    editing the saved point in PrimeFlow. If a write times out, check the protocol before retrying.
+    """
+    content = content.strip()
+    if not content:
+        raise ValueError("Write a note or question first.")
+    day = occurrence_date.isoformat()
+    protocol = await list_meeting_protocol_sessions(meeting_id)
+    if not any(session["date"] == day for session in protocol["sessions"]):
+        raise ValueError("That date is not listed for this meeting. Choose an available session.")
+    note = await _request(
+        "POST",
+        f"/api/meeting-notes/meetings/{meeting_id}/notes",
+        json={"occurrence_date": day, "content": content, "kind": kind},
+        retry_transient=False,
+    )
+    return {
+        "id": note["id"],
+        "title": protocol["title"],
+        "client_name": protocol["client_name"],
+        "occurrence_date": day,
+        "kind": note["kind"],
+        "url": _frontend_url(f"/meetings/{meeting_id}?date={day}&notes=session#note-{note['id']}"),
+    }
 
 
 @_tool()

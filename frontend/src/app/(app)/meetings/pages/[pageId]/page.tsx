@@ -54,7 +54,7 @@ export default function SharedMeetingPage() {
   const kind = page.meetings.every((meeting) => meeting.kind === "EXTERNAL") && page.meetings.length ? "EXTERNAL" : "INTERNAL"
   const english = kind === "EXTERNAL"
   return <div className="min-w-0 space-y-4">
-    <Link href="/meetings" className="text-sm text-muted-foreground underline">{english ? "← Meetings" : "← Takimet"}</Link>
+    <Link href="/meetings" className="text-sm text-muted-foreground underline">{english ? "← Meeting protocol" : "← Protokolli i takimeve"}</Link>
     <div>
       {page.client_name && <p className="text-sm text-muted-foreground">{page.client_name}</p>}
       <h1 className="text-2xl font-semibold">{page.title}</h1>

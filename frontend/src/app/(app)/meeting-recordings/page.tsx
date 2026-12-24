@@ -83,7 +83,10 @@ export default function MeetingRecordingsPage() {
     return () => window.clearTimeout(timer)
   }, [load, savedId, saving, savedUploadId])
   return <div className="w-full space-y-6">
-    <h1 className="text-2xl font-semibold">Regjistrimet e takimeve</h1>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h1 className="text-2xl font-semibold">Regjistrimet e takimeve</h1>
+      <Button asChild variant="outline"><Link href="/meetings">Protokolli i takimeve</Link></Button>
+    </div>
     <RecorderPanel onUploadSaved={setSavedUploadId} />
     <Card><CardHeader className="flex flex-row items-center justify-between"><CardTitle>Historiku i regjistrimeve</CardTitle><Button variant="outline" disabled={loading} onClick={() => void load()}>Rifresko</Button></CardHeader>
       <CardContent className="space-y-4">

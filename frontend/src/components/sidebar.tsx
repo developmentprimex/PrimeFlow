@@ -115,7 +115,7 @@ const primaryItems: NavItem[] = [
 
 // Takimet group, shown right below WFC: meeting notes and the recordings.
 const meetingItems: NavItem[] = [
-  { href: "/meetings", label: "Shënimet e takimeve", icon: NotebookPen },
+  { href: "/meetings", label: "Protokolli i takimeve", icon: NotebookPen },
   { href: "/meeting-recordings", label: "Regjistrimet", icon: Video },
 ]
 

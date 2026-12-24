@@ -238,7 +238,10 @@ export default function MiraPrivateMeetingsPage() {
   const { user, loading } = useAuth()
   const signIn = "/login?next=%2Fmira%2Fshenime-private"
   return <main className="mx-auto max-w-4xl space-y-6 px-4 py-8">
-    <h1 className="text-2xl font-semibold">Shënimet e takimeve</h1>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h1 className="text-2xl font-semibold">Shënimet private të takimeve në Mira</h1>
+      {user && <Button asChild variant="outline"><Link href="/meetings">Protokolli i takimeve</Link></Button>}
+    </div>
     {loading ? <p role="status">Po kontrollohet llogaria…</p> :
       !user ? <Link className="underline" href={signIn}>Hyr në PrimeFlow</Link> :
       user.username !== "diellza.veliu" ? <p role="alert">Kjo pamje hapet me llogarinë PrimeFlow të Diellza Veliut.</p> :

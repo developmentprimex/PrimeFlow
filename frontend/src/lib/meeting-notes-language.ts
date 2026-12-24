@@ -14,6 +14,8 @@ const english: Record<string, string> = {
   "Mbajtur": "Held",
   "Nuk ka shënime për këtë periudhë.": "No notes for this period.",
   "Takimet": "Meetings",
+  "Protokolli i takimeve": "Meeting protocol",
+  "← Protokolli i takimeve": "← Meeting protocol",
   "+ Takim i ri": "+ New meeting",
   "Të gjitha": "All",
   "Eksterne": "External",
