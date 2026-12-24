@@ -255,6 +255,8 @@ class Settings(BaseSettings):
     DISCORD_AI_MODEL: str = "gpt-5.4-mini"
     MIRA_BZ_MODEL: str = "gpt-6.2-sol"
     MIRA_BZ_AUTOMATIC_ENABLED: bool = False
+    MIRA_DV_TRIGGER_ID: str = ""
+    MIRA_DV_TRIGGER_TOKEN: SecretStr | None = None
     DISCORD_MEETING_TRANSCRIBE_MODEL: str = "gpt-transcribe"
     # Mira's living memory register of meetings; off keeps notes exactly as before.
     MIRA_MEMORY_ENABLED: bool = False

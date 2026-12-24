@@ -22,11 +22,9 @@ _ASSIGNMENTS = text("""
 WITH owned AS (
     SELECT t.id task_id, t.assigned_to user_id FROM tasks t
     WHERE t.is_active AND t.assigned_to IS NOT NULL
-      AND (CAST(:person AS uuid) IS NULL OR t.assigned_to=:person)
     UNION
     SELECT a.task_id, a.user_id FROM task_assignees a
     JOIN tasks t ON t.id=a.task_id AND t.is_active
-    WHERE CAST(:person AS uuid) IS NULL OR a.user_id=:person
 ), planned AS (
     SELECT DISTINCT ON (reference_id) reference_id, placement
     FROM weekly_planner_short_selections WHERE kind='px_note'
@@ -40,26 +38,34 @@ WITH owned AS (
     SELECT n.id,n.id,NULL::uuid,u.id FROM planned p
     JOIN ga_notes n ON n.id=p.reference_id AND NOT n.is_converted_to_task AND n.status='OPEN'
     JOIN users u ON (p.placement->'note_assignee_ids') ? CAST(u.id AS text)
-    WHERE (CAST(:person AS uuid) IS NULL OR u.id=:person)
-      AND (CAST(:scope AS uuid[]) IS NULL OR n.id=ANY(CAST(:scope AS uuid[])))
+    WHERE (CAST(:scope AS uuid[]) IS NULL OR n.id=ANY(CAST(:scope AS uuid[])))
       AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.ga_note_origin_id=n.id AND t.is_active)
+), relevant AS (
+    SELECT r.*,u.full_name FROM recipients r JOIN users u ON u.id=r.user_id AND u.is_active
+    WHERE CAST(:person AS uuid) IS NULL OR r.item_id IN (
+        SELECT item_id FROM recipients WHERE user_id=:person
+    )
+), owners AS (
+    SELECT item_id,jsonb_object_agg(user_id,full_name) names FROM relevant GROUP BY item_id
 ), assigned_steps AS (
-    SELECT r.task_id, r.user_id, array_agg(i.title ORDER BY i.position,i.id) steps
-    FROM recipients r JOIN checklists c ON c.task_id=r.task_id
+    SELECT r.task_id, r.user_id, array_agg(i.title ORDER BY i.position,i.id) steps,
+           array_agg(i.title) FILTER (WHERE a.user_id IS NOT NULL) explicit_steps
+    FROM relevant r JOIN checklists c ON c.task_id=r.task_id
     JOIN checklist_items i ON i.checklist_id=c.id
     LEFT JOIN checklist_item_assignees a ON a.checklist_item_id=i.id
     WHERE i.title LIKE 'Shtuar nga Claude · %'
       AND (a.checklist_item_id IS NULL OR a.user_id=r.user_id)
     GROUP BY r.task_id, r.user_id
 )
-SELECT r.*,u.full_name,coalesce(n.created_at,t.created_at) created_at,
+SELECT r.*,o.names,coalesce(n.created_at,t.created_at) created_at,
        n.content,t.title,t.description, n.from_claude note_source,t.from_claude task_source,
-       s.steps
-FROM recipients r JOIN users u ON u.id=r.user_id AND u.is_active
+       s.steps,s.explicit_steps
+FROM relevant r JOIN owners o ON o.item_id=r.item_id
 LEFT JOIN tasks t ON t.id=r.task_id
 LEFT JOIN ga_notes n ON n.id=r.note_id
 LEFT JOIN assigned_steps s ON s.task_id=r.task_id AND s.user_id=r.user_id
-WHERE (n.from_claude OR t.from_claude OR s.steps IS NOT NULL
+WHERE (CAST(:person AS uuid) IS NULL OR r.user_id=:person)
+  AND (n.from_claude OR t.from_claude OR s.steps IS NOT NULL
        OR n.content LIKE '%Shtuar nga Claude · %' OR t.title LIKE '%Shtuar nga Claude · %')
 """)
 
@@ -73,12 +79,36 @@ def _points(value):
             for s in _lines(value) if s.startswith(CLAUDE_TASK_NOTE_PREFIX)]
 
 
+_POINT_OWNERS = re.compile(r"^\s*(?:\d+[.)]\s*)?([A-Za-zÇËçë]{2}(?:\s*/\s*[A-Za-zÇËçë]{2})*)\s*:")
+
+
+def _px_initials(name):
+    # Same convention as getInitials in PX Notes, including single-word names.
+    parts = name.split()
+    return (parts[0][0] + parts[1][0] if len(parts) > 1 else name.strip()[:2]).upper()
+
+
+def _for_owner(line, user_id, owners):
+    match = _POINT_OWNERS.match(line)
+    if not match:
+        return True
+    # Never broadcast an unknown or ambiguous personal prefix to the whole team.
+    return any(owners.get(code.strip().upper()) == {str(user_id)} for code in match[1].split("/"))
+
+
 def assignment_items(rows):
     grouped = {}
     for row in rows:
         note, title = row.content or "", row.title or ""
-        points = _points(note) + _points(title)
-        steps = [step.removeprefix(CLAUDE_TASK_NOTE_PREFIX) for step in row.steps or []]
+        owners = defaultdict(set)
+        for uid, name in row.names.items():
+            owners[_px_initials(name)].add(str(uid))
+        points = [p for p in _points(note) + _points(title) if _for_owner(p, row.user_id, owners)]
+        steps = []
+        for raw in row.steps or []:
+            step = raw.removeprefix(CLAUDE_TASK_NOTE_PREFIX)
+            if raw in (row.explicit_steps or []) or _for_owner(step, row.user_id, owners):
+                steps.append(step)
         if not (points or steps or row.note_source or row.task_source):
             continue
         key = row.item_id, row.user_id
@@ -98,7 +128,9 @@ def assignment_items(rows):
         for field in ("details", "points", "steps"):
             item[field] = list(dict.fromkeys(item[field]))
         # Manual comments, strike formatting and presentation order are not new Claude instructions.
-        revision = [bool(item["task_id"]), item["source"], sorted(item["points"]), sorted(item["steps"])]
+        # Inserting a personal point can renumber everyone else's existing points.
+        point_texts = sorted(re.sub(r"^\d+[.)]\s+", "", p) for p in item["points"])
+        revision = [bool(item["task_id"]), item["source"], point_texts, sorted(item["steps"])]
         item["version"] = hashlib.sha256(json.dumps(revision).encode()).hexdigest()
     return grouped
 

@@ -6,8 +6,28 @@ import { ClaudePointBadge } from "@/lib/note-markup"
 import { ClaudeSourceBadge } from "@/components/claude-source-badge"
 import { useUnreadClaudeNotes } from "@/lib/use-unread-claude-notes"
 
-export function ClaudeInbox({ inbox, print = false }: { inbox: ReturnType<typeof useUnreadClaudeNotes>; print?: boolean }) {
-  const { notes, marking, markRead } = inbox
+type Inbox = ReturnType<typeof useUnreadClaudeNotes>
+
+export function ClaudeConfirmationBody({ inbox, note, print = false }: {
+  inbox: Inbox
+  note: Inbox["notes"][number]
+  print?: boolean
+}) {
+  return (
+    <div className="space-y-2 text-left text-xs [overflow-wrap:anywhere]">
+      {note.details.length > 0 && <p className="whitespace-pre-wrap">{note.details.join("\n")}</p>}
+      {note.points.map(point => <p key={point} className="border-l-2 border-orange-300 pl-2">{point}<ClaudePointBadge /></p>)}
+      {note.steps.map(step => <p key={step}><strong>Hapi</strong> · {step}<ClaudePointBadge /></p>)}
+      {!print && <Button type="button" size="sm" className="h-auto max-w-full whitespace-normal print:hidden"
+        disabled={inbox.marking.includes(note.id)} onClick={() => void inbox.markRead(note.id)}>
+        E lexova dhe e kuptova
+      </Button>}
+    </div>
+  )
+}
+
+export function ClaudeInbox({ inbox, print = false }: { inbox: Inbox; print?: boolean }) {
+  const { notes } = inbox
   if (!notes.length) return null
   return (
     <section className="mb-3 overflow-hidden rounded-lg border border-orange-300 bg-white text-slate-900">
@@ -23,13 +43,7 @@ export function ClaudeInbox({ inbox, print = false }: { inbox: ReturnType<typeof
               <Link className="font-semibold underline underline-offset-2" href={note.task_id
                 ? `/tasks/${note.task_id}` : `/ga-ka-notes#ga-note-content-${note.id}`}>{note.title}</Link>
             </div>
-            {note.details.length > 0 && <p className="whitespace-pre-wrap">{note.details.join("\n")}</p>}
-            {note.points.map(point => <p key={point} className="border-l-2 border-orange-300 pl-2">{point}<ClaudePointBadge /></p>)}
-            {note.steps.map(step => <p key={step}><strong>Hapi</strong> · {step}<ClaudePointBadge /></p>)}
-            {!print && <Button type="button" size="sm" className="print:hidden" disabled={marking.includes(note.id)}
-              onClick={() => void markRead(note.id)}>
-              E lexova dhe e kuptova
-            </Button>}
+            <ClaudeConfirmationBody inbox={inbox} note={note} print={print} />
           </li>
         ))}
       </ul>

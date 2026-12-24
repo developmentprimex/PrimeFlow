@@ -34,20 +34,26 @@ class VoiceJobTests(PostgresMeetingTests):
 
         matches = [{'point': 6, 'segment': 0, 'summary': 'Takimi në 10:15.'}]
         with (patch.object(jobs, 'SessionLocal', self.sessions),
+              patch.object(jobs.mira_dv_trigger, 'SessionLocal', self.sessions),
+              patch.object(jobs.mira_dv_trigger, 'enabled', return_value=True),
+              patch.object(jobs.mira_dv_trigger, 'fire', AsyncMock(return_value='accepted')) as fire,
               patch.object(jobs.planner_short, 'match_discussion', AsyncMock(return_value=matches)),
               patch.object(jobs.settings, 'DISCORD_GUILD_ID', '123'),
               patch.object(jobs.settings, 'APP_TIMEZONE', 'Europe/Budapest')):
             self.assertEqual((await jobs.process_voice_meetings())['ready'], 1)
+            fire.assert_awaited_once()
+            self.assertEqual(fire.await_args.args[0]['meeting_id'], str(sid))
             async with self.sessions() as db:
                 meeting = await db.get(Meeting, sid)
                 self.assertEqual(meeting.status, 'READY')
                 self.assertIsNone(meeting.saved_note_id)
                 self.assertEqual(meeting.memory_status, 'SKIPPED')
                 self.assertIn('Takimi do të jetë në 10:15.', meeting.draft_text)
-                results = await get_discussions(date(2026, 11, 30), db, object())
+                # Local Monday Nov 30 plans the following week.
+                results = await get_discussions(date(2026, 12, 7), db, object())
                 self.assertEqual([(row.status, row.items[0].segment_id, row.items[0].point) for row in results],
                                  [('available', segment_id, 6)])
-                self.assertEqual(await get_discussions(date(2026, 11, 23), db, object()), [])
+                self.assertEqual(await get_discussions(date(2026, 11, 30), db, object()), [])
 
     async def test_catalog_keeps_meeting_sources_and_unlinked_notes_reachable(self):
         from datetime import date

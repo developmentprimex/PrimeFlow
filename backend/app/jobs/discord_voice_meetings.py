@@ -14,6 +14,7 @@ from app.services.mira_development_name import meeting_title
 from app.services import mira_voice_dictation, weekly_planner_short_transcript as planner_short
 from app.services.weekly_planner_short_agenda import RESULT_KEY
 from app.config import settings
+from app.jobs import mira_dv_trigger
 
 log=logging.getLogger(__name__)
 # Covers the provider's own retries (provider.SUMMARY_*) for one notes call.
@@ -153,7 +154,10 @@ async def process_voice_meetings():
             # the independent Notetaker summary.
             quick_lease = service.reserve_quick_summary(current) if verbatim and not smart_notes else None
             prepare_task_comments = (current.recorder == 'ai_agent' or mira_task_comments.is_one_h(current)) and not error
+            notify_dv = mira_dv_trigger.enqueue(current)
             await db.commit();stats['failed' if error else 'ready']+=1
+        if notify_dv:
+            await mira_dv_trigger.dispatch(sid)
         if quick_lease:
             await service.generate_saved_quick_summary(sid, quick_lease, sessions=SessionLocal)
         if prepare_task_comments:
@@ -162,6 +166,7 @@ async def process_voice_meetings():
                     await mira_task_comments.prepare_finished_meeting(db, sid)
             except Exception as exc:
                 log.warning('MIRA_DIAGNOSTIC meeting=%s stage=task_comments error=%s', sid, type(exc).__name__)
+    await mira_dv_trigger.recover_pending()
     if settings.MIRA_BZ_AUTOMATIC_ENABLED:
         from app.services import mira_bz_followup
 

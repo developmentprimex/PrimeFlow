@@ -25,7 +25,11 @@ export function useUnreadClaudeNotes(enabled = true) {
     const res = await apiFetch("/ga-notes/claude/unread", { signal })
     if (!res?.ok) return
     const result = await res.json() as UnreadNote[]
-    if (!signal?.aborted && current === version.current) setNotes(result)
+    // Older servers return shared read entries without personal versions or point lists.
+    if (!signal?.aborted && current === version.current) {
+      setNotes(result.filter(note => note.version && Array.isArray(note.details) &&
+        Array.isArray(note.points) && Array.isArray(note.steps)))
+    }
   }, [active, apiFetch])
 
   useEffect(() => {

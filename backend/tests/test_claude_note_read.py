@@ -21,7 +21,8 @@ from app.services.report_note_attachments import NOTE_REFERENCES, refresh_claude
 def test_new_point_requires_fresh_confirmation_but_striking_does_not():
     row = SimpleNamespace(item_id=uuid.uuid4(), user_id=uuid.uuid4(), note_id=None, task_id=uuid.uuid4(),
                           content=None, title="Task", description=None, steps=[], task_source=True,
-                          note_source=False, created_at=datetime.now(timezone.utc), full_name="User")
+                          note_source=False, created_at=datetime.now(timezone.utc), full_name="User",
+                          names={}, explicit_steps=[])
 
     def revision():
         return next(iter(assignment_items([row, row]).values()))["version"]
@@ -34,6 +35,28 @@ def test_new_point_requires_fresh_confirmation_but_striking_does_not():
     assert revision() == changed
     row.steps = ["Shtuar nga Claude \u00b7 Check"]
     assert revision() != changed
+
+
+def test_addresses_only_apply_to_the_current_point():
+    names = {"a": "Rinesa Ahmedi", "b": "Elsa Ferati", "c": "Olsa Hajdari"}
+    def items(points):
+        return assignment_items([
+            SimpleNamespace(item_id="n", note_id="n", task_id=uid, user_id=uid, names=names, full_name=name,
+                            title="EF/RA/OH: SMM", content="SMM" + "".join(
+                                f"\n[[added]]Shtuar nga Claude · {point}[[/added]]" for point in points),
+                            note_source=False, task_source=False, steps=[], created_at=None)
+            for uid, name in names.items()
+        ])
+    assert set(items(["1. RA: LinkedIn"])) == {("n", "a")}
+    assert set(items(["2) RA / EF: Expo"])) == {("n", "a"), ("n", "b")}
+    shared = ["1. Kontrollo me RA: Expo"]
+    before, after = items(shared), items(["1. RA: Postime", "2. Kontrollo me RA: Expo"])
+    assert len(before) == 3
+    for key in before:
+        assert (before[key]["version"] != after[key]["version"]) == (key[1] == "a")
+    names["c"] = "Rita Aliu"
+    assert not items(["RA: Expo"])
+    assert not items(["1. ZZ: Expo"])
 
 
 @pytest.mark.parametrize("role", list(UserRole))
@@ -85,6 +108,13 @@ def test_personal_confirmations_postgres():
             await mark_claude_note_read(n,first.version,db,b)
             assert await db.scalar(text("SELECT claude_confirmed_at FROM ga_notes"))
             assert all(x["confirmed_at"] for x in (await confirmation_map(db,{n}))[n])
+            await db.execute(text("UPDATE ga_notes SET content=content || chr(10) || 'Shtuar nga Claude · 1. RA: Postime'"))
+            pending, = await unread_claude_notes(db,a)
+            assert pending.points == ["1. RA: Postime"]
+            assert not await unread_claude_notes(db,b)
+            await mark_claude_note_read(n,pending.version,db,a)
+            assert await db.scalar(text("SELECT claude_confirmed_at FROM ga_notes"))
+            await db.execute(text("UPDATE ga_notes SET content='SMM'"))
             await db.execute(text("INSERT INTO task_assignees VALUES (:t,:c)"),args)
             await refresh_note_summary(db,n)
             assert not await db.scalar(text("SELECT claude_confirmed_at FROM ga_notes"))

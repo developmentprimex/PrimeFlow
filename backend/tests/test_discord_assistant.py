@@ -243,11 +243,14 @@ class CommandFlowTests(unittest.IsolatedAsyncioTestCase):
             second.scalars.return_value.all.return_value = [linked]
             owner_id = uuid.uuid4()
             short_assignments = [(note.id, {"note_assignee_ids": [str(owner_id)]})]
-            db = SimpleNamespace(execute=AsyncMock(side_effect=[first, second, short_assignments]),
+            # No Claude receipts or pending assignments for this manual note.
+            db = SimpleNamespace(execute=AsyncMock(side_effect=[first, second, short_assignments, []]),
+                                 flush=AsyncMock(), scalar=AsyncMock(side_effect=[note.id, None]),
                                  add=Mock(), commit=AsyncMock(), refresh=AsyncMock())
             with patch.object(ga_notes, "_note_out", return_value=note):
                 updated = await ga_notes.update_ga_note(note.id, GaNoteUpdate(**operation["body"]), db, SimpleNamespace(id=uuid.UUID(USER_ID)))
             self.assertEqual(updated.weekly_short_assignee_id, owner_id)
+            self.assertEqual(updated.confirmations, [])
             self.assertEqual(note.content, linked.title)
             self.assertEqual(note.content, linked.description)
             self.assertEqual([p["done"] for p in tools.text_points(note.content, "title")], [desired, False])

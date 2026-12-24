@@ -35,7 +35,7 @@ import { miraDictationLabel } from "@/lib/mira"
 import { CLAUDE_SOURCE_LABEL } from "@/lib/task-source"
 import { ClaudeSourceBadge } from "@/components/claude-source-badge"
 import { ClaudePreviewReadControl, ClaudePreviewReset, ClaudePreviewTitle, claudeExamples, useClaudePreviewRead } from "@/components/daily-report-claude-preview"
-import { ClaudeInbox } from "@/components/daily-report-claude-notes"
+import { ClaudeConfirmationBody, ClaudeInbox } from "@/components/daily-report-claude-notes"
 import { CLAUDE_NOTE_READ_EVENT, useUnreadClaudeNotes, type ClaudeNoteRead } from "@/lib/use-unread-claude-notes"
 import { ClaudePointOffset, CLAUDE_POINT_PREFIX, ClaudePointBadge, renderClaudePoint, addInsertedTextRange, adjustTextRangesForTextChange, getPlainMarkedText, hasNewNoteContent, NEW_NOTE_TEMPLATE, normalizeAddedRanges, normalizeTextRanges, serializeMarkedNoteContent, toggleDoneRange } from "@/lib/note-markup"
 import { useNewNoteDraft } from "@/lib/use-new-note-draft"
@@ -1267,7 +1267,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   const [claudeReadFilter, setClaudeReadFilter] = React.useState("all")
   const inbox = useUnreadClaudeNotes(!reportTaskNote)
   const { notes: unreadClaudeNotes } = inbox
-  const readableClaudeNoteIds = React.useMemo(() => new Set(unreadClaudeNotes.map((note) => note.id)), [unreadClaudeNotes])
+  const pendingById = React.useMemo(() => new Map(unreadClaudeNotes.map(note => [note.id, note])), [unreadClaudeNotes])
   React.useEffect(() => {
     const onRead = (event: Event) => {
       const { id, confirmations, claude_read_at, claude_read_by } = (event as CustomEvent<ClaudeNoteRead>).detail
@@ -4977,7 +4977,9 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                       for (const line of getPlainMarkedText(shownContent).split(/\r?\n/)) linkedPoints.delete(line.trim())
                     }
                     const claudeRead = Boolean(note.claude_read_at)
-                    const claudeUnread = readableClaudeNoteIds.has(note.id)
+                    const claudeUnread = pendingById.get(note.id)
+                    const legacyClaudeNote = note.confirmations == null &&
+                      (claudeSource || linkedPoints.size > 0 || note.content.includes(CLAUDE_POINT_PREFIX))
                     const shenimiCellClass = claudeUnread
                       ? "bg-sky-200"
                       : isClosed
@@ -5376,7 +5378,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                               onToggle={() => void toggleNoteDiscussed(note.id, !note.is_discussed)} />
                           </div>
                         </td>
-                        <td className="border border-slate-600 p-1 text-center align-bottom text-xs text-slate-600">
+                        <td className="border border-slate-600 p-1 text-center align-top text-xs text-slate-600">
                           {note.confirmations?.length ? note.confirmations.map(entry => (
                             <div key={entry.user_id} className="mb-1 text-left text-[11px] leading-snug">
                               <strong>{entry.name}</strong>
@@ -5384,15 +5386,15 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                 {entry.confirmed_at ? `Konfirmuar · ${new Date(entry.confirmed_at).toLocaleString("sq-AL")}` : "Në pritje"}
                               </div>
                             </div>
-                          )) : "—"}
-                          {!renderingPrintTable && readableClaudeNoteIds.has(note.id) && (
-                            <Button type="button" size="sm" variant="outline"
-                              className="h-auto max-w-full whitespace-normal px-2 py-1 text-[11px] leading-tight"
-                              onClick={() => document.querySelector<HTMLElement>(
-                                `#px-confirmations [data-confirmation-id="${note.id}"]`
-                              )?.focus()}>
-                              Lexo dhe konfirmo
-                            </Button>
+                          )) : legacyClaudeNote && !claudeUnread && !renderingPrintTable ? (
+                            <span className="text-[11px] text-slate-600">
+                              Konfirmimi personal nuk është ende aktiv në server.
+                            </span>
+                          ) : "—"}
+                          {!renderingPrintTable && claudeUnread && (
+                            <div key={claudeUnread.version} className="rounded border border-orange-200 bg-orange-50 p-2 print:hidden">
+                              <ClaudeConfirmationBody inbox={inbox} note={claudeUnread} />
+                            </div>
                           )}
                         </td>
                         <td className="border border-slate-600 p-2 align-middle whitespace-nowrap w-[96px]" style={{ verticalAlign: 'bottom' }}>
