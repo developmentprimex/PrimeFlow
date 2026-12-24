@@ -15,6 +15,16 @@ from app.services.task_marker_comment_title import (
 from app.services.tomorrow_print_report import _html_table
 
 
+def test_html_report_distinguishes_claude_points_from_whole_note():
+    from app.services.claude_report_label import render_claude_report_badges
+
+    html = render_claude_report_badges("Shtuar nga Claude · 1. Expo<br>[Nga Claude · E lexuar]")
+    assert html.count('data-claude-source="true"') == 2
+    assert "Shtuar nga Claude</span> · 1. Expo" in html
+    assert "Nga Claude · E lexuar</span>" in html
+    assert render_claude_report_badges(html) == html
+
+
 def test_new_comment_goes_after_headline_without_replacing_details():
     content = "RA/OH: 9 EVENTE ASISTENT\n\nQëllimi dhe hapat\n1. Hulumto"
     assert update_comment_in_title(content, None, "TEST") == "RA/OH: 9 EVENTE ASISTENT\nCOM: TEST\n\nQëllimi dhe hapat\n1. Hulumto"

@@ -1,5 +1,6 @@
 "use client"
 
+import { renderMarkedNoteContent } from "@/lib/note-markup"
 import { ClaudeSourceBadge } from "@/components/claude-source-badge"
 import type { ReorganizationReason } from "@/components/report-reorganization-reasons"
 
@@ -70,7 +71,7 @@ export function M2ReportingPointsView({ report, answers, disabled, onAnswerChang
           {common.map(([field]) => <td key={field} className="w-px whitespace-nowrap border p-2 align-top">{text(row, field)}</td>)}
           {!delivery ? <><td className="w-px whitespace-pre border p-2 align-top">{dateChange(row, true)}</td><td className="w-px whitespace-pre border p-2 align-top">{dateChange(row, false)}</td></> : null}
           {delivery ? <td className="w-px whitespace-nowrap border px-1 py-2 align-top font-bold">{row.marker || "—"}</td> : null}
-          <td className="min-w-[280px] border p-2 align-top">{!delivery ? <strong className="mr-1">{row.marker}</strong> : null}{row.title}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}{row.from_claude && <> <ClaudeSourceBadge /></>}
+          <td className="min-w-[280px] border p-2 align-top">{!delivery ? <strong className="mr-1">{row.marker}</strong> : null}{renderMarkedNoteContent(row.title)}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}{row.from_claude && <> <ClaudeSourceBadge /></>}
             {pm && !unfinishedRows.some(task => task.task_id === row.task_id) && <ReportProposalForTask taskId={row.task_id} />}
           </td>
           {delivery ? <><td className="w-px whitespace-nowrap border px-1 py-2 align-top">
@@ -138,7 +139,7 @@ export function M2ReportingPointsView({ report, answers, disabled, onAnswerChang
             <td className="w-px whitespace-nowrap border p-2 align-top">{index + 1}</td>
             {common.map(([field]) => <td key={field} className="w-px whitespace-nowrap border p-2 align-top">{text(row, field)}</td>)}
             <td className="w-px whitespace-nowrap border p-2 align-top font-bold">{row.marker || "—"}</td>
-            <td className="min-w-[280px] border p-2 align-top">{row.title}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}{row.from_claude && <> <ClaudeSourceBadge /></>}</td>
+            <td className="min-w-[280px] border p-2 align-top">{renderMarkedNoteContent(row.title)}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}{row.from_claude && <> <ClaudeSourceBadge /></>}</td>
             <td className="min-w-[180px] border p-2 align-top">
               <select aria-label={`Arsyeja për ${row.title}`} disabled={disabled}
                 value={answers[`progress_reason:${row.task_id}`] || ""}
@@ -169,7 +170,7 @@ export function M2ReportingPointsView({ report, answers, disabled, onAnswerChang
             <td className="w-px whitespace-nowrap border p-2 align-top">{index + 1}</td>
             {common.map(([field]) => <td key={field} className="w-px whitespace-nowrap border p-2 align-top">{text(row, field)}</td>)}
             <td className="w-px whitespace-nowrap border p-2 align-top font-bold">{row.marker || "—"}</td>
-            <td className="min-w-[280px] border p-2 align-top">{row.title}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}{row.from_claude && <> <ClaudeSourceBadge /></>}</td>
+            <td className="min-w-[280px] border p-2 align-top">{renderMarkedNoteContent(row.title)}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}{row.from_claude && <> <ClaudeSourceBadge /></>}</td>
             <td className="w-px whitespace-nowrap border p-2 align-top">{reportDate(row.due_date)}</td>
           </tr>)}</tbody>
         </table>

@@ -36,7 +36,7 @@ import { CLAUDE_SOURCE_LABEL } from "@/lib/task-source"
 import { ClaudeSourceBadge } from "@/components/claude-source-badge"
 import { ClaudePreviewReadControl, ClaudePreviewReset, ClaudePreviewTitle, claudeExamples, useClaudePreviewRead } from "@/components/daily-report-claude-preview"
 import { CLAUDE_NOTE_READ_EVENT, useUnreadClaudeNotes, type ClaudeNoteRead } from "@/lib/use-unread-claude-notes"
-import { addInsertedTextRange, adjustTextRangesForTextChange, getPlainMarkedText, hasNewNoteContent, NEW_NOTE_TEMPLATE, normalizeAddedRanges, normalizeTextRanges, serializeMarkedNoteContent, toggleDoneRange } from "@/lib/note-markup"
+import { CLAUDE_POINT_LABEL, CLAUDE_POINT_PREFIX, ClaudePointBadge, renderClaudePoint, addInsertedTextRange, adjustTextRangesForTextChange, getPlainMarkedText, hasNewNoteContent, NEW_NOTE_TEMPLATE, normalizeAddedRanges, normalizeTextRanges, serializeMarkedNoteContent, toggleDoneRange } from "@/lib/note-markup"
 import { useNewNoteDraft } from "@/lib/use-new-note-draft"
 import { TeamMarkerCommentsButton } from "@/components/team-marker-comments-button"
 import { KNOWLEDGE_CONFIG, knowledgeText, type KnowledgeType } from "@/components/knowledge/knowledge-config"
@@ -806,6 +806,16 @@ function renderNoteContentWithRanges(
   while (index < lines.length) {
     const lineSegments = lines[index]
     const lineText = lineSegments.map((segment) => segment.text).join("")
+    if (lineText.startsWith(CLAUDE_POINT_PREFIX)) {
+      blocks.push(
+        <div key={index} data-note-line-index={index}>
+          <ClaudePointBadge />
+          {renderInlineMarkedSegments(trimLinePrefix(lineSegments, CLAUDE_POINT_LABEL.length), `claude-${index}`, showStrikeTimestamps)}
+        </div>
+      )
+      index += 1
+      continue
+    }
     const bulletMatch = lineText.match(/^\s*[•\-*]\s+/)
     const orderedMatch = lineText.match(/^\s*\d+\.\s+/)
 
@@ -5093,7 +5103,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                         ? <EmailNoteDisclosure title={manualEmail.title} sourceUrl={manualEmail.sourceUrl} kind={manualEmail.kind} hideIcon>{renderMarkedNoteContent(manualEmail.body, canViewStrikeTimestamps)}</EmailNoteDisclosure>
                                         : renderMarkedNoteContent(note.content, canViewStrikeTimestamps, commentLines, claudeSource, claudeRead)}
                                       {Array.from(linkedPoints, (point) => (
-                                        <div key={point} className="mt-1 whitespace-pre-wrap bg-sky-100 normal-case">{point}</div>
+                                        <div key={point} className="mt-1 whitespace-pre-wrap normal-case">{renderClaudePoint(point)}</div>
                                       ))}
                                       {(note.email_preview || manualEmail) && commentLines.length > 0 && (
                                         <div className="whitespace-pre-wrap">{commentLines.join("\n")}</div>

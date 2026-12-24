@@ -95,7 +95,7 @@ function GaTaskGrid({ name, rows }: { name: string; rows: GaTaskRow[] }) {
       id: row.task_id,
       fill: row.deadline_important ? "#dc2626" : STATUS_COLORS[row.status] || "#ffffff",
       cells: [index + 1, row.assignees || "—", row.department || "—", row.project || "—", row.am_pm || "—",
-        row.task_type || "—", <TaskOneHMarkerFromLabel key="marker" label={row.marker} />, <strong key="title">{row.title}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}{row.from_claude && <> <ClaudeSourceBadge /></>}</strong>]
+        row.task_type || "—", <TaskOneHMarkerFromLabel key="marker" label={row.marker} />, <strong key="title">{renderMarkedNoteContent(row.title)}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}{row.from_claude && <> <ClaudeSourceBadge /></>}</strong>]
         .map((cell, column) => <span key={column} style={{ color: row.is_paused ? "inherit" : row.deadline_important ? "white" : "black" }}>{cell}</span>),
     }))} />
 }

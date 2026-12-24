@@ -70,6 +70,7 @@ import { hasDeliveryMarker } from "@/lib/task-markers"
 import { DailyTaskDeliveryCell, DailyTaskDeliveryPrintCell, type StaffDeliveryAnswers, useDailyTaskDelivery } from "@/components/daily-task-delivery"
 import { useDailyReportScope } from "@/lib/use-daily-report-scope"
 import { useDailyReportLoader } from "@/lib/use-daily-report-loader"
+import { renderClaudePoint } from "@/lib/note-markup"
 import { DailyTaskTitleCell } from "@/components/daily-task-title-cell"
 import { weeklyPlanStatusBgClass } from "@/lib/weekly-plan-status"
 import { cn } from "@/lib/utils"
@@ -8089,7 +8090,7 @@ export default function DepartmentKanban() {
                                                   <div key={item.id} className="flex items-start gap-1.5 normal-case">
                                                     <Checkbox checked={isChecked} disabled />
                                                     <span className={["text-[10px]", isChecked ? "line-through text-slate-400" : "text-slate-700"].join(" ")}>
-                                                      {label}
+                                                      {renderClaudePoint(label)}
                                                     </span>
                                                   </div>
                                                 )

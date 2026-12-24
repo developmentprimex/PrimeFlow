@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { test } from "node:test"
+import { renderToStaticMarkup } from "react-dom/server"
 import ts from "typescript"
 
 const source = readFileSync(new URL("../src/lib/note-markup.tsx", import.meta.url), "utf8")
@@ -9,6 +10,19 @@ const exports = {}
 new Function("require", "exports", ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
 }).outputText)(createRequire(import.meta.url), exports)
+
+test("Claude point badges preserve text selection, numbering and completion marks", () => {
+  const { renderMarkedNoteContent, renderParsedMarkedRange, parseMarkedNoteContent } = exports
+  const content = "SMM DSHB\n[[added]]Shtuar nga Claude · 1. LinkedIn[[/added]]\n" +
+    "[[done]][[added]]Shtuar nga Claude · 2. Expo[[/added]][[/done]] 10:43\n" +
+    "Manual Shtuar nga Claude · quoted"
+  const parsed = parseMarkedNoteContent(content)
+  const html = renderToStaticMarkup(renderMarkedNoteContent(content))
+  assert.equal((html.match(/data-claude-point/g) || []).length, 2)
+  assert.equal(html.replace(/<[^>]+>/g, ""), parsed.text)
+  assert.match(html, /line-through[^>]*> · 2\. Expo/)
+  assert.equal(renderToStaticMarkup(renderParsedMarkedRange(parsed, 0, 8)), "SMM DSHB")
+})
 
 test("strikes the selected span in the shared title and keeps existing formatting", () => {
   const { toggleMarkedTextSelection } = exports

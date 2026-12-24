@@ -739,7 +739,7 @@ def _task_title_html(value: str, *, red_background: bool) -> str:
         )
         cursor = match.end()
     parts.append(html.escape(value[cursor:]))
-    return "".join(parts).replace("\n", "<br>")
+    return render_claude_report_badges("".join(parts).replace("\n", "<br>"))
 
 
 def _excel_task_title(

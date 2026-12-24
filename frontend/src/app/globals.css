@@ -3,6 +3,37 @@
 @import "./button-system.css";
 @import "./theme-utilities.css";
 
+/* Inline-block keeps the source separate from completed text and its strike. */
+span.claude-origin {
+  display: inline-block;
+  vertical-align: baseline;
+  white-space: nowrap;
+  border-radius: 999px;
+  border: 1px solid #fb923c;
+  background: #ffedd5;
+  color: #7c2d12;
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  text-transform: none;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+span.claude-origin::before {
+  content: "";
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  vertical-align: -1.5px;
+  margin-right: 4px;
+  background: url("/claude-logo.svg") center / contain no-repeat;
+}
+span.claude-origin[data-read="true"] {
+  background: #fff7ed;
+  border-color: #fdba74;
+}
+
 .task-pause-badge {
   display: inline-flex;
   align-items: center;

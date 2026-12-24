@@ -27,7 +27,7 @@ from app.services.m3_reporting_points import planned_for_report_day
 from app.services.meetings_report import _clean_task_title, _m3_am_pm_label, _m3_task_type_label
 from app.services.morning_report import REORGANIZATION_TITLE, normalize_morning_reorganization_body
 from app.services.note_markup import parse_marked_note_content
-from app.services.claude_report_label import CLAUDE_SOURCE_TOKEN, append_claude_source, claude_source_badge
+from app.services.claude_report_label import append_claude_source, render_claude_report_badges
 from app.services.personal_task_owner import personal_task_owner
 from app.services.meetings_report_scheduler import normalize_recipients
 from app.services.primeflow_report import GmailService, report_timezone
@@ -442,7 +442,7 @@ def render_html(report):
                 if cell.get("divider"):
                     first, _, last = cell["text"].partition("\n")
                     value = f"<div style='border-bottom:2px solid #000;padding-bottom:3px;margin-bottom:3px'>{escaped(first)}</div>{escaped(last)}"
-                return f"<td style='{style}'>{value.replace(CLAUDE_SOURCE_TOKEN, claude_source_badge(True))}</td>"
+                return f"<td style='{style}'>{render_claude_report_badges(value)}</td>"
             rows = "".join("<tr>" + "".join(render_cell(cell) for cell in row) + "</tr>" for row in block["rows"])
             parts.append(f"<table width='100%' cellspacing='0' style='border-collapse:collapse;font-size:12px'><thead><tr>{header}</tr></thead><tbody>{rows}</tbody></table>")
     return "".join(parts) + "</body></html>"

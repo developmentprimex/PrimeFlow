@@ -33,7 +33,7 @@ from app.services.daily_realization_events import semantic_local_day, postponeme
 from app.services.daily_realization_live import build_live_daily_realization
 from app.services.daily_realization_metrics import combine_daily_metrics
 from app.services.daily_rlz_compliance import REASON_LABELS
-from app.services.claude_report_label import CLAUDE_SOURCE_TOKEN, append_claude_source, claude_source_badge
+from app.services.claude_report_label import append_claude_source, render_claude_report_badges
 from app.services.meetings_report import (
     _clean_task_title, _initials, _m3_am_pm_label, _m3_department_label,
     _m3_task_type_label, _task_owners, apply_weekly_planner_task_order,
@@ -815,7 +815,7 @@ def render_html(report: dict) -> str:
                             value = _render_table_cell_html("TITULLI", report_table_value(row, column, index, kind))
                         if row_color == "#ffffff":
                             value = value.replace("color:#DC2626;", "color:#ffffff;")
-                        value = value.replace(CLAUDE_SOURCE_TOKEN, claude_source_badge(True))
+                        value = render_claude_report_badges(value)
                         value = f"<div style='white-space:normal;overflow-wrap:anywhere'>{value}</div>"
                     elif column in {"from", "to"} and kind == "start_due":
                         first, second = value.split("<br>", 1)

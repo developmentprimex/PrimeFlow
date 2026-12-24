@@ -1,5 +1,6 @@
 "use client"
 
+import { renderClaudePoint } from "@/lib/note-markup"
 import { TaskAttachments } from "@/components/task-attachments"
 import { ProjectActivityControl } from "@/components/project-activity"
 
@@ -4112,7 +4113,7 @@ export default function ProjectPage() {
                                     }
                                   />
                                   <div className={item.is_checked ? "text-muted-foreground line-through flex-1" : "text-slate-700 flex-1"}>
-                                    {item.title || "-"}
+                                    {renderClaudePoint(item.title || "-")}
                                   </div>
                                   {canEditTaskChecklist ? (
                                     <Button

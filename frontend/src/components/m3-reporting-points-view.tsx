@@ -1,5 +1,6 @@
 "use client"
 
+import { renderMarkedNoteContent } from "@/lib/note-markup"
 import { ClaudeSourceBadge } from "@/components/claude-source-badge"
 import { ReorganizationReasonSummary, ReportReorganizationReasons, useReorganizationReasons, type ReorganizationReason } from "@/components/report-reorganization-reasons"
 import { titleHasEightAmIndicator } from "@/lib/task-title-rules"
@@ -333,7 +334,7 @@ function DeliveryPoint({ rows, answers, disabled, onAnswerChange, slot }: TaskMa
         return <tr key={row.task_id} style={{ background: row.deadline_important ? "#dc2626" : STATUS_COLORS[row.status] || "white", color: row.deadline_important ? "white" : "black" }}>
           <td className="w-px whitespace-nowrap border p-2 align-top">{index + 1}</td>
           {columns.map(([field]) => <td key={field} className={`w-px whitespace-nowrap border p-2 align-top${field === "marker" ? " font-bold" : ""}`}>{String(row[field] || "—")}</td>)}
-          <td className="min-w-[280px] border p-2 align-top">{row.title}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}{row.from_claude && <> <ClaudeSourceBadge /></>}</td>
+          <td className="min-w-[280px] border p-2 align-top">{renderMarkedNoteContent(row.title)}{row.is_paused && <TaskPauseBadge reportLabel={row.pause_label} />}{row.from_claude && <> <ClaudeSourceBadge /></>}</td>
           <td className="w-px whitespace-nowrap border px-1 py-2 align-top"><select aria-label={`PO/JO për ${row.title}`} value={choice} disabled={disabled}
             className={`w-14 rounded border px-1 py-2 ${choice === "PO" ? "border-green-700 bg-green-600 font-bold text-white" : choice === "JO" ? "border-red-800 bg-red-600 font-bold text-white" : "bg-white text-black"}`} onChange={(event) => onAnswerChange(choiceKey, event.target.value)}>
             <option value="">—</option><option value="PO">PO</option><option value="JO">JO</option>

@@ -49,10 +49,21 @@ test("system planning is read-only and regular rows retain deadline and strike c
         }),
       }
       modules["@/components/ui/table"] = { TableCell: "td" }
+      modules["@/components/note-email-preview"] = { EmailTaskMarker: () => null }
+      modules["@/components/claude-source-badge"] = { ClaudeSourceBadge: "span" }
       modules["@/components/ui/button"] = { Button: "button" }
       modules["@/components/ui/dialog"] = { Dialog: () => null }
       load("planning", planningSource)
       load("editor", editorSource)
+      const points = document.createElement("table")
+      points.id = "claude-points"
+      document.body.append(points)
+      const title = "SMM DSHB\n[[added]]Shtuar nga Claude · 1. LinkedIn[[/added]]\n[[done]][[added]]Shtuar nga Claude · 2. Expo[[/added]][[/done]]"
+      modules["react-dom/client"].createRoot(points).render(
+        h("tbody", null, h("tr", null, h(modules.editor.DailyTaskTitleCell, {
+          title, task: { id: "points", title }, onSaved: () => {},
+        }))),
+      )
       function Fixture() {
         const [current, setCurrent] = useState(task)
         return h("table", null, h("tbody", null, h("tr", null, h(modules.editor.DailyTaskTitleCell, {
@@ -100,6 +111,16 @@ test("system planning is read-only and regular rows retain deadline and strike c
       editorSource: compile("../src/components/daily-task-title-cell.tsx"),
       planningSource: compile("../src/components/daily-task-dates.tsx"),
     })
+    const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8")
+    await page.addStyleTag({ content: css.match(/span\.claude-origin[^{]*\{[^}]*\}/g).join("\n") })
+    const points = page.locator("#claude-points")
+    const badges = points.locator("[data-claude-point]")
+    await badges.first().waitFor()
+    assert.equal(await badges.count(), 2)
+    assert.equal(await badges.first().evaluate(el => getComputedStyle(el).backgroundColor), "rgb(255, 237, 213)")
+    await points.getByRole("button", { name: "Hap detyrën" }).click()
+    assert.equal(await badges.count(), 2)
+    await points.getByRole("button", { name: "Palos detyrën" }).click()
     const systemPlanning = page.getByRole("region", { name: "System task planning" })
     await systemPlanning.getByText("02/12/2026", { exact: true }).waitFor()
     await systemPlanning.getByText("03/12/2026", { exact: true }).waitFor()
@@ -144,17 +165,17 @@ test("system planning is read-only and regular rows retain deadline and strike c
     })
     await selectText("this")
     await page.keyboard.press("Control+X")
-    await page.waitForFunction(() => window.requests.length === 1 && document.querySelector(".line-through"))
+    await page.waitForFunction(() => window.requests.length === 1 && document.querySelector("#root .line-through"))
     assert.equal(await cell.locator(".line-through").textContent(), "this")
     await page.keyboard.press("Control+X")
-    await page.waitForFunction(() => window.requests.length === 2 && !document.querySelector(".line-through"))
+    await page.waitForFunction(() => window.requests.length === 2 && !document.querySelector("#root .line-through"))
     await page.keyboard.press("Control+Shift+X")
     assert.equal(await page.evaluate(() => window.requests.length), 2)
     await page.keyboard.press("Control+X")
     assert.equal(await page.evaluate(() => window.requests.length), 2)
     await selectText("this")
     await page.getByRole("button", { name: "Strike / Undo" }).click()
-    await page.waitForFunction(() => window.requests.length === 3 && document.querySelector(".line-through"))
+    await page.waitForFunction(() => window.requests.length === 3 && document.querySelector("#root .line-through"))
     const input = page.getByRole("textbox", { name: "Editable text" })
     await input.focus()
     await input.evaluate((element) => element.setSelectionRange(4, 8))

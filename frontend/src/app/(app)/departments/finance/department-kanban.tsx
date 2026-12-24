@@ -9,7 +9,7 @@ import { TaskOneHMarkerEditor } from "@/components/task-one-h-marker-editor"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { MyViewMarkerScope } from "@/components/marker-comments-context"
 import { miraDictationLabel } from "@/lib/mira"
-import { CLAUDE_SOURCE_LABEL } from "@/lib/task-source"
+import { ClaudeSourceBadge } from "@/components/claude-source-badge"
 import { NextWorkdayTaskFeedback } from "@/components/next-workday-task-feedback"
 import { useVisibleRefresh } from "@/lib/use-visible-refresh"
 import { toast } from "sonner"
@@ -804,7 +804,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                 <CollapsibleTaskTitle title={mergeMiraBzTitleAdditions(row?.title ?? task.title, task.title)} renderTitle={renderMarkedNoteContent} />
                 {task.is_paused && <TaskPauseBadge reportLabel={task.pause_label} />}
                 {row?.task.mira_dictation_source && <span className="block text-xs text-muted-foreground">{miraDictationLabel(row.task.mira_dictation_source)}</span>}
-                {row?.task.from_claude && <span className="block text-xs text-muted-foreground">{CLAUDE_SOURCE_LABEL}</span>}
+                {row?.task.from_claude && <ClaudeSourceBadge />}
               </TableCell>
               <TableCell>{row?.systemFrequencyDisplayLabel || "–"}</TableCell>
               <TableCell><Badge variant="outline">{row?.typeLabel ?? (task.is_system_task ? "SYS" : task.is_1h ? "1H" : "P")}</Badge></TableCell>
@@ -917,7 +917,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                             }}
                           >
                             {row.task.mira_dictation_source && <span className="block text-xs text-muted-foreground">{miraDictationLabel(row.task.mira_dictation_source)}</span>}
-                            {row.task.from_claude && <span className="block text-xs text-muted-foreground">{CLAUDE_SOURCE_LABEL}</span>}
+                            {row.task.from_claude && <ClaudeSourceBadge />}
                           </DailyTaskTitleCell>
                         ) : (
                           <TableCell className="sticky left-[var(--finance-row-number-width)] z-10 whitespace-normal border-r border-slate-200 bg-background font-medium text-slate-800 group-hover/finance-row:bg-muted print:static">
@@ -930,7 +930,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                                   renderTitle={(title) => title.includes("[[") ? renderMarkedNoteContent(title, title) : title}
                                 />
                                 {row.task.mira_dictation_source && <span className="block text-xs text-muted-foreground">{miraDictationLabel(row.task.mira_dictation_source)}</span>}
-                                {row.task.from_claude && <span className="block text-xs text-muted-foreground">{CLAUDE_SOURCE_LABEL}</span>}
+                                {row.task.from_claude && <ClaudeSourceBadge />}
                               </span>
                             </div>
                           </TableCell>

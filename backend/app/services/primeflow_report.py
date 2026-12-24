@@ -30,7 +30,7 @@ from app.services.email_recipients import is_blocked_recipient
 from app.services.common_leave import SPECIAL_LEAVE_TITLE, special_leave_rows
 from app.services.one_h_ga_summary import GaTaskCounts, build_ga_summary, summary_html, summary_text, TITLE as GA_SUMMARY_TITLE
 from app.services.px_note_email import EMAIL_NOTE_ICON, draw_email_note_icon, email_note_html, email_note_kind, email_note_lines, format_email_note_docx, is_email_note_content
-from app.services.claude_report_label import append_claude_source, claude_note_token, claude_source_badge
+from app.services.claude_report_label import append_claude_source, claude_note_token, claude_source_badge, render_claude_report_badges
 from app.services.morning_task_follow_up import (
     FOLLOW_UP_BY_SLOT, is_open_follow_up, local_task_day, report_follow_up_groups, task_row_groups,
 )
@@ -1148,7 +1148,7 @@ def render_html(
                     f"{content}</span>"
                 )
             parts.append(content)
-        return "".join(parts)
+        return render_claude_report_badges("".join(parts))
 
     def detail_row(content: str) -> str:
         return (

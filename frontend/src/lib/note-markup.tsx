@@ -306,50 +306,23 @@ export function mergeMiraBzTitleAdditions(content: string, taskTitle: string) {
   return lines.join(newline)
 }
 
+export const CLAUDE_POINT_LABEL = "Shtuar nga Claude"
+export const CLAUDE_POINT_PREFIX = CLAUDE_POINT_LABEL + " · "
+
+export function ClaudePointBadge() {
+  return <span className="claude-origin" data-claude-point="true">{CLAUDE_POINT_LABEL}</span>
+}
+
+export function renderClaudePoint(text: string) {
+  return text.startsWith(CLAUDE_POINT_PREFIX)
+    ? <><ClaudePointBadge />{text.slice(CLAUDE_POINT_LABEL.length)}</>
+    : text
+}
+
 export function renderMarkedNoteContent(content?: string | null, emptyFallback: React.ReactNode = "-") {
   if (!content) return emptyFallback
-
   const parsed = parseMarkedNoteContent(content)
-  const normalizedDoneRanges = normalizeTextRanges(parsed.doneRanges)
-  const normalizedAddedRanges = normalizeAddedRanges(parsed.text, parsed.addedRanges)
-  const boundaries = new Set([0, parsed.text.length])
-
-  normalizedDoneRanges.forEach((range) => {
-    boundaries.add(range.start)
-    boundaries.add(range.end)
-  })
-  normalizedAddedRanges.forEach((range) => {
-    boundaries.add(range.start)
-    boundaries.add(range.end)
-  })
-
-  const orderedBoundaries = Array.from(boundaries)
-    .filter((boundary) => boundary >= 0 && boundary <= parsed.text.length)
-    .sort((a, b) => a - b)
-  const parts: React.ReactNode[] = []
-
-  for (let idx = 0; idx < orderedBoundaries.length - 1; idx += 1) {
-    const start = orderedBoundaries[idx]
-    const end = orderedBoundaries[idx + 1]
-    const segment = parsed.text.slice(start, end)
-    if (!segment) continue
-
-    const isDone = normalizedDoneRanges.some((range) => range.start <= start && range.end >= end)
-    const isAdded = normalizedAddedRanges.some((range) => range.start <= start && range.end >= end)
-    const className = getNoteMarkClass(isDone, isAdded)
-
-    parts.push(
-      className ? (
-        <span key={`note-mark-${idx}-${start}`} className={className}>
-          {segment}
-        </span>
-      ) : (
-        segment
-      )
-    )
-  }
-
-  return parts.length > 0 ? parts : parsed.text
+  return renderParsedMarkedRange(parsed, 0, parsed.text.length)
 }
 
 export function renderParsedMarkedRange(
@@ -365,8 +338,21 @@ export function renderParsedMarkedRange(
     }
   }
 
+  // Preserve every character so Strike / Undo uses the same offsets as the editor.
+  const labels = new Set<number>()
+  for (let at = parsed.text.indexOf(CLAUDE_POINT_PREFIX, startOffset);
+    at !== -1 && at + CLAUDE_POINT_PREFIX.length <= endOffset;
+    at = parsed.text.indexOf(CLAUDE_POINT_PREFIX, at + CLAUDE_POINT_PREFIX.length)) {
+    if (at && parsed.text[at - 1] !== "\n") continue
+    const stop = at + CLAUDE_POINT_LABEL.length
+    labels.add(at)
+    boundaries.forEach((boundary) => { if (boundary > at && boundary < stop) boundaries.delete(boundary) })
+    boundaries.add(at)
+    boundaries.add(stop)
+  }
   const ordered = Array.from(boundaries).sort((a, b) => a - b)
   return ordered.slice(0, -1).map((start, index) => {
+    if (labels.has(start)) return <ClaudePointBadge key={start} />
     const end = ordered[index + 1]
     const segment = parsed.text.slice(start, end)
     const isDone = parsed.doneRanges.some((range) => range.start <= start && range.end >= end)

@@ -11,6 +11,6 @@ export function claudeSourceLabel(noteRead?: boolean | null) {
 
 export function claudeSourcePrintBadge(fromClaude?: boolean, noteRead?: boolean | null) {
   if (!fromClaude) return ""
-  const [border, background, color] = noteRead ? ["#cbd5e1", "#f8fafc", "#334155"] : ["#7dd3fc", "#e0f2fe", "#0c4a6e"]
-  return ` <span style="display:inline-block;border:1px solid ${border};border-radius:10px;background:${background};color:${color};padding:0 4px;white-space:nowrap">${claudeSourceLabel(noteRead)}</span>`
+  const [border, background, color] = noteRead ? ["#fdba74", "#fff7ed", "#7c2d12"] : ["#fb923c", "#ffedd5", "#7c2d12"]
+  return ` <span style="display:inline-block;border:1px solid ${border};border-radius:10px;background:${background};color:${color};padding:0 4px;font-weight:700;white-space:nowrap;print-color-adjust:exact">${claudeSourceLabel(noteRead)}</span>`
 }
