@@ -1716,6 +1716,9 @@ async def create_checklist_item(
         action="upsert",
     )
 
+    if via_claude and checklist.task_id:
+        from app.services.claude_note_read import refresh_note_summary
+        await refresh_note_summary(db, await db.scalar(select(Task.ga_note_origin_id).where(Task.id == checklist.task_id)))
     await db.commit()
     item = (
         await db.execute(

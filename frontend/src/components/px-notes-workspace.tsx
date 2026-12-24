@@ -35,8 +35,9 @@ import { miraDictationLabel } from "@/lib/mira"
 import { CLAUDE_SOURCE_LABEL } from "@/lib/task-source"
 import { ClaudeSourceBadge } from "@/components/claude-source-badge"
 import { ClaudePreviewReadControl, ClaudePreviewReset, ClaudePreviewTitle, claudeExamples, useClaudePreviewRead } from "@/components/daily-report-claude-preview"
+import { ClaudeInbox } from "@/components/daily-report-claude-notes"
 import { CLAUDE_NOTE_READ_EVENT, useUnreadClaudeNotes, type ClaudeNoteRead } from "@/lib/use-unread-claude-notes"
-import { CLAUDE_POINT_LABEL, CLAUDE_POINT_PREFIX, ClaudePointBadge, renderClaudePoint, addInsertedTextRange, adjustTextRangesForTextChange, getPlainMarkedText, hasNewNoteContent, NEW_NOTE_TEMPLATE, normalizeAddedRanges, normalizeTextRanges, serializeMarkedNoteContent, toggleDoneRange } from "@/lib/note-markup"
+import { ClaudePointOffset, CLAUDE_POINT_PREFIX, ClaudePointBadge, renderClaudePoint, addInsertedTextRange, adjustTextRangesForTextChange, getPlainMarkedText, hasNewNoteContent, NEW_NOTE_TEMPLATE, normalizeAddedRanges, normalizeTextRanges, serializeMarkedNoteContent, toggleDoneRange } from "@/lib/note-markup"
 import { useNewNoteDraft } from "@/lib/use-new-note-draft"
 import { TeamMarkerCommentsButton } from "@/components/team-marker-comments-button"
 import { KNOWLEDGE_CONFIG, knowledgeText, type KnowledgeType } from "@/components/knowledge/knowledge-config"
@@ -809,8 +810,9 @@ function renderNoteContentWithRanges(
     if (lineText.startsWith(CLAUDE_POINT_PREFIX)) {
       blocks.push(
         <div key={index} data-note-line-index={index}>
+          <ClaudePointOffset />
+          {renderInlineMarkedSegments(trimLinePrefix(lineSegments, CLAUDE_POINT_PREFIX.length), `claude-${index}`, showStrikeTimestamps)}
           <ClaudePointBadge />
-          {renderInlineMarkedSegments(trimLinePrefix(lineSegments, CLAUDE_POINT_LABEL.length), `claude-${index}`, showStrikeTimestamps)}
         </div>
       )
       index += 1
@@ -1263,12 +1265,17 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   const [searchQuery, setSearchQuery] = React.useState("")
   const [sourceFilter, setSourceFilter] = React.useState("all")
   const [claudeReadFilter, setClaudeReadFilter] = React.useState("all")
-  const { notes: unreadClaudeNotes, marking: markingClaudeNotes, markRead: markClaudeNoteRead } = useUnreadClaudeNotes()
+  const inbox = useUnreadClaudeNotes(!reportTaskNote)
+  const { notes: unreadClaudeNotes } = inbox
   const readableClaudeNoteIds = React.useMemo(() => new Set(unreadClaudeNotes.map((note) => note.id)), [unreadClaudeNotes])
   React.useEffect(() => {
     const onRead = (event: Event) => {
-      const { id, claude_read_at, claude_read_by } = (event as CustomEvent<ClaudeNoteRead>).detail
-      setNotes((current) => current.map((note) => note.id === id ? { ...note, claude_read_at, claude_read_by } : note))
+      const { id, confirmations, claude_read_at, claude_read_by } = (event as CustomEvent<ClaudeNoteRead>).detail
+      setNotes((current) => current.map((note) => note.id === id ? {
+        ...note, confirmations,
+        claude_read_at: confirmations.every(item => item.confirmed_at) ? claude_read_at : null,
+        claude_read_by: confirmations.every(item => item.confirmed_at) ? claude_read_by : null,
+      } : note))
     }
     window.addEventListener(CLAUDE_NOTE_READ_EVENT, onRead)
     return () => window.removeEventListener(CLAUDE_NOTE_READ_EVENT, onRead)
@@ -3395,10 +3402,10 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
       .filter(matchesOneHMarkerFilter)
       .filter((note) => {
         const info = noteTaskInfo.get(note.id)
-        return sourceFilter === "all" || note.from_claude || info?.fromClaude ||
+        return sourceFilter === "all" || note.confirmations?.length || note.from_claude || info?.fromClaude ||
           info?.claudePoints.length || note.content.includes("Shtuar nga Claude · ")
       })
-      .filter((note) => claudeReadFilter === "all" || (note.from_claude &&
+      .filter((note) => claudeReadFilter === "all" || (note.confirmations?.length &&
         Boolean(note.claude_read_at) === (claudeReadFilter === "read")))
       .filter(matchesSearchQuery)
       .sort((a, b) => {
@@ -4078,6 +4085,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   return (
     <div className={reportTaskNote ? undefined : "space-y-6"}>
       {!reportTaskNote && <>
+      {!renderingPrintTable && <div id="px-confirmations" className="print:hidden"><ClaudeInbox inbox={inbox} /></div>}
       <audio ref={miraAudio} autoPlay className="hidden" />
       <div className={`rounded-2xl border bg-gradient-to-r from-amber-50 via-indigo-50 to-cyan-50 p-6 shadow-sm${quickMode ? " hidden" : ""}`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -4545,8 +4553,8 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">Të gjitha</SelectItem>
-                  <SelectItem value="unread">Të palexuara</SelectItem>
-                  <SelectItem value="read">Të lexuara</SelectItem>
+                  <SelectItem value="unread">Në pritje</SelectItem>
+                  <SelectItem value="read">Të konfirmuara</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -4847,7 +4855,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                       <th className="min-w-[280px] w-[280px] max-w-[280px] sm:min-w-[320px] sm:w-[320px] sm:max-w-[320px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>SHENIMI</th>
                       <th className="hidden sm:table-cell min-w-[170px] w-[170px] max-w-[170px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>PERSHKRIMI</th>
                       <th className="min-w-[50px] w-[50px] max-w-[50px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }} title="Diskutuar YES/JO?">DISK</th>
-                      <th scope="col" className="w-[86px] border border-slate-600 bg-white h-10 px-2 text-left align-bottom font-medium">LEXUAR</th>
+                      <th scope="col" className="w-[154px] border border-slate-600 bg-white h-10 px-2 text-left align-bottom font-medium">LEXUAR DHE KUPTUAR</th>
                       <th className="w-[96px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>DATA,ORA</th>
                       <th className="w-[106px] border border-slate-600 bg-white text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>EDITUAR</th>
                       <th className="w-[60px] border border-slate-600 bg-white text-foreground h-10 px-1.5 text-left align-middle font-medium whitespace-nowrap" style={{ verticalAlign: 'bottom', borderBottom: '1px solid rgb(51 65 85)' }}>NGA</th>
@@ -4969,7 +4977,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                       for (const line of getPlainMarkedText(shownContent).split(/\r?\n/)) linkedPoints.delete(line.trim())
                     }
                     const claudeRead = Boolean(note.claude_read_at)
-                    const claudeUnread = Boolean(note.from_claude) && !claudeRead
+                    const claudeUnread = readableClaudeNoteIds.has(note.id)
                     const shenimiCellClass = claudeUnread
                       ? "bg-sky-200"
                       : isClosed
@@ -5369,17 +5377,23 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                           </div>
                         </td>
                         <td className="border border-slate-600 p-1 text-center align-bottom text-xs text-slate-600">
-                          {!note.from_claude ? "—" : claudeRead ? (
-                            <span title={note.claude_read_at ? `Lexuar më ${new Date(note.claude_read_at).toLocaleString()}` : undefined}>
-                              E lexuar
-                            </span>
-                          ) : !renderingPrintTable && readableClaudeNoteIds.has(note.id) ? (
+                          {note.confirmations?.length ? note.confirmations.map(entry => (
+                            <div key={entry.user_id} className="mb-1 text-left text-[11px] leading-snug">
+                              <strong>{entry.name}</strong>
+                              <div className={entry.confirmed_at ? "text-emerald-800" : "font-semibold text-orange-800"}>
+                                {entry.confirmed_at ? `Konfirmuar · ${new Date(entry.confirmed_at).toLocaleString("sq-AL")}` : "Në pritje"}
+                              </div>
+                            </div>
+                          )) : "—"}
+                          {!renderingPrintTable && readableClaudeNoteIds.has(note.id) && (
                             <Button type="button" size="sm" variant="outline"
                               className="h-auto max-w-full whitespace-normal px-2 py-1 text-[11px] leading-tight"
-                              disabled={markingClaudeNotes.includes(note.id)} onClick={() => void markClaudeNoteRead(note.id)}>
-                              Lexoje
+                              onClick={() => document.querySelector<HTMLElement>(
+                                `#px-confirmations [data-confirmation-id="${note.id}"]`
+                              )?.focus()}>
+                              Lexo dhe konfirmo
                             </Button>
-                          ) : "E palexuar"}
+                          )}
                         </td>
                         <td className="border border-slate-600 p-2 align-middle whitespace-nowrap w-[96px]" style={{ verticalAlign: 'bottom' }}>
                           {(() => {

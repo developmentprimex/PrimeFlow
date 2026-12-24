@@ -123,6 +123,8 @@ class ShortPlanTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.schema = "short_test_" + uuid.uuid4().hex
         self.engine = create_async_engine(os.environ["VOICE_TEST_DATABASE_URL"],
+            # Text queries for PX Note confirmations must use the same isolated schema as the ORM.
+            connect_args={"server_settings": {"search_path": f"{self.schema},public"}},
             execution_options={"schema_translate_map": {None: self.schema}})
         self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
         self.did, self.uid = uuid.uuid4(), uuid.uuid4()

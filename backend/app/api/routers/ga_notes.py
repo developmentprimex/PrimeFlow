@@ -18,7 +18,6 @@ from app.services.task_reporting_choices import check_note_reporting_choices
 from sqlalchemy import insert, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-from sqlalchemy.orm.attributes import flag_modified
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from starlette.background import BackgroundTask
@@ -35,6 +34,7 @@ from app.models.task import Task
 from app.models.user import User
 from app.models.task_user_comment import TaskUserComment
 from app.schemas.ga_note import (
+    ClaudeConfirmation,
     ClaudeNoteReadOut,
     GaNoteAttachmentOut,
     GaNoteCreate,
@@ -45,7 +45,7 @@ from app.schemas.ga_note import (
     GaNoteUpdate,
     UnreadClaudeNoteOut,
 )
-from app.services.claude_note_read import readable_claude_notes, unread_claude_notes
+from app.services.claude_note_read import confirm_assignment, confirmation_map, refresh_note_summary, unread_claude_notes
 from app.services.ga_note_creation import build_ga_note
 from app.services.gmail_px_notes import GMAIL_NOTE_ORIGIN, sync_gmail_px_notes
 from app.services.px_note_email import email_preview, email_title_from_content, is_discord_mention_note, legacy_email
@@ -172,7 +172,14 @@ async def _with_short_assignments(db: AsyncSession, notes: list[GaNoteOut]) -> l
         ))
         owners = {note_id: owner_ids[0] for note_id, placement in rows
                   if (owner_ids := (placement or {}).get("note_assignee_ids"))}
+        confirmations = await confirmation_map(db, {note.id for note in notes})
         for note in notes:
+            note.confirmations = [ClaudeConfirmation(**item) for item in confirmations[note.id]]
+            if not note.confirmations or any(not entry.confirmed_at for entry in note.confirmations):
+                note.claude_read_at = note.claude_read_by = None
+            else:
+                last = max(note.confirmations, key=lambda entry: entry.confirmed_at)
+                note.claude_read_at, note.claude_read_by = last.confirmed_at, last.user_id
             if owner_id := owners.get(note.id):
                 note.weekly_short_assignee_id = uuid.UUID(owner_id)
     return notes
@@ -456,18 +463,8 @@ async def list_unread_claude_notes(db: AsyncSession = Depends(get_db), user=Depe
 
 
 @router.put("/{note_id}/claude-read", response_model=ClaudeNoteReadOut)
-async def mark_claude_note_read(note_id: uuid.UUID, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
-    note = await db.scalar(readable_claude_notes(user).where(GaNote.id == note_id).with_for_update())
-    if note is None:
-        raise HTTPException(status_code=404, detail="Shënimi nuk është i disponueshëm.")
-    if note.claude_read_at is None:
-        note.claude_read_at = datetime.now(timezone.utc)
-        note.claude_read_by = user.id
-        # Acknowledging a note should not update the content's edit timestamp.
-        flag_modified(note, "updated_at")
-    result = ClaudeNoteReadOut(claude_read_at=note.claude_read_at, claude_read_by=note.claude_read_by)
-    await db.commit()
-    return result
+async def mark_claude_note_read(note_id: uuid.UUID, version: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    return await confirm_assignment(db, user, note_id, version)
 
 
 @router.post("", response_model=GaNoteOut, status_code=status.HTTP_201_CREATED)
@@ -577,6 +574,8 @@ async def update_ga_note_in_session(note_id, payload, db, user, *, only_if_uncon
                     after_description=new_default_description,
                 )
 
+    if payload.content is not None and note.content != old_content:
+        await refresh_note_summary(db, note.id)
     await db.commit()
     await db.refresh(note)
     return (await _with_short_assignments(db, [_note_out(note)]))[0]
@@ -997,6 +996,7 @@ async def update_ga_note_task_bundle(
             slot_reminder, db, current_effective_slot_date(), note_slot_owners(active_tasks, requested, already_at_16),
             per_assignee=True,
         )
+    await refresh_note_summary(db, note.id)
     await db.commit()
     for notification in created_notifications:
         try:

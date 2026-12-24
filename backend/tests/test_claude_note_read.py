@@ -1,4 +1,5 @@
 import asyncio
+import os
 import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -6,53 +7,116 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy.dialects import postgresql
+from sqlalchemy import text
 
 from app.api.routers.ga_notes import mark_claude_note_read
 from app.models.enums import UserRole
-from app.models.ga_note import GaNote
-from app.services.claude_note_read import readable_claude_notes
+from app.db import SessionLocal, engine
+from app.services.claude_note_read import assignment_items, unread_claude_notes, confirmation_map, refresh_note_summary
 from app.services.morning_report import _notes_section
 from app.services.meetings_report import _render_section_body_html
 from app.services.report_note_attachments import NOTE_REFERENCES, refresh_claude_note_section
 
 
-def test_acknowledgement_keeps_the_first_reader():
+def test_new_point_requires_fresh_confirmation_but_striking_does_not():
+    row = SimpleNamespace(item_id=uuid.uuid4(), user_id=uuid.uuid4(), note_id=None, task_id=uuid.uuid4(),
+                          content=None, title="Task", description=None, steps=[], task_source=True,
+                          note_source=False, created_at=datetime.now(timezone.utc), full_name="User")
+
+    def revision():
+        return next(iter(assignment_items([row, row]).values()))["version"]
+
+    original = revision()
+    row.title += "\n[[added]]Shtuar nga Claude \u00b7 1. Expo[[/added]]"
+    changed = revision()
+    assert original != changed
+    row.title = "Task\n[[done]][[added]]Shtuar nga Claude \u00b7 1. Expo[[/added]][[/done]] 10:10 24.12"
+    assert revision() == changed
+    row.steps = ["Shtuar nga Claude \u00b7 Check"]
+    assert revision() != changed
+
+
+@pytest.mark.parametrize("role", list(UserRole))
+def test_no_role_can_confirm_for_another_person(role):
     db = AsyncMock()
-    original_update = datetime(2026, 12, 18, tzinfo=timezone.utc)
-    note = GaNote(updated_at=original_update)
-    db.scalar.return_value = note
-    staff = SimpleNamespace(role=UserRole.STAFF, id=uuid.uuid4())
-    manager = SimpleNamespace(role=UserRole.MANAGER, id=uuid.uuid4())
-    note_id = uuid.uuid4()
-
-    first = asyncio.run(mark_claude_note_read(note_id, db, staff))
-    second = asyncio.run(mark_claude_note_read(note_id, db, manager))
-
-    assert first == second
-    assert first.claude_read_by == staff.id
-    assert first.claude_read_at is not None
-    assert note.updated_at == original_update
-    assert "FOR UPDATE" in str(db.scalar.await_args.args[0])
-
-
-def test_unassigned_staff_cannot_mark_a_note():
-    db = AsyncMock()
-    db.scalar.return_value = None
-    user = SimpleNamespace(role=UserRole.STAFF, id=uuid.uuid4())
+    db.execute.return_value = []
+    user = SimpleNamespace(role=role, id=uuid.uuid4())
     with pytest.raises(HTTPException) as error:
-        asyncio.run(mark_claude_note_read(uuid.uuid4(), db, user))
+        asyncio.run(mark_claude_note_read(uuid.uuid4(), "stale", db, user))
     assert error.value.status_code == 404
     db.commit.assert_not_awaited()
 
 
-def test_only_managers_and_admins_have_global_access():
-    for role in UserRole:
-        query = readable_claude_notes(SimpleNamespace(role=role, id=uuid.uuid4()))
-        sql = str(query.compile(dialect=postgresql.dialect()))
-        assert "ga_notes.from_claude IS true" in sql
-        assert ("task_assignees" in sql) == (role == UserRole.STAFF)
-        assert ("weekly_planner_short_selections" in sql) == (role == UserRole.STAFF)
+@pytest.mark.skipif(os.getenv("CLAUDE_TEST_DB") != "1", reason="Requires disposable PostgreSQL")
+def test_personal_confirmations_postgres():
+    async def check():
+        async with SessionLocal() as db:
+            for stmt in [
+                "CREATE TEMP TABLE users(id uuid primary key,full_name text,is_active boolean default true)",
+                "CREATE TEMP TABLE ga_notes(id uuid primary key,content text,from_claude boolean default true,created_at timestamptz default now(),updated_at timestamptz default now(),status text default 'OPEN',is_converted_to_task boolean default false,claude_confirmed_at timestamptz,claude_confirmed_by uuid)",
+                "CREATE TEMP TABLE tasks(id uuid primary key,title text,description text,ga_note_origin_id uuid,assigned_to uuid,is_active boolean default true,from_claude boolean default false,created_at timestamptz default now())",
+                "CREATE TEMP TABLE task_assignees(task_id uuid,user_id uuid)",
+                "CREATE TEMP TABLE weekly_planner_short_selections(reference_id uuid,kind text,placement jsonb,week_start date default current_date)",
+                "CREATE TEMP TABLE checklists(id uuid,task_id uuid)",
+                "CREATE TEMP TABLE checklist_items(id uuid,checklist_id uuid,title text,position int)",
+                "CREATE TEMP TABLE checklist_item_assignees(checklist_item_id uuid,user_id uuid)",
+                "CREATE TEMP TABLE claude_confirmations (LIKE public.claude_confirmations INCLUDING ALL)",
+            ]:
+                await db.execute(text(stmt))
+            a,b,c = [SimpleNamespace(id=uuid.uuid4()) for _ in range(3)]
+            n,t,direct,step = [uuid.uuid4() for _ in range(4)]
+            args = dict(a=a.id,b=b.id,c=c.id,n=n,t=t,d=direct,step=step)
+            for stmt in [
+                "INSERT INTO users(id,full_name) VALUES (:a,'RA'),(:b,'EF'),(:c,'OH')",
+                "INSERT INTO ga_notes(id,content) VALUES (:n,'SMM')",
+                "INSERT INTO tasks(id,title,ga_note_origin_id,assigned_to) VALUES (:t,'SMM',:n,:a)",
+                "INSERT INTO task_assignees VALUES (:t,:a),(:t,:b)",
+                "INSERT INTO tasks(id,title,from_claude,assigned_to) VALUES (:d,'Direct',true,:c)",
+            ]:
+                await db.execute(text(stmt),args)
+            first, = await unread_claude_notes(db,a)
+            assert first.id == n
+            assert [x.id for x in await unread_claude_notes(db,c)] == [direct]
+            db.commit = AsyncMock()
+            await mark_claude_note_read(n,first.version,db,a)
+            assert not await unread_claude_notes(db,a)
+            assert len(await unread_claude_notes(db,b)) == 1
+            assert not await db.scalar(text("SELECT claude_confirmed_at FROM ga_notes"))
+            await mark_claude_note_read(n,first.version,db,b)
+            assert await db.scalar(text("SELECT claude_confirmed_at FROM ga_notes"))
+            assert all(x["confirmed_at"] for x in (await confirmation_map(db,{n}))[n])
+            await db.execute(text("INSERT INTO task_assignees VALUES (:t,:c)"),args)
+            await refresh_note_summary(db,n)
+            assert not await db.scalar(text("SELECT claude_confirmed_at FROM ga_notes"))
+            assert not await unread_claude_notes(db,a)
+            await db.execute(text("DELETE FROM task_assignees WHERE user_id=:c"),args)
+            await refresh_note_summary(db,n)
+            assert await db.scalar(text("SELECT claude_confirmed_at FROM ga_notes"))
+            with pytest.raises(HTTPException) as denied:
+                await mark_claude_note_read(n,first.version,db,c)
+            assert denied.value.status_code == 404
+            await db.execute(text("UPDATE ga_notes SET content=content || chr(10) || 'Shtuar nga Claude \u00b7 New'"))
+            with pytest.raises(HTTPException) as exc:
+                await mark_claude_note_read(n,first.version,db,b)
+            assert exc.value.status_code == 409
+            for owner in (a,b):
+                pending, = await unread_claude_notes(db,owner)
+                assert pending.points == ["New"]
+                await mark_claude_note_read(n,pending.version,db,owner)
+            for stmt in ["INSERT INTO checklists VALUES (:t,:t)",
+                         "INSERT INTO checklist_items VALUES (:step,:t,'Shtuar nga Claude \u00b7 Step',1)",
+                         "INSERT INTO checklist_item_assignees VALUES (:step,:a)"]:
+                await db.execute(text(stmt),args)
+            assert (await unread_claude_notes(db,a))[0].steps == ["Step"]
+            assert not await unread_claude_notes(db,b)
+            await db.execute(text("DELETE FROM task_assignees"))
+            await db.execute(text("UPDATE tasks SET is_active=false"))
+            assert not await unread_claude_notes(db,a)
+            assert not await unread_claude_notes(db,c)
+            await db.execute(text("INSERT INTO weekly_planner_short_selections(reference_id,kind,placement) VALUES (:n,'px_note',jsonb_build_object('note_assignee_ids',jsonb_build_array(CAST(:c AS uuid))))"),args)
+            assert [x.id for x in await unread_claude_notes(db,c)] == [n]
+        await engine.dispose()
+    asyncio.run(check())
 
 
 def test_existing_report_uses_current_acknowledgement():

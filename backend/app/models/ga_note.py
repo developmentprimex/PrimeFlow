@@ -11,6 +11,15 @@ from app.db import Base
 from app.models.enums import GaNotePriority, GaNoteStatus, GaNoteType
 
 
+class ClaudeConfirmationRecord(Base):
+    __tablename__ = "claude_confirmations"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    item_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    version: Mapped[str] = mapped_column(String(64), primary_key=True)
+    confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class GaNote(Base):
     __tablename__ = "ga_notes"
 
@@ -36,10 +45,8 @@ class GaNote(Base):
     mira_shared_to_px: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     mira_dictation_source: Mapped[str | None] = mapped_column(String(16))
     from_claude: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
-    claude_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    claude_read_by: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", name="fk_ga_notes_claude_read_by", ondelete="SET NULL")
-    )
+    claude_read_at: Mapped[datetime | None] = mapped_column("claude_confirmed_at", DateTime(timezone=True))
+    claude_read_by: Mapped[uuid.UUID | None] = mapped_column("claude_confirmed_by", UUID(as_uuid=True))
     one_h_marker: Mapped[str | None] = mapped_column(String(32), nullable=True)
     one_h_marker_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     one_h_marker_by_ga: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")

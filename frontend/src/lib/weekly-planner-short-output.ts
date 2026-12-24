@@ -119,8 +119,10 @@ export function printShortPlan({ week, weekEnd, author, status, sections }: Shor
               if (detail.startsWith("Shtuar nga Claude · ")) {
                 const badge = doc.createElement("span")
                 badge.className = "claude-source"
-                badge.textContent = "Shtuar nga Claude"
-                node.append(badge, detail.slice(badge.textContent.length))
+                badge.title = "Shtuar nga Claude"
+                badge.setAttribute("aria-label", badge.title)
+                badge.textContent = "✳"
+                node.append(detail.slice("Shtuar nga Claude · ".length), " ", badge)
               } else node.append(detail)
             }
             if (item.email_note) {
@@ -210,7 +212,7 @@ export function createShortPlanPng({ week, weekEnd, status, sections }: ShortPla
           ...item, lines: [
             ...(item.email_note ? [EMAIL_NOTE_GLYPH] : []),
             ...(item.from_claude ? [sourceLabel(item)] : []),
-            ...wrapCanvasText(context, item.text, widths[column] - 20),
+            ...wrapCanvasText(context, item.text.replace(/^Shtuar nga Claude · (.+)$/gm, "$1 ✳"), widths[column] - 20),
           ],
         })))
         const height = Math.max(32, ...entries.map((items) => items.reduce((sum, item) => sum + item.lines.length * lineHeight + 6, 8)))

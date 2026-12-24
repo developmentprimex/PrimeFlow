@@ -25,6 +25,7 @@ import { TaskGroupMarkerEditor } from "@/components/task-group-marker-editor"
 import { updateTaskMarkersInTree, useTaskMarkerUpdates } from "@/lib/task-marker-updates"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
 import { miraDictationLabel } from "@/lib/mira"
+import { ClaudePointBadge } from "@/lib/note-markup"
 import { ClaudeSourceBadge } from "@/components/claude-source-badge"
 import { ClaudePreviewReadControl, ClaudePreviewReset, ClaudePreviewTitle, claudeExamples, useClaudePreviewRead } from "@/components/daily-report-claude-preview"
 import { claudeSourceLabel, claudeSourcePrintBadge, claudeSourceSuffix } from "@/lib/task-source"
@@ -18286,7 +18287,7 @@ export default function CommonViewPage() {
                                                 className={`my-1 block rounded-r border-l-4 px-2 py-1 text-xs print:hidden ${claudePreviewRead.has("point")
                                                   ? "border-slate-300 bg-slate-50" : "border-sky-500 bg-sky-100 text-sky-950"}`}>
                                                 <span className="font-semibold">Kontrollo ofertën.</span>{" "}
-                                                <ClaudeSourceBadge label="Shtuar nga Claude" read={claudePreviewRead.has("point")} />{" "}
+                                                <ClaudePointBadge />{" "}
                                                 <span className="font-normal text-slate-600">Provë</span>{" "}
                                                 <ClaudePreviewReadControl id="point" label="Lexoje" />
                                               </span>

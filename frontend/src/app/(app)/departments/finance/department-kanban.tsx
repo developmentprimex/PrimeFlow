@@ -732,6 +732,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
 
   return (
     <MyViewMarkerScope.Provider value={showingPersonDailyReport}>
+      {mine && <DailyReportClaudeNotes />}
     <div className="space-y-6">
       <Card>
         <CardHeader className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
@@ -847,7 +848,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
             </div>
           ) : (
             <div className="@container space-y-4">
-              {showingPersonDailyReport && !showTomorrow && <DailyReportClaudeNotes />}
+
               <Table
                 className={`${showingPersonDailyReport ? "min-w-[1762px]" : "min-w-[1544px]"} daily-report-table table-fixed [--finance-row-number-width:36px]`}
                 containerClassName="max-h-[75dvh] overflow-auto rounded-lg border border-slate-200 bg-white @[1546px]:max-h-none @[1546px]:overflow-visible print:max-h-none print:overflow-visible"

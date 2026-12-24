@@ -6,8 +6,12 @@ import { useAuth } from "@/lib/auth"
 import { useVisibleRefresh } from "@/lib/use-visible-refresh"
 
 export const CLAUDE_NOTE_READ_EVENT = "primex:claude-note-read"
-type UnreadNote = { id: string; title: string; created_at: string }
-export type ClaudeNoteRead = { id: string; claude_read_at: string; claude_read_by: string | null }
+type UnreadNote = {
+  id: string; title: string; created_at: string; task_id: string | null; version: string
+  source: boolean; details: string[]; steps: string[]; points: string[]
+}
+export type ClaudeConfirmation = { user_id: string; name: string; confirmed_at: string | null }
+export type ClaudeNoteRead = { id: string; claude_read_at: string; claude_read_by: string | null; version: string; confirmations: ClaudeConfirmation[] }
 
 export function useUnreadClaudeNotes(enabled = true) {
   const { apiFetch, user } = useAuth()
@@ -25,13 +29,14 @@ export function useUnreadClaudeNotes(enabled = true) {
   }, [active, apiFetch])
 
   useEffect(() => {
+    setNotes([])
     if (!active) return
     const request = new AbortController()
     void refresh(request.signal).catch(() => {})
     const clear = (event: Event) => {
       const read = (event as CustomEvent<ClaudeNoteRead>).detail
       version.current++
-      setNotes((current) => current.filter((note) => note.id !== read.id))
+      setNotes((current) => current.filter((note) => note.id !== read.id || note.version !== read.version))
     }
     window.addEventListener(CLAUDE_NOTE_READ_EVENT, clear)
     return () => {
@@ -44,11 +49,18 @@ export function useUnreadClaudeNotes(enabled = true) {
   useVisibleRefresh(() => refresh(), active, 60000)
 
   const markRead = async (id: string) => {
+    const version = notes.find(note => note.id === id)?.version
+    if (!version || marking.includes(id)) return
     setMarking((current) => [...current, id])
     try {
-      const res = await apiFetch(`/ga-notes/${id}/claude-read`, { method: "PUT" })
+      const res = await apiFetch(`/ga-notes/${id}/claude-read?version=${encodeURIComponent(version)}`, { method: "PUT" })
+      if (res?.status === 409 || res?.status === 404) {
+        toast.error(res.status === 409 ? "Ka pika të reja. Lexoji para konfirmimit." : "Caktimi ka ndryshuar.")
+        await refresh()
+        return
+      }
       if (!res?.ok) throw new Error()
-      const result = { id, ...await res.json() } as ClaudeNoteRead
+      const result = { id, version, ...await res.json() } as ClaudeNoteRead
       window.dispatchEvent(new CustomEvent(CLAUDE_NOTE_READ_EVENT, { detail: result }))
     } catch {
       toast.error("Shënimi nuk u shënua si i lexuar. Provo përsëri.")
@@ -57,5 +69,5 @@ export function useUnreadClaudeNotes(enabled = true) {
     }
   }
 
-  return { notes: active ? notes : [], marking, markRead }
+  return { notes: active ? notes : [], marking, markRead, refresh }
 }

@@ -2030,6 +2030,9 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
     short_interval = payload.weekly_planner_short_interval
 
     async def finish_creation(notifications=(), created_tasks=()):
+        if payload.ga_note_origin_id and created_tasks:
+            from app.services.claude_note_read import refresh_note_summary
+            await refresh_note_summary(db, payload.ga_note_origin_id)
         for created_task in created_tasks:
             if created_task.status == TaskStatus.DONE and await is_email_task(db, created_task):
                 comment = require_email_completion_comment(payload.email_completion_comment)
@@ -4279,6 +4282,9 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
         result = before_commit(task)
         if isawaitable(result):
             await result
+    if task.ga_note_origin_id and (before["title"] != task.title or {"assigned_to", "assignees"} & payload.model_fields_set):
+        from app.services.claude_note_read import refresh_note_summary
+        await refresh_note_summary(db, task.ga_note_origin_id)
     await db.commit()
 
     for n in created_notifications:

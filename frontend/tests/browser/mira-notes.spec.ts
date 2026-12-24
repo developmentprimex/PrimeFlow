@@ -243,13 +243,13 @@ test("Claude read preview follows the note, task and added point across local vi
   await expect(task.getByText("E lexuar")).toBeVisible()
   const parentTask = taskLane.locator(".swimlane-cell").filter({ hasText: "Detyrë ekzistuese në PX" })
   const point = parentTask.locator('[data-claude-preview-task="point"]')
-  await expect(point.getByText("Shtuar nga Claude")).toBeVisible()
+  await expect(point.getByRole("img", { name: "Shtuar nga Claude" })).toBeVisible()
   await expect(parentTask.locator(".swimlane-title-text")).toHaveText(/Përgatit dokumentet\.[\s\S]*Kontrollo ofertën\.[\s\S]*Dërgo dokumentet\./)
   await point.getByRole("button", { name: "Lexoje" }).click()
 
   await page.goto("/departments/development?view=mine&daily=full&preview=claude")
   await expect(dailyPreview.getByText("Të gjitha rastet e provës janë lexuar.")).toBeVisible()
-  await expect(page.getByRole("row").filter({ hasText: "Kontrollo materialet e projektit" }).getByText("Shtuar nga Claude")).toBeVisible()
+  await expect(page.getByRole("row").filter({ hasText: "Kontrollo materialet e projektit" }).getByRole("img", { name: "Shtuar nga Claude" })).toBeVisible()
 })
 
 test("PX Notes moves the internal meeting action into Edit", async ({ page }) => {

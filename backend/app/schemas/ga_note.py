@@ -21,7 +21,14 @@ class GaNoteAttachmentOut(BaseModel):
 
 from app.models.enums import GaNotePriority, GaNoteStatus, GaNoteType, TaskFinishPeriod, TaskPriority, TaskStatus
 
+class ClaudeConfirmation(BaseModel):
+    user_id: uuid.UUID
+    name: str
+    confirmed_at: datetime | None = None
+
+
 class GaNoteOut(BaseModel):
+    confirmations: list[ClaudeConfirmation] = Field(default_factory=list)
     id: uuid.UUID
     content: str
     email_preview: dict[str, str] | None = None
@@ -56,12 +63,20 @@ class GaNoteOut(BaseModel):
 
 
 class UnreadClaudeNoteOut(BaseModel):
+    note_id: uuid.UUID | None
+    task_id: uuid.UUID | None
+    version: str
+    details: list[str]
+    steps: list[str]
+    points: list[str]
+    source: bool
     id: uuid.UUID
     title: str
     created_at: datetime
 
 
 class ClaudeNoteReadOut(BaseModel):
+    confirmations: list[ClaudeConfirmation]
     claude_read_at: datetime
     claude_read_by: uuid.UUID | None = None
 

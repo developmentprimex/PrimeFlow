@@ -1,6 +1,7 @@
 "use client"
 
 import { useSyncExternalStore } from "react"
+import { ClaudePointBadge } from "@/lib/note-markup"
 import { ClaudeSourceBadge } from "@/components/claude-source-badge"
 import { Button } from "@/components/ui/button"
 
@@ -65,7 +66,7 @@ export function ClaudePreviewTitle({ example, summary = false, showReadControl =
       {example.addedPoint && (
         <ol start={2} className="mt-1 list-inside list-decimal">
           <li className={`rounded-r-md border-l-4 px-2 py-1.5 ${read ? "border-slate-300 bg-slate-50" : "border-sky-500 bg-sky-100 text-sky-950"}`}>
-            {example.addedPoint} <ClaudeSourceBadge label="Shtuar nga Claude" read={read} />{" "}{button}
+            {example.addedPoint} <ClaudePointBadge />{" "}{button}
           </li>
         </ol>
       )}

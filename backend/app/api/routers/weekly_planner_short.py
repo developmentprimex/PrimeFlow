@@ -30,6 +30,7 @@ from app.services.ga_note_creation import build_ga_note
 from app.services import weekly_planner_short_plan as plan
 from app.services.weekly_planner_short_confirmation import apply_confirmed_week, save_ranges
 from app.services.ga_note_task_instances import reconcile_ga_note_task_assignees, reconcile_plan_note_task_assignees
+from app.services.claude_note_read import refresh_note_summary
 from app.services.notifications import add_notification, notification_task_preview, publish_notification
 from app.services.weekly_planner_short_agenda import QUESTIONS, RESULT_KEY, recording_window_for_plan_week
 from app.services.weekly_planner_short_xlsx import ShortPlanWorkbook, build_short_plan_xlsx
@@ -414,6 +415,8 @@ async def update_card_options(
                 brief["lloji_det"] = payload.note_task_type
             note.planning_brief = brief
         row.placement = placement.model_dump(mode="json")
+        if not is_plan_note:
+            await refresh_note_summary(db, reference_id)
         await db.commit()
         return Response(status_code=204)
 
@@ -476,6 +479,8 @@ async def update_card_options(
                 for entry in result.created_tasks
             ]
         await place_new_owners(task)
+        if not is_plan_note:
+            await refresh_note_summary(db, source_note_id)
         await db.commit()
         for notification in notifications:
             try:

@@ -20,7 +20,8 @@ def test_html_report_distinguishes_claude_points_from_whole_note():
 
     html = render_claude_report_badges("Shtuar nga Claude · 1. Expo<br>[Nga Claude · E lexuar]")
     assert html.count('data-claude-source="true"') == 2
-    assert "Shtuar nga Claude</span> · 1. Expo" in html
+    assert html.startswith('1. Expo <span role="img" title="Shtuar nga Claude"')
+    assert "✳</span><br>" in html
     assert "Nga Claude · E lexuar</span>" in html
     assert render_claude_report_badges(html) == html
 
@@ -99,6 +100,7 @@ def test_px_note_edit_attributes_claude_points_without_changing_note_origin():
             patch.object(ga_notes, "_ensure_note_access", new_callable=AsyncMock),
             patch.object(ga_notes, "_note_out", side_effect=lambda note: note),
             patch.object(ga_notes, "_with_short_assignments", new=AsyncMock(return_value=[note])),
+            patch.object(ga_notes, "refresh_note_summary", new_callable=AsyncMock) as refresh_summary,
             patch.object(ga_notes, "record_title_strike_events"),
             patch.object(ga_notes, "record_description_strike_events"),
         ):
@@ -107,6 +109,7 @@ def test_px_note_edit_attributes_claude_points_without_changing_note_origin():
                 db, SimpleNamespace(id=uuid4()), via_claude=via_claude,
             )
         assert note.from_claude is False
+        refresh_summary.assert_awaited_once_with(db, note.id)
         assert db.add.call_count == int(via_claude)
         if via_claude:
             assert db.add.call_args.args[0].after["source"] == "claude"

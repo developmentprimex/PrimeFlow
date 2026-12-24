@@ -310,12 +310,18 @@ export const CLAUDE_POINT_LABEL = "Shtuar nga Claude"
 export const CLAUDE_POINT_PREFIX = CLAUDE_POINT_LABEL + " · "
 
 export function ClaudePointBadge() {
-  return <span className="claude-origin" data-claude-point="true">{CLAUDE_POINT_LABEL}</span>
+  return <span className="claude-origin" data-claude-point="true" role="img"
+    title={CLAUDE_POINT_LABEL} aria-label={CLAUDE_POINT_LABEL} />
+}
+
+export function ClaudePointOffset() {
+  // Range.toString() and textContent must retain the editor's original offsets.
+  return <span hidden aria-hidden="true">{CLAUDE_POINT_PREFIX}</span>
 }
 
 export function renderClaudePoint(text: string) {
   return text.startsWith(CLAUDE_POINT_PREFIX)
-    ? <><ClaudePointBadge />{text.slice(CLAUDE_POINT_LABEL.length)}</>
+    ? <><ClaudePointOffset />{text.slice(CLAUDE_POINT_PREFIX.length)}<ClaudePointBadge /></>
     : text
 }
 
@@ -340,11 +346,16 @@ export function renderParsedMarkedRange(
 
   // Preserve every character so Strike / Undo uses the same offsets as the editor.
   const labels = new Set<number>()
+  const pointEnds = new Set<number>()
   for (let at = parsed.text.indexOf(CLAUDE_POINT_PREFIX, startOffset);
     at !== -1 && at + CLAUDE_POINT_PREFIX.length <= endOffset;
     at = parsed.text.indexOf(CLAUDE_POINT_PREFIX, at + CLAUDE_POINT_PREFIX.length)) {
     if (at && parsed.text[at - 1] !== "\n") continue
-    const stop = at + CLAUDE_POINT_LABEL.length
+    const stop = at + CLAUDE_POINT_PREFIX.length
+    const newline = parsed.text.indexOf("\n", stop)
+    const lineEnd = newline < 0 ? endOffset : Math.min(newline, endOffset)
+    pointEnds.add(lineEnd)
+    boundaries.add(lineEnd)
     labels.add(at)
     boundaries.forEach((boundary) => { if (boundary > at && boundary < stop) boundaries.delete(boundary) })
     boundaries.add(at)
@@ -352,13 +363,14 @@ export function renderParsedMarkedRange(
   }
   const ordered = Array.from(boundaries).sort((a, b) => a - b)
   return ordered.slice(0, -1).map((start, index) => {
-    if (labels.has(start)) return <ClaudePointBadge key={start} />
     const end = ordered[index + 1]
+    if (labels.has(start)) return <ClaudePointOffset key={start} />
     const segment = parsed.text.slice(start, end)
     const isDone = parsed.doneRanges.some((range) => range.start <= start && range.end >= end)
     const isAdded = parsed.addedRanges.some((range) => range.start <= start && range.end >= end)
     const className = getNoteMarkClass(isDone, isAdded)
-    return className ? <span key={`${start}-${end}`} className={className}>{segment}</span> : segment
+    const body = className ? <span key={`${start}-${end}`} className={className}>{segment}</span> : segment
+    return pointEnds.has(end) ? [body, <ClaudePointBadge key={`point-${end}`} />] : body
   })
 }
 

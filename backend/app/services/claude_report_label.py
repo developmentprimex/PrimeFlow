@@ -1,3 +1,6 @@
+import re
+
+
 CLAUDE_SOURCE_LABEL = "Nga Claude"
 CLAUDE_SOURCE_TOKEN = f"[{CLAUDE_SOURCE_LABEL}]"
 CLAUDE_NOTE_UNREAD_TOKEN = "[Nga Claude · E palexuar]"
@@ -32,8 +35,16 @@ def _badge(label: str, read: bool | None = None) -> str:
     )
 
 
+def claude_point_icons(value: str) -> str:
+    return re.sub(r"(?m)^Shtuar nga Claude · ([^\r\n]+)", r"\1 ✳", value)
+
+
 def render_claude_report_badges(html: str) -> str:
-    return (html.replace("Shtuar nga Claude · ", _badge("Shtuar nga Claude").lstrip() + " · ")
+    if "Shtuar nga Claude · " in html:
+        icon = _badge("✳").replace("<span ", '<span role="img" title="Shtuar nga Claude" aria-label="Shtuar nga Claude" ')
+        html = re.sub(r"(^|>|\n)Shtuar nga Claude · ([^<\r\n]+)",
+                      lambda m: m[1] + m[2] + icon, html)
+    return (html
             .replace(CLAUDE_NOTE_READ_TOKEN, claude_source_badge(True, read=True))
             .replace(CLAUDE_NOTE_UNREAD_TOKEN, claude_source_badge(True, read=False))
             .replace(CLAUDE_SOURCE_TOKEN, claude_source_badge(True)))

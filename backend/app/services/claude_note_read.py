@@ -1,40 +1,182 @@
-from sqlalchemy import or_, select
+"""Read-and-understood receipts belong to the current assignee and content revision."""
+from __future__ import annotations
 
-from app.models.enums import UserRole
-from app.models.ga_note import GaNote
+import hashlib
+import json
+import re
+from collections import defaultdict
+
+from fastapi import HTTPException
+from sqlalchemy import select, text, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.ga_note import ClaudeConfirmationRecord, GaNote
 from app.models.task import Task
-from app.models.task_assignee import TaskAssignee
-from app.models.weekly_planner_short import WeeklyPlannerShortSelection
-from app.schemas.ga_note import UnreadClaudeNoteOut
-from app.services.ga_note_task import ga_note_task_title
+from app.schemas.ga_note import ClaudeNoteReadOut, UnreadClaudeNoteOut
+from app.services.note_markup import NOTE_MARK_TOKEN_RE
+from app.services.task_marker_comment_title import CLAUDE_TASK_NOTE_PREFIX
+
+# A converted note uses its current task owners instead of historical planner selections.
+# A direct task has its own inbox entry. Several copies of a note produce one entry per owner.
+_ASSIGNMENTS = text("""
+WITH owned AS (
+    SELECT t.id task_id, t.assigned_to user_id FROM tasks t
+    WHERE t.is_active AND t.assigned_to IS NOT NULL
+      AND (CAST(:person AS uuid) IS NULL OR t.assigned_to=:person)
+    UNION
+    SELECT a.task_id, a.user_id FROM task_assignees a
+    JOIN tasks t ON t.id=a.task_id AND t.is_active
+    WHERE CAST(:person AS uuid) IS NULL OR a.user_id=:person
+), planned AS (
+    SELECT DISTINCT ON (reference_id) reference_id, placement
+    FROM weekly_planner_short_selections WHERE kind='px_note'
+    ORDER BY reference_id, week_start DESC
+), recipients AS (
+    SELECT coalesce(t.ga_note_origin_id,t.id) item_id, t.ga_note_origin_id note_id,
+           t.id task_id, o.user_id
+    FROM owned o JOIN tasks t ON t.id=o.task_id
+    WHERE CAST(:scope AS uuid[]) IS NULL OR coalesce(t.ga_note_origin_id,t.id)=ANY(CAST(:scope AS uuid[]))
+    UNION
+    SELECT n.id,n.id,NULL::uuid,u.id FROM planned p
+    JOIN ga_notes n ON n.id=p.reference_id AND NOT n.is_converted_to_task AND n.status='OPEN'
+    JOIN users u ON (p.placement->'note_assignee_ids') ? CAST(u.id AS text)
+    WHERE (CAST(:person AS uuid) IS NULL OR u.id=:person)
+      AND (CAST(:scope AS uuid[]) IS NULL OR n.id=ANY(CAST(:scope AS uuid[])))
+      AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.ga_note_origin_id=n.id AND t.is_active)
+), assigned_steps AS (
+    SELECT r.task_id, r.user_id, array_agg(i.title ORDER BY i.position,i.id) steps
+    FROM recipients r JOIN checklists c ON c.task_id=r.task_id
+    JOIN checklist_items i ON i.checklist_id=c.id
+    LEFT JOIN checklist_item_assignees a ON a.checklist_item_id=i.id
+    WHERE i.title LIKE 'Shtuar nga Claude · %'
+      AND (a.checklist_item_id IS NULL OR a.user_id=r.user_id)
+    GROUP BY r.task_id, r.user_id
+)
+SELECT r.*,u.full_name,coalesce(n.created_at,t.created_at) created_at,
+       n.content,t.title,t.description, n.from_claude note_source,t.from_claude task_source,
+       s.steps
+FROM recipients r JOIN users u ON u.id=r.user_id AND u.is_active
+LEFT JOIN tasks t ON t.id=r.task_id
+LEFT JOIN ga_notes n ON n.id=r.note_id
+LEFT JOIN assigned_steps s ON s.task_id=r.task_id AND s.user_id=r.user_id
+WHERE (n.from_claude OR t.from_claude OR s.steps IS NOT NULL
+       OR n.content LIKE '%Shtuar nga Claude · %' OR t.title LIKE '%Shtuar nga Claude · %')
+""")
 
 
-def readable_claude_notes(user):
-    statement = select(GaNote).where(GaNote.from_claude.is_(True))
-    if user.role in {UserRole.ADMIN, UserRole.MANAGER}:
-        return statement
-
-    shared_task = select(TaskAssignee.task_id).where(
-        TaskAssignee.task_id == Task.id, TaskAssignee.user_id == user.id,
-    ).exists()
-    assigned_task = select(Task.id).where(
-        Task.ga_note_origin_id == GaNote.id, Task.is_active.is_(True),
-        or_(Task.assigned_to == user.id, shared_task),
-    ).exists()
-    selection = WeeklyPlannerShortSelection
-    planned_note = select(selection.reference_id).where(
-        selection.reference_id == GaNote.id, selection.kind == "px_note",
-        selection.placement["note_assignee_ids"].contains([str(user.id)]),
-    ).exists()
-    return statement.where(or_(assigned_task, planned_note))
+def _lines(value):
+    return [s.strip() for s in NOTE_MARK_TOKEN_RE.sub("", value or "").splitlines() if s.strip()]
 
 
-async def unread_claude_notes(db, user) -> list[UnreadClaudeNoteOut]:
-    rows = await db.execute(readable_claude_notes(user)
-        .with_only_columns(GaNote.id, GaNote.content, GaNote.created_at)
-        .where(GaNote.claude_read_at.is_(None))
-        .order_by(GaNote.created_at.desc(), GaNote.id))
-    return [
-        UnreadClaudeNoteOut(id=note_id, title=ga_note_task_title(content).split("\n", 1)[0], created_at=created_at)
-        for note_id, content, created_at in rows
-    ]
+def _points(value):
+    return [re.sub(r"\s+\d\d:\d\d \d\d\.\d\d$", "", s.removeprefix(CLAUDE_TASK_NOTE_PREFIX))
+            for s in _lines(value) if s.startswith(CLAUDE_TASK_NOTE_PREFIX)]
+
+
+def assignment_items(rows):
+    grouped = {}
+    for row in rows:
+        note, title = row.content or "", row.title or ""
+        points = _points(note) + _points(title)
+        steps = [step.removeprefix(CLAUDE_TASK_NOTE_PREFIX) for step in row.steps or []]
+        if not (points or steps or row.note_source or row.task_source):
+            continue
+        key = row.item_id, row.user_id
+        item = grouped.setdefault(key, dict(
+            id=row.item_id, note_id=row.note_id, task_id=row.task_id, user_id=row.user_id,
+            name=row.full_name, created_at=row.created_at, title=(_lines(note or title) or ["Claude"])[0],
+            details=[], points=[], steps=[], source=bool(row.note_source or row.task_source),
+        ))
+        if row.note_source or row.task_source:
+            body = _lines(note or title)[1:]
+            if not note and row.description and row.description != title:
+                body += _lines(row.description)
+            item["details"].extend(line for line in body if not line.startswith(CLAUDE_TASK_NOTE_PREFIX))
+        item["points"].extend(points)
+        item["steps"].extend(steps)
+    for item in grouped.values():
+        for field in ("details", "points", "steps"):
+            item[field] = list(dict.fromkeys(item[field]))
+        # Manual comments, strike formatting and presentation order are not new Claude instructions.
+        revision = [bool(item["task_id"]), item["source"], sorted(item["points"]), sorted(item["steps"])]
+        item["version"] = hashlib.sha256(json.dumps(revision).encode()).hexdigest()
+    return grouped
+
+
+async def _items(db, *, person=None, scope=None):
+    rows = await db.execute(_ASSIGNMENTS, {"person": person, "scope": scope})
+    items = assignment_items(rows)
+    if items:
+        receipts = await db.execute(text("""
+            SELECT item_id,user_id,version,confirmed_at FROM claude_confirmations
+            WHERE item_id=ANY(CAST(:ids AS uuid[]))
+              AND (CAST(:person AS uuid) IS NULL OR user_id=:person)
+        """), {"ids": list({k[0] for k in items}), "person": person})
+        for receipt in receipts:
+            entry = items.get((receipt.item_id, receipt.user_id))
+            if entry and entry["version"] == receipt.version:
+                entry["confirmed_at"] = receipt.confirmed_at
+    return items
+
+
+async def unread_claude_notes(db: AsyncSession, user) -> list[UnreadClaudeNoteOut]:
+    items = await _items(db, person=user.id)
+    return sorted([UnreadClaudeNoteOut(**entry) for entry in items.values() if not entry.get("confirmed_at")],
+                  key=lambda entry: entry.created_at, reverse=True)
+
+
+async def confirmation_map(db, ids):
+    result = defaultdict(list)
+    if ids:
+        for (item_id, _), entry in (await _items(db, scope=list(ids))).items():
+            if item_id in ids and entry["note_id"]:
+                result[item_id].append(dict(user_id=entry["user_id"], name=entry["name"],
+                                            confirmed_at=entry.get("confirmed_at")))
+    return result
+
+
+async def _save_summary(db, item_id, readers):
+    complete = readers and all(r["confirmed_at"] for r in readers)
+    last = max(readers, key=lambda r: r["confirmed_at"]) if complete else None
+    await db.execute(update(GaNote).where(GaNote.id == item_id).values(
+        claude_read_at=last["confirmed_at"] if last else None,
+        claude_read_by=last["user_id"] if last else None, updated_at=GaNote.updated_at))
+
+
+async def refresh_note_summary(db, note_id):
+    """Keep existing report labels in sync when owners or instructions change."""
+    if not note_id:
+        return
+    await db.flush()
+    await db.scalar(select(GaNote.id).where(GaNote.id == note_id).with_for_update())
+    if not await db.scalar(select(ClaudeConfirmationRecord.item_id)
+                           .where(ClaudeConfirmationRecord.item_id == note_id).limit(1)):
+        return
+    readers = await confirmation_map(db, {note_id})
+    await _save_summary(db, note_id, readers[note_id])
+
+
+async def confirm_assignment(db, user, item_id, version):
+    # Serialize simultaneous acknowledgements for the same PX Note.
+    note = await db.scalar(select(GaNote.id).where(GaNote.id == item_id).with_for_update())
+    if not note:
+        await db.scalar(select(Task.id).where(Task.id == item_id).with_for_update())
+    entries = await _items(db, scope=[item_id])
+    current = entries.get((item_id, user.id))
+    if current is None:
+        raise HTTPException(404, "Ky konfirmim nuk është caktuar për ju.")
+    if current["version"] != version:
+        raise HTTPException(409, "Ka pika të reja. Lexoji para konfirmimit.")
+    confirmed = current.get("confirmed_at")
+    if not confirmed:
+        confirmed = await db.scalar(text("""
+            INSERT INTO claude_confirmations (user_id,item_id,version)
+            VALUES (:person,:item,:version) RETURNING confirmed_at
+        """), {"person": user.id, "item": item_id, "version": version})
+        current["confirmed_at"] = confirmed
+    readers = [dict(user_id=e["user_id"], name=e["name"], confirmed_at=e.get("confirmed_at"))
+               for e in entries.values()]
+    if note:
+        await _save_summary(db, item_id, readers)
+    await db.commit()
+    return ClaudeNoteReadOut(claude_read_at=confirmed, claude_read_by=user.id, confirmations=readers)

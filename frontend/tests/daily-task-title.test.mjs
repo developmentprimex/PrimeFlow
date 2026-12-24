@@ -20,7 +20,9 @@ test("Claude point badges preserve text selection, numbering and completion mark
   const html = renderToStaticMarkup(renderMarkedNoteContent(content))
   assert.equal((html.match(/data-claude-point/g) || []).length, 2)
   assert.equal(html.replace(/<[^>]+>/g, ""), parsed.text)
-  assert.match(html, /line-through[^>]*> · 2\. Expo/)
+  assert.match(html, /line-through[^>]*>2\. Expo/)
+  assert.match(html, /1\. LinkedIn<\/span><span[^>]*data-claude-point/)
+  assert.match(html, /hidden=""[^>]*>Shtuar nga Claude · <\/span>/)
   assert.equal(renderToStaticMarkup(renderParsedMarkedRange(parsed, 0, 8)), "SMM DSHB")
 })
 

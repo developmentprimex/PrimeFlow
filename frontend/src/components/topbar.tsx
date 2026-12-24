@@ -5,6 +5,8 @@ import Link from "next/link"
 import { Briefcase, CheckCheck, MessageCircle, PanelLeftOpen, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 
+import { ClaudeInbox } from "@/components/daily-report-claude-notes"
+import { useUnreadClaudeNotes } from "@/lib/use-unread-claude-notes"
 import { AccountMenu } from "@/components/account-menu"
 import { ThemeSwitcher } from "@/components/theme-switcher"
 import { VoiceAssistant } from "@/components/voice-assistant"
@@ -45,12 +47,14 @@ function departmentRoute(department: { name: string; code?: string | null }) {
 
 export function Topbar() {
   const { user, apiFetch } = useAuth()
+  const inbox = useUnreadClaudeNotes()
   const markerComments = useMarkerComments()
   const unreadComments = markerComments?.unread.length || 0
   const { isOpen, toggle } = useSidebar()
   const [sheetOpen, setSheetOpen] = React.useState(false)
   const [notifications, setNotifications] = React.useState<Notification[]>([])
   const [unreadCount, setUnreadCount] = React.useState(0)
+  const totalUnread = unreadCount + inbox.notes.length
   const [markingAllRead, setMarkingAllRead] = React.useState(false)
   const [deletingAll, setDeletingAll] = React.useState(false)
   const [deletingIds, setDeletingIds] = React.useState<string[]>([])
@@ -119,9 +123,10 @@ export function Topbar() {
       setSheetOpen(open)
       if (!open) return
 
+      void inbox.refresh().catch(() => {})
       await loadAllNotifications()
     },
-    [loadAllNotifications]
+    [loadAllNotifications, inbox.refresh]
   )
 
   const handleMarkAllRead = React.useCallback(async () => {
@@ -276,7 +281,7 @@ export function Topbar() {
         <Sheet open={sheetOpen} onOpenChange={(open) => void handleNotificationsOpenChange(open)}>
           <SheetTrigger asChild>
             <Button variant="outline">
-              Notifications{unreadCount ? ` (${unreadCount})` : ""}
+              Notifications{totalUnread ? ` (${totalUnread})` : ""}
             </Button>
           </SheetTrigger>
           <SheetContent>
@@ -285,6 +290,7 @@ export function Topbar() {
               {isDev ? <div className="text-xs text-muted-foreground">API: {apiTargetLabel}</div> : null}
             </SheetHeader>
             <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+              <ClaudeInbox inbox={inbox} />
               {notifications.length ? (
                 <div className="mb-3 flex flex-wrap justify-end gap-2">
                   <Button
@@ -346,7 +352,7 @@ export function Topbar() {
                   </div>
                 ))
               ) : (
-                <div className="text-sm text-muted-foreground">No notifications.</div>
+                !inbox.notes.length && <div className="text-sm text-muted-foreground">No notifications.</div>
               )}
               </div>
             </div>

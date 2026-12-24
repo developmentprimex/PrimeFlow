@@ -6512,6 +6512,7 @@ export default function DepartmentKanban() {
 
   return (
     <MyViewMarkerScope.Provider value={viewMode === "mine" || filteredDepartmentReport}>
+      {viewMode === "mine" && <div className="print:hidden"><DailyReportClaudeNotes /></div>}
     <div className="min-h-screen">
       <SourceNoteTaskEditDialog
         taskId={sourceNoteTaskId}
@@ -7181,7 +7182,7 @@ export default function DepartmentKanban() {
                   users={users}
                   reportDateIso={selectedAllReportIso}
                 />
-                <DailyReportClaudeNotes />
+
                 {claudePreview && <DailyReportClaudePreviewTable readColumn />}
                 <div
                   ref={dailyReportScrollRef}
@@ -10035,7 +10036,7 @@ export default function DepartmentKanban() {
                   users={users}
                   reportDateIso={selectedAllReportIso}
                 />
-                <DailyReportClaudeNotes print />
+                {dailyReportUserId === user?.id && <DailyReportClaudeNotes print />}
                 <div className="h-3" />
                 <table className="w-full border border-slate-900 text-[11px] daily-report-table print:table-fixed">
                   <colgroup>
