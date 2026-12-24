@@ -7,6 +7,7 @@ import { NotesTable } from "@/components/meeting-notes/notes-table"
 import { PointStatusFilter } from "@/components/meeting-notes/point-status-filter"
 import { noteWasDiscussed, SharedNoteOrigin } from "@/components/meeting-notes/shared-page"
 import { MeetingSessionDetail } from "@/components/meeting-notes/session-detail"
+import { useSidebar } from "@/components/sidebar-context"
 import { useUsersMap } from "@/components/meeting-notes/use-lookups"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
@@ -23,6 +24,7 @@ export default function SharedMeetingPage() {
 
 function MeetingProtocol({ pageId }: { pageId: string }) {
   const { apiFetch } = useAuth()
+  const { collapseForPage } = useSidebar()
   const users = useUsersMap()
   const [page, setPage] = React.useState<MeetingNotePageDetail | null>(null)
   const [meetingId, setMeetingId] = React.useState("")
@@ -30,6 +32,11 @@ function MeetingProtocol({ pageId }: { pageId: string }) {
   const [error, setError] = React.useState("")
   const [pointStatus, setPointStatus] = React.useState<MeetingPointStatusFilter>("all")
   const [revision, setRevision] = React.useState(0)
+  const [editing, setEditing] = React.useState(false)
+
+  React.useEffect(() => {
+    if (editing) return collapseForPage()
+  }, [collapseForPage, editing])
 
   React.useEffect(() => {
     const controller = new AbortController()
@@ -74,14 +81,14 @@ function MeetingProtocol({ pageId }: { pageId: string }) {
   const english = kind === "EXTERNAL"
   const sessionActionsLabel = english ? "Session actions" : "Veprimet e seancës"
 
-  const statusSessionContext = (note: MeetingNote) => {
+  const getSessionContext = (note: MeetingNote) => {
     const session = sessionForActions && noteWasDiscussed(page, note, sessionForActions.meeting_id, date)
       ? sessionForActions
       : sessions.find(item => item.meeting_id === note.meeting_id && item.date === note.occurrence_date)
     return session ? { page_id: pageId, meeting_id: session.meeting_id, occurrence_date: session.date } : undefined
   }
 
-  const updateStatus = (note: MeetingNote) => {
+  const updateNote = (note: MeetingNote) => {
     setPage(current => current && { ...current, notes: current.notes.map(item => item.id === note.id ? note : item) })
     setRevision(current => current + 1)
   }
@@ -111,6 +118,9 @@ function MeetingProtocol({ pageId }: { pageId: string }) {
         </label>
       </>}
       <PointStatusFilter english={english} value={pointStatus} onChange={setPointStatus} />
+      {page.notes.length > 0 && <Button type="button" variant="outline" className="h-9" onClick={() => setEditing(current => !current)}>
+        {editing ? (english ? "Exit editing" : "Dil nga redaktimi") : (english ? "Edit protocol" : "Redakto protokollin")}
+      </Button>}
       {sessionForActions && <Dialog onOpenChange={open => { if (!open) setRevision(current => current + 1) }}>
         <DialogTrigger asChild><Button size="sm" variant="outline">{sessionActionsLabel}</Button></DialogTrigger>
         <DialogContent aria-describedby={undefined} className="max-h-[90dvh] overflow-y-auto sm:max-w-[96vw]">
@@ -125,7 +135,7 @@ function MeetingProtocol({ pageId }: { pageId: string }) {
     </div>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {notes.length ? <NotesTable notes={notes} kind={kind} users={users}
-      onStatusChanged={updateStatus} statusSessionContext={statusSessionContext}
+      onNoteUpdated={updateNote} inlineEditing={editing} getSessionContext={getSessionContext}
       renderNoteContext={(note) => <SharedNoteOrigin page={page} note={note} users={users} english={english} showSessionLinks={false} />} />
       : <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">
         {page.meetings.length ? (english ? "No notes in this view." : "Nuk ka pika për këtë pamje.") : "Lidhe këtë faqe nga detajet e një takimi."}

@@ -152,7 +152,7 @@ export function SourceCell({ note, users, english, recordingHref }: {
 }
 
 export function NotesTable({
-  notes, kind, users, selected, onToggleSelect, onChanged, onStatusChanged, statusSessionContext, onRemoved, onTasksChanged, renderNoteContext, renderAnswerDetails, renderTaskActions, recordingHref,
+  notes, kind, users, selected, onToggleSelect, onChanged, onNoteUpdated, inlineEditing, getSessionContext, onRemoved, onTasksChanged, renderNoteContext, renderAnswerDetails, renderTaskActions, recordingHref,
 }: {
   notes: MeetingNote[]
   kind: MeetingKind
@@ -160,8 +160,9 @@ export function NotesTable({
   selected?: Set<string>
   onToggleSelect?: (id: string) => void
   onChanged?: (note: MeetingNote) => void
-  onStatusChanged?: (note: MeetingNote) => void
-  statusSessionContext?: (note: MeetingNote) => NoteSessionContext | undefined
+  onNoteUpdated?: (note: MeetingNote) => void
+  inlineEditing?: boolean
+  getSessionContext?: (note: MeetingNote) => NoteSessionContext | undefined
   onRemoved?: (id: string) => void
   onTasksChanged?: () => void
   renderNoteContext?: (note: MeetingNote) => React.ReactNode
@@ -173,6 +174,8 @@ export function NotesTable({
   const t = meetingTranslator(english)
   const { apiFetch } = useAuth()
   const sessionContext = React.useContext(MeetingNoteSession)
+  const notifyChange = onNoteUpdated ?? onChanged
+  const saveInline = inlineEditing ? notifyChange : onChanged
   const [editing, setEditing] = React.useState<MeetingNote | null>(null)
   const [busyId, setBusyId] = React.useState<string | null>(null)
   const cols = noteColumns(kind)
@@ -182,10 +185,9 @@ export function NotesTable({
     if (busyId || status === note.manual_status) return
     setBusyId(note.id)
     try {
-      const response = await apiFetch(`/meeting-notes/${note.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ manual_status: status, session_context: statusSessionContext?.(note) ?? sessionContext }) })
+      const response = await apiFetch(`/meeting-notes/${note.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ manual_status: status, session_context: getSessionContext?.(note) ?? sessionContext }) })
       if (!response.ok) throw new Error(await readError(response, t("Statusi nuk u ndryshua.")))
       const updated = (await response.json()) as MeetingNote
-      const notifyChange = onStatusChanged ?? onChanged
       notifyChange?.(updated)
       onTasksChanged?.()
     } catch (error) { toast.error(error instanceof Error ? error.message : String(error)) }
@@ -231,7 +233,7 @@ export function NotesTable({
             <th className={`${th} w-[160px]`}>{cols.owner}</th>
             <th className={`${th} w-[150px]`}>{cols.due}</th>
             <th className={`${th} w-[150px]`}>{cols.status}</th>
-            {onChanged && <th className={`${th} w-20`}><span className="sr-only">{english ? "Actions" : "Veprime"}</span></th>}
+            {notifyChange && <th className={`${th} w-20`}><span className="sr-only">{english ? "Actions" : "Veprime"}</span></th>}
             {onToggleSelect && <th className={`${th} w-9`}><span className="sr-only">{t("Zgjidh")}</span></th>}
           </tr>
         </thead>
@@ -239,7 +241,8 @@ export function NotesTable({
           {notes.map((note, index) => {
             const checked = selected?.has(note.id) ?? false
             const createdDate = taskDateKey(note.created_at)
-            return <tr key={note.id} id={renderNoteContext || renderAnswerDetails ? `note-${note.id}` : undefined} className={checked ? "outline outline-2 -outline-offset-2 outline-blue-600" : "hover:bg-muted/40 target:outline target:outline-2 target:-outline-offset-2 target:outline-blue-600"}>
+            return <MeetingNoteSession.Provider key={note.id} value={saveInline ? getSessionContext?.(note) ?? sessionContext : sessionContext}>
+              <tr id={renderNoteContext || renderAnswerDetails ? `note-${note.id}` : undefined} className={checked ? "outline outline-2 -outline-offset-2 outline-blue-600" : "hover:bg-muted/40 target:outline target:outline-2 target:-outline-offset-2 target:outline-blue-600"}>
               <td className={`${td} font-bold tabular-nums text-muted-foreground`}>{index + 1}</td>
               <td className={`${td} ${note.source === "RECORDING" ? "bg-violet-50" : ""}`}><SourceCell note={note} users={users} english={english} recordingHref={recordingHref} /></td>
               <td className={`${td} whitespace-nowrap tabular-nums`}>
@@ -250,7 +253,7 @@ export function NotesTable({
                 </div>}
               </td>
               <td className={cn(td, "whitespace-pre-wrap break-words", renderAnswerDetails && "align-top", noteCellClass(note))}>
-                {onChanged ? <NoteTextCell english={english} key={`${note.id}:content:${note.content}`} note={note} field="content" onChanged={onChanged} /> : note.content}
+                {saveInline ? <NoteTextCell english={english} key={`${note.id}:content:${note.content}`} note={note} field="content" onChanged={saveInline} /> : note.content}
                 {(note.reference || note.is_closed) && <div className="mt-1 text-xs opacity-80">
                   {[note.reference, note.is_closed && (english ? "closed" : "mbyllur")].filter(Boolean).join(" · ")}
                 </div>}
@@ -259,13 +262,13 @@ export function NotesTable({
                 {note.attachments.length > 0 && <div className="mt-1.5 flex flex-wrap gap-1.5">{note.attachments.map((attachment) => <AttachmentThumb english={english} key={attachment.id} attachment={attachment} />)}</div>}
               </td>
               <td className={cn(td, "whitespace-pre-wrap break-words", renderAnswerDetails && "align-top")}>
-                {onChanged ? <NoteTextCell english={english} key={`${note.id}:answer:${note.answer || ""}`} note={note} field="answer" onChanged={onChanged} /> : note.answer}
+                {saveInline ? <NoteTextCell english={english} key={`${note.id}:answer:${note.answer || ""}`} note={note} field="answer" onChanged={saveInline} /> : note.answer}
                 {renderAnswerDetails?.(note)}
               </td>
-              <td className={td}>{onChanged ? <AssignmentCell english={english} key={`${note.id}:owner:${note.assignee_user_id || ""}`} note={note} field="assignee_user_id" people={people} users={users} onChanged={onChanged} /> : userName(users, note.assignee_user_id)}</td>
-              <td className={`${td} tabular-nums`}>{onChanged ? <AssignmentCell english={english} key={`${note.id}:due:${note.due_date || ""}`} note={note} field="due_date" people={people} users={users} onChanged={onChanged} /> : dmy(note.due_date)}</td>
+              <td className={td}>{saveInline ? <AssignmentCell english={english} key={`${note.id}:owner:${note.assignee_user_id || ""}`} note={note} field="assignee_user_id" people={people} users={users} onChanged={saveInline} /> : userName(users, note.assignee_user_id)}</td>
+              <td className={`${td} tabular-nums`}>{saveInline ? <AssignmentCell english={english} key={`${note.id}:due:${note.due_date || ""}`} note={note} field="due_date" people={people} users={users} onChanged={saveInline} /> : dmy(note.due_date)}</td>
               <td className={`${td} p-1.5`}>
-                <select aria-label={english ? "Note status" : "Statusi i shënimit"} disabled={!(onStatusChanged || onChanged) || busyId !== null}
+                <select aria-label={english ? "Note status" : "Statusi i shënimit"} disabled={!notifyChange || busyId !== null}
                     className={`h-8 w-full rounded-md border border-slate-600 px-1.5 text-xs font-bold ${STATUS_STYLE[note.manual_status].cell}`}
                     value={note.manual_status} onChange={(event) => void setNoteStatus(note, event.target.value as MeetingNoteTaskStatus)}>
                     {[...new Set([note.manual_status, ...PICKABLE_STATUSES])].map((status) => <option key={status} value={status}>{english && status === "WAITING_CLIENT" ? "WAITING" : STATUS_STYLE[status].label}</option>)}
@@ -273,7 +276,7 @@ export function NotesTable({
                   {note.ga_note_id ? <Link href="/ga-ka-notes" className="text-xs underline">{t("Në PX Notes – krijo detyrën")}</Link>
                   : onChanged && <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busyId === note.id} onClick={() => void sendToPx(note)}>{t("Dërgo në PX")}</Button>}
               </td>
-              {onChanged && <td className={`${td} p-1 text-center`}>
+              {notifyChange && <td className={`${td} p-1 text-center`}>
                 <div className="flex items-center justify-center gap-0.5">
                   <Button type="button" size="icon-sm" variant="ghost" aria-label={t("Edito shënimin")} disabled={busyId === note.id} onClick={() => setEditing(note)}><Pencil aria-hidden="true" /></Button>
                   {onRemoved && <Button type="button" size="icon-sm" variant="ghost" className="text-destructive hover:text-destructive" aria-label={t("Fshi shënimin")} title={t("Fshi shënimin")} disabled={busyId !== null} onClick={() => void deleteNote(note)}><Trash2 aria-hidden="true" /></Button>}
@@ -283,20 +286,23 @@ export function NotesTable({
                 <input type="checkbox" aria-label={`${english ? "Select note" : "Zgjidh shënimin"} ${index + 1}`}
                   checked={checked} onChange={() => onToggleSelect(note.id)} />
               </td>}
-            </tr>
+              </tr>
+            </MeetingNoteSession.Provider>
           })}
         </tbody>
       </table>
     </div>
-    {editing && onChanged && <NoteEditDialog english={english} note={editing} users={users} onClose={() => setEditing(null)}
-      onSaved={(note) => { onChanged(note); setEditing(null) }}
-      onDeleted={(id) => { onRemoved?.(id); setEditing(null) }} />}
+    {editing && notifyChange && <MeetingNoteSession.Provider value={getSessionContext?.(editing) ?? sessionContext}>
+      <NoteEditDialog english={english} note={editing} users={users} onClose={() => setEditing(null)}
+        onSaved={(note) => { notifyChange(note); setEditing(null) }}
+        onDeleted={onRemoved ? (id) => { onRemoved(id); setEditing(null) } : undefined} />
+    </MeetingNoteSession.Provider>}
   </>
 }
 
 export function NoteEditDialog({ note, users, onClose, onSaved, onDeleted, english = false }: {
   english?: boolean
-  note: MeetingNote; users: Map<string, LookupUser>; onClose: () => void; onSaved: (note: MeetingNote) => void; onDeleted: (id: string) => void
+  note: MeetingNote; users: Map<string, LookupUser>; onClose: () => void; onSaved: (note: MeetingNote) => void; onDeleted?: (id: string) => void
 }) {
   const t = meetingTranslator(english)
   const { apiFetch } = useAuth()
@@ -342,7 +348,7 @@ export function NoteEditDialog({ note, users, onClose, onSaved, onDeleted, engli
     onSaved({ ...note, attachments: next })
   }
   const remove = async () => {
-    if (!window.confirm(t("Fshi këtë shënim nga takimi?"))) return
+    if (!onDeleted || !window.confirm(t("Fshi këtë shënim nga takimi?"))) return
     const response = await apiFetch(`/meeting-notes/${note.id}`, { method: "DELETE" })
     if (!response.ok) { toast.error(await readError(response, t("Shënimi nuk u fshi."))); return }
     onDeleted(note.id)
@@ -385,7 +391,7 @@ export function NoteEditDialog({ note, users, onClose, onSaved, onDeleted, engli
         {note.ga_note_id && <p className="text-xs text-muted-foreground">{t("Ky shënim është dërguar në PX Notes. Ndryshimet këtu nuk e ndryshojnë shënimin PX.")}</p>}
       </div>
       <DialogFooter className="gap-2 sm:justify-between">
-        <Button variant="ghost" className="text-destructive" onClick={() => void remove()}>{t("Fshi")}</Button>
+        {onDeleted && <Button variant="ghost" className="text-destructive" onClick={() => void remove()}>{t("Fshi")}</Button>}
         <div className="flex gap-2"><Button variant="outline" onClick={onClose}>{t("Anulo")}</Button><Button disabled={saving || !content.trim()} onClick={() => void save()}>{saving ? t("Duke ruajtur…") : t("Ruaj")}</Button></div>
       </DialogFooter>
     </DialogContent>

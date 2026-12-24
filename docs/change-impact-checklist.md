@@ -2536,6 +2536,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   përdor API-të e detajit. Kur takimi ka faqe, shkëputja i paraprin ndryshimit
   të klientit. Kontrollo titujt identikë me data të ndryshme, faqen e
   përbashkët pas ruajtjes dhe lidhjen e takimit nga Regjistrimet.
+- Në faqen e përbashkët, **Redakto protokollin** mbyll menunë anësore dhe
+  mundëson redaktimin direkt në tabelë. **Dil nga redaktimi** rikthen menunë
+  në gjendjen e mëparshme. Lapsi hap formularin e një pike. Ruajtja
+  përditëson historikun e seancës së filtruar ose të origjinës së pikës.
 - Shënimi / pyetja dhe vendimi redaktohen direkt në `NotesTable`, si te seanca e takimit ashtu edhe
   te Historia e klientit, me Ruaj/Anulo. PATCH dërgon vetëm `content` ose `answer`;
   teksti i shënimit nuk mund të ruhet bosh dhe lloji Pyetje/Shënim ruhet. Vendimi
