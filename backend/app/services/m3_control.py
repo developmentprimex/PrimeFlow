@@ -1279,12 +1279,12 @@ async def build_tomorrow_planning(run: M3Run) -> dict:
     findings += slot_findings(groups)
 
     meetings = await _meetings_on(run, planning)
-    absences = [_common_item_row(item) for bucket in ("absent", "leave") for item in on_planning(bucket)]
-    absences.extend(
-        {**_common_item_row(item), "date": planning.isoformat(), "is_px_holiday": True}
-        for item in items.get("leave") or []
-        if isinstance(item, dict) and item.get("isPxHoliday") and item.get("startDate") == planning.isoformat()
-    )
+    from app.services.common_leave import attendance_on
+
+    absences = [
+        {**_common_item_row(item), "user_id": item.get("userId") or item.get("user_id"), **fields}
+        for item, fields in attendance_on(items, planning)
+    ]
     absences = [row for row in absences if _common_item_in_scope(run, base, row)]
     blocked = [_common_item_row(item) for item in on_planning("blocked")]
     blocked = [row for row in blocked if _common_item_in_scope(run, base, row)]
@@ -1342,7 +1342,7 @@ def _common_item_row(item: dict) -> dict:
 
 
 def _common_item_in_scope(run: M3Run, base: dict | None, row: dict) -> bool:
-    if row.get("is_px_holiday"):
+    if row.get("is_px_holiday") or row.get("is_all_users"):
         return True
     if run.scope.user_id is None and run.scope.department_id is None:
         return True
@@ -1402,7 +1402,8 @@ def _people_workload(run, base, groups, meetings, absences, blocked, deadlines, 
             "meetings_internal": sum(1 for m in my_meetings if m["meeting_type"] != "external"),
             "meetings_external": sum(1 for m in my_meetings if m["meeting_type"] == "external"),
             "meetings_total": len(my_meetings),
-            "absence": [row for row in absences if row.get("is_px_holiday") or mine(row)],
+            "absence": [row for row in absences if row.get("type") != "VONESE"
+                        and (row.get("is_px_holiday") or row.get("is_all_users") or mine(row))],
             "blocked_items": sum(1 for row in blocked if mine(row)),
             "deadlines": sum(1 for row in deadlines if mine(row)),
             "tasks_at_0800": sum(1 for row in eight_am if mine(row)),

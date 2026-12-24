@@ -152,7 +152,7 @@ export function SourceCell({ note, users, english, recordingHref }: {
 }
 
 export function NotesTable({
-  notes, kind, users, selected, onToggleSelect, onChanged, onNoteUpdated, inlineEditing, getSessionContext, onRemoved, onTasksChanged, renderNoteContext, renderAnswerDetails, renderTaskActions, recordingHref,
+  notes, kind, users, selected, onToggleSelect, onChanged, onNoteUpdated, getSessionContext, onRemoved, onTasksChanged, renderNoteContext, renderAnswerDetails, renderTaskActions, recordingHref,
 }: {
   notes: MeetingNote[]
   kind: MeetingKind
@@ -161,7 +161,6 @@ export function NotesTable({
   onToggleSelect?: (id: string) => void
   onChanged?: (note: MeetingNote) => void
   onNoteUpdated?: (note: MeetingNote) => void
-  inlineEditing?: boolean
   getSessionContext?: (note: MeetingNote) => NoteSessionContext | undefined
   onRemoved?: (id: string) => void
   onTasksChanged?: () => void
@@ -175,7 +174,6 @@ export function NotesTable({
   const { apiFetch } = useAuth()
   const sessionContext = React.useContext(MeetingNoteSession)
   const notifyChange = onNoteUpdated ?? onChanged
-  const saveInline = inlineEditing ? notifyChange : onChanged
   const [editing, setEditing] = React.useState<MeetingNote | null>(null)
   const [busyId, setBusyId] = React.useState<string | null>(null)
   const cols = noteColumns(kind)
@@ -241,7 +239,7 @@ export function NotesTable({
           {notes.map((note, index) => {
             const checked = selected?.has(note.id) ?? false
             const createdDate = taskDateKey(note.created_at)
-            return <MeetingNoteSession.Provider key={note.id} value={saveInline ? getSessionContext?.(note) ?? sessionContext : sessionContext}>
+            return <MeetingNoteSession.Provider key={note.id} value={getSessionContext?.(note) ?? sessionContext}>
               <tr id={renderNoteContext || renderAnswerDetails ? `note-${note.id}` : undefined} className={checked ? "outline outline-2 -outline-offset-2 outline-blue-600" : "hover:bg-muted/40 target:outline target:outline-2 target:-outline-offset-2 target:outline-blue-600"}>
               <td className={`${td} font-bold tabular-nums text-muted-foreground`}>{index + 1}</td>
               <td className={`${td} ${note.source === "RECORDING" ? "bg-violet-50" : ""}`}><SourceCell note={note} users={users} english={english} recordingHref={recordingHref} /></td>
@@ -253,7 +251,7 @@ export function NotesTable({
                 </div>}
               </td>
               <td className={cn(td, "whitespace-pre-wrap break-words", renderAnswerDetails && "align-top", noteCellClass(note))}>
-                {saveInline ? <NoteTextCell english={english} key={`${note.id}:content:${note.content}`} note={note} field="content" onChanged={saveInline} /> : note.content}
+                {notifyChange ? <NoteTextCell english={english} key={`${note.id}:content:${note.content}`} note={note} field="content" onChanged={notifyChange} /> : note.content}
                 {(note.reference || note.is_closed) && <div className="mt-1 text-xs opacity-80">
                   {[note.reference, note.is_closed && (english ? "closed" : "mbyllur")].filter(Boolean).join(" · ")}
                 </div>}
@@ -262,11 +260,11 @@ export function NotesTable({
                 {note.attachments.length > 0 && <div className="mt-1.5 flex flex-wrap gap-1.5">{note.attachments.map((attachment) => <AttachmentThumb english={english} key={attachment.id} attachment={attachment} />)}</div>}
               </td>
               <td className={cn(td, "whitespace-pre-wrap break-words", renderAnswerDetails && "align-top")}>
-                {saveInline ? <NoteTextCell english={english} key={`${note.id}:answer:${note.answer || ""}`} note={note} field="answer" onChanged={saveInline} /> : note.answer}
+                {notifyChange ? <NoteTextCell english={english} key={`${note.id}:answer:${note.answer || ""}`} note={note} field="answer" onChanged={notifyChange} /> : note.answer}
                 {renderAnswerDetails?.(note)}
               </td>
-              <td className={td}>{saveInline ? <AssignmentCell english={english} key={`${note.id}:owner:${note.assignee_user_id || ""}`} note={note} field="assignee_user_id" people={people} users={users} onChanged={saveInline} /> : userName(users, note.assignee_user_id)}</td>
-              <td className={`${td} tabular-nums`}>{saveInline ? <AssignmentCell english={english} key={`${note.id}:due:${note.due_date || ""}`} note={note} field="due_date" people={people} users={users} onChanged={saveInline} /> : dmy(note.due_date)}</td>
+              <td className={td}>{notifyChange ? <AssignmentCell english={english} key={`${note.id}:owner:${note.assignee_user_id || ""}`} note={note} field="assignee_user_id" people={people} users={users} onChanged={notifyChange} /> : userName(users, note.assignee_user_id)}</td>
+              <td className={`${td} tabular-nums`}>{notifyChange ? <AssignmentCell english={english} key={`${note.id}:due:${note.due_date || ""}`} note={note} field="due_date" people={people} users={users} onChanged={notifyChange} /> : dmy(note.due_date)}</td>
               <td className={`${td} p-1.5`}>
                 <select aria-label={english ? "Note status" : "Statusi i shënimit"} disabled={!notifyChange || busyId !== null}
                     className={`h-8 w-full rounded-md border border-slate-600 px-1.5 text-xs font-bold ${STATUS_STYLE[note.manual_status].cell}`}

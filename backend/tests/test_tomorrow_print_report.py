@@ -2050,3 +2050,19 @@ def test_today_and_tomorrow_reports_separate_two_days_of_meetings(monkeypatch) -
                 assert row[4].value == "PAS"
             elif "Standalone internal" in title:
                 assert row[4].value is None
+
+
+@pytest.mark.parametrize("tomorrow", [False, True])
+def test_attendance_range_and_arrival_in_print_and_excel(tomorrow):
+    payload = {"items": {
+        "leave": [{"person": "Era Pema", "startDate": "2026-12-23", "endDate": "2026-12-25"}],
+        "late": [{"person": "Ana Berisha", "date": "2026-12-24", "arrival_time": "09:25"}],
+        "absent": [{"person": "Ben Krasniqi", "date": "2026-12-24"}],
+    }, "users": []}
+    build = build_tomorrow_print_report if tomorrow else build_today_print_report
+    report = asyncio.run(build(date(2026, 12, 23 if tomorrow else 24), payload=payload, include_attachment=True))
+    workbook = load_workbook(BytesIO(report["attachments"][0][1]))
+    exported = "\n".join(str(cell.value or "") for row in workbook.active for cell in row)
+    for output in (report["html"], report["plain_text"], exported):
+        for value in ("Era Pema", "PV", "2026-12-23", "2026-12-25", "VONESE", "09:25", "MUNGESE"):
+            assert value in output

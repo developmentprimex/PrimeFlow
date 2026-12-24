@@ -8,7 +8,7 @@ from app.services.task_pause import task_title_with_pause
 from app.services.claude_report_label import append_claude_source, claude_note_token, report_claude_title
 
 from app.services.report_attendance import filter_task_context, filter_report_sections
-from app.services.common_leave import special_leave_roster
+from app.services.common_leave import attendance_rows, special_leave_roster
 from app.services.discord_ga_replies import (
     GA_REPLIES_CAPTURE_VERSION,
     GA_REPLIES_CAPTURE_VERSION_KEY,
@@ -1643,6 +1643,15 @@ async def build_after_break_report_sections(db: AsyncSession, report_day: date) 
     ]
     sections_by_title = {section.get("section_key", section["title"]): section for section in sections}
     sections = [sections_by_title[title] for title in DISPLAY_SECTION_TITLES]
+    from app.api.routers.common_view import load_report_common_view
+
+    common = await load_report_common_view(db, report_day, entries_only=True)
+    if attendance := attendance_rows(common.get("items") or {}, report_day):
+        sections.append({
+            "section_key": "attendance",
+            "title": "VONESA / MUNGESA / PV",
+            "body": "\n".join(f"- {person} · {kind} · {detail}" for person, kind, detail in attendance),
+        })
     if special_leave := await special_leave_roster(db, report_day):
         sections.append({
             "section_key": "special_leave",

@@ -114,6 +114,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 | Planifikim | Weekly Planner, Monthly Planner, PX JAV, My View, Common View, 1H SHTYPI Today, 1H SHTYPI Tomorrow, Realization, Weekly Planning Check, M1 / M2 / M3, M1 PIKAT, M2 PIKAT, M3 PIKAT |
 | Hijezimi i detyrave të përsëritura në Weekly Planner Short | Pas ditës së parë të caktimit, Short përdor gri `#9CA3AF` për tekstin, butonat dhe ikonat e kartës, duke ruajtur ngjyrën e statusit dhe funksionin e kontrolleve. Print, Excel dhe PNG përdorin të njëjtën nuancë për tekstin. Weekly Planner, Common View dhe Admin Tasks kanë stilet e tyre për përsëritjet. |
 | Realization dhe Reviews | My View, Department Views, Finance View, Realization, Reviews, Common View, Weekly Planner, Kontrolli ditor RLZ, M3 PIKAT |
+| Prania në planifikim | `common_leave.attendance_on` lexon Common View për `get_tomorrow_planning`, `get_m3_control_summary`, M2, M3 dhe 1H SHTYPI Sot/Nesër. Krahaso me M1 dhe tabelën PV të M3 për ditën e parë, të mesme dhe të fundit. Kontrollo orën e ardhjes edhe kur mungon, filtrat sipas personit e departamentit dhe eksportin Excel. |
 | M3 Control MCP (lexim) | Mjetet `get_m3_*`, `get_tomorrow_planning` dhe `get_meeting_reconciliation` (`app/services/m3_control.py`) lexojnë rregullat e M3 End of Day, M3 PIKAT, Common View 1H/mungesat, Realizimin ditor, PX Notes, takimet/TAK INT/Mira dhe festat. Kur ndryshon një nga këto rregulla, kontrollo edhe `tests/test_m3_control.py` dhe `PRIMEFLOW_M3_MCP_DOCUMENTATION.md`. Mjetet janë vetëm për lexim dhe nuk ndryshojnë raportet. |
 | Regjistrime dhe Mira | Regjistrimet, Mira, Meetings, PX Notes, Task Details |
 | Ngarkimi i videos te Regjistrimet | Regjistrimet dhe Detaji i takimit përdorin të njëjtin formular, me takim dhe datë të paraplotësuar nga detaji. MP4/WebM hyjnë në historikun dhe arkivën FILES ekzistuese. Kontrollo riprovimin me të njëjtin ID, ruajtjen e skedarit të plotë, luajtjen, citimet, screenshot-in, shkarkimin, protokollin dhe detyrat. Takimet dhe Historia e klientit shfaqin videon te seanca. Analiza e videos së lidhur përdor datën e seancës për afatet relative. Videot pa audio luhen dhe shkarkohen, kurse analiza dhe zgjedhja për Përmbledhjen e seancës kërkojnë një pistë audio. Kontrollo PX Notes, printimin dhe Task Details pas konfirmimit të detyrës. |
@@ -2523,8 +2524,13 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   pamjet që lexojnë titullin, përfshirë Task Details, Common View, Department
   Views, My View, Finance, 1H SHTYPI Today/Tomorrow dhe M1/M2/M3.
 - Protokolli i takimeve rendit faqet sipas klientit dhe ka filtra për klientin
-  dhe faqen. Te **Takimet**, datat dhe veprimet individuale hapen nga numri i
-  takimeve. **Zgjidh takimet** lidh disa takime të të njëjtit klient me një
+  dhe faqen. **+ Klient** dhe **+ Faqe** i krijojnë veçmas nga takimi.
+  Faqja e re mund të ketë klient dhe nis pa takime. Te **Takimet**, numri hap
+  një listë të shkurtër me datat dhe regjistrimet. Lista, cilësimet dhe
+  përzgjedhësi rendisin takimet nga data dhe ora më e hershme, me takimet
+  pa datë në fund. Veprimet individuale janë
+  te **Cilësimet e takimeve** poshtë listës.
+  **Zgjidh takimet** lidh disa takime të të njëjtit klient me një
   ruajtje dhe tregon faqen ekzistuese para zhvendosjes. Pas ruajtjes hapet
   lista me të gjitha takimet e lidhura poshtë faqes përkatëse. Takimet pa faqe
   grupohen te klienti i tyre. Kur hapet lista e protokollit, titulli i njëjtë
@@ -2536,9 +2542,8 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   përdor API-të e detajit. Kur takimi ka faqe, shkëputja i paraprin ndryshimit
   të klientit. Kontrollo titujt identikë me data të ndryshme, faqen e
   përbashkët pas ruajtjes dhe lidhjen e takimit nga Regjistrimet.
-- Në faqen e përbashkët, **Redakto protokollin** mbyll menunë anësore dhe
-  mundëson redaktimin direkt në tabelë. **Dil nga redaktimi** rikthen menunë
-  në gjendjen e mëparshme. Lapsi hap formularin e një pike. Ruajtja
+- Në faqen e përbashkët, pikat redaktohen direkt në tabelë, ndërsa lapsi
+  hap formularin e një pike. Ruajtja
   përditëson historikun e seancës së filtruar ose të origjinës së pikës.
 - Shënimi / pyetja dhe vendimi redaktohen direkt në `NotesTable`, si te seanca e takimit ashtu edhe
   te Historia e klientit, me Ruaj/Anulo. PATCH dërgon vetëm `content` ose `answer`;

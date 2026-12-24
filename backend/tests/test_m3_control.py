@@ -622,3 +622,43 @@ async def test_department_and_user_scope_filter_rows():
         user_snapshot = await svc.build_snapshot(world.run(user_id=world.ana.id))
     assert [row["task_id"] for row in snapshot["sections"]["pink_tasks"]] == [str(fin_task.id)]
     assert [row["task_id"] for row in user_snapshot["sections"]["pink_tasks"]] == [str(ana_task.id)]
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("day,expected", [(22, False), (23, True), (24, True), (25, True), (29, False)])
+async def test_planning_pv_inclusive_common_view_range(day, expected):
+    world = World()
+    world.common_view = common_view({"leave": [{
+        "id": "entry:pv", "person": "Era Pema", "userId": str(world.ana.id),
+        "startDate": "2026-12-23", "endDate": "2026-12-25", "note": None,
+    }]})
+    target = date(2026, 12, day)
+    with ExitStack() as stack:
+        world.patches(stack)
+        run = world.run(target - timedelta(days=1), user_id=world.ana.id)
+        rows = (await svc.build_tomorrow_planning(run))["absences"]
+    assert len(rows) == int(expected)
+    if expected:
+        assert rows[0]["type"] == "PV"
+        assert rows[0]["assignees"] == ["Era Pema"]
+        assert rows[0]["date"] == target.isoformat()
+        assert rows[0]["date_from"] == "2026-12-23"
+        assert rows[0]["date_to"] == "2026-12-25"
+        assert rows[0]["note"] is None
+
+
+@pytest.mark.asyncio
+async def test_planning_late_is_not_full_day_absence():
+    world = World()
+    world.add(make_task("DV: WORK", world.ana, start=PLANNING, due=PLANNING))
+    day = PLANNING.isoformat()
+    world.common_view = common_view({
+        "absent": [{"person": "Ben Krasniqi", "date": day, "note": "test"}],
+        "late": [{"person": "Ana Berisha", "date": day, "until": "09:25"},
+                 {"person": "Fiona Gashi", "date": day, "until": "09:00", "arrival_time": None}],
+    })
+    payload, _ = await build(world, svc.build_tomorrow_planning)
+    absent, recorded, unknown = payload["absences"]
+    assert absent["type"] == "MUNGESE" and absent["note"] == "test"
+    assert recorded["type"] == "VONESE" and recorded["arrival_time"] == "09:25"
+    assert unknown["arrival_time"] is None
+    assert not findings_by(payload, "ABSENCE.PLANNED_TASKS")

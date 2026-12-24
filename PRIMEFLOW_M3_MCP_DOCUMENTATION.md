@@ -191,6 +191,15 @@ workload person: planned_tasks, planned_task_ids, tasks_per_slot{10:00,11:00,11:
       signal (POSSIBLE_OVERLOAD|POSSIBLE_UNDERLOAD|NO_SIGNAL), signal_reasons[], capacity_detail
 ```
 
+Both this tool and `get_m3_control_summary.tomorrow_planning` return `absences` for the next working day.
+Each row keeps `assignees` (full names), `date` (planning day) and `note`. Use `type` instead of `title`.
+
+| type | Meaning |
+| --- | --- |
+| MUNGESE | Absence. PX closures retain `is_px_holiday`. Special leave carries `leave_type`. |
+| PV | Annual leave on every planning day from `date_from` through `date_to`, inclusive (YYYY-MM-DD). |
+| VONESE | Delay with `arrival_time` from the recorded Until value, or null. Delays do not trigger absence workload warnings. |
+
 ### 2.8 `get_meeting_reconciliation`
 
 ```

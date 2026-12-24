@@ -453,7 +453,9 @@ function OneHMarkerLegend() {
   )
 }
 
-type LateItem = { entryId?: string; person: string; date: string; until: string; start?: string; note?: string }
+type LateItem = { entryId?: string; person: string; date: string; until: string; arrival_time?: string | null; start?: string; note?: string }
+const lateTimeLabel = (entry: LateItem) =>
+  entry.arrival_time === null ? "\u2014" : `${entry.start || "08:00"}-${entry.arrival_time ?? entry.until}`
 type AbsentItem = { entryId?: string; person: string; date: string; from: string; to: string; note?: string; userId?: string }
 type LeaveItem = {
   entryId?: string
@@ -6277,7 +6279,7 @@ export default function CommonViewPage() {
       }
 
       if (rowId === "late") {
-        return (entries as LateItem[]).map((e, idx: number) => `${idx + 1}. ${e.start || "08:00"}-${e.until}${assigneesSuffix(e)}`)
+        return (entries as LateItem[]).map((e, idx: number) => `${idx + 1}. ${lateTimeLabel(e)}${assigneesSuffix(e)}`)
       }
       if (rowId === "absent") {
         return (entries as AbsentItem[]).map((e, idx: number) => `${idx + 1}. ${e.from} - ${e.to}${assigneesSuffix(e)}`)
@@ -6286,7 +6288,8 @@ export default function CommonViewPage() {
         return (entries as LeaveItem[]).map((e, idx: number) => {
           const isAllUsers = Boolean(e.isAllUsers || e.person === ALL_USERS_INITIALS)
           const timeLabel = e.fullDay ? "08:00-16:30" : `${e.from}-${e.to}`
-          const label = isAllUsers ? `${timeLabel} ALL` : timeLabel
+          const range = e.startDate === e.endDate ? "" : ` ${toDDMMYYYYDot(e.startDate)} – ${toDDMMYYYYDot(e.endDate)}`
+          const label = `${timeLabel}${isAllUsers ? " ALL" : ""}${range}`
           const leaveLabel = e.leaveType ? ` · ${specialLeaveLabels[e.leaveType]}` : ""
           return `${idx + 1}. ${label}${leaveLabel}${isAllUsers ? "" : assigneesSuffix(e)}`
         })
@@ -8518,7 +8521,7 @@ export default function CommonViewPage() {
       : filtered.late
     const lateItems: SwimlaneCell[] = lateSource.map((x) => ({
       title: x.person,
-      subtitle: `${toDDMMYYYYDot(x.date)} - ${x.start || "08:00"}-${x.until}${x.note ? ` - ${x.note}` : ""}`,
+      subtitle: `${toDDMMYYYYDot(x.date)} - ${lateTimeLabel(x)}${x.note ? ` - ${x.note}` : ""}`,
       dateLabel: formatDateHuman(x.date),
       accentClass: "swimlane-accent delay",
       entryId: x.entryId,
@@ -17183,7 +17186,7 @@ export default function CommonViewPage() {
                       if (row.id === "late") {
         return (entries as LateItem[]).map((e, idx: number) => (
           <div key={idx} className="week-table-entry">
-            <span>{idx + 1}. {e.start || "08:00"}-{e.until}</span>
+            <span>{idx + 1}. {lateTimeLabel(e)}</span>
             <div className="week-table-avatars">
               {entryAssignees(e).map((name: string) => (
                 <span key={`${e.start}-${name}`} className="week-table-avatar" title={name}>
@@ -17230,7 +17233,7 @@ export default function CommonViewPage() {
                         ))
                       } else if (row.id === "leave") {
                         return (entries as LeaveItem[]).map((e, idx: number) => {
-                          const range = "" // hide date in table view
+                          const range = e.startDate === e.endDate ? "" : `${toDDMMYYYYDot(e.startDate)} – ${toDDMMYYYYDot(e.endDate)}`
                           const isAllUsers = Boolean(e.isAllUsers || e.person === ALL_USERS_INITIALS)
                           const timeLabel = e.fullDay ? "08:00-16:30" : `${e.from}-${e.to}`
                           const noteLabel = e.note ? ` - ${e.note}` : ""

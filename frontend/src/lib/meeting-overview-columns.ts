@@ -24,16 +24,18 @@ export function meetingOverviewDateTime(row: MeetingOverviewRow, sessionDay?: st
 
 const sectionOrder = { upcoming: 0, past: 1, undated: 2 }
 
-export function sortMeetingOverviewRows(rows: MeetingOverviewRow[], today: string) {
+export function sortMeetingOverviewRows(rows: MeetingOverviewRow[], today: string, order: "overview" | "chronological" = "overview") {
   return rows.map(row => {
     const occurrence = occurrenceDateTime(row)
     const section: keyof typeof sectionOrder = !occurrence ? "undated" : occurrence.day < today ? "past" : "upcoming"
     return { row, section, dateTime: occurrence ? `${occurrence.day}T${occurrence.time}` : "" }
   }).sort((a, b) => {
-    const sectionDifference = sectionOrder[a.section] - sectionOrder[b.section]
+    const sectionDifference = order === "chronological"
+      ? Number(a.section === "undated") - Number(b.section === "undated")
+      : sectionOrder[a.section] - sectionOrder[b.section]
     if (sectionDifference) return sectionDifference
     const chronological = a.dateTime.localeCompare(b.dateTime)
-    return (a.section === "past" ? -chronological : chronological)
+    return (order === "overview" && a.section === "past" ? -chronological : chronological)
       || a.row.meeting.title.localeCompare(b.row.meeting.title, "sq")
   })
 }

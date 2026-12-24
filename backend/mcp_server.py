@@ -3523,7 +3523,9 @@ async def get_m3_validation(date: str | None = None, department_id: str | None =
 
 @_tool(read_only=True, idempotent=True)
 async def get_tomorrow_planning(date: str | None = None, department_id: str | None = None, user_id: str | None = None) -> Any:
-    """Planning-date checks for the day after the report date: absences/PV, DE and XK holidays
+    """Planning-date checks for the next working day. absences includes full names, date, note and
+    type MUNGESE, PV (inclusive date_from/date_to) or VONESE (arrival_time if recorded).
+    Also checks DE and XK holidays
     (NOT_VERIFIED without holiday data), 08:00 tasks, deadlines, 1H tasks without slot, paused tasks,
     meetings, blocked time, tasks by user and slot (WARNING above 3 tasks in one slot) and preliminary
     workload signals. Task durations and capacity are NOT_VERIFIED; nothing is estimated.

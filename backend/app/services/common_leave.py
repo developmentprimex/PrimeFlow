@@ -22,6 +22,50 @@ SPECIAL_LEAVE_LABELS = {
 }
 
 
+def attendance_on(items: dict, day: date):
+    """Yield Common View entries with the attendance fields for one report day."""
+    iso = day.isoformat()
+    for bucket, kind in (("absent", "MUNGESE"), ("leave", "PV"), ("late", "VONESE")):
+        for item in items.get(bucket) or []:
+            if not isinstance(item, dict):
+                continue
+            single = item.get("date") or item.get("entryDate") or item.get("entry_date")
+            fields = {"type": kind, "date": iso}
+            if bucket == "leave":
+                start = item.get("startDate") or single
+                end = item.get("endDate") or start
+                if not start or not start <= iso <= end:
+                    continue
+                fields.update(date_from=start, date_to=end)
+                if item.get("isPxHoliday"):
+                    fields.update(type="MUNGESE", is_px_holiday=True)
+                elif item.get("leaveType") or item.get("leaveLabel"):
+                    fields.update(type="MUNGESE", leave_type=item.get("leaveType"))
+                if item.get("isAllUsers"):
+                    fields["is_all_users"] = True
+            elif str(single)[:10] != iso:
+                continue
+            elif bucket == "late":
+                fields["arrival_time"] = item.get("arrival_time", item.get("until"))
+            yield item, fields
+
+
+def attendance_rows(items: dict, day: date, *, include_leave: bool = True) -> list[tuple[str, str, str]]:
+    rows = []
+    for item, fields in attendance_on(items, day):
+        if "date_from" in fields:
+            if not include_leave or fields.get("is_px_holiday") or "leave_type" in fields:
+                continue
+            detail = f"{fields['date_from']} – {fields['date_to']}"
+        elif fields["type"] == "VONESE":
+            detail = fields["arrival_time"] or "—"
+        else:
+            detail = f"{item.get('from') or '08:00'} – {item.get('to') or '23:00'}"
+        name = "ALL" if fields.get("is_all_users") else item.get("person") or "—"
+        rows.append((name, fields["type"], detail))
+    return rows
+
+
 def special_leave_rows(items, day: date) -> list[tuple[str, str]]:
     iso = day.isoformat()
     return list(dict.fromkeys(

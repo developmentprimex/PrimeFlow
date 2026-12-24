@@ -137,6 +137,11 @@ class NotePageSelection(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
 
 
+class NotePageCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    client_id: uuid.UUID | None = None
+
+
 class NotePageMeetingSelection(BaseModel):
     meeting_id: uuid.UUID
     expected_page_id: uuid.UUID | None
@@ -578,6 +583,22 @@ async def list_note_pages(db: AsyncSession = Depends(get_db), user=Depends(get_c
         .order_by(MeetingClient.name, MeetingNotePage.title, MeetingNotePage.id)
     )
     return [_page_out(page, client_name) for page, client_name in rows]
+
+
+@router.post("/pages", status_code=status.HTTP_201_CREATED)
+async def create_note_page(payload: NotePageCreate, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    title = payload.title.strip()
+    if not title:
+        raise HTTPException(422, "Jep një emër për faqen e re.")
+    client = await db.get(MeetingClient, payload.client_id) if payload.client_id else None
+    if payload.client_id and client is None:
+        raise HTTPException(404, "Klienti nuk u gjet.")
+    page = MeetingNotePage(title=title, client_id=payload.client_id)
+    db.add(page)
+    await db.flush()
+    result = _page_out(page, client.name if client else None)
+    await db.commit()
+    return result
 
 
 @router.get("/pages/{page_id}")

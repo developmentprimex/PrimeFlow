@@ -509,11 +509,14 @@ async def get_common_view(
     )
 
 
-async def load_report_common_view(db: AsyncSession, day: date, *, freeze_one_h_slots: bool = False) -> dict:
+async def load_report_common_view(
+    db: AsyncSession, day: date, *, freeze_one_h_slots: bool = False, entries_only: bool = False,
+) -> dict:
     """Read Common View for an already authorized internal company report."""
     payload = await _build_common_view(
         db, week_start=day, include_all_departments=True, max_items_per_bucket=5000,
         freeze_one_h_slots=freeze_one_h_slots,
+        include="entries" if entries_only else None,
     )
     report_data = payload.model_dump(mode="json")
     if any(((report_data.get("guardrails") or {}).get("truncated") or {}).values()):
@@ -756,6 +759,8 @@ async def _build_common_view(
                         "person": person_name or "Unknown",
                         "date": entry_date.isoformat(),
                         "until": until,
+                        "arrival_time": until if until_match else None,
+                        "type": "VONESE",
                         "start": start,
                         "note": note or None,
                         "userId": str(e.assigned_to_user_id or e.created_by_user_id)
@@ -782,6 +787,7 @@ async def _build_common_view(
                         "person": person_name or "Unknown",
                         "date": entry_date.isoformat(),
                         "from": from_time,
+                        "type": "MUNGESE",
                         "to": to_time,
                         "note": note or None,
                         "userId": str(e.assigned_to_user_id or e.created_by_user_id)
@@ -799,6 +805,7 @@ async def _build_common_view(
                         "person": "ALL" if px_holiday else person_name or "Unknown",
                         "startDate": start_date.isoformat(),
                         "endDate": end_date.isoformat(),
+                        "type": "MUNGESE" if px_holiday or e.leave_type else "PV",
                         "fullDay": full_day,
                         "from": start_time,
                         "to": end_time,

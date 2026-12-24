@@ -60,4 +60,8 @@ test("the overview sorts upcoming meetings forward and past meetings backward by
     ["past", "Oldest"],
     ["undated", "Undated"],
   ])
+  assert.deepEqual(sortMeetingOverviewRows(rows, "2026-11-12", "chronological").map(({ row }) => row.meeting.title), [
+    "Oldest", "Earlier yesterday", "A Yesterday", "Z Yesterday",
+    "Earlier today", "Later today", "Recurring tomorrow", "Undated",
+  ])
 })

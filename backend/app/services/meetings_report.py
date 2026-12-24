@@ -46,7 +46,7 @@ from app.models.task_daily_rlz_state import TaskDailyRlzState
 from app.services.daily_realization_events import postponement_explanation_from_events
 from app.models.user import User
 from app.services.calendar_meeting_time import calendar_meeting_time_range, meeting_time_columns
-from app.services.common_leave import LEAVE_CATEGORIES, SPECIAL_LEAVE_LABELS, parse_common_view_annual_leave
+from app.services.common_leave import LEAVE_CATEGORIES, SPECIAL_LEAVE_LABELS, attendance_rows, parse_common_view_annual_leave
 from app.services.daily_report_logic import business_days_between, planned_range_for_daily_report
 from app.services.daily_rlz_compliance import REASON_LABELS
 from app.services.report_reorganization_reasons import (
@@ -2199,6 +2199,8 @@ async def build_meetings_report_sections(db: AsyncSession, report_day: date) -> 
         SECTION_TITLES[7]: section_6,
         SECTION_TITLES[4]: _empty_aware(
             _leave_lines(leave_tomorrow, names, user_department_codes, leave_user_sort_keys)
+            + [f"- {person} · {kind} · {detail}"
+               for person, kind, detail in attendance_rows(common_items, tomorrow, include_leave=False)]
         ),
         SECTION_TITLES[6]: _normalize_section(section_5),
         SECTION_TITLES[5]: _normalize_section(section_4),

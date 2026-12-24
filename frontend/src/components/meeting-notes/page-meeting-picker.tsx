@@ -28,7 +28,7 @@ export function PageMeetingPicker({ page, today, rows, pagesById, suggestedPages
   const isSuggested = (row: MeetingOverviewRow) => suggestedPages.get(row.meeting.id) === page.id
   const inferredClient = (row: MeetingOverviewRow) => Boolean(page.client_id && !row.meeting.client_id && isSuggested(row))
   const eligible = open ? sortMeetingOverviewRows(rows.filter(row =>
-    (row.meeting.client_id ?? null) === page.client_id || inferredClient(row)), today) : []
+    (row.meeting.client_id ?? null) === page.client_id || inferredClient(row)), today, "chronological") : []
   const visible = eligible.filter(({ row }) => `${row.meeting.title} ${meetingOverviewDateTime(row)}`.toLocaleLowerCase("sq").includes(search))
   const movingCount = [...selected.values()].filter(id => id !== null).length
 

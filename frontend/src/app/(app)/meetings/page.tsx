@@ -88,7 +88,7 @@ export default function MeetingsPage() {
   const [pageFilter, setPageFilter] = React.useState("")
   const [expanded, setExpanded] = React.useState<Set<string>>(new Set())
   const [pagesLoading, setPagesLoading] = React.useState(true)
-  const [editor, setEditor] = React.useState<{ kind: "client" | "page"; meetingId: string } | null>(null)
+  const [editor, setEditor] = React.useState<{ kind: "client" | "page"; meetingId?: string } | null>(null)
   const [linkMeeting, setLinkMeeting] = React.useState<MeetingOverviewRow | null>(null)
   const [clientOptions, setClientOptions] = React.useState<{ id: string; name: string }[]>([])
   const [clientOptionsError, setClientOptionsError] = React.useState("")
@@ -98,6 +98,7 @@ export default function MeetingsPage() {
   const [newClientName, setNewClientName] = React.useState("")
   const [savingRows, setSavingRows] = React.useState<Set<string>>(new Set())
   const [newPageTitle, setNewPageTitle] = React.useState("")
+  const [newPageClientId, setNewPageClientId] = React.useState("")
   const [savingEdit, setSavingEdit] = React.useState(false)
   const [editError, setEditError] = React.useState("")
   const editorTrigger = React.useRef<HTMLElement | null>(null)
@@ -214,12 +215,13 @@ export default function MeetingsPage() {
   const editingRow = rows.find((row) => row.meeting.id === editor?.meetingId)
   const canSaveEdit = Boolean((editor?.kind === "client" ? newClientName : newPageTitle).trim())
 
-  const openEditor = (row: MeetingOverviewRow, kind: "client" | "page", trigger: HTMLElement) => {
+  const openEditor = (row: MeetingOverviewRow | null, kind: "client" | "page", trigger: HTMLElement) => {
     editorTrigger.current = trigger
     setNewClientName("")
     setNewPageTitle("")
+    setNewPageClientId(clientFilter === NO_CLIENT ? "" : clientFilter)
     setEditError("")
-    setEditor({ kind, meetingId: row.meeting.id })
+    setEditor({ kind, meetingId: row?.meeting.id })
   }
 
   const saveClient = async (meetingId: string, selection: MeetingClientSelection | null) => {
@@ -279,14 +281,37 @@ export default function MeetingsPage() {
 
   const saveEdit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!editor || !editingRow || savingEdit || !canSaveEdit) return
+    if (!editor || (editor.meetingId && !editingRow) || savingEdit || !canSaveEdit) return
     setSavingEdit(true)
     setEditError("")
     try {
-      if (editor.kind === "client") {
-        await saveClient(editor.meetingId, { id: null, name: newClientName })
-      } else {
+      if (editingRow && editor.kind === "client") {
+        await saveClient(editingRow.meeting.id, { id: null, name: newClientName })
+      } else if (editingRow) {
         await savePage(editingRow, { title: newPageTitle.trim() })
+      } else if (editor.kind === "client") {
+        const response = await apiFetch("/meeting-notes/clients", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: newClientName.trim() }),
+        })
+        if (!response.ok) throw new Error(await readError(response, "Klienti nuk u ruajt."))
+        const client = await response.json() as { id: string; name: string }
+        setClientOptions(current => current.some(item => item.id === client.id) ? current : [...current, client])
+        setClientFilter(client.id)
+        setPageFilter("")
+        setQuery("")
+        toast.success("Klienti u ruajt.")
+      } else {
+        const response = await apiFetch("/meeting-notes/pages", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: newPageTitle.trim(), client_id: newPageClientId || null }),
+        })
+        if (!response.ok) throw new Error(await readError(response, "Faqja nuk u ruajt."))
+        const page = await response.json() as MeetingNotePage
+        setPages(current => [...current, page])
+        setClientFilter(page.client_id || NO_CLIENT)
+        setPageFilter(page.id)
+        setQuery("")
+        toast.success("Faqja u krijua.")
       }
       setEditor(null)
     } catch (error) { setEditError(error instanceof Error ? error.message : String(error)) }
@@ -294,7 +319,7 @@ export default function MeetingsPage() {
   }
 
   const renderMeetingRows = (visible: MeetingOverviewRow[]) => {
-    const ordered = sortMeetingOverviewRows(visible, today)
+    const ordered = sortMeetingOverviewRows(visible, today, "chronological")
     return <div className="mt-2 overflow-x-auto rounded-md border border-slate-600 bg-white">
       <table className="w-full min-w-[1480px] border-collapse text-sm">
         <thead><tr>
@@ -315,11 +340,11 @@ export default function MeetingsPage() {
           const savingRow = savingRows.has(row.meeting.id)
           const isToday = row.next_session === today
           const participants = [...new Set(row.meeting.participant_ids || [])]
-          const startsSection = section !== "upcoming" && ordered[index - 1]?.section !== section
+          const startsSection = section === "undated" && ordered[index - 1]?.section !== section
           return <React.Fragment key={row.meeting.id}>
           {startsSection && <tr>
             <td colSpan={11} className="border border-slate-600 bg-slate-100 px-2 py-2 font-semibold">
-              {t(section === "past" ? "Takimet e kaluara" : "Takimet pa datë")}
+              {t("Takimet pa datë")}
             </td>
           </tr>}
           <tr className={isToday ? "bg-slate-50" : undefined}>
@@ -395,9 +420,13 @@ export default function MeetingsPage() {
       }} />
 
   return <div className="w-full min-w-0 space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex flex-wrap items-center gap-4">
       <h1 className="text-2xl font-semibold">Protokolli i takimeve</h1>
-      <Button asChild><Link href="/meeting-scheduler">+ Takim i ri</Link></Button>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" onClick={event => openEditor(null, "client", event.currentTarget)}>+ Klient</Button>
+        <Button type="button" variant="outline" onClick={event => openEditor(null, "page", event.currentTarget)}>+ Faqe</Button>
+        <Button asChild><Link href="/meeting-scheduler">+ Takim i ri</Link></Button>
+      </div>
     </div>
     <div className="flex flex-wrap items-end gap-3">
       <label className="grid gap-1 text-xs font-medium">
@@ -407,7 +436,7 @@ export default function MeetingsPage() {
           setPageFilter("")
         }} className="h-9 min-w-40 rounded-md border bg-background px-3 text-sm">
           <option value="">Të gjithë klientët</option>
-          {clients.map(([id, name]) => <option key={id} value={id} title={name}>{meetingClientLabel(name)}</option>)}
+          {dropdownClients.map(([id, name]) => <option key={id} value={id} title={name}>{meetingClientLabel(name)}</option>)}
           <option value={NO_CLIENT}>Pa klient</option>
         </select>
       </label>
@@ -467,11 +496,22 @@ export default function MeetingsPage() {
               </td>
               </tr>
               {expanded.has(key) && matches.length > 0 && <tr><td colSpan={3} className="bg-muted/20 px-3 pb-3">
-                {renderMeetingRows(matches)}
+                <ul className="divide-y rounded-md border bg-background">
+                  {sortMeetingOverviewRows(matches, today, "chronological").map(({ row }) => <li key={row.meeting.id}
+                    className="grid min-w-0 gap-1 px-3 py-2 text-sm sm:grid-cols-[9rem_minmax(0,1fr)_minmax(0,18rem)] sm:items-center sm:gap-3">
+                    <span className="tabular-nums">{meetingOverviewDateTime(row)}</span>
+                    <Link href={meetingProtocolHref(row.meeting.id, row.note_page_id)} className="break-words underline underline-offset-2">{row.meeting.title}</Link>
+                    <div className="min-w-0"><MeetingRecordings recordings={row.recordings} english={row.kind === "EXTERNAL"} /></div>
+                  </li>)}
+                </ul>
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                  <StatusLegend withNotes={false} english={false} />
                   {page && renderMeetingPicker(page, true)}
                 </div>
+                <details className="mt-2">
+                  <summary className="cursor-pointer text-sm text-muted-foreground">Cilësimet e takimeve</summary>
+                  {renderMeetingRows(matches)}
+                  <div className="mt-2"><StatusLegend withNotes={false} english={false} /></div>
+                </details>
               </td></tr>}
             </React.Fragment>)}
           </tbody>
@@ -498,11 +538,20 @@ export default function MeetingsPage() {
         event.preventDefault()
         editorTrigger.current?.focus()
       }}>
-        {editor && editingRow && <form className="space-y-4" onSubmit={(event) => void saveEdit(event)}>
+        {editor && (!editor.meetingId || editingRow) && <form className="space-y-4" onSubmit={(event) => void saveEdit(event)}>
           <DialogHeader>
             <DialogTitle>{t(editor.kind === "client" ? "+ Shto klient të ri" : "+ Krijo faqe")}</DialogTitle>
-            <DialogDescription>{editingRow.meeting.title}{editor.kind === "page" && ` · ${editingRow.meeting.client_name || t("Pa klient")}`}</DialogDescription>
+            <DialogDescription>{editingRow ? `${editingRow.meeting.title}${editor.kind === "page" ? ` · ${editingRow.meeting.client_name || t("Pa klient")}` : ""}`
+              : editor.kind === "client" ? "Klienti shfaqet në filtrin e protokollit." : "Takimet mund t’i lidhësh pasi të krijosh faqen."}</DialogDescription>
           </DialogHeader>
+          {editor.kind === "page" && !editingRow && <label className="grid gap-1 text-sm font-medium">
+            Klienti i faqes
+            <select aria-label="Klienti i faqes" value={newPageClientId} disabled={savingEdit} onChange={event => setNewPageClientId(event.target.value)}
+              className="h-9 rounded-md border bg-background px-3">
+              <option value="">Pa klient</option>
+              {dropdownClients.map(([id, name]) => <option key={id} value={id}>{meetingClientLabel(name)}</option>)}
+            </select>
+          </label>}
           {editor.kind === "client" ? <Input aria-label={t("Emri i klientit të ri")} placeholder={t("Emri i klientit të ri")}
             maxLength={200} value={newClientName} disabled={savingEdit} onChange={(event) => setNewClientName(event.target.value)} />
             : <Input aria-label={t("Emri i faqes")} placeholder={t("Emri i faqes")} maxLength={200}

@@ -7,7 +7,7 @@ from app.services.px_note_email import (
 )
 from app.services.task_pause import PAUSED_ROW_LABEL, TASK_PAUSE_BACKGROUND, TASK_PAUSE_FOREGROUND, TASK_PAUSE_LABEL
 from app.services.report_attendance import attendance_from_items
-from app.services.common_leave import SPECIAL_LEAVE_TITLE, special_leave_rows
+from app.services.common_leave import SPECIAL_LEAVE_TITLE, attendance_rows, special_leave_rows
 
 import html
 import os
@@ -3748,6 +3748,11 @@ async def _build_print_report(
         label="Lloji i pushimit", columns=["Personi", "Pushimi"], rows=special_rows,
     )])] if special_rows else []
     closing_sections = [*special_leave_sections, *closing_sections]
+    if attendance := attendance_rows(items, target_date):
+        closing_sections.insert(0, ClosingSection(title="VONESA / MUNGESA / PV", tables=[ClosingTable(
+            label="Prania", columns=["Personi", "Lloji", "Ora / periudha"],
+            rows=[ClosingTableRow(values=list(row)) for row in attendance],
+        )]))
     attachment_sections = [*summary_sections, *closing_sections]
     report_title = subject_for(target_date, report_day_label)
     board_questions, staff_questions = _one_h_checklists_for_day(checklist_date)

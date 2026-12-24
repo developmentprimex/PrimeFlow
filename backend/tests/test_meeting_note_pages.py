@@ -36,6 +36,21 @@ def test_page_assignment_rejects_other_client_and_allows_unlinking():
     asyncio.run(run())
 
 
+def test_create_protocol_page_for_client_without_linking_a_meeting():
+    client = SimpleNamespace(id=uuid.uuid4(), name="NLP")
+    db = SimpleNamespace(get=AsyncMock(return_value=client), add=Mock(), flush=AsyncMock(), commit=AsyncMock())
+
+    async def run():
+        result = await api.create_note_page(api.NotePageCreate(title="  NLP Weekly  ", client_id=client.id), db, object())
+        page = db.add.call_args.args[0]
+        assert isinstance(page, MeetingNotePage)
+        assert (page.title, page.client_id, result["client_name"]) == ("NLP Weekly", client.id, "NLP")
+        db.flush.assert_awaited_once()
+        db.commit.assert_awaited_once()
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("conflict", [None, "client", "page"])
 def test_bulk_page_assignment_validates_every_meeting_before_saving(conflict):
     page = MeetingNotePage(id=uuid.uuid4(), client_id=uuid.uuid4(), title="Daily")

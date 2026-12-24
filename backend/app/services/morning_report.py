@@ -627,9 +627,9 @@ def _attendance_section(entries: list[CommonEntry], names: dict[Any, str], repor
             start_match = re.search(r"Start:\s*(\d{1,2}:\d{2})", description, re.I)
             until_match = re.search(r"Until:\s*(\d{1,2}:\d{2})", description, re.I)
             start = start_match.group(1) if start_match else "08:00"
-            until = until_match.group(1) if until_match else "09:00"
+            until = until_match.group(1) if until_match else None
             delay_rows.append(
-                [str(len(delay_rows) + 1), _entry_person(entry, names), f"{start}-{until}", _clean_entry_note(description)]
+                [str(len(delay_rows) + 1), _entry_person(entry, names), f"{start}-{until}" if until else "-", _clean_entry_note(description)]
             )
         elif entry.category == CommonCategory.absences:
             times = re.search(

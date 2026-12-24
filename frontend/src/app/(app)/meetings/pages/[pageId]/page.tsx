@@ -7,7 +7,6 @@ import { NotesTable } from "@/components/meeting-notes/notes-table"
 import { PointStatusFilter } from "@/components/meeting-notes/point-status-filter"
 import { noteWasDiscussed, SharedNoteOrigin } from "@/components/meeting-notes/shared-page"
 import { MeetingSessionDetail } from "@/components/meeting-notes/session-detail"
-import { useSidebar } from "@/components/sidebar-context"
 import { useUsersMap } from "@/components/meeting-notes/use-lookups"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
@@ -24,7 +23,6 @@ export default function SharedMeetingPage() {
 
 function MeetingProtocol({ pageId }: { pageId: string }) {
   const { apiFetch } = useAuth()
-  const { collapseForPage } = useSidebar()
   const users = useUsersMap()
   const [page, setPage] = React.useState<MeetingNotePageDetail | null>(null)
   const [meetingId, setMeetingId] = React.useState("")
@@ -32,11 +30,6 @@ function MeetingProtocol({ pageId }: { pageId: string }) {
   const [error, setError] = React.useState("")
   const [pointStatus, setPointStatus] = React.useState<MeetingPointStatusFilter>("all")
   const [revision, setRevision] = React.useState(0)
-  const [editing, setEditing] = React.useState(false)
-
-  React.useEffect(() => {
-    if (editing) return collapseForPage()
-  }, [collapseForPage, editing])
 
   React.useEffect(() => {
     const controller = new AbortController()
@@ -118,9 +111,6 @@ function MeetingProtocol({ pageId }: { pageId: string }) {
         </label>
       </>}
       <PointStatusFilter english={english} value={pointStatus} onChange={setPointStatus} />
-      {page.notes.length > 0 && <Button type="button" variant="outline" className="h-9" onClick={() => setEditing(current => !current)}>
-        {editing ? (english ? "Exit editing" : "Dil nga redaktimi") : (english ? "Edit protocol" : "Redakto protokollin")}
-      </Button>}
       {sessionForActions && <Dialog onOpenChange={open => { if (!open) setRevision(current => current + 1) }}>
         <DialogTrigger asChild><Button size="sm" variant="outline">{sessionActionsLabel}</Button></DialogTrigger>
         <DialogContent aria-describedby={undefined} className="max-h-[90dvh] overflow-y-auto sm:max-w-[96vw]">
@@ -135,10 +125,11 @@ function MeetingProtocol({ pageId }: { pageId: string }) {
     </div>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {notes.length ? <NotesTable notes={notes} kind={kind} users={users}
-      onNoteUpdated={updateNote} inlineEditing={editing} getSessionContext={getSessionContext}
+      onNoteUpdated={updateNote} getSessionContext={getSessionContext}
       renderNoteContext={(note) => <SharedNoteOrigin page={page} note={note} users={users} english={english} showSessionLinks={false} />} />
       : <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">
-        {page.meetings.length ? (english ? "No notes in this view." : "Nuk ka pika për këtë pamje.") : "Lidhe këtë faqe nga detajet e një takimi."}
+        {page.meetings.length ? (english ? "No notes in this view." : "Nuk ka pika për këtë pamje.")
+          : "Përdor “Zgjidh takimet” te lista e protokollit për të lidhur takime me këtë faqe."}
       </p>}
   </div>
 }
