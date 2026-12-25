@@ -581,6 +581,7 @@ export function Sidebar({ role }: { role: UserRole }) {
               width={160}
               height={58}
               priority
+              unoptimized={WINTER_MODE}
               className="h-auto max-h-[54px] w-full max-w-[160px] object-contain"
             />
           </Link>
