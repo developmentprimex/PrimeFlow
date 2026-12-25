@@ -117,11 +117,11 @@ def add_claude_task_note(title: str, text: str) -> str:
 
 
 def annotate_claude_insertions(previous: str, content: str) -> str:
-    """Attribute inserted body lines in a full-content edit from a verified Claude session."""
+    """Attribute Claude's additions and keep the heading comments together."""
     def plain_line(line: str) -> str:
         return NOTE_MARK_TOKEN_RE.sub("", line).strip().removeprefix(CLAUDE_TASK_NOTE_PREFIX)
 
-    previous_heading, _, _ = split_title_comment_block(previous)
+    previous_heading, previous_comment_block, previous_body = split_title_comment_block(previous)
     current_heading, _, _ = split_title_comment_block(content)
     old_lines = previous.splitlines()[len(previous_heading):]
     lines = content.splitlines(keepends=True)
@@ -134,16 +134,47 @@ def annotate_claude_insertions(previous: str, content: str) -> str:
 
     old_text = [match_key(line) for line in old_lines]
     new_text = [match_key(line) for line in lines]
-    new_occurrences = Counter(new_text) - Counter(old_text)
+    previous_comments = Counter(line for line in old_text if line.startswith("COM: "))
+    seen_comments = Counter()
+    duplicates = set()
+    movable_points = set()
+    # Moving or removing a line enclosed by a mark that spans multiple
+    # lines could move the mark onto unrelated text.
+    active_marks = Counter()
+    standalone = []
+    for line in lines:
+        starts_inside_mark = any(active_marks.values())
+        for match in NOTE_MARK_TOKEN_RE.finditer(line):
+            kind = (match.group(1) or match.group(2)).lower()
+            active_marks[kind] = max(0, active_marks[kind] + (1 if match.group(1) else -1))
+        standalone.append(not starts_inside_mark and not any(active_marks.values()))
+    old_occurrences = Counter(old_text)
+    new_occurrences = Counter(new_text) - old_occurrences
+    previously_attributed = {
+        key for key, line in zip(old_text, old_lines)
+        if NOTE_MARK_TOKEN_RE.sub("", line).lstrip().startswith(CLAUDE_TASK_NOTE_PREFIX)
+    }
+    previous_leading_points = set()
+    for line in previous_body if previous_comment_block else ():
+        if not NOTE_MARK_TOKEN_RE.sub("", line).lstrip().startswith(CLAUDE_TASK_NOTE_PREFIX):
+            break
+        previous_leading_points.add(match_key(line))
     for operation, old_start, old_end, start, end in SequenceMatcher(
         None, old_text, new_text, autojunk=False,
     ).get_opcodes():
         for index in range(start, end):
-            if not new_text[index] or new_text[index].startswith("COM: "):
+            key = new_text[index]
+            if key.startswith("COM: "):
+                seen_comments[key] += 1
+                if seen_comments[key] > max(1, previous_comments[key]) and standalone[index]:
+                    duplicates.add(index)
+                continue
+            if not key:
                 continue
             # A single replace block can include both edits and adjacent additions.
             # Leave revisions of an existing line unmarked.
-            if operation in ("insert", "replace") and new_occurrences[new_text[index]]:
+            is_new_point = operation in ("insert", "replace") and bool(new_occurrences[key])
+            if is_new_point:
                 if operation == "replace":
                     # Compare aligned positions from either end, so a large pasted
                     # list doesn't require pairwise comparisons of every line.
@@ -155,15 +186,46 @@ def annotate_claude_insertions(previous: str, content: str) -> str:
                     ):
                         continue
                 new_occurrences[new_text[index]] -= 1
-            elif operation != "equal" or not NOTE_MARK_TOKEN_RE.sub(
-                "", old_lines[old_start + index - start],
-            ).lstrip().startswith(CLAUDE_TASK_NOTE_PREFIX):
+            elif not (
+                # Moving a point around a comment can turn an equal opcode
+                # into an insert even when the point itself is unchanged.
+                (old_occurrences[key] == 1 and key in previously_attributed)
+                or (
+                    operation == "equal" and NOTE_MARK_TOKEN_RE.sub(
+                        "", old_lines[old_start + index - start],
+                    ).lstrip().startswith(CLAUDE_TASK_NOTE_PREFIX)
+                )
+            ):
                 continue
             raw = lines[index].rstrip("\r\n")
+            if standalone[index] and (is_new_point or key in previous_leading_points):
+                movable_points.add(index)
             if NOTE_MARK_TOKEN_RE.sub("", raw).lstrip().startswith(CLAUDE_TASK_NOTE_PREFIX):
                 continue
             lines[index] = f"[[added]]{CLAUDE_TASK_NOTE_PREFIX}{raw.strip()}[[/added]]{lines[index][len(raw):]}"
-    return "".join(heading + lines)
+
+    # Treat new Claude points as additions to the body even if the client
+    # submitted them between two comments directly under the title.
+    comments = []
+    body_start = len(lines)
+    for index, line in enumerate(lines):
+        if index in duplicates:
+            continue
+        if new_text[index].startswith("COM: "):
+            comments.append(line)
+        elif index not in movable_points:
+            body_start = index
+            break
+    moved = movable_points if comments else {index for index in movable_points if index < body_start}
+    points = [lines[index] for index in sorted(moved)]
+    ordered = heading + comments + points + [
+        line for index, line in enumerate(lines[body_start:], start=body_start)
+        if index not in duplicates and index not in moved
+    ]
+    # A moved final line may have had no line ending in the submitted text.
+    newline = "\r\n" if "\r\n" in content else "\n"
+    result = "".join(line if line.endswith(("\r", "\n")) else line + newline for line in ordered)
+    return result if content.endswith(("\r", "\n")) else result.removesuffix(newline)
 
 
 def preserve_title_comment_block(previous: str, content: str) -> str:

@@ -49,6 +49,28 @@ def test_claude_full_edit_attributes_each_new_point_and_keeps_existing_lines():
     assert annotate_claude_insertions(updated, content) == updated
 
 
+def test_claude_full_edit_keeps_heading_comments_above_points_and_ignores_their_copies():
+    previous = "SMM\nCOM: Test 23.12\nCOM: Lidh edhe lajme\n[[done]]Existing point[[/done]]"
+    draft = (
+        "SMM\nCOM: Test 23.12\n1. LinkedIn\nCOM: Lidh edhe lajme\n2. Dashboard\n"
+        "COM: Lidh edhe lajme\n[[done]]Existing point[[/done]]\nCOM: Lidh edhe lajme\n3. Last addition"
+    )
+    saved = annotate_claude_insertions(previous, draft)
+    assert parse_marked_note_content(saved).text.splitlines() == [
+        "SMM", "COM: Test 23.12", "COM: Lidh edhe lajme",
+        "Shtuar nga Claude · 1. LinkedIn", "Shtuar nga Claude · 2. Dashboard",
+        "Shtuar nga Claude · 3. Last addition", "Existing point",
+    ]
+    assert saved.endswith("[[done]]Existing point[[/done]]")
+    assert annotate_claude_insertions(saved, draft) == saved
+
+
+def test_claude_full_edit_preserves_comments_already_repeated_in_history():
+    previous = "Task\nCOM: Same text\nCOM: Another discussion\nCOM: Same text\nDetails"
+    draft = previous + "\nCOM: Same text"
+    assert annotate_claude_insertions(previous, draft) == previous
+
+
 def test_claude_step_annotations_distinguish_new_points_from_reordered_text():
     previous = "Task\nPoint A\nPoint B"
     assert annotate_claude_insertions(previous, "Task\nPoint B\nPoint A") == "Task\nPoint B\nPoint A"
