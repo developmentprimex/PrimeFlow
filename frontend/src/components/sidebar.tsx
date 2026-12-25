@@ -52,6 +52,7 @@ import { useAuth } from "@/lib/auth"
 import { ONE_H_PRINT_COMPARISON_TITLE } from "@/lib/browser-tab-title"
 import { SHARED_MAIL_PENDING_EVENT } from "@/lib/shared-mailboxes"
 import type { UserRole } from "@/lib/types"
+import { WINTER_MODE } from "@/lib/winter"
 import { useSidebar } from "./sidebar-context"
 import { useWaitingConfirmationGa } from "./waiting-confirmation-ga-context"
 
@@ -575,7 +576,7 @@ export function Sidebar({ role }: { role: UserRole }) {
             aria-label="PrimeFlow dashboard"
           >
             <Image
-              src="/primeflow-sidebar-logo-transparent.png"
+              src={WINTER_MODE ? "/primeflow-sidebar-logo-winter.png" : "/primeflow-sidebar-logo-transparent.png"}
               alt="Prime Flow"
               width={160}
               height={58}

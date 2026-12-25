@@ -4,9 +4,8 @@ import * as React from "react"
 import { Snowflake } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { WINTER_MODE } from "@/lib/winter"
 
-// The winter look. Set to false after the holidays to turn it off for everyone.
-export const WINTER_MODE = true
 
 const STORAGE_KEY = "primeflow-winter-snow"
 const FLAKE_COUNT = 140
