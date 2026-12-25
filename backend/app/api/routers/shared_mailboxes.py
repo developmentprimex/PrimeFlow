@@ -7,6 +7,7 @@ Microsoft 365 only when an approver approves them.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import html
 import logging
@@ -425,6 +426,61 @@ async def my_mailboxes(db: AsyncSession = Depends(get_db), user: User = Depends(
     ]
 
 
+def _awaiting_my_decision(user: User):
+    """Pending emails in mailboxes where the user approves, written by someone else."""
+    return (
+        select(SharedMailboxOutgoing.mailbox_id, func.count())
+        .join(SharedMailbox, SharedMailbox.id == SharedMailboxOutgoing.mailbox_id)
+        .join(SharedMailboxMember, (SharedMailboxMember.mailbox_id == SharedMailboxOutgoing.mailbox_id)
+              & (SharedMailboxMember.user_id == user.id))
+        .where(SharedMailboxOutgoing.status == PENDING, SharedMailbox.is_active.is_(True),
+               SharedMailboxMember.is_approver.is_(True), SharedMailboxOutgoing.author_id != user.id)
+        .group_by(SharedMailboxOutgoing.mailbox_id)
+    )
+
+
+@router.get("/pending")
+async def pending_for_me(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    """The red count beside "Email-at e përbashkët" in the menu."""
+    rows = (await db.execute(_awaiting_my_decision(user))).all()
+    return {"count": sum(n for _, n in rows)}
+
+
+@router.get("/search")
+async def search_all(
+    q: str = Query(min_length=1, max_length=200),
+    top: int = Query(default=25, ge=1, le=50),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Search every folder of every mailbox the user opens, as Outlook's "All mailboxes"."""
+    boxes = (await db.execute(
+        select(SharedMailbox)
+        .join(SharedMailboxMember, SharedMailboxMember.mailbox_id == SharedMailbox.id)
+        .where(SharedMailboxMember.user_id == user.id, SharedMailbox.is_active.is_(True))
+        .order_by(SharedMailbox.display_name)
+    )).scalars().all()
+    query = q.strip()
+    if not query:
+        raise HTTPException(400, "Shkruaj diçka për të kërkuar.")
+
+    async def one(box: SharedMailbox):
+        try:
+            data = await graph.list_messages(box.email, "inbox", search=query, skip=0, top=top, whole_mailbox=True)
+        except graph.SharedMailError as exc:
+            logger.warning("Shared mailbox search failed for %s: %s", box.email, exc.message)
+            return box, None
+        return box, data["messages"]
+
+    results = await asyncio.gather(*(one(b) for b in boxes))
+    messages = [
+        {**m, "mailbox_id": str(box.id), "mailbox_email": box.email}
+        for box, found in results if found is not None for m in found
+    ]
+    messages.sort(key=lambda m: m.get("received_at") or m.get("sent_at") or "", reverse=True)
+    return {"messages": messages, "failed": [box.email for box, found in results if found is None]}
+
+
 @router.get("/{mailbox_id}/unread")
 async def unread(mailbox_id: uuid.UUID, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     box = await _member_box(db, mailbox_id, user)
@@ -451,13 +507,14 @@ async def list_messages(
     skip: int = Query(default=0, ge=0, le=5000),
     top: int = Query(default=30, ge=1, le=50),
     unread_only: bool = False,
+    scope: Literal["folder", "mailbox"] = "folder",
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     box = await _member_box(db, mailbox_id, user)
     try:
         return await graph.list_messages(box.email, folder, search=(search or "").strip() or None, skip=skip, top=top,
-                                         unread_only=unread_only)
+                                         unread_only=unread_only, whole_mailbox=scope == "mailbox")
     except graph.SharedMailError as exc:
         raise _graph_error(exc)
 

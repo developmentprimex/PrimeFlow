@@ -154,9 +154,13 @@ def test_approval_flow(monkeypatch):
                 assert (await client.post(f"{base}/outgoing/{new_id}/approve")).status_code == 404
                 as_("outsider")
                 assert (await client.get(f"{base}/outgoing")).status_code == 404
+                assert (await client.get("/api/shared-mailboxes/pending")).json() == {"count": 0}
+                as_("writer")
+                assert (await client.get("/api/shared-mailboxes/pending")).json() == {"count": 0}
 
                 # Approver sees both, downloads the attachment, approves one (sent once) and rejects the other.
                 as_("approver")
+                assert (await client.get("/api/shared-mailboxes/pending")).json() == {"count": 2}
                 review = (await client.get(f"{base}/outgoing")).json()
                 assert all(o["can_decide"] for o in review)
                 attachment = await client.get(f"{base}/outgoing/{new_id}/attachments/0")
