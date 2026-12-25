@@ -28,28 +28,28 @@ type Flake = {
 }
 
 function newFlake(width: number, height: number, top = false): Flake {
-  const r = 1 + Math.random() * 3.2
+  const r = 0.6 + Math.random() * 1.6
   return {
     x: Math.random() * width,
     y: top ? -10 - Math.random() * 40 : Math.random() * height,
     r,
-    speed: 0.35 + r * 0.22 + Math.random() * 0.3,
+    speed: 0.45 + r * 0.3 + Math.random() * 0.3,
     sway: 0.3 + Math.random() * 0.8,
     phase: Math.random() * Math.PI * 2,
     spin: (Math.random() - 0.5) * 0.02,
     angle: Math.random() * Math.PI,
     vx: 0,
-    crystal: r > 2.6,
+    crystal: r > 1.8,
   }
 }
 
 // A six-armed crystal with small side branches, for the larger flakes.
 function drawCrystal(ctx: CanvasRenderingContext2D, f: Flake) {
-  const arm = f.r * 2.2
+  const arm = f.r * 1.7
   ctx.save()
   ctx.translate(f.x, f.y)
   ctx.rotate(f.angle)
-  ctx.lineWidth = Math.max(0.8, f.r * 0.35)
+  ctx.lineWidth = Math.max(0.6, f.r * 0.3)
   ctx.lineCap = "round"
   ctx.beginPath()
   for (let i = 0; i < 6; i += 1) {
