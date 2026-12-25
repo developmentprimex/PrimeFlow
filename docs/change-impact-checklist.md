@@ -384,6 +384,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   pranë orës për takimet interne dhe externe, me vlerat bosh, “Mbajtur” dhe
   “Anuluar”, si në Common View. Statusi ruhet për datën e kartës përmes API-së
   që përdor edhe Common View. Në printim, statusi shfaqet si etiketë.
+  Kur statusi ruhet në Common View, kontrollo edhe raportin e hapur M1/M2/M3
+  të Zhvillimit në një skedë tjetër. Në My View dhe Department kontrollohen vetëm
+  statuset e datës kur skeda bëhet aktive dhe çdo minutë gjatë shfaqjes. Nëse
+  versioni përputhet, serveri kthen 204 pa rindërtuar raportin.
+  M1 dhe M3 kanë karta takimesh. M2 rifreskon seksionet e veta ekzistuese.
   Dialogu i anulimit tregon efektin te taskat e gjeneruara dhe takimet interne
   të lidhura. Statusi lexohet edhe në Excel, Common View, Admin Tasks,
   1H SHTYPI Sot/Nesër dhe tabelat e statuseve në raportet M2 dhe M3.

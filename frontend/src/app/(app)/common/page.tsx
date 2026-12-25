@@ -16,6 +16,7 @@ import { getPersonalTaskGroup, type PersonalTaskGroup } from "@/lib/common-perso
 import { formatTaskProducts, taskProductLabel, useWeeklyPlannerProductLabels, type ProductMetrics } from "@/lib/weekly-planner-task-products"
 import { checkMeetingAvailability, computeNextOccurrenceDate, type MeetingAvailability } from "@/lib/meeting-creation"
 import { useVisibleRefresh } from "@/lib/use-visible-refresh"
+import { notifyMeetingStatusChanged } from "@/lib/meeting-status-sync"
 import { toast } from "sonner"
 
 import { useConfirm } from "@/components/providers/confirm-dialog-provider"
@@ -2820,6 +2821,7 @@ export default function CommonViewPage() {
         })
         if (!res.ok) throw new Error(await res.text())
         const row = (await res.json()) as MeetingOccurrenceStatus
+        notifyMeetingStatusChanged()
         setMeetingOccurrenceStatuses((prev) => new Map(prev).set(occurrenceStatusKey(row.meeting_id, row.occurrence_date), row))
         if (meeting.meeting_type === "external" && status === "canceled") {
           setInternalMeetings((prev) => prev.filter((item) =>

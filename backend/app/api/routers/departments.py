@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import uuid
@@ -22,6 +23,7 @@ from app.db import get_db
 from app.models.department import Department
 from app.models.development_m2_email_review import DevelopmentM2EmailReview
 from app.models.enums import UserRole
+from app.models.meeting_occurrence_status import MeetingOccurrenceStatus
 from app.schemas.department import DepartmentOut, DepartmentRealizationModeUpdate
 from app.schemas.ga_discord_mentions import DISCORD_MESSAGE_ID_PATTERN
 from app.services.development_discord_notes import discuss_development_post
@@ -35,6 +37,7 @@ from app.services.development_reorganization import (
 )
 from app.services.fragmento_m1 import load_fragmento_m1
 from app.services.morning_report import normalize_morning_reorganization_body
+from app.services.meetings_report import next_working_day
 from app.services.primeflow_report import report_timezone
 from app.services.report_reorganization_reasons import load_reorganization_reasons
 
@@ -53,8 +56,24 @@ async def mark_discord_note_discussed(
     return Response(status_code=204)
 
 
+async def _meeting_status_version(db, slot, user):
+    ensure_reports_access(user)
+    day = datetime.now(ZoneInfo(settings.APP_TIMEZONE) if slot == "m1" else report_timezone()).date()
+    occurrence_day = next_working_day(day) if slot == "m3" else day
+    rows = (await db.execute(
+        select(MeetingOccurrenceStatus.meeting_id, MeetingOccurrenceStatus.status)
+        .where(MeetingOccurrenceStatus.occurrence_date == occurrence_day)
+        .order_by(MeetingOccurrenceStatus.meeting_id)
+    )).all()
+    snapshot = "|".join(f"{meeting_id}:{value}" for meeting_id, value in rows)
+    return f"{day}:{occurrence_day}:{hashlib.sha256(snapshot.encode()).hexdigest()}"
+
+
 @router.get("/development/m1")
-async def get_development_m1(response: Response, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+async def get_development_m1(response: Response, db: AsyncSession = Depends(get_db), user=Depends(get_current_user), meeting_version: str | None = None):
+    version = await _meeting_status_version(db, "m1", user) if meeting_version is not None else None
+    if version is not None and version == meeting_version:
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
     report = await build_development_m1(db, user)
     if report is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Development department not found")
@@ -63,6 +82,8 @@ async def get_development_m1(response: Response, db: AsyncSession = Depends(get_
         development_id = await _development_department_id(db)
         if user.department_id == development_id:
             report["fragmento"] = await load_fragmento_m1(date.fromisoformat(report["date"]))
+    if version is not None:
+        report["meeting_version"] = version
     return report
 
 
@@ -123,11 +144,16 @@ async def save_development_reorganization(
 
 
 @router.get("/development/m2")
-async def get_development_m2(response: Response, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+async def get_development_m2(response: Response, db: AsyncSession = Depends(get_db), user=Depends(get_current_user), meeting_version: str | None = None):
+    version = await _meeting_status_version(db, "m2", user) if meeting_version is not None else None
+    if version is not None and version == meeting_version:
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
     report = await build_development_m2(db, user)
     if report is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Development department not found")
     response.headers["Cache-Control"] = "no-store"
+    if version is not None:
+        report["meeting_version"] = version
     return report
 
 
@@ -151,11 +177,16 @@ async def update_development_m2_email_review(
 
 
 @router.get("/development/m3")
-async def get_development_m3(response: Response, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+async def get_development_m3(response: Response, db: AsyncSession = Depends(get_db), user=Depends(get_current_user), meeting_version: str | None = None):
+    version = await _meeting_status_version(db, "m3", user) if meeting_version is not None else None
+    if version is not None and version == meeting_version:
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
     report = await build_development_m3(db, user)
     if report is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Development department not found")
     response.headers["Cache-Control"] = "no-store"
+    if version is not None:
+        report["meeting_version"] = version
     return report
 
 

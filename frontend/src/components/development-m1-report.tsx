@@ -20,6 +20,7 @@ import { PxNoteActionButton } from "@/components/px-note-action-button"
 import { useAuth } from "@/lib/auth"
 import { formatTimeLabel } from "@/lib/calendar-meeting-time"
 import { formatDateDMY } from "@/lib/dates"
+import { notifyMeetingStatusChanged, subscribeToMeetingRefresh } from "@/lib/meeting-status-sync"
 import { personInitials } from "@/lib/person-initials"
 import type { GaNote, NoteEmailPreview } from "@/lib/types"
 import { ClaudeSourceBadge } from "@/components/claude-source-badge"
@@ -59,6 +60,7 @@ type FragmentoIssueCategory = keyof typeof issueLabels
 
 type DevelopmentMeetingReport = {
   date: string
+  meeting_version?: string
   fragmento?: FragmentoActivity | null
   cutoff?: string
   item_sections: Record<string, string>
@@ -211,24 +213,52 @@ export function useDevelopmentMeetingReport(slot: "M1" | "M2" | "M3", enabled: b
   useEffect(() => {
     if (!enabled) return
     const controller = new AbortController()
+    let running = false
+    let pending = false
+    let version = ""
     async function load() {
-      setLoading(true)
-      setFailed(false)
+      if (running) {
+        pending = true
+        return
+      }
+      running = true
+      if (!version) {
+        setLoading(true)
+        setFailed(false)
+      }
       try {
-        const response = await apiFetch(`/departments/development/${slot.toLowerCase()}`, {
+        const response = await apiFetch(`/departments/development/${slot.toLowerCase()}?meeting_version=${encodeURIComponent(version)}`, {
           signal: controller.signal, cache: "no-store",
         })
+        if (response.status === 204) return
         if (!response.ok) throw new Error(`${slot} report request failed`)
         const data: DevelopmentMeetingReport = await response.json()
-        if (!controller.signal.aborted) setReport(data)
+        if (!controller.signal.aborted) {
+          version = data.meeting_version ?? ""
+          setReport(data)
+          setFailed(false)
+        }
       } catch {
-        if (!controller.signal.aborted) setFailed(true)
+        if (!controller.signal.aborted && !version) setFailed(true)
       } finally {
-        if (!controller.signal.aborted) setLoading(false)
+        running = false
+        if (!controller.signal.aborted) {
+          if (pending && document.visibilityState === "visible") {
+            pending = false
+            void load()
+          } else {
+            pending = false
+            setLoading(false)
+          }
+        }
       }
     }
+    const unsubscribe = subscribeToMeetingRefresh(load)
     void load()
-    return () => controller.abort()
+    return () => {
+      unsubscribe()
+      controller.abort()
+    }
   }, [apiFetch, enabled, refresh, slot])
 
   async function updateNote(id: string, action: NoteAction, isEmail = false) {
@@ -281,6 +311,7 @@ export function useDevelopmentMeetingReport(slot: "M1" | "M2" | "M3", enabled: b
         body: JSON.stringify({ occurrence_date: meeting.date, status }),
       })
       if (!response.ok) throw new Error("Meeting status update failed")
+      notifyMeetingStatusChanged()
       setReport((previous) => previous && {
         ...previous,
         sections: previous.sections.map((section) => ({
