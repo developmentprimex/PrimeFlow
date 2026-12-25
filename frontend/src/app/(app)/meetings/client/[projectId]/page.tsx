@@ -1,5 +1,7 @@
 "use client"
 
+import { MeetingNoteForm } from "@/components/meeting-notes/meeting-note-form"
+
 import * as React from "react"
 import { meetingTranslator } from "@/lib/meeting-notes-language"
 import Link from "next/link"
@@ -40,8 +42,9 @@ export default function ClientHistoryPage() {
   const [error, setError] = React.useState("")
   const [loading, setLoading] = React.useState(true)
   const days = PERIODS.find(([key]) => key === period)?.[2] ?? 31
-  const to = isoDate(new Date())
-  const from = isoDate(new Date(Date.now() - days * 86_400_000))
+  const [today] = React.useState(() => new Date())
+  const to = isoDate(today)
+  const from = isoDate(new Date(today.getTime() - days * 86_400_000))
 
   const load = React.useCallback(async () => {
     setLoading(true)
@@ -53,7 +56,7 @@ export default function ClientHistoryPage() {
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setLoading(false) }
   }, [apiFetch, from, projectId, to])
-  React.useEffect(() => { void load() }, [load])
+  React.useEffect(() => { void Promise.resolve().then(load) }, [load])
 
   const replaceNote = (note: MeetingNote) => setData((current) => current && ({
     ...current, sessions: current.sessions.map((s) => ({ ...s, notes: s.notes.map((n) => n.id === note.id ? note : n) })),
@@ -106,6 +109,14 @@ export default function ClientHistoryPage() {
       <PointStatusFilter english={english} value={pointStatus} onChange={setPointStatus} />
     </div>
 
+    {!loading && data && <MeetingNoteForm english={english}
+      targets={data.sessions.filter(s => s.status !== "canceled").map(s => ({ meeting_id: s.meeting.id, title: s.meeting.title, date: s.date }))}
+      onAdded={note => {
+        setSource("all")
+        setPointStatus("all")
+        setData(current => current && ({ ...current, sessions: current.sessions.map(s =>
+          s.meeting.id === note.meeting_id && s.date === note.occurrence_date ? { ...s, notes: [note, ...s.notes] } : s) }))
+      }} />}
     <div className="flex flex-wrap gap-1">{chips.map(([label, n, cls]) => <span key={label} className={`border px-2 py-1 text-xs font-bold ${cls}`}>{label} {n}</span>)}</div>
 
     {error && <p role="alert" className="text-sm text-destructive">{t(error)}</p>}

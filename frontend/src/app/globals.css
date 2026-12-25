@@ -3,6 +3,24 @@
 @import "./button-system.css";
 @import "./theme-utilities.css";
 
+@media screen {
+  .claude-pending {
+    background: #ffedd5;
+    color: #7c2d12;
+    border-inline-start: 3px solid #ea580c;
+    border-radius: 3px;
+    padding-inline: 4px;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+  }
+  .claude-pending :is(.bg-blue-100, .bg-blue-200) {
+    background: transparent;
+    box-shadow: none;
+    color: inherit;
+    padding-inline: 0;
+  }
+}
+
 /* Inline-block keeps the source separate from completed text and its strike. */
 span.claude-origin {
   display: inline-block;

@@ -154,9 +154,14 @@ for (const { slug, name, code } of [
   test(`${slug} keeps Claude confirmations inside Daily Report`, async ({ page }) => {
     const { tasks } = await fixture(page)
     const task = tasks[0]
+    const origin = "77777777-7777-4777-8777-777777777777"
+    Object.assign(task, { ga_note_origin_id: origin })
+    await page.route(`**/api/ga-notes/${origin}`, route => route.fulfill({ json: {
+      content: "Shared task\nOH: Aktivitetet\n[[added]]Shtuar nga Claude · 1. LinkedIn[[/added]]\n[[done]]Manual detail[[/done]]\n[[added]]Shtuar nga Claude · 2. Expo[[/added]]\nLast line",
+    } }))
     let confirmed_at: string | null = null
     const item = { id: task.id, task_id: task.id, title: task.title, version: "abc", created_at: task.created_at,
-      details: [], steps: ["Check materials"], points: [], source: false }
+      details: [], steps: ["Check materials"], points: ["2. Expo"], source: false }
     await page.route("**/api/departments", route => route.fulfill({ json: [{ ...department, name, code }] }))
     await page.route(/\/api\/reports\/daily\?/, route => route.fulfill({ json: {
       tasks_today: [{ task }], tasks_overdue: [], system_today: [], system_overdue: [],
@@ -172,8 +177,16 @@ for (const { slug, name, code } of [
     await page.goto(`/departments/${slug}?view=mine&daily=full`)
     const row = page.locator("table:visible tr").filter({ hasText: task.title }).first()
     await expect(row.getByRole("checkbox", { name: /E lexova/ })).toBeVisible()
+    await expect(row).toContainText("Last line")
+    await expect(row.locator(".line-through").filter({ hasText: "Manual detail" })).toBeVisible()
+    await expect(row.locator("[data-claude-point]")).toHaveCount(2)
+    await expect(row.locator(".claude-pending")).toHaveCount(1)
+    await expect(row.locator(".claude-pending")).toContainText("2. Expo")
+    await expect(row).toContainText("2 të reja")
     await expect(page.getByText(/Nga Claude · Për konfirmim/)).toHaveCount(0)
     await row.getByRole("checkbox", { name: /E lexova/ }).click()
+    await expect(row.locator(".claude-pending")).toHaveCount(0)
+    await expect(row.locator("[data-claude-point]")).toHaveCount(2)
     await expect(row.getByRole("img", { name: /Lexuar dhe kuptuar/ })).toBeVisible()
     await page.reload()
     await expect(row.getByRole("img", { name: /Lexuar dhe kuptuar/ })).toBeVisible()
@@ -394,6 +407,39 @@ for (const { slug, name, code, type } of [
   })
 }
 
+test("My View shows a saved PX Notes point even when the report task stays unchanged", async ({ page }) => {
+  const { tasks } = await fixture(page)
+  const note = {
+    id: "77777777-7777-4777-8777-777777777777",
+    content: "SMM DSHB\n1. Existing point",
+    author_id: owners[0].id,
+    updated_at: "2026-11-16T08:00:00Z",
+    is_converted_to_task: true,
+  }
+  Object.assign(tasks[0], { title: "SMM DSHB", ga_note_origin_id: note.id })
+  await page.route(/\/api\/reports\/daily\?/, route => route.fulfill({ json: {
+    tasks_today: [{ task: tasks[0] }], tasks_overdue: [], system_today: [], system_overdue: [],
+  } }))
+  await page.route("**/api/tasks/by-ga-notes/summary", route => route.fulfill({ json: [tasks[0]] }))
+  await page.route(`**/api/ga-notes/${note.id}`, route => route.fulfill({ json: note }))
+  await page.route(`**/api/ga-notes/${note.id}/task-bundle`, route => {
+    note.content = route.request().postDataJSON().content
+    return route.fulfill({ json: { note } })
+  })
+  await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+  await page.goto("/departments/development?view=mine&daily=full")
+  const row = page.locator("table.daily-report-table:visible").first().getByRole("row").filter({ hasText: "SMM DSHB" }).first()
+  await expect(row).toContainText("Existing point")
+  await row.getByRole("button", { name: "Edit task", exact: true }).click()
+  const editor = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Edit Note", exact: true }) })
+  const content = editor.locator("textarea").first()
+  await content.fill(await content.inputValue() + "\n2. New point")
+  await editor.getByRole("button", { name: "Save changes", exact: true }).filter({ visible: true }).click()
+  await expect(editor).toBeHidden()
+  expect(note.content).toContain("New point")
+  await expect(row).toContainText("New point")
+})
+
 test("My View edits a PX JAV task through the source note for all assignees", async ({ page }) => {
   const { tasks, writes } = await fixture(page)
   const note = {
@@ -448,6 +494,7 @@ test("My View edits a PX JAV task through the source note for all assignees", as
   expect(note.content).not.toContain("COM:")
   expect(writes).toEqual([])
   await expect(editor).toBeHidden()
+  await expect(taskRow).toContainText("Complete the revised draft")
   await taskRow.getByRole("button", { name: "Edit task", exact: true }).click()
   await expect(editor.locator("textarea").first()).toHaveValue(/Complete the revised draft/)
   const revisedItem = editor.getByRole("listitem").filter({ hasText: "Complete the revised draft" })
@@ -1844,6 +1891,41 @@ test("Weekly Planner Short point 8 keeps the comment after a failed save", async
   await finding.click()
   await finding.click()
   await expect(comment).toHaveValue(updatedComment)
+})
+
+test("PX Notes Create Task saves an edited email heading with the original note body", async ({ page }) => {
+  await fixture(page)
+  const note = {
+    id: "11111111-1111-4111-8111-111111111111",
+    content: "EM INFO PX: 08:00 OLD TITLE\n[[done]]1. Existing point[[/done]]",
+    note_type: "GA", status: "OPEN", created_by: owners[0].id,
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+    is_converted_to_task: false, attachments: [],
+  }
+  const oldContent = note.content
+  await page.route(/\/api\/ga-notes(\?|$)/, route => route.fulfill({ json: [note] }))
+  await page.route(`**/api/ga-notes/${note.id}`, route => route.fulfill({ json: note }))
+  await page.route("**/api/tasks", route => {
+    if (route.request().method() !== "POST") return route.fallback()
+    const body = route.request().postDataJSON()
+    note.content = body.ga_note_edit?.content ?? note.content
+    note.is_converted_to_task = true
+    return route.fulfill({ json: { ...body, id: taskIds[0] } })
+  })
+  await page.goto("/ga-ka-notes")
+  const row = page.getByRole("row").filter({ hasText: "OLD TITLE" })
+  await row.getByRole("button", { name: "Create Task", exact: true }).first().click()
+  const dialog = page.getByRole("dialog", { name: "Create Task from Note" })
+  await dialog.locator("textarea").first().fill("NEW TITLE")
+  await dialog.getByText("Add assignee", { exact: true }).click()
+  await page.getByRole("option", { name: /First Owner/ }).click()
+  const creation = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/api/tasks"))
+  await dialog.getByRole("button", { name: "Create task", exact: true }).click()
+  expect((await creation).postDataJSON()).toMatchObject({
+    ga_note_origin_id: note.id,
+    ga_note_edit: { expected_content: oldContent, content: oldContent.replace("OLD TITLE", "NEW TITLE") },
+  })
+  await expect(page.getByRole("row").filter({ hasText: "NEW TITLE" })).toBeVisible()
 })
 
 for (const source of ['ga-notes', 'plan-notes']) {

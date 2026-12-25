@@ -96,6 +96,62 @@ def _for_owner(line, user_id, owners):
     return any(owners.get(code.strip().upper()) == {str(user_id)} for code in match[1].split("/"))
 
 
+def _digest(value):
+    return hashlib.sha256(json.dumps(value).encode()).hexdigest()
+
+
+def _point_text(point):
+    return re.sub(r"^\d+[.)]\s+", "", point)
+
+
+def _revision(item, points, steps):
+    # Keep the original aggregate key for stale writes and pre-existing receipts.
+    return _digest([bool(item["task_id"]), item["source"], sorted(map(_point_text, points)), sorted(steps)])
+
+
+def _parts(item):
+    # Domain-separated keys share the existing personal receipt table.
+    if item["source"]:
+        yield _digest(["source", bool(item["task_id"])]), "source", None
+    for point in item["points"]:
+        yield _digest(["point", _point_text(point)]), "points", point
+    for step in item["steps"]:
+        yield _digest(["step", step]), "steps", step
+
+
+def _apply_receipts(item, receipts):
+    parts = list(_parts(item))
+    item["part_keys"] = [key for key, _, _ in parts]
+    if item["version"] in receipts:
+        item["confirmed_at"] = receipts[item["version"]]
+    elif receipts and not any(key in receipts for key, _, _ in parts):
+        # Older clients stored a single digest. Recognize exact prior versions
+        # after prepend/append or one insertion. Never infer a read from dates.
+        points, steps = item["points"], item["steps"]
+        candidates = [(points, []), ([], steps), ([], [])]
+        for field in ("points", "steps"):
+            lines = item[field]
+            if len(lines) > 100:
+                continue
+            for i in range(len(lines)):
+                for old in (lines[:i], lines[i+1:], lines[:i] + lines[i+1:]):
+                    candidates.append((old, steps) if field == "points" else (points, old))
+        for old_points, old_steps in candidates:
+            previous = _revision(item, old_points, old_steps)
+            if previous in receipts:
+                for key, _, _ in _parts(dict(item, points=old_points, steps=old_steps)):
+                    receipts[key] = receipts[previous]
+    if not item.get("confirmed_at") and parts and all(key in receipts for key, _, _ in parts):
+        item["confirmed_at"] = max(receipts[key] for key, _, _ in parts)
+    missing = [(field, value) for key, field, value in parts
+               if not item.get("confirmed_at") and key not in receipts]
+    item["source"] = any(field == "source" for field, _ in missing)
+    if not item["source"]:
+        item["details"] = []
+    for field in ("points", "steps"):
+        item[field] = [value for kind, value in missing if kind == field]
+
+
 def assignment_items(rows):
     grouped = {}
     for row in rows:
@@ -118,6 +174,7 @@ def assignment_items(rows):
             details=[], points=[], steps=[], source=bool(row.note_source or row.task_source),
         ))
         if row.note_source or row.task_source:
+            item["source"] = True
             body = _lines(note or title)[1:]
             if not note and row.description and row.description != title:
                 body += _lines(row.description)
@@ -129,9 +186,7 @@ def assignment_items(rows):
             item[field] = list(dict.fromkeys(item[field]))
         # Manual comments, strike formatting and presentation order are not new Claude instructions.
         # Inserting a personal point can renumber everyone else's existing points.
-        point_texts = sorted(re.sub(r"^\d+[.)]\s+", "", p) for p in item["points"])
-        revision = [bool(item["task_id"]), item["source"], point_texts, sorted(item["steps"])]
-        item["version"] = hashlib.sha256(json.dumps(revision).encode()).hexdigest()
+        item["version"] = _revision(item, item["points"], item["steps"])
     return grouped
 
 
@@ -144,10 +199,11 @@ async def _items(db, *, person=None, scope=None):
             WHERE item_id=ANY(CAST(:ids AS uuid[]))
               AND (CAST(:person AS uuid) IS NULL OR user_id=:person)
         """), {"ids": list({k[0] for k in items}), "person": person})
+        history = defaultdict(dict)
         for receipt in receipts:
-            entry = items.get((receipt.item_id, receipt.user_id))
-            if entry and entry["version"] == receipt.version:
-                entry["confirmed_at"] = receipt.confirmed_at
+            history[receipt.item_id, receipt.user_id][receipt.version] = receipt.confirmed_at
+        for key, entry in items.items():
+            _apply_receipts(entry, history[key])
     return items
 
 
@@ -202,6 +258,11 @@ async def confirm_assignment(db, user, item_id, version):
         raise HTTPException(409, "Ka pika të reja. Lexoji para konfirmimit.")
     confirmed = current.get("confirmed_at")
     if not confirmed:
+        await db.execute(text("""
+            INSERT INTO claude_confirmations (user_id,item_id,version)
+            SELECT :person,:item,part FROM unnest(CAST(:parts AS text[])) AS part
+            ON CONFLICT DO NOTHING
+        """), {"person": user.id, "item": item_id, "parts": current["part_keys"]})
         confirmed = await db.scalar(text("""
             INSERT INTO claude_confirmations (user_id,item_id,version)
             VALUES (:person,:item,:version) RETURNING confirmed_at

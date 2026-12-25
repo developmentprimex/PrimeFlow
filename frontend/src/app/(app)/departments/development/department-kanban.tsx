@@ -70,7 +70,7 @@ import { hasDeliveryMarker } from "@/lib/task-markers"
 import { DailyTaskDeliveryCell, DailyTaskDeliveryPrintCell, type StaffDeliveryAnswers, useDailyTaskDelivery } from "@/components/daily-task-delivery"
 import { useDailyReportScope } from "@/lib/use-daily-report-scope"
 import { useDailyReportLoader } from "@/lib/use-daily-report-loader"
-import { renderClaudePoint } from "@/lib/note-markup"
+import { isPendingClaudePoint, renderClaudePoint } from "@/lib/note-markup"
 import { DailyTaskTitleCell } from "@/components/daily-task-title-cell"
 import { weeklyPlanStatusBgClass } from "@/lib/weekly-plan-status"
 import { cn } from "@/lib/utils"
@@ -7944,6 +7944,7 @@ export default function DepartmentKanban() {
                           const { taskId } = row
                           const commentKey = taskId ? `task:${taskId}` : ""
                           const planningTask = taskId ? dailyStatusTaskLookup.get(taskId) : undefined
+                          const pendingClaude = dailyRead.pendingFor(taskId, planningTask?.ga_note_origin_id)
                           const canEditTaskPlanning = Boolean(planningTask && planningTask.is_active !== false && (canEditDepartmentReport || isTaskAssignedToUser(planningTask, user?.id)))
                           const previousValue = row.comment ?? ""
                           const isDeadlineImportant = planningTask?.is_deadline_important ?? Boolean(row.taskId && deadlineImportantTaskIds.has(row.taskId))
@@ -8020,7 +8021,7 @@ export default function DepartmentKanban() {
                                   await Promise.all([refreshDailyReport(), loadBootstrapData({ silent: true })])
                                 }}
                               />
-                              <DailyTaskTitleCell
+                              <DailyTaskTitleCell pending={pendingClaude}
                                 allowTaskEdit={canEditDepartmentReport && row.typeLabel !== "SYS"}
                                 editAction={row.typeLabel !== "SYS" && taskId && user?.id && (
                                   <Button
@@ -8093,7 +8094,7 @@ export default function DepartmentKanban() {
                                                   <div key={item.id} className="flex items-start gap-1.5 normal-case">
                                                     <Checkbox checked={isChecked} disabled />
                                                     <span className={["text-[10px]", isChecked ? "line-through text-slate-400" : "text-slate-700"].join(" ")}>
-                                                      {renderClaudePoint(label)}
+                                                      <span className={isPendingClaudePoint(label, pendingClaude?.steps) ? "claude-pending" : undefined}>{renderClaudePoint(label)}</span>
                                                     </span>
                                                   </div>
                                                 )

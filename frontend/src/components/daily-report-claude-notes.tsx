@@ -22,7 +22,17 @@ export function useDailyReadColumn(enabled: boolean) {
     }
     return index
   }, [inbox.notes])
-  return { enabled, byId, inbox }
+  function pendingFor(taskId?: string | null, noteId?: string | null) {
+    const entry = byId.get(taskId ?? "") ?? byId.get(noteId ?? "")
+    return entry?.confirmed_at ? undefined : entry
+  }
+  return { enabled, byId, inbox, pendingFor }
+}
+
+function pendingLabel(note: Inbox["notes"][number]) {
+  const count = note.points.length + note.steps.length
+  if (!count) return "E re"
+  return count === 1 ? "1 e re" : `${count} të reja`
 }
 
 export function DailyReadCell({ column, taskId, noteId }: {
@@ -48,6 +58,8 @@ export function DailyReadCell({ column, taskId, noteId }: {
 
 export function ClaudeReadControl({ inbox, note }: { inbox: Inbox; note: Inbox["notes"][number] }) {
   return (
+    <div className="space-y-1">
+      <div className="text-center text-[10px] font-bold normal-case leading-tight text-orange-900">{pendingLabel(note)}</div>
       <div className="flex items-center justify-center gap-1">
         <Checkbox checked={false} className="border-orange-500 bg-white"
           aria-label={`E lexova dhe e kuptova · ${note.title}`} title="E lexova dhe e kuptova"
@@ -66,6 +78,7 @@ export function ClaudeReadControl({ inbox, note }: { inbox: Inbox; note: Inbox["
           </DialogContent>
         </Dialog>
       </div>
+    </div>
   )
 }
 
@@ -77,8 +90,8 @@ export function ClaudeConfirmationBody({ inbox, note, print = false }: {
   return (
     <div className="space-y-2 text-left text-xs [overflow-wrap:anywhere]">
       {note.details.length > 0 && <p className="whitespace-pre-wrap">{note.details.join("\n")}</p>}
-      {note.points.map(point => <p key={point} className="border-l-2 border-orange-300 pl-2">{point}<ClaudePointBadge /></p>)}
-      {note.steps.map(step => <p key={step}><strong>Hapi</strong> · {step}<ClaudePointBadge /></p>)}
+      {note.points.map(point => <p key={point} className="claude-pending py-1">{point}<ClaudePointBadge /></p>)}
+      {note.steps.map(step => <p key={step} className="claude-pending py-1"><strong>Hapi</strong> · {step}<ClaudePointBadge /></p>)}
       {!print && <Button type="button" size="sm" className="h-auto max-w-full whitespace-normal print:hidden"
         disabled={inbox.marking.includes(note.id)} onClick={() => void inbox.markRead(note.id)}>
         E lexova dhe e kuptova
@@ -100,8 +113,9 @@ export function ClaudeInbox({ inbox, print = false }: { inbox: Inbox; print?: bo
           <li key={note.id} tabIndex={-1} data-confirmation-id={note.id}
             className="space-y-2 p-3 text-xs [overflow-wrap:anywhere] focus:bg-orange-50 focus:outline-orange-500">
             <div className="flex flex-wrap items-center gap-2">
-              {note.source && <ClaudeSourceBadge />}
-              <Link className="font-semibold underline underline-offset-2" href={note.task_id
+              {note.source && <ClaudeSourceBadge label={print ? "Nga Claude" : "Nga Claude · E re"} />}
+              {!print && (note.points.length > 0 || note.steps.length > 0) && <strong className="text-orange-900">{pendingLabel(note)}</strong>}
+              <Link className={`font-semibold underline underline-offset-2 ${note.source ? "claude-pending" : ""}`} href={note.task_id
                 ? `/tasks/${note.task_id}` : `/ga-ka-notes#ga-note-content-${note.id}`}>{note.title}</Link>
             </div>
             <ClaudeConfirmationBody inbox={inbox} note={note} print={print} />

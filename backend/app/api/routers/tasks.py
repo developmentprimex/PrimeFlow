@@ -2122,7 +2122,8 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
     from_claude = via_claude
     if payload.ga_note_origin_id is not None:
         ga_note = (
-            await db.execute(select(GaNote).where(GaNote.id == payload.ga_note_origin_id).with_for_update())
+            await db.execute(select(GaNote).where(GaNote.id == payload.ga_note_origin_id).with_for_update()
+                             .execution_options(populate_existing=True))
         ).scalar_one_or_none()
         if ga_note is None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="GA note not found")
@@ -2194,6 +2195,18 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
             ).scalars().all()
             dto.alignment_user_ids = list(rows) if rows else None
             return dto
+        if (edit := payload.ga_note_edit) is not None:
+            if ga_note.status == GaNoteStatus.CLOSED or ga_note.content != edit.expected_content:
+                raise HTTPException(status_code=409, detail="PX Note changed. Reopen Create Task and try again.")
+            from app.api.routers.ga_notes import _title_for_note_task
+            from app.services.task_marker_comment_title import preserve_title_comment_block
+
+            ga_note.content = preserve_claude_task_notes(
+                ga_note.content, preserve_title_comment_block(ga_note.content, edit.content),
+            )
+            if email and (edited_email_title := email_title_from_content(ga_note.content)):
+                ga_note.email_metadata = {**(ga_note.email_metadata or {}), "title": edited_email_title}
+            payload.title = _title_for_note_task(ga_note, ga_note.content)
         ga_note.is_converted_to_task = True
         if _payload_has_field(payload, "one_h_marker"):
             ga_note.one_h_marker = payload.one_h_marker

@@ -908,6 +908,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                         <TableCell className="sticky left-0 z-10 bg-background font-semibold text-slate-700 group-hover/finance-row:bg-muted print:static">{index + 1}</TableCell>
                         {showingPersonDailyReport ? (
                           <DailyTaskTitleCell
+                            pending={dailyRead.pendingFor(row.task.id, row.task.ga_note_origin_id)}
                             financeCell
                             allowTaskEdit={canEditDepartmentReport && row.kind !== "SYS"}
                             className="sticky left-[var(--finance-row-number-width)] z-10 whitespace-normal border-r border-slate-200 bg-background font-medium text-slate-800 group-hover/finance-row:bg-muted print:static"
@@ -920,7 +921,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                             }}
                           >
                             {row.task.mira_dictation_source && <span className="block text-xs text-muted-foreground">{miraDictationLabel(row.task.mira_dictation_source)}</span>}
-                            {row.task.from_claude && <ClaudeSourceBadge />}
+                            {row.task.from_claude && !dailyRead.pendingFor(row.task.id, row.task.ga_note_origin_id)?.source && <ClaudeSourceBadge />}
                           </DailyTaskTitleCell>
                         ) : (
                           <TableCell className="sticky left-[var(--finance-row-number-width)] z-10 whitespace-normal border-r border-slate-200 bg-background font-medium text-slate-800 group-hover/finance-row:bg-muted print:static">

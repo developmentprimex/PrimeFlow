@@ -1,5 +1,7 @@
 "use client"
 
+import { MeetingNoteForm } from "@/components/meeting-notes/meeting-note-form"
+
 import * as React from "react"
 import { RecordingMeetingLink } from "@/components/meeting-recordings/recording-meeting-link"
 import Link from "next/link"
@@ -118,6 +120,8 @@ export default function RecordingDetailPage() {
       <p>{row.description}</p><p className="text-sm text-muted-foreground">{new Date(row.created_at).toLocaleString("sq-AL")} · {row.recorded_by_name} · {RECORDING_STATUS[row.status]}</p>
       {row.project_id && <p className="text-sm">Projekti: <Link className="underline" href={`/projects/${row.project_id}`}>{row.project_title || row.project_id}</Link></p>}
       <RecordingMeetingLink key={`${row.id}:${row.meeting_id}:${row.occurrence_date}`} recording={row} onLinked={setRow} />
+      {row.meeting_id && row.occurrence_date && <MeetingNoteForm key={row.meeting_id + row.occurrence_date}
+        targets={[{ meeting_id: row.meeting_id, title: row.meeting_title || row.title, date: row.occurrence_date }]} />}
       {row.is_partial && <p role="alert" className="text-sm text-amber-700 dark:text-amber-300">Pjesë e rikuperuar nga një regjistrim i ndërprerë. Fundi i takimit mund të mungojë.</p>}
       <div className="flex flex-wrap items-center gap-3">
         <p className="text-sm">{recordingKindLabel(row.mime_type, false, row.capture_source_type)} · {recordingTime(row.duration_seconds)} · {recordingSize(row.size_bytes)} · {row.mime_type}{!audioOnly && row.video_width && row.video_height ? ` · ${row.video_width} × ${row.video_height}` : ""}</p>

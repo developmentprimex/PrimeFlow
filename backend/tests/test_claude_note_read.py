@@ -12,10 +12,23 @@ from sqlalchemy import text
 from app.api.routers.ga_notes import mark_claude_note_read
 from app.models.enums import UserRole
 from app.db import SessionLocal, engine
-from app.services.claude_note_read import assignment_items, unread_claude_notes, confirmation_map, refresh_note_summary
+from app.services.claude_note_read import (
+    _apply_receipts, _revision, assignment_items, unread_claude_notes, confirmation_map, refresh_note_summary,
+)
 from app.services.morning_report import _notes_section
 from app.services.meetings_report import _render_section_body_html
 from app.services.report_note_attachments import NOTE_REFERENCES, refresh_claude_note_section
+
+
+def test_legacy_receipt_preserves_old_points_after_an_insertion():
+    item = dict(task_id="task", source=True, points=["1. New", "2. Old", "3. Review"],
+                steps=["Existing step"], details=["Original body"])
+    old = _revision(item, ["1. Old", "2. Review"], item["steps"])
+    item["version"] = _revision(item, item["points"], item["steps"])
+    _apply_receipts(item, {old: datetime.now(timezone.utc)})
+    assert item["points"] == ["1. New"]
+    assert not item["source"] and not item["details"] and not item["steps"]
+    assert not item.get("confirmed_at")
 
 
 def test_new_point_requires_fresh_confirmation_but_striking_does_not():
@@ -115,6 +128,7 @@ def test_personal_confirmations_postgres():
             await db.execute(text("UPDATE ga_notes SET content=content || chr(10) || 'Shtuar nga Claude · 1. RA: Postime'"))
             pending, = await unread_claude_notes(db,a)
             assert pending.points == ["1. RA: Postime"]
+            assert not pending.source
             assert not await unread_claude_notes(db,b)
             await mark_claude_note_read(n,pending.version,db,a)
             assert await db.scalar(text("SELECT claude_confirmed_at FROM ga_notes"))
@@ -141,8 +155,16 @@ def test_personal_confirmations_postgres():
                          "INSERT INTO checklist_items VALUES (:step,:t,'Shtuar nga Claude \u00b7 Step',1)",
                          "INSERT INTO checklist_item_assignees VALUES (:step,:a)"]:
                 await db.execute(text(stmt),args)
-            assert (await unread_claude_notes(db,a))[0].steps == ["Step"]
+            step_pending, = await unread_claude_notes(db,a)
+            assert step_pending.steps == ["Step"] and not step_pending.points and not step_pending.source
             assert not await unread_claude_notes(db,b)
+            await mark_claude_note_read(n,step_pending.version,db,a)
+            await db.execute(text("UPDATE ga_notes SET content=content || chr(10) || 'Shtuar nga Claude · 2. Expo'"))
+            fresh, = await unread_claude_notes(db,a)
+            assert fresh.points == ["2. Expo"] and not fresh.steps and not fresh.source
+            await mark_claude_note_read(n,fresh.version,db,a)
+            assert not await unread_claude_notes(db,a)
+            assert (await unread_claude_notes(db,b))[0].points == ["2. Expo"]
             await db.execute(text("DELETE FROM task_assignees"))
             await db.execute(text("UPDATE tasks SET is_active=false"))
             assert not await unread_claude_notes(db,a)

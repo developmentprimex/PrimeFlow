@@ -309,6 +309,14 @@ export function mergeMiraBzTitleAdditions(content: string, taskTitle: string) {
 export const CLAUDE_POINT_LABEL = "Shtuar nga Claude"
 export const CLAUDE_POINT_PREFIX = CLAUDE_POINT_LABEL + " · "
 
+export type PendingClaude = { source: boolean; points: string[]; steps: string[]; confirmed_at?: string | null }
+
+export function isPendingClaudePoint(text: string, points?: string[]) {
+  const line = text.trim()
+  return line.startsWith(CLAUDE_POINT_PREFIX) &&
+    points?.includes(line.slice(CLAUDE_POINT_PREFIX.length).replace(/\s+\d\d:\d\d \d\d\.\d\d$/, ""))
+}
+
 export function ClaudePointBadge() {
   return <span className="claude-origin" data-claude-point="true" role="img"
     title={CLAUDE_POINT_LABEL} aria-label={CLAUDE_POINT_LABEL} />
@@ -335,7 +343,19 @@ export function renderParsedMarkedRange(
   parsed: ReturnType<typeof parseMarkedNoteContent>,
   startOffset: number,
   endOffset: number,
+  pending?: PendingClaude,
 ) {
+  if (pending && !pending.confirmed_at && (pending.source || pending.points.length)) {
+    let offset = startOffset
+    return parsed.text.slice(startOffset, endOffset).split("\n").map((line, index) => {
+      const from = offset
+      offset += line.length + 1
+      const fresh = (pending.source && from === 0) || isPendingClaudePoint(line, pending.points)
+      return <React.Fragment key={from}>{index > 0 && "\n"}<span className={fresh ? "claude-pending" : undefined}>
+        {renderParsedMarkedRange(parsed, from, from + line.length)}
+      </span></React.Fragment>
+    })
+  }
   const boundaries = new Set([startOffset, endOffset])
   for (const range of [...parsed.doneRanges, ...parsed.addedRanges]) {
     if (range.end > startOffset && range.start < endOffset) {

@@ -90,7 +90,11 @@ export type MeetingDetail = {
 export type LookupUser = { id: string; full_name?: string | null; username?: string | null; email?: string | null }
 
 export function meetingProtocolHref(meetingId: string, pageId?: string | null, date?: string | null) {
-  if (pageId) return `/meetings/pages/${pageId}`
+  if (pageId) {
+    const params = new URLSearchParams({ meeting: meetingId })
+    if (date) params.set("date", date)
+    return `/meetings/pages/${pageId}?${params}`
+  }
   return `/meetings/${meetingId}${date ? `?date=${date}` : ""}`
 }
 

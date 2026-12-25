@@ -1,5 +1,7 @@
 "use client"
 
+import { MeetingNoteForm } from "@/components/meeting-notes/meeting-note-form"
+
 import * as React from "react"
 import Link from "next/link"
 import { ArrowUpRight, CircleX, Link2, Pencil, Trash2 } from "lucide-react"
@@ -91,6 +93,8 @@ export default function MeetingRecordingsPage() {
     <Card><CardHeader className="flex flex-row items-center justify-between"><CardTitle>Historiku i regjistrimeve</CardTitle><Button variant="outline" disabled={loading} onClick={() => void load()}>Rifresko</Button></CardHeader>
       <CardContent className="space-y-4">
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        <MeetingNoteForm targets={rows.flatMap(row => row.meeting_id && row.occurrence_date
+          ? [{ meeting_id: row.meeting_id, title: row.meeting_title || row.title, date: row.occurrence_date }] : [])} />
         <div className="overflow-x-auto rounded-md border"><table aria-label="Historiku i regjistrimeve" className="w-full border-collapse text-left text-sm [&_th]:border-r [&_th]:px-3 [&_th]:py-3 [&_th:last-child]:border-r-0 [&_td]:border-r [&_td]:px-3 [&_td]:py-2 [&_td:last-child]:border-r-0"><thead className="bg-muted/70"><tr className="border-b"><th scope="col" className="w-14 text-center">Nr.</th><th scope="col">Titulli / projekti</th><th scope="col">Takimi / seanca</th><th scope="col">Klienti / faqja e shënimeve</th><th scope="col">Data / autori</th><th scope="col">Kohëzgjatja</th><th scope="col">Madhësia</th><th scope="col">Statusi</th><th scope="col">Veprimet</th></tr></thead>
           <tbody>{rows.map((row, index) => <tr key={row.id} className="border-b align-top last:border-b-0 even:bg-muted/20 hover:bg-muted/40">
             <td className="text-center tabular-nums text-muted-foreground">{offset + index + 1}</td>

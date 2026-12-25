@@ -3,15 +3,18 @@
 import * as React from "react"
 import { toast } from "sonner"
 import { useAuth } from "@/lib/auth"
+import { onSourceNoteSaved, notifySourceNoteSaved } from "@/lib/source-note-saved"
 import { ClaudeSourceBadge } from "@/components/claude-source-badge"
-import { getPlainMarkedText, parseMarkedNoteContent, renderMarkedNoteContent, renderParsedMarkedRange, taskTitleWithoutComments, toggleMarkedTextSelection, withTaskTitleComments, type TextMarkRange } from "@/lib/note-markup"
+import { CLAUDE_POINT_PREFIX, getPlainMarkedText, parseMarkedNoteContent, renderMarkedNoteContent, renderParsedMarkedRange, toggleMarkedTextSelection, withTaskTitleComments, type TextMarkRange } from "@/lib/note-markup"
 import type { Task } from "@/lib/types"
 import { TableCell } from "@/components/ui/table"
 import { EmailTaskMarker } from "@/components/note-email-preview"
+import { isPendingClaudePoint, type PendingClaude } from "@/lib/note-markup"
 
 type SavedTitle = { task?: Task; noteId?: string; content: string }
 
 type Props = {
+  pending?: PendingClaude
   title: string
   task?: Task
   className?: string
@@ -37,18 +40,48 @@ function getTextSelection(element: HTMLElement | null) {
   return { start, end: start + range.toString().length }
 }
 
-export function DailyTaskTitleCell({ title, task, className, financeCell, allowTaskEdit, projectTitle, prefix, editAction, actions, children, onSaved }: Props) {
+export function DailyTaskTitleCell({ title, task, className, financeCell, allowTaskEdit, projectTitle, prefix, editAction, actions, children, onSaved, pending }: Props) {
   const { apiFetch, user } = useAuth()
   const textRef = React.useRef<HTMLSpanElement>(null)
   const shortcutSelection = React.useRef<{ taskId: string; text: string; start: number; range: TextMarkRange } | null>(null)
   const savedTaskTitle = React.useRef<{ taskId: string; previousTitle: string; title: string } | null>(null)
-  const [expanded, setExpanded] = React.useState(false)
+  const noteId = task?.plan_note_origin_id || task?.ga_note_origin_id
+  const notePath = noteId ? `/${task?.plan_note_origin_id ? "plan-notes" : "ga-notes"}/${noteId}` : null
+  const identity = notePath ?? task?.id ?? title
+  const [toggle, setToggle] = React.useState<{ id: string; open: boolean } | null>(null)
+  const expanded = toggle?.id === identity ? toggle.open : Boolean(notePath || title.includes(CLAUDE_POINT_PREFIX))
   const [saving, setSaving] = React.useState(false)
   const [selection, setSelection] = React.useState<{ content: string; range: NonNullable<ReturnType<typeof getTextSelection>> } | null>(null)
-  const [saved, setSaved] = React.useState<{ title: string; content: string } | null>(null)
-  const currentSaved = saved?.title === title ? saved : null
+  const [saved, setSaved] = React.useState<{ id: string; title: string; content: string } | null>(null)
+  const currentSaved = saved?.id === identity && (notePath || saved.title === title) ? saved : null
   const shown = currentSaved?.content ?? title
-  const noteId = task?.ga_note_origin_id || task?.plan_note_origin_id
+  const fetchRef = React.useRef(apiFetch)
+  React.useEffect(() => { fetchRef.current = apiFetch }, [apiFetch])
+  // The report title can be shortened or out of date. Read the same source as Edit Note.
+  React.useEffect(() => {
+    if (!notePath) return
+    const controller = new AbortController()
+    const unsubscribe = onSourceNoteSaved(notePath, content => {
+      // A GET started before Save must never replace the PATCH response.
+      controller.abort()
+      shortcutSelection.current = null
+      setSelection(null)
+      setSaved({ id: identity, title, content })
+      if (!expanded) setToggle({ id: identity, open: true })
+    })
+    if (!expanded) return unsubscribe
+    void fetchRef.current(notePath, { cache: "no-store", signal: controller.signal })
+      .then(async response => response?.ok ? response.json() : null)
+      .then(note => {
+        if (controller.signal.aborted || typeof note?.content !== "string") return
+        setSaved({ id: identity, title, content: note.content })
+      })
+      .catch(() => { /* Keep the report text if the source is unavailable. */ })
+    return () => {
+      unsubscribe()
+      controller.abort()
+    }
+  }, [expanded, notePath, identity, title, task?.updated_at])
   const sourceParsed = parseMarkedNoteContent(shown)
   const { parsed, insertion } = withTaskTitleComments(sourceParsed, noteId ? task?.title : undefined)
   const firstLine = parsed.text.match(/^[^\S\n]*\S[^\n]*/m)
@@ -56,15 +89,14 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
   const previewStart = firstLine ? (firstLine.index ?? 0) + firstLine[0].indexOf(preview) : 0
   const start = expanded ? 0 : previewStart
   const end = expanded ? parsed.text.length : previewStart + preview.length
-  const visibleLines = new Set(parsed.text.slice(start, end).split("\n").map(line => line.trim()))
+  const visibleLines = new Set(parsed.text.split("\n").map(line => line.trim()))
   const claudeAdditions = new Map<string, string>()
-  for (const line of [shown, task?.title ?? ""].join("\n").split(/\r?\n/)) {
+  for (const line of expanded ? (task?.title ?? "").split(/\r?\n/) : []) {
     const text = getPlainMarkedText(line).trim()
-    if (text.startsWith("Shtuar nga Claude · ") && !visibleLines.has(text)) {
+    if (text.startsWith(CLAUDE_POINT_PREFIX) && !visibleLines.has(text)) {
       claudeAdditions.set(text, line)
     }
   }
-  const notePath = noteId ? `/${task?.ga_note_origin_id ? "ga-notes" : "plan-notes"}/${noteId}` : null
   const canExpand = preview !== parsed.text || Boolean(notePath)
   const canStrike = Boolean(task && task.is_active !== false && user?.id && (
     allowTaskEdit || task.assigned_to === user.id || task.assignees?.some((entry) => entry.id === user.id)
@@ -97,17 +129,7 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
   function toggleExpanded() {
     shortcutSelection.current = null
     setSelection(null)
-    setExpanded(!expanded)
-    if (!expanded && notePath && !currentSaved && !task?.title.startsWith("PROMPT:")) {
-      void loadNote(notePath).then(({ content }) => {
-        const sourceText = getPlainMarkedText(content).trimStart()
-        const currentText = taskTitleWithoutComments(sourceParsed.text)
-        const noteText = taskTitleWithoutComments(sourceText)
-        if (noteText === currentText || noteText.startsWith(currentText + "\n")) {
-          setSaved((current) => current?.title === title ? current : { title, content })
-        }
-      }).catch(() => {})
-    }
+    setToggle({ id: identity, open: !expanded })
   }
 
   async function strike(range = getTextSelection(textRef.current) ?? (selection?.content === parsed.text ? selection.range : null)) {
@@ -148,7 +170,8 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
       const displayContent = getPlainMarkedText(updatedContent).trim() === sourceParsed.text.trim()
         ? updatedContent
         : toggleMarkedTextSelection(shown, sourceParsed.text, selectedRange)
-      if (displayContent !== null) setSaved({ title, content: displayContent })
+      if (notePath) notifySourceNoteSaved(notePath, updatedContent)
+      else if (displayContent !== null) setSaved({ id: identity, title, content: displayContent })
       const liveSelection = getTextSelection(textRef.current)
       if (liveSelection?.start === range.start && liveSelection.end === range.end) window.getSelection()?.removeAllRanges()
       setSelection(null)
@@ -181,6 +204,7 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
           {projectTitle ? <span>{projectTitle} : </span> : null}
           <span
             ref={textRef}
+            className={notePath ? "normal-case" : undefined}
             tabIndex={canStrike ? 0 : undefined}
             onMouseDown={canStrike ? (event) => event.stopPropagation() : undefined}
             onBlur={() => { shortcutSelection.current = null }}
@@ -204,7 +228,7 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
               void strike(range)
             } : undefined}
           >
-            {renderParsedMarkedRange(parsed, start, end)}
+            {renderParsedMarkedRange(parsed, start, end, pending)}
           </span>
         </span>
         {(editAction || actions || canExpand) && (
@@ -230,7 +254,7 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
         )}
       </div>
       {Array.from(claudeAdditions, ([text, line]) => (
-        <div key={text} className="mt-0.5 whitespace-pre-wrap normal-case">
+        <div key={text} className={`mt-0.5 whitespace-pre-wrap normal-case ${isPendingClaudePoint(text, pending?.points) ? "claude-pending" : ""}`}>
           {renderMarkedNoteContent(line)}
         </div>
       ))}
@@ -247,7 +271,9 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
           {saving ? "Duke ruajtur…" : "Strike / Undo"}
         </button>
       )}
-      {task?.from_claude && !financeCell && (
+      {pending?.source ? (
+        <div className="mt-1 normal-case print:hidden"><ClaudeSourceBadge label="Nga Claude · E re" /></div>
+      ) : task?.from_claude && !financeCell && (
         <div className="mt-1 normal-case">
           <ClaudeSourceBadge read={Boolean(task.ga_note_origin_id)} label={task.ga_note_origin_id ? "Nga Claude · PX Notes" : "Detyrë e re nga Claude"} />
         </div>
