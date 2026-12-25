@@ -12,6 +12,7 @@ import { MarkerCommentsPanel, MarkerCommentsProvider } from "@/components/marker
 import { useAuth } from "@/lib/auth"
 import { BrowserTabTitleProvider } from "@/components/browser-tab-title"
 import { RecorderProvider } from "@/components/meeting-recordings/recorder-provider"
+import { WinterMode } from "@/components/winter-mode"
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter()
@@ -39,6 +40,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               <main className="flex-1 p-4 print:p-0"><MarkerCommentsPanel />{children}</main>
             </div>
             <LazyCommandPalette />
+            <WinterMode />
           </div>
         </MarkerCommentsProvider>
       </WaitingConfirmationGaProvider>
