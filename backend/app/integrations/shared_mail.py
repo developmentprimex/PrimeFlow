@@ -160,7 +160,8 @@ async def check_access(email: str) -> None:
 
 
 async def list_messages(email: str, folder: Folder, *, search: str | None, skip: int, top: int,
-                        unread_only: bool = False) -> dict:
+                        unread_only: bool = False, whole_mailbox: bool = False) -> dict:
+    """List one folder; with search and whole_mailbox, search every folder of the mailbox, as Outlook's "Current mailbox"."""
     params: dict[str, Any] = {"$select": _LIST_FIELDS, "$top": top}
     headers = None
     if search:
@@ -173,7 +174,8 @@ async def list_messages(email: str, folder: Folder, *, search: str | None, skip:
         if unread_only:
             # Graph wants the $orderby property to appear first in $filter.
             params["$filter"] = "receivedDateTime ge 1900-01-01T00:00:00Z and isRead eq false"
-    data = await _request("GET", f"{_mbx(email)}/mailFolders/{FOLDERS[folder]}/messages", params=params, headers=headers)
+    path = f"{_mbx(email)}/messages" if search and whole_mailbox else f"{_mbx(email)}/mailFolders/{FOLDERS[folder]}/messages"
+    data = await _request("GET", path, params=params, headers=headers)
     items = data.get("value", [])
     return {
         "messages": [_summary(i) for i in items],

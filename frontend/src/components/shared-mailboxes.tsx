@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { useAuth } from "@/lib/auth"
+import { SHARED_MAIL_PENDING_EVENT } from "@/lib/shared-mailboxes"
 import { cn } from "@/lib/utils"
 
 type SendMode = "none" | "approval" | "direct"
@@ -29,6 +30,9 @@ type Summary = {
   is_read: boolean
   has_attachments: boolean
   preview: string
+  // Only in a search of all mailboxes: where the email is.
+  mailbox_id?: string
+  mailbox_email?: string
 }
 type FileInfo = { id: string; name: string; content_type: string; size: number }
 type Message = Summary & { cc: Address[]; reply_to: Address[]; body_html: string; body_is_html: boolean; attachments: FileInfo[] }
@@ -36,6 +40,13 @@ type Folder = "inbox" | "sent" | "junk" | "deleted"
 type View = Folder | "approvals"
 type ComposeMode = "new" | "reply" | "reply_all" | "forward"
 type Counts = Record<Folder, { unread: number; total: number }>
+// As Outlook's search: the open folder, the whole mailbox, or every mailbox.
+type SearchScope = "folder" | "mailbox" | "all"
+const SEARCH_SCOPES: { value: SearchScope; label: string }[] = [
+  { value: "folder", label: "Dosja aktuale" },
+  { value: "mailbox", label: "Ky email" },
+  { value: "all", label: "Të gjithë email-at" },
+]
 
 // Folder names and order as in Outlook classic.
 const FOLDERS: { value: Folder; label: string }[] = [
@@ -179,11 +190,14 @@ export function SharedMailboxes() {
   const [unreadOnly, setUnreadOnly] = React.useState(false)
   const [searchInput, setSearchInput] = React.useState("")
   const [search, setSearch] = React.useState("")
+  const [searchScope, setSearchScope] = React.useState<SearchScope>("mailbox")
   const [messages, setMessages] = React.useState<Summary[]>([])
   const [hasMore, setHasMore] = React.useState(false)
   const [listLoading, setListLoading] = React.useState(false)
   const [listError, setListError] = React.useState<string | null>(null)
   const [selectedId, setSelectedId] = React.useState<string | null>(null)
+  // The mailbox of the selected email: another one than the open mailbox in a search of all mailboxes.
+  const [selectedBoxId, setSelectedBoxId] = React.useState<string>("")
   const [message, setMessage] = React.useState<Message | null>(null)
   const [messageLoading, setMessageLoading] = React.useState(false)
   const [reloadKey, setReloadKey] = React.useState(0)
@@ -204,13 +218,18 @@ export function SharedMailboxes() {
   )
 
   const mailbox = mailboxes?.find((m) => m.id === mailboxId) ?? null
+  const messageBoxId = selectedBoxId || mailboxId
+  const messageBox = mailboxes?.find((m) => m.id === messageBoxId) ?? null
   const canWrite = Boolean(mailbox && mailbox.send_mode !== "none")
+  const canAnswer = Boolean(messageBox && messageBox.send_mode !== "none")
+  const searchingAll = Boolean(search) && searchScope === "all"
   const selectedSummary = messages.find((m) => m.id === selectedId) ?? null
 
   const loadMailboxes = React.useCallback(async () => {
     try {
       const data = await readJson<Mailbox[]>(await apiFetch("/shared-mailboxes", { cache: "no-store" }), "Mailbox-at nuk u ngarkuan.")
       setMailboxes(data)
+      window.dispatchEvent(new Event(SHARED_MAIL_PENDING_EVENT))
       // A notification link opens /shared-mailboxes?mailbox=…&view=approvals.
       const params = new URLSearchParams(window.location.search)
       const wanted = params.get("mailbox")
@@ -260,8 +279,19 @@ export function SharedMailboxes() {
     setListError(null)
     const params = new URLSearchParams({ folder, skip: String(skip), top: String(PAGE) })
     if (search) params.set("search", search)
+    if (search && searchScope === "mailbox") params.set("scope", "mailbox")
     if (unreadOnly && !search) params.set("unread_only", "true")
     try {
+      if (search && searchScope === "all") {
+        const data = await readJson<{ messages: Summary[]; failed: string[] }>(
+          await apiFetch(`/shared-mailboxes/search?${new URLSearchParams({ q: search })}`, { cache: "no-store", signal }),
+          "Kërkimi nuk u krye.",
+        )
+        setMessages(data.messages)
+        setHasMore(false)
+        if (data.failed.length) toast.warning(`Nuk u kërkua në: ${data.failed.join(", ")}`)
+        return
+      }
       const data = await readJson<{ messages: Summary[]; has_more: boolean }>(
         await apiFetch(`/shared-mailboxes/${mailboxId}/messages?${params}`, { cache: "no-store", signal }),
         "Email-at nuk u ngarkuan.",
@@ -273,19 +303,30 @@ export function SharedMailboxes() {
     } finally {
       if (!signal?.aborted) setListLoading(false)
     }
-  }, [apiFetch, folder, mailboxId, search, unreadOnly])
+  }, [apiFetch, folder, mailboxId, search, searchScope, unreadOnly])
 
   React.useEffect(() => {
     if (view === "approvals") return
     const controller = new AbortController()
     setMessages([])
     setSelectedId(null)
+    setSelectedBoxId("")
     setMessage(null)
     void loadPage(0, controller.signal)
     return () => controller.abort()
   }, [loadPage, reloadKey, view])
 
+  function select(m: Summary) {
+    setSelectedId(m.id)
+    setSelectedBoxId(m.mailbox_id ?? "")
+  }
+
   function adjustUnread(delta: number) {
+    // A search outside the open folder can hold emails of any folder or mailbox: read the counts again.
+    if (search && searchScope !== "folder") {
+      if (mailboxes) void loadCounts(mailboxes.map((m) => m.id))
+      return
+    }
     setCounts((prev) => {
       const box = prev[mailboxId]
       if (!box) return prev
@@ -294,11 +335,11 @@ export function SharedMailboxes() {
   }
 
   React.useEffect(() => {
-    if (!selectedId || !mailboxId) return
+    if (!selectedId || !messageBoxId) return
     const controller = new AbortController()
     setMessageLoading(true)
     setMessage(null)
-    apiFetch(`/shared-mailboxes/${mailboxId}/messages/${encodeURIComponent(selectedId)}`, { cache: "no-store", signal: controller.signal })
+    apiFetch(`/shared-mailboxes/${messageBoxId}/messages/${encodeURIComponent(selectedId)}`, { cache: "no-store", signal: controller.signal })
       .then((r) => readJson<Message>(r, "Email-i nuk u hap."))
       .then((data) => {
         setMessage(data)
@@ -317,10 +358,11 @@ export function SharedMailboxes() {
     return () => controller.abort()
     // adjustUnread only reads the current mailbox and folder, which already re-run this effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apiFetch, mailboxId, selectedId])
+  }, [apiFetch, messageBoxId, selectedId])
 
   async function setRead(id: string, isRead: boolean) {
-    const response = await apiFetch(`/shared-mailboxes/${mailboxId}/messages/${encodeURIComponent(id)}/read`, {
+    const boxId = messages.find((m) => m.id === id)?.mailbox_id || mailboxId
+    const response = await apiFetch(`/shared-mailboxes/${boxId}/messages/${encodeURIComponent(id)}/read`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ is_read: isRead }),
@@ -338,7 +380,7 @@ export function SharedMailboxes() {
   async function download(file: FileInfo) {
     if (!message) return
     const response = await apiFetch(
-      `/shared-mailboxes/${mailboxId}/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(file.id)}`,
+      `/shared-mailboxes/${messageBoxId}/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(file.id)}`,
     )
     if (!response.ok) {
       toast.error("Bashkëngjitja nuk u shkarkua.")
@@ -382,7 +424,7 @@ export function SharedMailboxes() {
   // Group the list by day, keeping the server's newest-first order.
   const groups: { label: string; items: Summary[] }[] = []
   for (const m of messages) {
-    const label = search ? "Rezultatet" : dateGroup(m.received_at || m.sent_at)
+    const label = search ? (searchingAll ? "Rezultatet në të gjithë email-at" : "Rezultatet") : dateGroup(m.received_at || m.sent_at)
     const last = groups[groups.length - 1]
     if (last?.label === label) last.items.push(m)
     else groups.push({ label, items: [m] })
@@ -395,7 +437,7 @@ export function SharedMailboxes() {
       <div className="flex flex-wrap items-center gap-0.5 border-b bg-[#f5f5f5] px-2 py-1.5 dark:bg-muted/40">
         {canWrite && <RibbonButton primary icon={PenSquare} label="Email i ri" onClick={() => setCompose("new")} />}
         {canWrite && <RibbonDivider />}
-        {canWrite && view !== "approvals" && (
+        {canAnswer && view !== "approvals" && (
           <>
             <RibbonButton icon={Reply} label="Reply" disabled={!message} onClick={() => setCompose("reply")} />
             <RibbonButton icon={ReplyAll} label="Reply All" disabled={!message} onClick={() => setCompose("reply_all")} />
@@ -421,14 +463,28 @@ export function SharedMailboxes() {
               setSearch(searchInput.trim())
             }}
           >
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder={`Kërko te ${FOLDERS.find((f) => f.value === folder)?.label}`}
-                className="h-8 w-64 bg-background pl-8"
-              />
+            <div className="flex h-8 items-center overflow-hidden rounded-md border bg-background focus-within:ring-2 focus-within:ring-[#0f6cbd]/40">
+              <select
+                value={searchScope}
+                onChange={(e) => setSearchScope(e.target.value as SearchScope)}
+                aria-label="Ku të kërkohet"
+                className="h-full cursor-pointer border-r bg-[#f5f5f5] px-2 text-[13px] outline-none dark:bg-muted"
+              >
+                {SEARCH_SCOPES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+              </select>
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder={
+                    searchScope === "all" ? "Kërko në të gjithë email-at"
+                      : searchScope === "mailbox" ? `Kërko në ${mailbox?.email ?? "këtë email"}`
+                        : `Kërko te ${FOLDERS.find((f) => f.value === folder)?.label}`
+                  }
+                  className="h-full w-64 rounded-none border-0 bg-transparent pl-8 shadow-none focus-visible:ring-0"
+                />
+              </div>
             </div>
             {search && (
               <Button type="button" size="icon-sm" variant="ghost" aria-label="Pastro kërkimin" onClick={() => { setSearch(""); setSearchInput("") }}>
@@ -557,17 +613,17 @@ export function SharedMailboxes() {
                       const person = folder === "sent"
                         ? m.to.map((t) => t.name || t.address).join("; ")
                         : m.from.name || m.from.address
-                      const selected = selectedId === m.id
+                      const selected = selectedId === m.id && (m.mailbox_id ?? "") === selectedBoxId
                       return (
                         <div
-                          key={m.id}
+                          key={`${m.mailbox_id ?? ""}${m.id}`}
                           role="button"
                           tabIndex={0}
-                          onClick={() => setSelectedId(m.id)}
+                          onClick={() => select(m)}
                           onKeyDown={(e) => {
                             if (e.key === "Enter" || e.key === " ") {
                               e.preventDefault()
-                              setSelectedId(m.id)
+                              select(m)
                             }
                           }}
                           className={cn(
@@ -601,6 +657,9 @@ export function SharedMailboxes() {
                             </span>
                           </div>
                           <div className="truncate text-xs text-muted-foreground">{m.preview || " "}</div>
+                          {m.mailbox_email && (
+                            <div className="mt-0.5 truncate text-[11px] font-medium text-[#0f6cbd] dark:text-[#479ef5]">{m.mailbox_email}</div>
+                          )}
                         </div>
                       )
                     })}
@@ -637,7 +696,7 @@ export function SharedMailboxes() {
                         {message.cc.length > 0 && <div className="truncate"><span className="text-muted-foreground">Cc </span>{message.cc.map((t) => t.name || t.address).join("; ")}</div>}
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-1.5">
-                        {canWrite && (
+                        {canAnswer && (
                           <div className="flex overflow-hidden rounded border bg-background">
                             {([
                               { mode: "reply", label: "Reply", icon: Reply },
@@ -695,10 +754,10 @@ export function SharedMailboxes() {
         )}
       </div>
 
-      {compose && mailbox && (
+      {compose && mailbox && messageBox && (
         <ComposeDialog
           mode={compose}
-          mailbox={mailbox}
+          mailbox={compose === "new" ? mailbox : messageBox}
           original={compose === "new" ? null : message}
           onClose={() => setCompose(null)}
           onSent={(pending) => {

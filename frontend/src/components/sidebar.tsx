@@ -50,6 +50,7 @@ import {
 import { cn } from "@/lib/utils"
 import { useAuth } from "@/lib/auth"
 import { ONE_H_PRINT_COMPARISON_TITLE } from "@/lib/browser-tab-title"
+import { SHARED_MAIL_PENDING_EVENT } from "@/lib/shared-mailboxes"
 import type { UserRole } from "@/lib/types"
 import { useSidebar } from "./sidebar-context"
 import { useWaitingConfirmationGa } from "./waiting-confirmation-ga-context"
@@ -307,6 +308,24 @@ export function Sidebar({ role }: { role: UserRole }) {
       .catch(() => { if (!cancelled) setGaPersonalAvailable(false) })
     return () => { cancelled = true }
   }, [apiFetch, currentUserId])
+  // Red count of shared-mailbox emails waiting for this user's approval.
+  const [mailPending, setMailPending] = React.useState(0)
+  React.useEffect(() => {
+    if (!currentUserId) return
+    let cancelled = false
+    const load = () => void apiFetch("/shared-mailboxes/pending", { cache: "no-store" })
+      .then(async (response) => (response.ok ? response.json() : null))
+      .then((data) => { if (!cancelled) setMailPending(typeof data?.count === "number" ? data.count : 0) })
+      .catch(() => undefined)
+    load()
+    const timer = window.setInterval(load, 60_000)
+    window.addEventListener(SHARED_MAIL_PENDING_EVENT, load)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+      window.removeEventListener(SHARED_MAIL_PENDING_EVENT, load)
+    }
+  }, [apiFetch, currentUserId])
   const { isOpen, isDesktop, setIsOpen } = useSidebar()
   const { count } = useWaitingConfirmationGa()
   const excelStandardsActive = pathname === "/standards/excel" || pathname.startsWith("/standards/excel/")
@@ -518,6 +537,14 @@ export function Sidebar({ role }: { role: UserRole }) {
           )}
         />
         <span className={cn("min-w-0", item === planComparisonItem ? "leading-tight" : "truncate")}>{displayLabel}</span>
+        {item.href === "/shared-mailboxes" && mailPending > 0 && (
+          <span
+            className="ml-auto shrink-0 rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] leading-none font-semibold text-white"
+            title={`${mailPending} email presin aprovimin tënd`}
+          >
+            {mailPending}
+          </span>
+        )}
       </Link>
     )
   }

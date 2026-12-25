@@ -199,3 +199,17 @@ def test_unread_filter_keeps_date_ordering(graph_calls):
     params = graph_only(calls)[0].url.params
     assert params["$filter"].startswith("receivedDateTime ge") and params["$filter"].endswith("isRead eq false")
     assert params["$orderby"] == "receivedDateTime desc"
+
+
+def test_search_can_cover_the_whole_mailbox(graph_calls):
+    calls, state = graph_calls
+    state["handler"] = lambda r: httpx.Response(200, json={"value": []})
+
+    asyncio.run(graph.list_messages("nlp@primexeu.com", "sent", search="ofertë", skip=0, top=25, whole_mailbox=True))
+    # Without search the folder is always used, even when whole_mailbox is asked.
+    asyncio.run(graph.list_messages("nlp@primexeu.com", "sent", search=None, skip=0, top=25, whole_mailbox=True))
+
+    requests = graph_only(calls)
+    assert requests[0].url.path == "/v1.0/users/nlp@primexeu.com/messages"
+    assert requests[0].headers["ConsistencyLevel"] == "eventual"
+    assert requests[1].url.path.endswith("/mailFolders/sentitems/messages")
