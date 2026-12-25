@@ -189,7 +189,6 @@ class Settings(BaseSettings):
     GMAIL_PX_EU_CLIENT_ID: str | None = None
     GMAIL_PX_EU_CLIENT_SECRET: str | None = None
     GMAIL_PX_EU_REDIRECT_URI: str | None = None
-    HOMEFACE_MAIL_APP_PASSWORD: SecretStr | None = None
     # Microsoft To Do for the GA assistant; off = Microsoft connect asks for the same permissions as before.
     MS_TODO_ENABLED: bool = False
     # Optional: To Do list (id, or a unique name) for reminders created by the GA assistant.

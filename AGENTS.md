@@ -93,7 +93,6 @@ sipas kutisë ku është pranuar emaili:
 | --- | --- |
 | `info@primexeu.com` | EM INFO PX |
 | `it@forestdream.de` | EM IT |
-| `info@homeface.de` | EM HF |
 | `primex.eu@gmail.com` | EM PX EU |
 
 Përdor titullin `PREFIKSI: 08:00 KLIENTI OSE PROJEKTI`, me orën standarde

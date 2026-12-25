@@ -61,20 +61,19 @@ def test_checkpoint_retries_failed_import_and_resumes_from_saved_time(monkeypatc
     db.commit.assert_awaited_once()
 
 
-def test_scheduler_reads_connected_mailboxes_and_configured_homeface(monkeypatch):
+def test_scheduler_reads_connected_mailboxes_only(monkeypatch):
     now = datetime(2026, 12, 3, 7, tzinfo=timezone.utc)
     monkeypatch.setattr(sync, "SessionLocal", MagicMock(return_value=AsyncMock()))
     monkeypatch.setattr(sync, "report_inbox_statuses", AsyncMock(return_value={
         "info-px": {"configured": True, "connected": True},
         "it": {"configured": True, "connected": False},
-        "hf": {"configured": True, "connected": None},
         "px-eu": {"configured": True, "connected": True},
     }))
-    run_mailbox = AsyncMock(side_effect=[RuntimeError("provider error"), None, None])
+    run_mailbox = AsyncMock(side_effect=[RuntimeError("provider error"), None])
     monkeypatch.setattr(sync, "_sync_mailbox", run_mailbox)
 
     asyncio.run(sync.run_mailbox_sync_once(now))
 
     assert [call.args for call in run_mailbox.await_args_list] == [
-        ("info-px", now), ("hf", now), ("px-eu", now),
+        ("info-px", now), ("px-eu", now),
     ]

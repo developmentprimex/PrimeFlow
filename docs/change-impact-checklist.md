@@ -652,7 +652,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 - EM PX EU lexon Inbox-in e Gmail për intervalin e M1 me `gmail.readonly`. Një
   administrator autorizon llogarinë `primex.eu@gmail.com`. Hapja ose rifreskimi
   i tabelës në pikën 5 ruan një PX Note për çdo mesazh të përzgjedhur me prefiksin
-  `EM PX EU:`. INFO PX, IT, HF, PX EU dhe Gmail-i i etiketuar përjashtojnë
+  `EM PX EU:`. INFO PX, IT, PX EU dhe Gmail-i i etiketuar përjashtojnë
   njoftimet e dërguara nga Discord me subjektin “mentioned you in” përpara
   leximit të trupit të email-it. PX Notes, Excel dhe listat e shënimeve në raportet e
   rigjeneruara filtrojnë edhe njoftimet e importuara më herët sipas dërguesit
@@ -681,7 +681,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   shfaqet si interval pa email. Për të dy ofruesit, kontrollo riprovën pas
   ndërprerjes dhe që një gabim i vazhdueshëm të mbetet i dukshëm.
 
-- Sinkronizimi automatik i INFO PX, IT, HOMEFACE dhe PX EU punon në
+- Sinkronizimi automatik i INFO PX, IT dhe PX EU punon në
   prapavijë, edhe kur M1 ose M2 nuk hapen apo gjenerohen. Leximi fillestar
   përfshin 48 orët e fundit. Sinkronizimet pasuese vazhdojnë nga pika e
   ruajtur për secilën kuti dhe riprovojnë kur leximi ose importi dështon.
@@ -690,7 +690,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Tabelat burimore të M1 dhe M2 vazhdojnë të përdorin intervalet e raporteve.
 
 - «Rregullat e emailit» janë në menunë kryesore pranë PX Notes. Kur krijohet
-  një rregull, zgjidhet INFO PX, EM IT, HOMEFACE, PX EU ose «Të gjitha kutitë».
+  një rregull, zgjidhet INFO PX, EM IT, PX EU ose «Të gjitha kutitë».
   Ndryshimi i kutisë bëhet në të njëjtin formular. Rregullat ekzistuese
   të INFO PX ruajnë kutinë e tyre.
   Çdo përdorues i kyçur mund të shohë, provojë, krijojë, editojë dhe ndryshojë
@@ -711,7 +711,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   importin e ri, Excel-in e PX Notes, M1 PIKAT, 1H Reports, 1H SHTYPI Tomorrow
   dhe shënimet në Development M1/M2/M3. Tabela e email-eve në Development M2
   lexon EM IT dhe zbaton rregullat për EM IT ose të gjitha kutitë. Verifiko
-  filtrimin para trupit në Outlook, Gmail dhe Yandex, dhe përjashtimin
+  filtrimin para trupit në Outlook dhe Gmail, dhe përjashtimin
   ekzistues të shënimeve të emailit nga API-ja publike.
   Migrimi `0239_mailbox_email_rules` vjen pas `0238_meeting_note_pages`.
   Kur mungon tabela, lista e rregullave shfaq statusin e migrimit në pritje.
@@ -856,14 +856,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   edhe pas dërgimit, pa shkruar mbi raportin e ruajtur. Tabela e Gmail nuk
   krijon detyra të PrimeFlow.
 
-- Pika 5 e M1 Start of Day lexon inbox-in HOMEFACE (`info@homeface.de`)
-  nga Yandex me IMAP në modalitet leximi. Vendos fjalëkalimin e aplikacionit
-  te sekreti i deploy-it `HOMEFACE_MAIL_APP_PASSWORD`. Mesazhet e intervalit të
-  raportit importohen në PX Notes si `HF_MAIL`, me ID të qëndrueshme nga
-  UIDVALIDITY dhe UID. Kontrollo filtrin Email, PX Notes Excel, pikën 9 të
-  M1, M2 Post-Break, M1 PIKAT, 1H Reports dhe 1H SHTYPI Tomorrow. API-ja
-  publike i përjashton shënimet HOMEFACE. Tabela e inbox-it është në
-  ekranin e M1; pamjet e raporteve që lexojnë PX Notes marrin shënimet.
+- Kutia HOMEFACE në Yandex është çlidhur. M1, M2, rregullat e emailit dhe
+  sinkronizimi në sfond lexojnë vetëm tri kutitë aktive. Kontrollo refuzimin
+  e burimit `hf` në API. PX Notes, detyrat dhe raportet që janë krijuar më
+  herët ruhen. M2 shfaq kopjet ekzistuese të email-eve në arkiv pa kontrolle
+  lidhjeje ose rifreskimi. Rigjenerimi lexon vetëm kutitë aktive.
 
 - Importi lokal Gmail në PX Notes përdor etiketën `PrimeFlow-M1-Test` dhe
   një ID të qëndrueshme për çdo mesazh. Shënimet në pritje shfaqen te pika 9

@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.dialects.postgresql import dialect
 
 from app.api.routers import microsoft_mail as api
-from app.integrations import gmail_mail, homeface_mail
+from app.integrations import gmail_mail
 from app.integrations import microsoft_mail as mail
 from app.models.enums import UserRole
 from app.services import info_px_notes, px_note_email
@@ -96,7 +96,6 @@ def test_mailbox_status_lists_all_sources_without_reading_inboxes(monkeypatch):
     db.get.side_effect = lambda model, token_id: object() if token_id == 1 else None
     app.dependency_overrides[api.get_db] = lambda: db
     monkeypatch.setattr(report_inboxes, "_configured", lambda mailbox: mailbox.token_id in {1, 2})
-    monkeypatch.setattr(report_inboxes.settings, "HOMEFACE_MAIL_APP_PASSWORD", "test-only")
     read = AsyncMock()
     monkeypatch.setattr(api, "read_report_inbox", read)
     client = TestClient(app)
@@ -107,10 +106,10 @@ def test_mailbox_status_lists_all_sources_without_reading_inboxes(monkeypatch):
     assert response.json() == {
         "info-px": {"configured": True, "connected": True},
         "it": {"configured": True, "connected": False},
-        "hf": {"configured": True, "connected": None},
         "px-eu": {"configured": False, "connected": False},
     }
     assert response.headers["cache-control"] == "no-store"
+    assert client.post("/api/microsoft-mail/sync?source=hf&report_date=2026-11-23").status_code == 422
     read.assert_not_awaited()
 
 
@@ -157,14 +156,14 @@ def test_px_note_formats_each_mailbox_and_skips_already_imported_messages(monkey
     ))
     monkeypatch.setattr(info_px_notes, "_draft_note", draft)
     db.execute.return_value = SimpleNamespace(all=lambda: [])
-    mailboxes = [mail.mailbox_for("info-px"), mail.mailbox_for("it"), homeface_mail.MAILBOX, gmail_mail.mailbox_for_px_eu()]
+    mailboxes = [mail.mailbox_for("info-px"), mail.mailbox_for("it"), gmail_mail.mailbox_for_px_eu()]
     for mailbox in mailboxes:
         assert asyncio.run(info_px_notes.save_mailbox_notes(db, [message, message], mailbox))
 
     inserted = [
         call.args[0].compile(dialect=dialect()) for call in db.execute.await_args_list if call.args[0].is_insert
     ]
-    assert len({statement.params["id_m0"] for statement in inserted}) == 4
+    assert len({statement.params["id_m0"] for statement in inserted}) == 3
     for mailbox, statement in zip(mailboxes, inserted):
         assert statement.params["content_m0"] == (
             f"{mailbox.label}: 08:00 PURIS – HOME24\n"
@@ -177,8 +176,8 @@ def test_px_note_formats_each_mailbox_and_skips_already_imported_messages(monkey
 
     db.execute.return_value = SimpleNamespace(all=lambda: [(inserted[0].params["id_m0"], {"subject": "Kërkesë"})])
     assert asyncio.run(info_px_notes.save_mailbox_notes(db, [message], mailboxes[0]))
-    assert db.execute.await_count == 9
-    assert draft.await_count == 4
+    assert db.execute.await_count == 2 * len(mailboxes) + 1
+    assert draft.await_count == len(mailboxes)
 
 
 def test_outlook_destination_is_specific_to_px_notes_and_backfilled_on_sync():

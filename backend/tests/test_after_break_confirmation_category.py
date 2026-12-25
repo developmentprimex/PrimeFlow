@@ -94,6 +94,15 @@ class AfterBreakConfirmationCategoryTests(unittest.TestCase):
         self.assertEqual(sections[1]["title"], "(GA) EMAILS TE REJA?")
         self.assertEqual(section_group_label("after_break", sections[1]["title"]), "AUTO-FILLED FROM PRIMEFLOW")
 
+    def test_m2_saved_inbox_section_preserves_historical_homeface(self) -> None:
+        sections = normalize_after_break_report_sections([{
+            "title": NEW_EMAILS_TITLE,
+            "section_key": NEW_EMAILS_TITLE,
+            "body": "Intervali i email-eve.\n\nEM HF:\n+---+\n| Saved |\n+---+",
+        }])
+        body = next(section["body"] for section in sections if section["section_key"] == NEW_EMAILS_TITLE)
+        self.assertIn("EM HF:\n+---+\n| Saved |\n+---+", body)
+
     def test_m2_email_window_uses_exact_received_timestamp(self) -> None:
         from app.services.after_break_report import load_new_email_mailboxes
 
@@ -113,7 +122,7 @@ class AfterBreakConfirmationCategoryTests(unittest.TestCase):
             mailboxes = asyncio.run(load_new_email_mailboxes(
                 date(2026, 11, 24), datetime.fromisoformat("2026-11-24T09:23:45.123+00:00"),
             ))
-        self.assertEqual(set(mailboxes), {"info-px", "it", "hf", "px-eu"})
+        self.assertEqual(set(mailboxes), {"info-px", "it", "px-eu"})
         for mailbox in mailboxes.values():
             self.assertEqual([item["subject"] for item in mailbox["messages"]], ["At 08:00", "At generation"])
 

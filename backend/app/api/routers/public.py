@@ -10,9 +10,9 @@ from app.models.enums import GaNoteStatus
 from app.schemas.ga_note import GaNotePublicOut
 from app.services.gmail_px_notes import GMAIL_NOTE_ORIGIN
 from app.integrations.gmail_mail import PX_EU_NOTE_ORIGIN
-from app.integrations.homeface_mail import NOTE_ORIGIN as HF_NOTE_ORIGIN
 from app.integrations.microsoft_mail import INFO_PX_NOTE_ORIGIN, IT_NOTE_ORIGIN
 from app.services.knowledge_proposal_notes import KNOWLEDGE_PROPOSAL_NOTE_ORIGIN
+from app.services.px_note_email import HF_NOTE_ORIGIN
 
 
 router = APIRouter()
