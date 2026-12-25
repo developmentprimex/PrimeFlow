@@ -96,8 +96,7 @@ async def login(payload: LoginRequest, response: Response, db: AsyncSession = De
                 code = f"{secrets.randbelow(1_000_000):06d}"
                 challenge.data = factors.factor_cipher().encrypt(code.encode())
                 try:
-                    await GmailService().send_login_code(user.email,
-                                                       f"Your PrimeFlow sign-in code is {code}. It expires in 5 minutes.")
+                    await GmailService().send_login_code(user.email, code)
                 except (ValueError, OSError, smtplib.SMTPException) as exc:
                     raise HTTPException(503, "Could not send the email code. Try again.") from exc
                 await db.commit()

@@ -2530,13 +2530,20 @@ class GmailService:
             "transport": "smtp",
         }
 
-    async def send_login_code(self, account_email: str, body: str) -> None:
+    async def send_login_code(self, account_email: str, code: str) -> None:
         # A login code goes only to the account's own mailbox, including the SMTP sender.
         message = EmailMessage()
         message["From"] = self.sender
         message["To"] = account_email
         message["Subject"] = "PrimeFlow sign-in code"
-        message.set_content(body)
+        message.set_content(f"Your PrimeFlow sign-in code:\n\n{code}\n\nIt expires in 5 minutes.")
+        message.add_alternative(
+            '<div style="font-family:Arial,sans-serif">'
+            '<p>Your PrimeFlow sign-in code</p>'
+            '<p style="margin:12px 0;font-size:36px;line-height:44px;font-weight:bold;letter-spacing:3px">'
+            f'{html.escape(code)}</p><p>It expires in 5 minutes.</p></div>',
+            subtype="html",
+        )
         await self._send_message(message, [account_email])
 
     async def _send_message(self, message: EmailMessage, all_recipients: list[str]) -> None:
