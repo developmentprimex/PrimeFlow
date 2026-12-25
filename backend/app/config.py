@@ -186,6 +186,13 @@ class Settings(BaseSettings):
     MS_MAIL_IT_CLIENT_SECRET: str | None = None
     MS_MAIL_IT_TENANT_ID: str | None = None
     MAILBOX_AUTO_SYNC_ENABLED: bool = True
+    # "PrimeFlow Mail" app: reads and sends from shared mailboxes. Exchange limits it to mailboxes
+    # tagged CustomAttribute1 = PrimeFlow; PrimeFlow decides which user opens which mailbox.
+    SHARED_MAIL_CLIENT_ID: str | None = None
+    SHARED_MAIL_CLIENT_SECRET: SecretStr | None = None
+    SHARED_MAIL_TENANT_ID: str | None = None
+    # Usernames or emails that always manage who opens which shared mailbox; they can add more managers.
+    SHARED_MAIL_OWNERS: str = "admin,laurent.hoxha"
     GMAIL_PX_EU_CLIENT_ID: str | None = None
     GMAIL_PX_EU_CLIENT_SECRET: str | None = None
     GMAIL_PX_EU_REDIRECT_URI: str | None = None

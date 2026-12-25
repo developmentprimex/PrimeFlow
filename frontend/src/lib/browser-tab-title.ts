@@ -5,6 +5,8 @@ const PAGE_TITLES: Record<string, string> = {
   "/common": "Common View",
   "/ga-ka-notes": "PX Notes",
   "/email-rules": "Rregullat e emailit",
+  "/shared-mailboxes": "Email-at e përbashkët",
+  "/shared-mailbox-access": "Qasja në email",
   "/next-week-plan": "PX JAV",
   "/admin-tasks": "Admin Tasks",
   "/waiting-confirmation-ga": "WFC INT",
