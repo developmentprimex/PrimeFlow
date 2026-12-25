@@ -189,6 +189,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   (arsyeja `reply`), nga arkivi i kanalit të stafit dhe nga mesazhet e vetë
   GA-së. Kur ndryshon kapja e botit, kontrollo të tre burimet.
 
+- Grupi privat RLZ i ASISTENTI GA përdor `ga_discord_rlz` me OAuth të GA-së.
+  Kontrollo refuzimin edhe për administratorët e tjerë, lejet e botit në kanalin
+  e konfiguruar, faqëzimin, përgjigjet dhe reagimet nga të dyja llogaritë Discord të GA-së.
+  Kanali përjashtohet nga arkivat e përbashkëta, përmendjet, agjenda dhe raportet.
+
 - Bllokimi i një adrese te shërbimi i përbashkët SMTP zbatohet në To, Cc dhe
   Bcc për 1H Reports, 1H SHTYPI Sot/Nesër, Kontrolli ditor RLZ, Weekly Planning
   Check, raportet M1/M2/M3 dhe PIKAT, End Week BZ dhe PX JAV Kontrolli.

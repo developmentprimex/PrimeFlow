@@ -980,6 +980,23 @@ async def discord_mentions_feed(
     }
 
 
+@router.get("/discord/rlz")
+async def discord_rlz(
+    response: Response,
+    days: int = Query(default=3, ge=3, le=14),
+    before: str | None = Query(default=None, pattern=DISCORD_MESSAGE_ID_PATTERN),
+    limit: int = Query(default=DISCORD_FEED_DEFAULT_LIMIT, ge=1, le=DISCORD_FEED_MAX_LIMIT),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict:
+    from app.services import ga_discord_mentions as mentions, ga_discord_rlz as rlz
+
+    if not is_ga_user(user):
+        raise HTTPException(403, "Vetëm llogaria e GA-së mund të lexojë kanalin RLZ.")
+    response.headers["Cache-Control"] = "private, no-store"
+    return await rlz.list_rlz(days, before, limit, set(await mentions.ga_discord_ids(db)))
+
+
 @router.get("/discord/sent")
 async def discord_sent(
     days: int = Query(default=3, ge=1, le=14),
@@ -999,7 +1016,7 @@ async def discord_sent(
         "since": since.isoformat(),
         "until": now.isoformat(),
         "ga_discord_ids": await mentions.ga_discord_ids(db),
-        "excluded_channels": ["#px-rlz-ditor-javor"],  # GA_DISCORD_POST_CHANNEL_ID is never read
+        "excluded_channels": ["#px-rlz-ditor-javor"],
         "bot_configured": bool(settings.DISCORD_GUILD_ID and settings.GA_DISCORD_MENTIONS_BOT_TOKEN),
         "count": len(items),
         "items": items,

@@ -1,4 +1,4 @@
-"""Private Discord channels PrimeFlow only writes to: their messages are never read or stored."""
+"""Private channels excluded from general Discord collection and storage."""
 from app.config import settings
 
 

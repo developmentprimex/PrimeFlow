@@ -115,7 +115,7 @@ Koha është në `GA_TIMEZONE` (`Europe/Belgrade`).
 | `ga_discord_sent(days=3)` | Mesazhet që i ka shkruar vetë GA, nga të dyja llogaritë Discord (1491822714862698598 dhe Gane NEW 1542857493657550870), në të gjitha kanalet që lexon boti përveç `#px-rlz-ditor-javor`. Kthen autorin, `author_id`, kanalin, kohën, tekstin, linkun, skedarët dhe `replies` (përgjigjet dhe thread-i, me `author_is_ga`). Mesazhet që dërgon boti përmes `ga_discord_reply`/`ga_discord_post` nuk përfshihen. Pas deploy-it, boti i plotëson 72 orët e fundit. |
 | `ga_discord_mention_attachments(id)` | Linket e freskëta të bashkëngjitjeve nga një mesazh i listës, me emër dhe lloj skedari |
 | `ga_discord_attachment_content(id, name)` | Lexon skedarin me emrin e saktë te një përmendje ose mesazh konteksti. Excel/CSV kthejnë `sheets` me `name`, `csv`, `row_count`; DOCX/PDF/TXT kthejnë `text`; PNG/JPG kthejnë imazh MCP. |
-| `ga_discord_post(channel, text)` | Boti GA Mentions dërgon mesazh të ri `GA: <text>` (1–1900 karaktere) në kanalin privat `#px-rlz-ditor-javor`, të lidhur me ID-në `GA_DISCORD_POST_CHANNEL_ID`. `channel` pranon aliaset `RLZ DIT JAV`, `rlz-dit-jav`, `px-rlz-ditor-javor` (`GA_DISCORD_POST_CHANNEL_ALIASES`, pa dallim shkronjash, hapësirash e vizash) ose vetë ID-në; çdo kanal tjetër kthen `Kanali nuk lejohet për ga_discord_post`. Pa @everyone, @here e përmendje rolesh. Kthen `ok`, `id`, `url`, `channel`. Vetëm llogaria GA; në audit ruhen vetëm mesazhet e dërguara. Boti ka vetëm View Channel dhe Send Messages. Kanali është vetëm për shkrim: mesazhet, ndryshimet dhe reagimet e tij nuk lexohen e nuk ruhen (përjashtohet te bot-i GA Mentions, bot-i Assistant/Mira dhe endpoint-et `/api/ga-discord-bot/*`), prandaj nuk shfaqen te `ga_discord_mentions`, feed-i, raportet M1/M2/M3 apo Mira. |
+| `ga_discord_post(channel, text)` | Boti GA Mentions dërgon mesazh të ri `GA: <text>` (1–1900 karaktere) në kanalin privat `#px-rlz-ditor-javor`, të lidhur me ID-në `GA_DISCORD_POST_CHANNEL_ID`. `channel` pranon aliaset `RLZ DIT JAV`, `rlz-dit-jav`, `px-rlz-ditor-javor` (`GA_DISCORD_POST_CHANNEL_ALIASES`, pa dallim shkronjash, hapësirash e vizash) ose vetë ID-në; çdo kanal tjetër kthen `Kanali nuk lejohet për ga_discord_post`. Pa @everyone, @here e përmendje rolesh. Kthen `ok`, `id`, `url`, `channel`. Vetëm llogaria GA; në audit ruhen vetëm mesazhet e dërguara. Shkrimi kërkon View Channel dhe Send Messages. Leximi privat bëhet nga mjeti i veçantë ga_discord_rlz. Arkivat e përbashkëta e përjashtojnë kanalin nga përmendjet, raportet dhe Mira. |
 | `ga_discord_reply(id, text, mention_author=false)` | Boti dërgon `GA: <text>` si reply dhe kthen `id` e `url`. Me `mention_author=true` vendos në fillim përmendjen e autorit të verifikuar dhe lejon njoftim vetëm për atë ID. |
 | `ga_discord_react(id, emoji, remove=false)` | Shton ose heq reagimin e botit për 👍, ✅, 👀 ose ❌. Kthen `id`, `emoji` dhe `removed` |
 | `ga_discord_mark(id, status)` | `seen` / `done` (ose `new`); në Discord s'ndryshon asgjë |
@@ -250,6 +250,13 @@ limiti është 4 MB, për skedarët e tjerë 12 MB.
   `✅ LH`.
 
 ### Lista e Discord-it për Claude Artifact
+
+- Në menynë Discord të GA-së, grupi `#px-rlz-ditor-javor` përdor
+  `ga_discord_rlz({days: 3})`. Pranon 3–14 ditë. Shfaq `items`, përdor
+  `next_before` si `before` për faqen pasuese dhe `url` për hapjen në Discord.
+  `ga_replied` dhe `ga_reacted` tregojnë veçmas aktivitetin e llogarive Discord
+  të GA-së. Leximi kërkon View Channel, Read Message History dhe Message Content
+  për botin ekzistues. API-ja kontrollon identitetin GA për çdo kërkesë.
 
 - Lidhe connector-in ekzistues `https://mcp-flow.primexeu.com/mcp` me OAuth si GA. Në lejet e Artifact-it për këtë kanal zgjidh `ga_discord_mentions_feed` dhe `ga_discord_mention_attachments`. Të dyja mjetet janë vetëm për lexim.
 - Thirr `ga_discord_mentions_feed({})` kur hapet ose rifreskohet lista. Përmendjet direkte nga `#det-nga-stafi-per-ga` vijnë nga më e reja te më e vjetra, përfshirë statusin `done`. API-ja përdor `DISCORD_GA_REPLIES_CHANNEL_ID` për të zbatuar filtrin e kanalit. Përmendjet e roleve dhe përgjigjet hyjnë në listë vetëm kur i njëjti mesazh përmban edhe përmendje direkte.
