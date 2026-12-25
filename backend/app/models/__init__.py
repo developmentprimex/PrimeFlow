@@ -60,6 +60,7 @@ from app.models.mira_bz_followup import MiraBzChecks, MiraBzFollowUp, MiraBzRun
 from app.models.microsoft_token import MicrosoftToken
 from app.models.microsoft_mail_token import MicrosoftMailToken
 from app.models.mailbox_email_rule import MailboxEmailRule
+from app.models.shared_mailbox import SharedMailbox, SharedMailboxManager, SharedMailboxMember, SharedMailboxOutgoing
 from app.models.mailbox_sync_checkpoint import MailboxSyncCheckpoint
 from app.models.notification import Notification
 from app.models.one_h_print_report_snapshot import OneHPrintReportSnapshot
@@ -182,6 +183,10 @@ __all__ = [
     "MicrosoftToken",
     "MicrosoftMailToken",
     "MailboxSyncCheckpoint",
+    "SharedMailbox",
+    "SharedMailboxManager",
+    "SharedMailboxMember",
+    "SharedMailboxOutgoing",
     "Notification",
     "OneHPrintReportSnapshot",
     "OpenTaskPlanningBaseline",

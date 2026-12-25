@@ -28,6 +28,7 @@ import {
   Clock3,
   MailCheck,
   MailX,
+  Inbox,
   Shield,
   PanelLeftClose,
   Gem,
@@ -95,6 +96,7 @@ const primaryItems: NavItem[] = [
     icon: StickyNote,
   },
   { href: "/email-rules", label: "Rregullat e emailit", icon: MailX },
+  { href: "/shared-mailboxes", label: "Email-at e përbashkët", icon: Inbox },
   { href: "/mira", label: "Mira", icon: Brain },
   {
     href: "/next-week-plan",

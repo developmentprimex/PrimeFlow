@@ -66,6 +66,8 @@ async def list_rules(
     statement = select(MailboxEmailRule).order_by(MailboxEmailRule.name, MailboxEmailRule.id)
     if scope == "info-px":
         statement = statement.where(MailboxEmailRule.source == "info-px")
+    else:
+        statement = statement.where(MailboxEmailRule.source.in_((*REPORT_INBOX_SOURCES, "all")))
     try:
         rules = list(await db.scalars(statement))
     except ProgrammingError as exc:
@@ -133,7 +135,7 @@ async def create_rule(
 
 async def _lock_rule(db: AsyncSession, rule_id: UUID, scope: RouterScope) -> MailboxEmailRule:
     rule = await db.get(MailboxEmailRule, rule_id, with_for_update=True)
-    if rule is None or (scope == "info-px" and rule.source != "info-px"):
+    if rule is None or rule.source not in (*REPORT_INBOX_SOURCES, "all") or (scope == "info-px" and rule.source != "info-px"):
         raise HTTPException(404, "Rregulli nuk u gjet.")
     return rule
 

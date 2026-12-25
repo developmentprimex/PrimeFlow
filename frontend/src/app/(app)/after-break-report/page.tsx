@@ -5,7 +5,7 @@ import { ReportProposalForTask, ReportProposalScope } from "@/components/mira/re
 import * as React from "react"
 import { useReportDate } from "@/lib/report-link-date"
 import { ReportTaskSymbolsPanel } from "@/components/report-task-symbols-panel"
-import { AfterBreakReportMailboxes, type MailResult, type ReportMailboxSource } from "@/components/report-mailbox"
+import { AfterBreakReportMailboxes, type AfterBreakMailSnapshot } from "@/components/report-mailbox"
 import { installReportNoteControls, ReportNoteAttachmentDialog, ReportNoteCell, type ReportNoteAttachment, type ReportNoteAttachments } from "@/components/report-note-attachments"
 import { useResolvedReportNotes } from "@/components/report-px-note-actions"
 import { DiscordReportFilesDialog, installDiscordReportPreviewLinks, type DiscordReportFileSource } from "@/components/discord-reply-files"
@@ -55,7 +55,7 @@ type Draft = {
   recipients: Recipients
   sections: Section[]
   unfinished_task_explanations?: TaskExplanation[]
-  generated_snapshot?: { new_email_mailboxes?: Partial<Record<ReportMailboxSource, MailResult>>; reorganization_reasons?: ReorganizationReason[] } | null
+  generated_snapshot?: { new_email_mailboxes?: AfterBreakMailSnapshot; reorganization_reasons?: ReorganizationReason[] } | null
   note_attachments?: ReportNoteAttachments
   note_action_ids?: Record<string, string>
   resolved_note_rows?: string[]

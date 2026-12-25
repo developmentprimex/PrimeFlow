@@ -30,11 +30,9 @@ from app.services.discord_ga_replies import _report_window, m1_report_cutoff
 from app.services.info_px_notes import save_mailbox_notes
 from app.services.report_inboxes import (
     MailSource,
-    OAuthMailSource,
     _cipher as _cipher,
     _configured,
     _derive_key,
-    _mailbox,
     _token_fields,
     read_report_inbox,
     report_inbox_statuses,
@@ -49,7 +47,7 @@ _CALLBACK_PATH = "/api/microsoft-mail/callback"
 _GMAIL_CALLBACK_PATH = "/api/gmail-mail/callback"
 
 
-def _cookie_name(source: OAuthMailSource) -> str:
+def _cookie_name(source: MailSource) -> str:
     return f"primeflow_{source.replace('-', '_')}_oauth"
 
 
@@ -58,8 +56,8 @@ def _verifier(nonce: str) -> str:
 
 
 @router.post("/authorize-url")
-async def authorize(response: Response, source: OAuthMailSource = "info-px", user: User = Depends(require_admin)) -> dict:
-    mailbox = _mailbox(source)
+async def authorize(response: Response, source: MailSource = "info-px", user: User = Depends(require_admin)) -> dict:
+    mailbox = report_mailbox(source)
     is_gmail = source == "px-eu"
     provider = gmail_mail if is_gmail else graph
     redirect_uri = settings.GMAIL_PX_EU_REDIRECT_URI if is_gmail else settings.MS_MAIL_REDIRECT_URI
@@ -111,7 +109,7 @@ async def _finish_authorization(
     except (JWTError, KeyError, ValueError, TypeError):
         raise HTTPException(400, "Invalid mail authorization.") from None
 
-    mailbox = _mailbox(source)
+    mailbox = report_mailbox(source)
     if not _configured(mailbox):
         raise HTTPException(503, "Mailbox is not configured.")
     user = await db.get(User, user_id)

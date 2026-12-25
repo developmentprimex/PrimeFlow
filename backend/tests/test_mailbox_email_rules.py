@@ -196,8 +196,9 @@ def test_signed_in_users_can_preview_create_edit_and_toggle_info_px_rules(monkey
     without_name = {field: value for field, value in RULE.items() if field != "name"}
     moved = client.put(f"{base}/{rule_id}", json={**without_name, "source": "all"}).json()
     assert (moved["source"], moved["name"], moved["creator_initials"]) == ("all", "Alertet rutinë", "AB")
-    created = client.post(base, json={**without_name, "source": "hf"}).json()
-    assert (created["source"], created["name"], created["creator_initials"]) == ("hf", "Raporti automatik", "BK")
+    created = client.post(base, json={**without_name, "source": "px-eu"}).json()
+    assert (created["source"], created["name"], created["creator_initials"]) == ("px-eu", "Raporti automatik", "BK")
+    assert client.post(base, json={**without_name, "source": "hf"}).status_code == 422
 
 
 def test_preview_all_returns_a_separate_result_for_each_mailbox(monkeypatch):
@@ -213,7 +214,7 @@ def test_preview_all_returns_a_separate_result_for_each_mailbox(monkeypatch):
     async def read(db, source, rule, *, limit):
         assert db is not None
         assert rule.matches("Robot <robot@example.com>", "Raporti automatik")
-        if source == "hf":
+        if source == "it":
             return {"connected": False, "messages": []}
         return {"connected": True, "messages": [{
             "subject": source, "sender": "Robot", "received_datetime": "2026-12-07T11:00:00+01:00",
@@ -226,6 +227,6 @@ def test_preview_all_returns_a_separate_result_for_each_mailbox(monkeypatch):
 
     assert response.status_code == 200
     assert [row["source"] for row in response.json()] == list(report_inboxes.REPORT_INBOX_SOURCES)
-    assert response.json()[2] == {"source": "hf", "messages": [], "has_more": False,
+    assert response.json()[1] == {"source": "it", "messages": [], "has_more": False,
                                   "error": "Kutia postare nuk është e lidhur me PrimeFlow."}
-    assert len({call.args[0] for call in preview.await_args_list}) == 4
+    assert len({call.args[0] for call in preview.await_args_list}) == 3

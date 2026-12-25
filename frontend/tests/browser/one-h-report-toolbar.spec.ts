@@ -522,7 +522,6 @@ test("M1 inbox shows the subject and expands only the selected email", async ({ 
   const sources = [
     { source: "info-px", title: "EM INFO PX" },
     { source: "it", title: "EM IT" },
-    { source: "hf", title: "EM HF" },
     { source: "px-eu", title: "EM PX EU" },
   ]
   await page.addInitScript(account => {
@@ -541,6 +540,7 @@ test("M1 inbox shows the subject and expands only the selected email", async ({ 
     } })
     if (url.pathname.endsWith("/microsoft-mail/sync")) {
       const source = url.searchParams.get("source")
+      expect(sources.some(mailbox => mailbox.source === source)).toBe(true)
       expect(url.searchParams.get("m1_draft_id")).toBe("mail-draft")
       return route.fulfill({ json: {
         configured: true, connected: true, messages: [{
@@ -556,6 +556,7 @@ test("M1 inbox shows the subject and expands only the selected email", async ({ 
 
   await page.goto("/morning-report")
   await expect(page.getByText("1. EMAILS TE REJA?", { exact: true })).toBeVisible()
+  await expect(page.getByRole("heading", { name: /Yandex/ })).toHaveCount(0)
   for (const { source, title } of sources) {
     const row = page.getByRole("row").filter({ hasText: `Subject ${source}` })
     await expect(row.getByText(`${title}: 09:08`, { exact: true })).toBeVisible()
@@ -573,6 +574,41 @@ test("M1 inbox shows the subject and expands only the selected email", async ({ 
     await collapse.click()
     await expect(fullEmail).toBeHidden()
   }
+})
+
+test("M2 opens saved HOMEFACE messages without a mailbox connection", async ({ page }) => {
+  const user = { id: "m2-archive-user", full_name: "Report reader", email: "staff@example.test", role: "STAFF", is_active: true }
+  const emailSection = "(GA) EMAILS TE REJA?"
+  const requests: string[] = []
+  await page.addInitScript(account => {
+    localStorage.setItem("primex_access_token", "test-only-browser-token")
+    localStorage.setItem("primex_user", JSON.stringify(account))
+  }, user)
+  await page.route("**/api/**", route => {
+    const url = new URL(route.request().url())
+    if (url.pathname === "/api/auth/me") return route.fulfill({ json: user })
+    if (url.pathname.endsWith("/after-break-report")) return route.fulfill({ json: {
+      id: "m2-archive", status: "SENT", report_date: "2026-11-24", subject: "M2",
+      recipients: { to: [], cc: [], bcc: [] },
+      sections: [{ section_key: emailSection, title: emailSection, body: "Email-et e pranuara." }],
+      generated_snapshot: { new_email_mailboxes: {
+        hf: { configured: true, connected: true, messages: [{
+          id: "old", subject: "Saved subject", sender: "Old sender", received_at: "09:00",
+          body: "Saved message body", original_email_url: "https://mail.yandex.com/#message/123",
+        }] },
+      } },
+    } })
+    if (url.pathname.includes("/microsoft-mail/")) requests.push(url.pathname + url.search)
+    return route.fulfill({ json: [] })
+  })
+
+  await page.goto("/after-break-report")
+  await expect(page.getByRole("heading", { name: "EM HF · Arkiv" })).toBeVisible()
+  await page.getByRole("button", { name: "Hap emailin: Saved subject" }).click()
+  await expect(page.getByText("Saved message body")).toBeVisible()
+  await expect(page.getByRole("button", { name: "Rifresko" })).toHaveCount(0)
+  await expect(page.getByRole("link", { name: "Hap emailin origjinal" })).toHaveCount(0)
+  expect(requests.every(url => url.endsWith("/status"))).toBe(true)
 })
 
 test("M2 filters due dates, colors 08:00 by status and saves task explanations by task ID", async ({ page }) => {

@@ -7,8 +7,6 @@ import base64
 import hmac
 import logging
 from datetime import date, datetime, timedelta, timezone
-from imaplib import IMAP4
-from typing import Literal
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
@@ -17,18 +15,19 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.integrations import gmail_mail, homeface_mail, microsoft_mail as graph
+from app.integrations import gmail_mail, microsoft_mail as graph
 from app.models.mailbox_email_rule import MailboxEmailRule
 from app.models.microsoft_mail_token import MicrosoftMailToken
 from app.schemas.mailbox_email_rule import MailboxEmailConditions, MailSource as MailSource
 from app.services.primeflow_report import report_timezone
 
-OAuthMailSource = Literal["info-px", "it", "px-eu"]
-REPORT_INBOX_SOURCES: tuple[MailSource, ...] = ("info-px", "it", "hf", "px-eu")
+REPORT_INBOX_SOURCES: tuple[MailSource, ...] = ("info-px", "it", "px-eu")
 logger = logging.getLogger(__name__)
 
 
-def _mailbox(source: OAuthMailSource) -> graph.Mailbox:
+def report_mailbox(source: MailSource) -> graph.Mailbox:
+    if source not in REPORT_INBOX_SOURCES:
+        raise ValueError("Unsupported report mailbox")
     return gmail_mail.mailbox_for_px_eu() if source == "px-eu" else graph.mailbox_for(source)
 
 
@@ -79,25 +78,12 @@ async def _access_token(db: AsyncSession, client: httpx.AsyncClient, row: Micros
     return _cipher(mailbox).decrypt(access_token.encode()).decode()
 
 
-def report_mailbox(source: MailSource) -> graph.Mailbox:
-    return homeface_mail.MAILBOX if source == "hf" else _mailbox(source)
-
-
-def _inbox_configured(source: MailSource, mailbox: graph.Mailbox) -> bool:
-    return bool(settings.HOMEFACE_MAIL_APP_PASSWORD) if source == "hf" else _configured(mailbox)
-
-
-async def report_inbox_statuses(db: AsyncSession) -> dict[MailSource, dict[str, bool | None]]:
+async def report_inbox_statuses(db: AsyncSession) -> dict[MailSource, dict[str, bool]]:
     statuses = {}
     for source in REPORT_INBOX_SOURCES:
         mailbox = report_mailbox(source)
-        configured = _inbox_configured(source, mailbox)
-        if not configured:
-            connected = False
-        elif source == "hf":
-            connected = None  # A configured app password is verified when IMAP is read.
-        else:
-            connected = await db.get(MicrosoftMailToken, mailbox.token_id) is not None
+        configured = _configured(mailbox)
+        connected = configured and await db.get(MicrosoftMailToken, mailbox.token_id) is not None
         statuses[source] = {"configured": configured, "connected": connected}
     return statuses
 
@@ -119,10 +105,9 @@ async def read_report_inbox(
     preview_rule: MailboxEmailConditions | None = None,
     preview_limit: int = 26,
 ) -> dict:
-    app_password = settings.HOMEFACE_MAIL_APP_PASSWORD
     mailbox = report_mailbox(source)
     provider = gmail_mail if source == "px-eu" else graph
-    configured = _inbox_configured(source, mailbox)
+    configured = _configured(mailbox)
     payload = {"configured": configured, "connected": False, "messages": []}
     if not configured:
         return payload
@@ -141,29 +126,19 @@ async def read_report_inbox(
                     return not any(rule.matches(sender, subject) for rule in rules)
 
                 read_options["include_message"] = include_message
-        if source == "hf":
-            assert app_password is not None
-            args = (app_password.get_secret_value(), report_day, tz)
-            try:
-                payload["messages"] = await asyncio.to_thread(homeface_mail.read_inbox, *args, **read_options)
-            except (IMAP4.abort, ConnectionError, TimeoutError):
-                await asyncio.sleep(0.25)
-                payload["messages"] = await asyncio.to_thread(homeface_mail.read_inbox, *args, **read_options)
-            payload["connected"] = True
-        else:
-            row = await db.get(MicrosoftMailToken, mailbox.token_id)
-            if row is None:
-                return payload
-            payload["connected"] = True
-            async with httpx.AsyncClient(timeout=12) as client:
-                access_token = await _access_token(db, client, row, mailbox)
-                if source in ("info-px", "it") and preview_rule is not None and window is not None:
-                    payload["messages"] = await graph.preview_inbox(
-                        client, access_token, tz, window=window, matches=preview_rule.matches, limit=preview_limit,
-                    )
-                else:
-                    payload["messages"] = await provider.read_inbox(client, access_token, report_day, tz, **read_options)
-    except (SQLAlchemyError, httpx.HTTPError, IMAP4.error, InvalidToken, KeyError, OSError, ValueError) as exc:
+        row = await db.get(MicrosoftMailToken, mailbox.token_id)
+        if row is None:
+            return payload
+        payload["connected"] = True
+        async with httpx.AsyncClient(timeout=12) as client:
+            access_token = await _access_token(db, client, row, mailbox)
+            if source in ("info-px", "it") and preview_rule is not None and window is not None:
+                payload["messages"] = await graph.preview_inbox(
+                    client, access_token, tz, window=window, matches=preview_rule.matches, limit=preview_limit,
+                )
+            else:
+                payload["messages"] = await provider.read_inbox(client, access_token, report_day, tz, **read_options)
+    except (SQLAlchemyError, httpx.HTTPError, InvalidToken, KeyError, OSError, ValueError) as exc:
         status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
         logger.warning("Report inbox read failed: source=%s error=%s http_status=%s", source, type(exc).__name__, status)
         await db.rollback()

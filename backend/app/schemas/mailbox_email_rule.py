@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
-MailSource = Literal["info-px", "it", "hf", "px-eu"]
+MailSource = Literal["info-px", "it", "px-eu"]
 MailboxRuleSource = Literal[MailSource, "all"]
 MailboxRuleName = Annotated[str, Field(min_length=1, max_length=120, pattern=r"^[^\x00]+$")]
 

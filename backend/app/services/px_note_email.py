@@ -7,10 +7,11 @@ from urllib.parse import urlsplit
 
 
 PX_EU_NOTE_ORIGIN = "PX_EU_MAIL"
+HF_NOTE_ORIGIN = "HF_MAIL"
 _PREFIXES = {
     "INFO_PX_MAIL": "EM INFO PX",
     "IT_MAIL": "EM IT",
-    "HF_MAIL": "EM HF",
+    HF_NOTE_ORIGIN: "EM HF",
     PX_EU_NOTE_ORIGIN: "EM PX EU",
     "GMAIL": "EM GMAIL",
 }
@@ -166,7 +167,8 @@ def internet_message_id(value: str | None) -> str | None:
 
 
 def email_preview(note, *, include_outlook: bool = False) -> dict[str, str] | None:
-    prefix = _PREFIXES.get(getattr(note, "knowledge_type", None))
+    origin = getattr(note, "knowledge_type", None)
+    prefix = _PREFIXES.get(origin)
     if not prefix:
         return None
     content = (note.content or "").lstrip()
@@ -182,9 +184,9 @@ def email_preview(note, *, include_outlook: bool = False) -> dict[str, str] | No
     note_url = manual_original_email_url(summary)
     if note_url:
         summary = summary.rpartition("\n")[0].strip()
-    source_url = original_email_url(metadata.get("original_email_url")) or note_url
+    source_url = None if origin == HF_NOTE_ORIGIN else original_email_url(metadata.get("original_email_url")) or note_url
     outlook = {}
-    if include_outlook and (message_id := internet_message_id(metadata.get("internet_message_id"))):
+    if origin != HF_NOTE_ORIGIN and include_outlook and (message_id := internet_message_id(metadata.get("internet_message_id"))):
         if mailbox := metadata.get("mailbox"):
             outlook = {"internet_message_id": message_id, "mailbox": mailbox}
     return {

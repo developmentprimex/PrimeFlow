@@ -19,7 +19,6 @@ const endpoint = "/microsoft-mail/rules/mailboxes"
 const mailboxes = {
   "info-px": "INFO PX · info@primexeu.com",
   it: "EM IT · it@forestdream.de",
-  hf: "HOMEFACE · info@homeface.de",
   "px-eu": "PX EU · primex.eu@gmail.com",
   all: "Të gjitha kutitë",
 }

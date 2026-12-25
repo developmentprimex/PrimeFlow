@@ -23,16 +23,16 @@ const mailboxes = {
   "info-px": { label: "INFO PX", provider: "Outlook" },
   it: { label: "EM IT", provider: "Outlook" },
   "px-eu": { label: "EM PX EU", provider: "Gmail" },
-  hf: { label: "EM HF", provider: "Yandex" },
 }
 
 export type ReportMailboxSource = keyof typeof mailboxes
+export type AfterBreakMailSnapshot = Partial<Record<ReportMailboxSource | "hf", MailResult>>
 type MailboxStatuses = Record<ReportMailboxSource, { configured: boolean; connected: boolean | null }>
-const reportMailboxSources: ReportMailboxSource[] = ["info-px", "it", "hf", "px-eu"]
+const reportMailboxSources: ReportMailboxSource[] = ["info-px", "it", "px-eu"]
 
 export function AfterBreakReportMailboxes({ summary, snapshot }: {
   summary: string
-  snapshot?: Partial<Record<ReportMailboxSource, MailResult>>
+  snapshot?: AfterBreakMailSnapshot
 }) {
   const { apiFetch } = useAuth()
   const [statuses, setStatuses] = React.useState<MailboxStatuses | null>(null)
@@ -68,6 +68,7 @@ export function AfterBreakReportMailboxes({ summary, snapshot }: {
         }
         return <ReportMailboxTable key={source} source={source} result={result} connectionStatus={label} emptyMessage="Asnjë email në këtë interval." />
       })}
+      {snapshot?.hf?.messages.length ? <ReportMailboxTable source="hf" result={snapshot.hf} /> : null}
     </>
   )
 }
@@ -133,12 +134,12 @@ export function ReportMailbox({ reportDate, source, draftId }: {
   return (
     <ReportMailboxTable source={source} result={result} reportDate={reportDate} actions={
         <div className="flex gap-2">
-          {(result.connected || source === "hf") && (
+          {result.connected && (
             <Button variant="outline" size="sm" disabled={loading} onClick={() => setReload(value => value + 1)}>
               <RefreshCw className={loading ? "animate-spin" : ""} /> Rifresko
             </Button>
           )}
-          {source !== "hf" && user?.role === "ADMIN" && (!result.connected || result.error) && (
+          {user?.role === "ADMIN" && (!result.connected || result.error) && (
             <Button variant="outline" size="sm" disabled={connecting} onClick={() => void connect()}>
               {result.connected ? "Lidhe përsëri" : `Lidh ${provider}`}
             </Button>
@@ -149,14 +150,14 @@ export function ReportMailbox({ reportDate, source, draftId }: {
 }
 
 function ReportMailboxTable({ source, result, actions, connectionStatus, reportDate, emptyMessage = "Asnjë email në këtë interval." }: {
-  source: ReportMailboxSource
+  source: ReportMailboxSource | "hf"
   result?: MailResult
   actions?: React.ReactNode
   connectionStatus?: string
   reportDate?: string
   emptyMessage?: string
 }) {
-  const { label, provider } = mailboxes[source]
+  const { label, provider } = source === "hf" ? { label: "EM HF", provider: "Arkiv" } : mailboxes[source]
   const titlePrefix = source === "info-px" ? "EM INFO PX" : label
   const [expandedMessageId, setExpandedMessageId] = React.useState<string | null>(null)
 
@@ -221,7 +222,7 @@ function ReportMailboxTable({ source, result, actions, connectionStatus, reportD
                     {expanded && (
                       <tr className="border-t bg-slate-50">
                         <td colSpan={4} className="p-2">
-                          <OriginalEmailLink sourceUrl={mail.original_email_url} />
+                          {source !== "hf" && <OriginalEmailLink sourceUrl={mail.original_email_url} />}
                           <div className="max-h-[min(45vh,24rem)] overflow-y-auto overscroll-contain rounded border bg-background p-3 whitespace-pre-wrap [overflow-wrap:anywhere]" tabIndex={0} aria-label="Emaili i plotë">
                             {mail.body || "Ky email nuk ka tekst."}
                           </div>

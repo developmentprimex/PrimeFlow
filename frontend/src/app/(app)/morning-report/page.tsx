@@ -831,7 +831,6 @@ export default function MorningReportPage() {
                       <React.Fragment key={draft.generated_snapshot?.ga_replies_generated_at ?? draft.id}>
                         <ReportMailbox source="info-px" reportDate={draft.report_date} draftId={draft.id} />
                         <ReportMailbox source="it" reportDate={draft.report_date} draftId={draft.id} />
-                        <ReportMailbox source="hf" reportDate={draft.report_date} draftId={draft.id} />
                         <ReportMailbox source="px-eu" reportDate={draft.report_date} draftId={draft.id} />
                       </React.Fragment>
                     )}

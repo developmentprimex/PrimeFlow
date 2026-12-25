@@ -59,7 +59,7 @@ async def run_mailbox_sync_once(now: datetime | None = None) -> None:
         statuses = await report_inbox_statuses(db)
 
     for source, status in statuses.items():
-        if not status["configured"] or status["connected"] is False:
+        if not status["connected"]:
             continue
         try:
             async with asyncio.timeout(120):

@@ -8,7 +8,7 @@ function Get-MessageTarget([string]$Value) {
 
     $mailbox = [Uri]::UnescapeDataString($parts.Groups[1].Value).ToLowerInvariant()
     $messageId = [Uri]::UnescapeDataString($parts.Groups[2].Value)
-    $mailboxes = @('info@primexeu.com', 'it@forestdream.de', 'info@homeface.de', 'primex.eu@gmail.com')
+    $mailboxes = @('info@primexeu.com', 'it@forestdream.de', 'primex.eu@gmail.com')
     if ($mailbox -notin $mailboxes -or $messageId.Length -gt 998 -or
         $messageId -cnotmatch '\A<[!-;=?-~]+@[!-;=?-~]+>\z') {
         throw 'Lidhja PrimeFlow nuk është e vlefshme.'

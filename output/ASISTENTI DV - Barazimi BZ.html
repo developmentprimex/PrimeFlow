@@ -532,7 +532,7 @@ function watchSent(list){if(!MCP||!MCP.watchTool)return;if(unSent)try{unSent()}c
  unSent=()=>us.forEach(u=>{try{u()}catch(x){}})}
 function startSent(){const L=[[sentArgs(),MODE==='fwd'?'ime':'info@']];watchSent(L)}
 function pxFind(k){if(!LASTR)return null;const S=LASTR.sections||{};for(const sk of Object.keys(S))for(const i of (S[sk]||[]))if(i&&typeof i==='object'&&key(i)===k)return i;return null}
-function pxPrefix(t){return 'EM INFO PX';t=String(t||'').toLowerCase();if(t.includes('it@forestdream.de'))return 'EM IT';if(t.includes('info@primexeu.com'))return 'EM INFO PX';if(t.includes('info@homeface.de'))return 'EM HF';if(t.includes('primex.eu@gmail.com'))return 'EM PX EU';return 'EM GA'}
+function pxPrefix(t){return 'EM INFO PX';t=String(t||'').toLowerCase();if(t.includes('it@forestdream.de'))return 'EM IT';if(t.includes('info@primexeu.com'))return 'EM INFO PX';if(t.includes('primex.eu@gmail.com'))return 'EM PX EU';return 'EM GA'}
 function pxContent(k){const it=ITEMS[k]||{};const r=pxFind(k)||{};const all=[it.meta,it.search,r.meta,r.search,r.from].join(' ');
  const tm=itemTime(r)||Date.parse(it.received||'')||0;const d=tm?new Date(tm):new Date();const hhmm=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
  const head=String(r.project||it.title||'').replace(/^[^\p{L}\p{N}]+/u,'').toUpperCase().slice(0,80);
