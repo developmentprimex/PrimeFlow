@@ -76,10 +76,14 @@ async def login(payload: LoginRequest, response: Response, db: AsyncSession = De
     if settings.AUTH_MFA_MODE != "off":
         factor = await db.get(AuthFactor, user.id, with_for_update=True)
         if factors.mfa_required(user, factor):
+            if factor is None and settings.AUTH_EMAIL_CODE_ALL:
+                from sqlalchemy.dialects.postgresql import insert
+                await db.execute(insert(AuthFactor).values(user_id=user.id).on_conflict_do_nothing(index_elements=["user_id"]))
+                factor = await db.get(AuthFactor, user.id, with_for_update=True)
             if factor is None:
                 raise HTTPException(403, "Contact your administrator for an authenticator setup code")
             factors.check_factor_lock(factor)
-            if user.email.casefold() == settings.AUTH_EMAIL_CODE_ACCOUNT.strip().casefold():
+            if factors.email_code_enabled(user):
                 from app.services.primeflow_report import GmailService
 
                 pending = await db.scalar(select(AuthChallenge).where(
@@ -92,7 +96,7 @@ async def login(payload: LoginRequest, response: Response, db: AsyncSession = De
                 code = f"{secrets.randbelow(1_000_000):06d}"
                 challenge.data = factors.factor_cipher().encrypt(code.encode())
                 try:
-                    await GmailService().send_verified("PrimeFlow sign-in code", [user.email],
+                    await GmailService().send_login_code(user.email,
                                                        f"Your PrimeFlow sign-in code is {code}. It expires in 5 minutes.")
                 except (ValueError, OSError, smtplib.SMTPException) as exc:
                     raise HTTPException(503, "Could not send the email code. Try again.") from exc
@@ -153,7 +157,7 @@ async def verify_totp(payload: TotpRequest, response: Response, db: AsyncSession
             await factors.reject_factor(db, factor, "Invalid email code")
         factors.clear_factor_lock(factor)
         await db.delete(challenge)
-        return await _start_session(db, response, user, "email")
+        return await _start_session(db, response, user, "email", offer_passkey=is_ga_user(user) and factor.passkey_id is None)
     enrolling = challenge.purpose == "setup-totp"
     encrypted = challenge.data if enrolling else factor.totp_secret
     if not encrypted or (enrolling and (factor.totp_secret or not factor.setup_expires_at or factor.setup_expires_at <= factors.now())):
@@ -171,23 +175,23 @@ async def verify_totp(payload: TotpRequest, response: Response, db: AsyncSession
     return await _start_session(db, response, user, "totp", offer_passkey=is_ga_user(user) and factor.passkey_id is None)
 
 
-async def _recent_totp_session(credentials, user: User, db: AsyncSession) -> None:
+async def _recent_mfa_session(credentials, user: User, db: AsyncSession) -> None:
     try:
         claims = decode_token(credentials.credentials)
         require_token_type(claims, ACCESS_TOKEN_TYPE)
         session_id = claims["sid"]
     except (AttributeError, KeyError, ValueError):
-        raise HTTPException(403, "Sign in with an authenticator code first") from None
+        raise HTTPException(403, "Sign in with a verification code first") from None
     session = await db.scalar(select(RefreshToken).where(RefreshToken.jti == session_id, RefreshToken.user_id == user.id))
-    if (settings.AUTH_MFA_MODE == "off" or not is_ga_user(user) or claims.get("amr") != "totp" or session is None
+    if (settings.AUTH_MFA_MODE == "off" or not is_ga_user(user) or claims.get("amr") not in {"totp", "email"} or session is None
             or session.revoked_at is not None or session.created_at < factors.now() - timedelta(minutes=10)):
-        raise HTTPException(403, "Sign in with an authenticator code first")
+        raise HTTPException(403, "Sign in with a verification code first")
 
 
 @router.post("/passkey/register-options")
 async def passkey_register_options(response: Response, user: User = Depends(get_current_user),
                                    credentials=Depends(http_bearer), db: AsyncSession = Depends(get_db)) -> dict:
-    await _recent_totp_session(credentials, user, db)
+    await _recent_mfa_session(credentials, user, db)
     factor = await db.get(AuthFactor, user.id, with_for_update=True)
     if factor is None or factor.passkey_id is not None:
         raise HTTPException(409, "Passkey already configured or enrollment unavailable")
@@ -206,7 +210,7 @@ async def passkey_register_options(response: Response, user: User = Depends(get_
 @router.post("/passkey/register", status_code=204, response_model=None)
 async def passkey_register(payload: PasskeyFinishRequest, user: User = Depends(get_current_user),
                            credentials=Depends(http_bearer), db: AsyncSession = Depends(get_db)) -> Response:
-    await _recent_totp_session(credentials, user, db)
+    await _recent_mfa_session(credentials, user, db)
     challenge, factor, owner = await factors.load_challenge(db, payload.challenge_id, "passkey-register")
     if owner.id != user.id or factor.passkey_id is not None:
         raise HTTPException(403, "Passkey enrollment unavailable")
@@ -305,7 +309,7 @@ async def refresh(
         access_token = create_access_token(user_id=user.id, role=user.role.value, department_id=user.department_id,
                                            session_id=jti, authentication_method=method, session_expires_at=token_row.expires_at)
         return TokenResponse(access_token=access_token)
-    if settings.AUTH_MFA_MODE != "off" and factors.mfa_required(user, await db.get(AuthFactor, user.id)):
+    if settings.AUTH_MFA_MODE != "off" and factors.legacy_session_requires_mfa(user, await db.get(AuthFactor, user.id)):
         raise HTTPException(401, "Sign in with two-factor authentication")
 
     # The refresh token is deliberately not rotated here. Rotation logged users
@@ -317,7 +321,8 @@ async def refresh(
     # than half the lifetime remains a fresh token is issued alongside it. The
     # old one is left to expire on its own, which keeps a second tab or a
     # dropped response from ending the session.
-    if token_row.expires_at - now < timedelta(days=settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS / 2):
+    keep_original_expiry = settings.AUTH_EMAIL_CODE_ALL and factors.mfa_required(user, None)
+    if not keep_original_expiry and token_row.expires_at - now < timedelta(days=settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS / 2):
         new_jti = uuid.uuid4().hex
         new_refresh_token, new_expires_at = create_refresh_token(user_id=user.id, jti=new_jti, session_id=str(payload.get("sid") or jti))
         db.add(RefreshToken(user_id=user.id, jti=new_jti, expires_at=new_expires_at))

@@ -163,6 +163,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 - Kur llogaria pilot përdor kod me email, kontrollo hyrjen, dërgimin SMTP,
   verifikimin njëpërdorimësh dhe rifreskimin e sesionit. Adresa e regjistruar
   duhet të përputhet me AUTH_EMAIL_CODE_ACCOUNT.
+- Me AUTH_EMAIL_CODE_ALL=true, hyrjet e reja të stafit kërkojnë kod në emailin e llogarisë. Kontrollo edhe kutinë dërguese, passkey të GA-së dhe hyrjen automatike të MCP e 1H SHTYPI.
 - 2FA aktivizohet fillimisht në `AUTH_MFA_MODE=pilot`, me çelësin Fernet
   `AUTH_MFA_ENCRYPTION_KEY` dhe `FRONTEND_URL` të domenit HTTPS ku hapet hyrja.
   Pas verifikimit të identitetit, operatori krijon kodin njëpërdorimësh me

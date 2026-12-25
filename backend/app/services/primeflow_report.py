@@ -2522,6 +2522,24 @@ class GmailService:
             maintype, subtype = mime_type.split("/", 1)
             message.add_attachment(content, maintype=maintype, subtype=subtype, filename=filename)
 
+        await self._send_message(message, all_recipients)
+        return {
+            "id": message_id.strip("<>"),
+            "threadId": None,
+            "provider_message_id": None,
+            "transport": "smtp",
+        }
+
+    async def send_login_code(self, account_email: str, body: str) -> None:
+        # A login code goes only to the account's own mailbox, including the SMTP sender.
+        message = EmailMessage()
+        message["From"] = self.sender
+        message["To"] = account_email
+        message["Subject"] = "PrimeFlow sign-in code"
+        message.set_content(body)
+        await self._send_message(message, [account_email])
+
+    async def _send_message(self, message: EmailMessage, all_recipients: list[str]) -> None:
         def send_smtp() -> None:
             context = ssl.create_default_context()
             with smtplib.SMTP(self.host, self.port, timeout=30) as smtp:
@@ -2532,12 +2550,6 @@ class GmailService:
                 smtp.send_message(message, from_addr=self.sender, to_addrs=all_recipients)
 
         await asyncio.to_thread(send_smtp)
-        return {
-            "id": message_id.strip("<>"),
-            "threadId": None,
-            "provider_message_id": None,
-            "transport": "smtp",
-        }
 
 
 def predecessor(day: date, slot: str) -> tuple[date, str]:

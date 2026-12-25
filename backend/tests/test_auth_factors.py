@@ -144,14 +144,19 @@ def test_enrollment_session_and_passkey_options(monkeypatch):
                 monkeypatch.setattr(settings, "AUTH_EMAIL_CODE_ACCOUNT", email)
                 monkeypatch.setattr(GmailService, "__init__", lambda self: None)
                 delivery = AsyncMock()
-                monkeypatch.setattr(GmailService, "send_verified", delivery)
+                monkeypatch.setattr(GmailService, "send_login_code", delivery)
                 await client.post("/api/auth/logout")
+                monkeypatch.setattr(settings, "AUTH_EMAIL_CODE_ALL", True)
+                monkeypatch.setattr(settings, "AUTH_EMAIL_CODE_ACCOUNT", "")
+                async with sessions.begin() as db:
+                    await db.execute(delete(auth.AuthFactor).where(auth.AuthFactor.user_id == auth.User.id,
+                                                                  auth.User.email == email))
                 step = (await client.post("/api/auth/login", json=sign_in)).json()
                 assert step["next_step"] == "email"
                 assert (await client.post("/api/auth/login", json=sign_in)).json() == step
                 delivery.assert_awaited_once()
-                _, recipients, body = delivery.await_args.args
-                assert recipients == [email]
+                recipient, body = delivery.await_args.args
+                assert recipient == email
                 import re
                 delivered_code = re.search(r"\b[0-9]{6}\b", body).group()
                 verify = {"challenge_id": step["challenge_id"], "code": delivered_code}

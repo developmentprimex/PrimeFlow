@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
-from app.auth.factors import FACTOR_METHODS, mfa_required
+from app.auth.factors import FACTOR_METHODS, legacy_session_requires_mfa
 from app.auth.security import ACCESS_TOKEN_TYPE, decode_token, require_token_type
 from app.config import settings
 from app.db import get_db
@@ -30,7 +30,7 @@ async def check_browser_session(db: AsyncSession, user: User, payload: dict) -> 
         ))
         if not active:
             raise HTTPException(401, "Session ended")
-    elif session_id and settings.AUTH_MFA_MODE != "off" and mfa_required(user, await db.get(AuthFactor, user.id)):
+    elif session_id and settings.AUTH_MFA_MODE != "off" and legacy_session_requires_mfa(user, await db.get(AuthFactor, user.id)):
         raise HTTPException(401, "Sign in with two-factor authentication")
 
 

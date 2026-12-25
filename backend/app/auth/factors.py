@@ -22,11 +22,24 @@ def now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def email_code_enabled(user: User) -> bool:
+    return settings.AUTH_EMAIL_CODE_ALL or user.email.casefold() == settings.AUTH_EMAIL_CODE_ACCOUNT.strip().casefold()
+
+
 def mfa_required(user: User, factor: AuthFactor | None) -> bool:
     # This is the existing dedicated MCP service account, not a configurable user exemption.
     if user.email == "primeflow-mcp@primexeu.com" and user.username == "primeflow-mcp":
         return False
-    return settings.AUTH_MFA_MODE == "required" or (settings.AUTH_MFA_MODE == "pilot" and factor is not None)
+    return (settings.AUTH_EMAIL_CODE_ALL and settings.AUTH_MFA_MODE != "off") or settings.AUTH_MFA_MODE == "required" or (settings.AUTH_MFA_MODE == "pilot" and factor is not None)
+
+
+def legacy_session_requires_mfa(user: User, factor: AuthFactor | None) -> bool:
+    if settings.AUTH_EMAIL_CODE_ALL and settings.AUTH_MFA_MODE == "pilot":
+        # Preserve pre-rollout sessions until expiry. Previously enrolled accounts
+        # keep their existing MFA requirement.
+        return factor is not None and bool(factor.setup_code_hash or factor.totp_secret or factor.passkey_id
+                                           or user.email.casefold() == settings.AUTH_EMAIL_CODE_ACCOUNT.strip().casefold())
+    return mfa_required(user, factor)
 
 
 def factor_cipher() -> Fernet:
@@ -111,7 +124,7 @@ async def load_challenge(db: AsyncSession, challenge_id: UUID, *purposes: str) -
     if (factor is None or challenge is None or challenge.purpose not in purposes or challenge.expires_at <= now()
             or user is None or not user.is_active or not mfa_required(user, factor)):
         raise HTTPException(401, "Sign-in expired. Start again.")
-    if (challenge.purpose == "email") != (user.email.casefold() == settings.AUTH_EMAIL_CODE_ACCOUNT.strip().casefold()):
+    if not challenge.purpose.startswith("passkey") and (challenge.purpose == "email") != email_code_enabled(user):
         raise HTTPException(401, "Sign-in method changed. Start again.")
     check_factor_lock(factor)
     return challenge, factor, user
