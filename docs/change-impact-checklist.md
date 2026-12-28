@@ -1425,11 +1425,15 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Finance merr pjesë vetëm në BZ. Excel përdor rreshtat e filtruar dhe
   kolonat BZ ME, KOHA BZ dhe përgjegjësit.
   Kolona BZ ME paraqet inicialet në Finance dhe Excel.
-  Në llogarinë e Haxheres, kur Finance ka një instancë të caktuar asaj,
-  tabela dhe Excel-i i saj fshehin instancat e të njëjtit shabllon dhe
-  të së njëjtës datë-orë përsëritjeje të caktuara personave të tjerë në
-  departamente të tjera. Kontrollo rastin me Olsën në Product Content
-  dhe një detyrë ku Haxherja merr pjesë vetëm në BZ pa instancë të saj.
+  Kur **People** ka një person të zgjedhur, tabela dhe Excel-i i japin
+  përparësi instancës së caktuar atij personi në Finance. Fshehin kopjet e
+  të njëjtit shabllon dhe të së njëjtës datë-orë përsëritjeje të caktuara
+  personave të tjerë në departamente të tjera. Në **All people** ky rregull
+  vazhdon të zbatohet për përdoruesen Haxhere. Kontrollo nga llogaria e saj
+  dhe nga një llogari tjetër me filtrin e Haxheres, me kopjen e Olsës në
+  Product Content dhe me një detyrë ku Haxherja merr pjesë vetëm në BZ.
+  Pas **Done**, Finance rifreskon Daily Report kur shfaqet pamja personale.
+  Kontrollo që rreshti i mbyllur të dalë te **Show done** edhe në My View.
   Eksporti Excel i Finance vendos **USER** menjëherë pas **BZ ME**. **Admin Tasks**
   përdor të njëjtën API për Excel dhe e ka kolonën **USER** në fund.
   Të dy eksportet ruajnë rreshtat dhe renditjen e pamjes përkatëse, përfshirë
@@ -1559,6 +1563,8 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Week para grupimit të kartave. Kontrollo kolonat e hënë–e premte, përfshirjen
   sipas secilit kriter dhe printimin e së njëjtës tabelë. Kreu në ekran dhe
   në printimin javor Short përmbledh kriteret dhe rreshtat ku shfaqen detyrat.
+  Te Detyra personale me GA, kontrollo paraqitjen e parë të një ID-je dhe
+  kartat e zbehura në ditët vijuese, në ekran dhe në printimin javor Short.
   Për detyrat me `F` ose `GA` kërkohet edhe `08:00`, `DL` ose `!!!`.
   Te PRJK, të dyja pamjet Short
   dhe printimi javor shfaqin detyrat me `08:00`, `DL` ose `!!!`. Te Detyra të tjera
@@ -3344,6 +3350,7 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
 | Common View | <code>frontend/src/app/(app)/common/page.tsx</code>, <code>backend/app/api/routers/common_view.py</code> |
 | SHTYPI Today / Tomorrow | <code>frontend/src/app/(app)/today-print-report/page.tsx</code>, <code>frontend/src/app/(app)/tomorrow-print-report/page.tsx</code>, <code>backend/app/services/tomorrow_print_report.py</code>, <code>backend/app/services/today_print_report_freeze.py</code> |
 | 1H Reports | <code>frontend/src/app/(app)/admin/1h-reports/page.tsx</code>, <code>backend/app/services/primeflow_report.py</code> |
+| Pikat e hapura nga stafi për GA | 1H Reports, Morning Report (M1), After Break Report (M2) dhe Meetings Report (M3) lexojnë listën aktuale nga i njëjti API. Kontrollo bartjen, reagimet e dy palëve, reply në kanal dhe në thread, përgjigjen e audituar nga PrimeFlow dhe mbylljen në një raport e rifreskimin në tjetrin. Mbyllja sipas ID-së së mesazhit ruhet në historikun e auditimit. Kontrollo lejet për GA, menaxhuesit e raporteve dhe autorin. Email-et dhe eksportet e 1H/M1/M2/M3 dhe ASIST GA – DET GA kanë paraqitjet e tyre. |
 | PX Notes dhe PX JAV | <code>frontend/src/components/px-notes-workspace.tsx</code>, <code>frontend/src/app/(app)/next-week-plan/page.tsx</code>, <code>backend/app/api/routers/ga_notes.py</code>, <code>backend/app/api/routers/plan_notes.py</code>, <code>backend/app/services/ga_note_task_instances.py</code> |
 | Takimet | <code>backend/app/api/routers/meetings.py</code>, <code>backend/app/services/meeting_occurrence.py</code>, <code>backend/app/services/meeting_system_tasks.py</code>, <code>backend/app/services/meeting_cancellation.py</code>, <code>frontend/src/components/daily-report-meetings-table.tsx</code> |
 | Takimet / shënimet | <code>backend/app/api/routers/meeting_notes.py</code>, <code>backend/app/models/meeting_note.py</code>, <code>frontend/src/app/(app)/meetings/</code>, <code>frontend/src/components/meeting-notes/</code>, <code>frontend/src/lib/meeting-notes.ts</code> |

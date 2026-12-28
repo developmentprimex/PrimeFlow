@@ -4,6 +4,47 @@ import path from "node:path"
 
 const backend = path.resolve(__dirname, "../../../backend")
 
+test("GA staff points are shared across 1H, M1, M2 and M3", async ({ page }) => {
+  const user = { id: "ga-test", username: "gane.arifaj", email: "ga@example.test", full_name: "GA", role: "ADMIN", is_active: true }
+  const original = {
+    author: "Stafi", content: "A e konfirmojmë porosinë?", attachments: [],
+    created_at: "2026-11-26T09:00:00Z", url: "https://discord.com/channels/1/2/100",
+  }
+  let closed = false
+  await page.addInitScript(account => {
+    localStorage.setItem("primex_access_token", "test-only-browser-token")
+    localStorage.setItem("primex_user", JSON.stringify(account))
+  }, user)
+  await page.route("**/api/**", route => {
+    const pathname = new URL(route.request().url()).pathname
+    if (pathname === "/api/auth/me") return route.fulfill({ json: user })
+    if (pathname.endsWith("/staff-discord/open-points")) {
+      return route.fulfill({ json: {
+        available: true, points: closed ? [] : [{ id: "100", waiting_for: "ga", original, reply: null, can_close: true }],
+      } })
+    }
+    if (pathname.endsWith("/staff-discord/open-points/close")) {
+      expect(route.request().postDataJSON()).toEqual({ message_id: "100" })
+      closed = true
+      return route.fulfill({ status: 204 })
+    }
+    if (/\/primeflow-1h-reports\/(recipients|schedules|runs|audit)$/.test(pathname)) {
+      return route.fulfill({ json: [] })
+    }
+    return route.fulfill({ status: 404, json: { detail: "Test fixture" } })
+  })
+
+  for (const path of ["/admin/1h-reports", "/morning-report", "/after-break-report", "/meetings-report"]) {
+    await page.goto(path)
+    await expect(page.getByText("Pret GA", { exact: true })).toBeVisible()
+    await expect(page.getByText(original.content)).toBeVisible()
+  }
+  await page.getByRole("button", { name: "Mbylle pikën" }).click()
+  await expect(page.getByText("Nuk ka pika të hapura.")).toBeVisible()
+  await page.goto("/admin/1h-reports")
+  await expect(page.getByText("Nuk ka pika të hapura.")).toBeVisible()
+})
+
 for (const isGa of [true, false]) {
   test(`Plan comparison sidebar placement for ${isGa ? "GA" : "other staff"}`, async ({ page }) => {
     const username = isGa ? "gane.arifaj" : "other.staff"

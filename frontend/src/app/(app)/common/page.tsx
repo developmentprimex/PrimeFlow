@@ -13262,6 +13262,15 @@ export default function CommonViewPage() {
         .week-table-entry.personal-ga-task:not(.repeat-task-muted) .week-table-personal-task-title {
           font-weight: 600;
         }
+        .week-table-view.week-table-short.neutral-all-days .week-table-entry.personal-ga-task.repeat-task-muted {
+          background: #f3f4f6 !important;
+          color: #6b7280 !important;
+        }
+        .week-table-view.week-table-short .week-table-entry.personal-ga-task.repeat-task-muted :is(
+          .week-table-avatar, .period-indicator, .time-indicator, .week-table-personal-task-title, .task-title-wfc
+        ) {
+          color: #6b7280 !important;
+        }
 
         /* Modern Toolbar */
         .common-toolbar { 
@@ -17076,7 +17085,7 @@ export default function CommonViewPage() {
           </div>
         ) : null}
         {allDaysSelected ? (
-          <div className={`week-table-view neutral-all-days${shortWeek ? "" : " week-table-onepage"}`} ref={weekTablePrintRef}>
+          <div className={`week-table-view neutral-all-days${shortWeek ? " week-table-short" : " week-table-onepage"}`} ref={weekTablePrintRef}>
             <div className={shortWeek ? undefined : "week-table-onepage-content"} ref={weekTablePrintContentRef}>
             <div className="print-header">
               <div />

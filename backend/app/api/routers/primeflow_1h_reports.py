@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from apscheduler.triggers.cron import CronTrigger
 
 from app.api.deps import get_current_user
+from app.services import ga_staff_open_points
 from app.services.ga_identity import is_ga_username
 from app.db import get_db
 from app.models.audit_log import AuditLog
@@ -50,6 +51,33 @@ from app.services.primeflow_report_schedule_config import (
 )
 
 router = APIRouter()
+
+
+class CloseGaStaffPointRequest(BaseModel):
+    message_id: str = Field(pattern=r"^[0-9]{1,32}$")
+
+
+@router.get("/staff-discord/open-points")
+async def staff_discord_open_points(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    return await ga_staff_open_points.list_open_points(db, user)
+
+
+@router.post("/staff-discord/open-points/close", status_code=204)
+async def close_staff_discord_open_point(
+    payload: CloseGaStaffPointRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    try:
+        found = await ga_staff_open_points.close_point(db, user, payload.message_id)
+    except PermissionError as exc:
+        raise HTTPException(403, "Nuk ke leje ta mbyllësh këtë pikë.") from exc
+    if not found:
+        raise HTTPException(404, "Pika nuk u gjet.")
+    return Response(status_code=204)
 
 
 async def require_report_manager(user: User = Depends(get_current_user)) -> User:

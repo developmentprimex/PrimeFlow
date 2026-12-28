@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useAuth } from "@/lib/auth"
+import { GaStaffOpenPoints } from "@/components/ga-staff-open-points"
 import { applyOneHReportFilter } from "@/lib/one-h-report-filter"
 import { ReportTaskMarkerControls } from "@/components/report-task-marker-controls"
 import { DiscordReportFilesDialog, type DiscordReportFileSource } from "@/components/discord-reply-files"
@@ -217,6 +218,7 @@ export default function ReportManagementPage() {
   if(!user) return <div className="rounded-lg border p-8">Sign in to access 1H reports.</div>
   if(!canManage) return <div className="mx-auto max-w-[1400px] space-y-5">
     <div><h1 className="text-2xl font-semibold">1H Reports</h1><p className="text-sm text-muted-foreground">Generate and download a fresh report for any date and slot.</p></div>
+    <GaStaffOpenPoints />
     <div className="space-y-4 rounded-xl border bg-white p-5">
       <div className="grid gap-3 md:grid-cols-4">
         <div><Label>Date</Label><Input type="date" value={date} onChange={e=>{setDate(e.target.value);setPreview(null)}}/></div>
@@ -231,6 +233,7 @@ export default function ReportManagementPage() {
   const active=recipients.filter(r=>r.is_active)
   return <div className="mx-auto max-w-[1500px] space-y-5">
     <div className="flex flex-wrap items-start justify-between gap-4"><div><h1 className="text-2xl font-semibold">Report Management</h1><p className="text-sm text-muted-foreground">1H delivery, previews, schedules, recipients and audit history.</p></div><Button variant="outline" onClick={()=>void load()} disabled={loading}><RefreshCw/>Refresh</Button></div>
+    <GaStaffOpenPoints />
     <div className="rounded-xl border bg-gradient-to-r from-indigo-50 to-slate-50 p-5"><p className="text-xs font-medium uppercase tracking-wide text-indigo-700">Active default recipients</p><div className="mt-2 flex flex-wrap gap-2">{active.map(r=><span key={r.id} className="rounded-full border bg-white px-3 py-1 text-sm">{r.recipient_type} · {r.email}</span>)}</div></div>
     <Tabs defaultValue="overview"><TabsList className="flex h-auto flex-wrap"><TabsTrigger value="overview">Overview</TabsTrigger><TabsTrigger value="reports">Reports</TabsTrigger><TabsTrigger value="schedules">Schedules</TabsTrigger><TabsTrigger value="recipients">Recipients</TabsTrigger><TabsTrigger value="history">History</TabsTrigger><TabsTrigger value="settings">Settings</TabsTrigger></TabsList>
       <TabsContent value="overview"><div className="space-y-5"><div className="grid gap-4 md:grid-cols-3">{[["Active 1H recipients",active.length],["Active 1H schedules",schedules.filter(s=>s.is_active).length],["Recent successful 1H runs",runs.filter(r=>["SENT","ALREADY_SENT"].includes(r.status)).length]].map(([label,value])=><div className="rounded-xl border p-5" key={String(label)}><p className="text-sm text-muted-foreground">{label}</p><p className="mt-2 text-3xl font-semibold">{value}</p></div>)}</div></div></TabsContent>

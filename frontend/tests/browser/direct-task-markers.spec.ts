@@ -348,6 +348,47 @@ for (const { slug, name, code } of [
   })
 }
 
+test("Finance shows the selected person's system occurrence and refreshes its Done status", async ({ page }) => {
+  const { tasks, writes } = await fixture(page)
+  const [financeTask, otherCopy] = tasks
+  const title = "Weekly bank transfer"
+  const occurrence = {
+    title, system_template_origin_id: "weekly-bank-template", origin_run_at: "2026-11-30T08:00:00Z",
+    start_date: "2026-11-30", due_date: "2026-11-30", alignment_user_ids: [owners[0].id],
+    shared_assignee_ids: owners.map(({ id }) => id),
+  }
+  Object.assign(financeTask, occurrence)
+  Object.assign(otherCopy, occurrence, { department_id: "product-content" })
+  await page.route("**/api/departments", route => route.fulfill({ json: [{ ...department, name: "Finance", code: "FIN" }] }))
+  await page.route(/\/api\/reports\/daily\?/, route => {
+    const subject = new URL(route.request().url()).searchParams.get("user_id")
+    return route.fulfill({ json: {
+      day: "2026-11-30", tasks_today: [], tasks_overdue: [], system_overdue: [],
+      system_today: subject === owners[0].id ? [{ task: financeTask }] : [],
+    } })
+  })
+  await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+  await page.goto("/departments/finance?view=department")
+  const rows = page.locator("table.daily-report-table:visible").getByRole("row").filter({ hasText: title })
+  await expect(rows).toHaveCount(2)
+  await page.getByRole("combobox").filter({ hasText: "All people" }).first().click()
+  await page.getByRole("option", { name: owners[0].full_name, exact: true }).click()
+  await expect(rows).toHaveCount(1)
+  await expect(rows.getByRole("combobox", { name: `Statusi i detyrës: ${title}` })).toBeVisible()
+  await rows.getByRole("button", { name: "Done", exact: true }).click()
+  await expect(rows).toHaveCount(0)
+  expect(writes).toEqual([{ id: financeTask.id, body: { status: "DONE" } }])
+  await page.getByRole("button", { name: "Show done", exact: true }).click()
+  await expect(rows).toHaveCount(1)
+  await expect(rows.getByRole("combobox", { name: `Statusi i detyrës: ${title}` })).toHaveValue("DONE")
+  await expect(rows.getByRole("button", { name: "Done", exact: true })).toHaveCount(0)
+  const [excelRequest] = await Promise.all([
+    page.waitForRequest("**/api/exports/all-tasks-report.xlsx"),
+    page.getByRole("button", { name: "Export Excel", exact: true }).click(),
+  ])
+  expect(excelRequest.postDataJSON().rows).toEqual([expect.objectContaining({ title, status: "DONE" })])
+})
+
 for (const { slug, name, code, type } of [
   { slug: "development", name: "Development", code: "DEV", type: "1H" },
   { slug: "graphic-design", name: "Graphic Design", code: "GD", type: "R1" },
@@ -1215,8 +1256,8 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
     for (const title of [...excluded, ...hiddenInShort]) await expect(table.getByText(title)).toHaveCount(0)
     await expect(rowWithLabel("P: PX").getByText("PX weekly goal")).toBeVisible()
     await expect(firstGA).toHaveCSS("background-color", "rgb(216, 180, 254)")
-    await expect(repeatedGA).toHaveCSS("background-color", "rgb(216, 180, 254)")
-    await expect(repeatedGA).toHaveCSS("color", "rgb(76, 58, 97)")
+    await expect(repeatedGA).toHaveCSS("background-color", "rgb(243, 244, 246)")
+    await expect(repeatedGA).toHaveCSS("color", "rgb(107, 114, 128)")
     await expect(firstGA.getByText("GA: Repeated GA review")).toHaveCSS("font-weight", "600")
     await expect(repeatedGA.getByText("GA: Repeated GA review")).not.toHaveCSS("font-weight", "600")
     await expect(rowWithLabel("PRJK").getByText("20/12 pcs")).toBeVisible()
@@ -1237,8 +1278,8 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
   for (const title of hiddenInShort) await expect(table.getByText(title)).toHaveCount(0)
   await expect(rowWithLabel("P: PX")).toBeHidden()
   await expect(repeatedGA).toBeVisible()
-  await expect(repeatedGA).toHaveCSS("background-color", "rgb(216, 180, 254)")
-  await expect(repeatedGA).toHaveCSS("color", "rgb(76, 58, 97)")
+  await expect(repeatedGA).toHaveCSS("background-color", "rgb(243, 244, 246)")
+  await expect(repeatedGA).toHaveCSS("color", "rgb(107, 114, 128)")
   await expect(firstGA.getByText("GA: Repeated GA review")).toHaveCSS("font-weight", "600")
   await expect(repeatedGA.getByText("GA: Repeated GA review")).not.toHaveCSS("font-weight", "600")
   await expect(rowWithLabel("PRJK").getByText("20/12 pcs")).toBeVisible()

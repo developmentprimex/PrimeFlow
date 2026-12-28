@@ -363,6 +363,17 @@ def feed_reaction_activity(
     return reacted, list(dict.fromkeys(name for _, name in earlier)), colleagues.keys() <= active.keys()
 
 
+async def audited_ga_reply_ids(db: AsyncSession, reply_ids: set[str]) -> set[str]:
+    if not reply_ids:
+        return set()
+    discord_id = AuditLog.after["discord_id"].as_string()
+    entity_ids = [uuid.uuid5(uuid.NAMESPACE_URL, f"primeflow-ga-assistant:dc:{reply_id}") for reply_id in reply_ids]
+    return set(await db.scalars(select(discord_id).where(
+        AuditLog.entity_type == "ga_assistant", AuditLog.entity_id.in_(entity_ids),
+        AuditLog.action == "GA_ASSISTANT_DISCORD_REPLY",
+    )))
+
+
 async def render_feed(db: AsyncSession, rows: list[GaDiscordMention], tz: ZoneInfo) -> list[dict[str, Any]]:
     if not rows:
         return []
@@ -385,14 +396,7 @@ async def render_feed(db: AsyncSession, rows: list[GaDiscordMention], tz: ZoneIn
     items = [mention_out(row, authors, tz, people=people, ga_id=ga_ids, approvals=approvals) for row in rows]
     responses = await _add_context(db, rows, items, tz, ids)
     reply_ids = {reply_id for _, reply_id, author_id in responses if author_id not in ga_ids}
-    audited = set()
-    if reply_ids:
-        discord_id = AuditLog.after["discord_id"].as_string()
-        entity_ids = [uuid.uuid5(uuid.NAMESPACE_URL, f"primeflow-ga-assistant:dc:{reply_id}") for reply_id in reply_ids]
-        audited = set(await db.scalars(select(discord_id).where(
-            AuditLog.entity_type == "ga_assistant", AuditLog.entity_id.in_(entity_ids),
-            AuditLog.action == "GA_ASSISTANT_DISCORD_REPLY",
-        )))
+    audited = await audited_ga_reply_ids(db, reply_ids)
     replied = {anchor_id for anchor_id, reply_id, author_id in responses
                if author_id in ga_ids or f"dc:{reply_id}" in audited}
 

@@ -500,16 +500,17 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
   }, [dailyTaskById, showingPersonDailyReport, systemTasksByTemplateId, tasks, user?.id, user?.role, users, usersById])
 
   const financeDepartmentId = department?.id
+  const financeOwnerId = selectedUserId === ALL_USERS_VALUE ? haxhereId : selectedUserId
   const visibleFinanceRows = React.useMemo(
-    () => haxhereId && financeDepartmentId
-      ? financeRowsWithoutOtherDepartmentCopies(rows, financeDepartmentId, haxhereId)
+    () => financeOwnerId && financeDepartmentId
+      ? financeRowsWithoutOtherDepartmentCopies(rows, financeDepartmentId, financeOwnerId)
       : rows,
-    [financeDepartmentId, haxhereId, rows],
+    [financeDepartmentId, financeOwnerId, rows],
   )
 
   const selectableUsers = React.useMemo(() => {
     const ids = new Set<string>()
-    for (const row of visibleFinanceRows) {
+    for (const row of rows) {
       for (const id of row.assigneeIds) ids.add(id)
       for (const id of row.alignment.userIds) ids.add(id)
     }
@@ -517,7 +518,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
     return users
       .filter((entry) => entry.is_active && ids.has(entry.id))
       .sort((a, b) => (userLabel(a) || a.email).localeCompare(userLabel(b) || b.email))
-  }, [users, visibleFinanceRows])
+  }, [rows, users])
 
   React.useEffect(() => {
     if (selectedUserId === ALL_USERS_VALUE) return
@@ -655,6 +656,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
         )
         if (!updatedTask) return
         handleTaskUpdated(updatedTask)
+        if (showingPersonDailyReport) await refreshDailyReport()
         toast.success("Task marked as done")
       } catch (markError) {
         const message = markError instanceof Error ? markError.message : "Failed to mark task as done."
@@ -667,7 +669,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
         })
       }
     },
-    [apiFetch, completionActorId, handleTaskUpdated]
+    [apiFetch, completionActorId, handleTaskUpdated, refreshDailyReport, showingPersonDailyReport]
   )
 
   const handleExportExcel = React.useCallback(async () => {
