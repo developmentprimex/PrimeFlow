@@ -159,6 +159,8 @@ def test_personal_confirmations_postgres():
             assert step_pending.steps == ["Step"] and not step_pending.points and not step_pending.source
             assert not await unread_claude_notes(db,b)
             await mark_claude_note_read(n,step_pending.version,db,a)
+            step_read, = await unread_claude_notes(db,a,include_confirmed=True)
+            assert step_read.steps == [] and step_read.attributed_steps == ["Step"]
             await db.execute(text("UPDATE ga_notes SET content=content || chr(10) || 'Shtuar nga Claude · 2. Expo'"))
             fresh, = await unread_claude_notes(db,a)
             assert fresh.points == ["2. Expo"] and not fresh.steps and not fresh.source

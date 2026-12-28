@@ -7321,6 +7321,7 @@ export default function DepartmentKanban() {
                                 }}
                               />
                               <DailyTaskTitleCell pending={pendingClaude}
+                                attributedSteps={dailyRead.entryFor(taskId, planningTask?.ga_note_origin_id)?.attributed_steps}
                                 allowTaskEdit={canEditDepartmentReport && row.typeLabel !== "SYS"}
                                 editAction={row.typeLabel !== "SYS" && taskId && user?.id && (
                                   <Button

@@ -911,6 +911,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                         {showingPersonDailyReport ? (
                           <DailyTaskTitleCell
                             pending={dailyRead.pendingFor(row.task.id, row.task.ga_note_origin_id)}
+                            attributedSteps={dailyRead.entryFor(row.task.id, row.task.ga_note_origin_id)?.attributed_steps}
                             financeCell
                             allowTaskEdit={canEditDepartmentReport && row.kind !== "SYS"}
                             className="sticky left-[var(--finance-row-number-width)] z-10 whitespace-normal border-r border-slate-200 bg-background font-medium text-slate-800 group-hover/finance-row:bg-muted print:static"

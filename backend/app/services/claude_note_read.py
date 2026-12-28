@@ -203,6 +203,7 @@ async def _items(db, *, person=None, scope=None):
         for receipt in receipts:
             history[receipt.item_id, receipt.user_id][receipt.version] = receipt.confirmed_at
         for key, entry in items.items():
+            entry["attributed_steps"] = list(entry["steps"])
             _apply_receipts(entry, history[key])
     return items
 

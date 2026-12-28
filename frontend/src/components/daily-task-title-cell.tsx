@@ -9,12 +9,13 @@ import { CLAUDE_POINT_PREFIX, getPlainMarkedText, parseMarkedNoteContent, render
 import type { Task } from "@/lib/types"
 import { TableCell } from "@/components/ui/table"
 import { EmailTaskMarker } from "@/components/note-email-preview"
-import { isPendingClaudePoint, type PendingClaude } from "@/lib/note-markup"
+import { ClaudePointBadge, isPendingClaudePoint, type PendingClaude } from "@/lib/note-markup"
 
 type SavedTitle = { task?: Task; noteId?: string; content: string }
 
 type Props = {
   pending?: PendingClaude
+  attributedSteps?: string[]
   title: string
   task?: Task
   className?: string
@@ -40,7 +41,7 @@ function getTextSelection(element: HTMLElement | null) {
   return { start, end: start + range.toString().length }
 }
 
-export function DailyTaskTitleCell({ title, task, className, financeCell, allowTaskEdit, projectTitle, prefix, editAction, actions, children, onSaved, pending }: Props) {
+export function DailyTaskTitleCell({ title, task, className, financeCell, allowTaskEdit, projectTitle, prefix, editAction, actions, children, onSaved, pending, attributedSteps }: Props) {
   const { apiFetch, user } = useAuth()
   const textRef = React.useRef<HTMLSpanElement>(null)
   const shortcutSelection = React.useRef<{ taskId: string; text: string; start: number; range: TextMarkRange } | null>(null)
@@ -90,6 +91,7 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
   const start = expanded ? 0 : previewStart
   const end = expanded ? parsed.text.length : previewStart + preview.length
   const visibleLines = new Set(parsed.text.split("\n").map(line => line.trim()))
+  const claudeSteps = [...new Set(attributedSteps ?? pending?.steps ?? [])]
   const claudeAdditions = new Map<string, string>()
   for (const line of expanded ? (task?.title ?? "").split(/\r?\n/) : []) {
     const text = getPlainMarkedText(line).trim()
@@ -228,7 +230,7 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
               void strike(range)
             } : undefined}
           >
-            {renderParsedMarkedRange(parsed, start, end, pending)}
+            {renderParsedMarkedRange(parsed, start, end, pending, claudeSteps)}
           </span>
         </span>
         {(editAction || actions || canExpand) && (
@@ -256,6 +258,12 @@ export function DailyTaskTitleCell({ title, task, className, financeCell, allowT
       {Array.from(claudeAdditions, ([text, line]) => (
         <div key={text} className={`mt-0.5 whitespace-pre-wrap normal-case ${isPendingClaudePoint(text, pending?.points) ? "claude-pending" : ""}`}>
           {renderMarkedNoteContent(line)}
+        </div>
+      ))}
+      {claudeSteps.filter(step => !visibleLines.has(step) && !visibleLines.has(CLAUDE_POINT_PREFIX + step) &&
+        !claudeAdditions.has(CLAUDE_POINT_PREFIX + step)).map(step => (
+        <div key={step} className={`mt-0.5 whitespace-pre-wrap normal-case ${pending?.steps.includes(step) ? "claude-pending" : ""}`}>
+          {step}<ClaudePointBadge />
         </div>
       ))}
       {canStrike && (selection || expanded) && (

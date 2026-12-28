@@ -69,6 +69,7 @@ class UnreadClaudeNoteOut(BaseModel):
     version: str
     details: list[str]
     steps: list[str]
+    attributed_steps: list[str] = Field(default_factory=list)
     points: list[str]
     source: bool
     id: uuid.UUID

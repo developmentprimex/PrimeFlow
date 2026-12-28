@@ -344,15 +344,21 @@ export function renderParsedMarkedRange(
   startOffset: number,
   endOffset: number,
   pending?: PendingClaude,
+  attributedSteps: readonly string[] = [],
 ) {
-  if (pending && !pending.confirmed_at && (pending.source || pending.points.length)) {
+  if (attributedSteps.length || (pending && !pending.confirmed_at && (pending.source || pending.points.length))) {
     let offset = startOffset
     return parsed.text.slice(startOffset, endOffset).split("\n").map((line, index) => {
       const from = offset
       offset += line.length + 1
-      const fresh = (pending.source && from === 0) || isPendingClaudePoint(line, pending.points)
+      const step = line.trim()
+      const attributed = attributedSteps.includes(step)
+      const fresh = pending && !pending.confirmed_at &&
+        ((pending.source && from === 0) || isPendingClaudePoint(line, pending.points) ||
+          (attributed && pending.steps.includes(step)))
       return <React.Fragment key={from}>{index > 0 && "\n"}<span className={fresh ? "claude-pending" : undefined}>
         {renderParsedMarkedRange(parsed, from, from + line.length)}
+        {attributed && <ClaudePointBadge />}
       </span></React.Fragment>
     })
   }

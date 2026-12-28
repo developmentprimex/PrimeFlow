@@ -22,11 +22,14 @@ export function useDailyReadColumn(enabled: boolean) {
     }
     return index
   }, [inbox.notes])
+  function entryFor(taskId?: string | null, noteId?: string | null) {
+    return byId.get(taskId ?? "") ?? byId.get(noteId ?? "")
+  }
   function pendingFor(taskId?: string | null, noteId?: string | null) {
-    const entry = byId.get(taskId ?? "") ?? byId.get(noteId ?? "")
+    const entry = entryFor(taskId, noteId)
     return entry?.confirmed_at ? undefined : entry
   }
-  return { enabled, byId, inbox, pendingFor }
+  return { enabled, byId, inbox, pendingFor, entryFor }
 }
 
 function pendingLabel(note: Inbox["notes"][number]) {

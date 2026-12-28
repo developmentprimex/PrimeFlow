@@ -157,11 +157,11 @@ for (const { slug, name, code } of [
     const origin = "77777777-7777-4777-8777-777777777777"
     Object.assign(task, { ga_note_origin_id: origin })
     await page.route(`**/api/ga-notes/${origin}`, route => route.fulfill({ json: {
-      content: "Shared task\nOH: Aktivitetet\n[[added]]Shtuar nga Claude · 1. LinkedIn[[/added]]\n[[done]]Manual detail[[/done]]\n[[added]]Shtuar nga Claude · 2. Expo[[/added]]\nLast line",
+      content: "Shared task\nOH: Aktivitetet\n[[added]]Shtuar nga Claude · 1. LinkedIn[[/added]]\n[[done]]Manual detail[[/done]]\n[[added]]Shtuar nga Claude · 2. Expo[[/added]]\nCheck materials\nLast line",
     } }))
     let confirmed_at: string | null = null
     const item = { id: task.id, task_id: task.id, title: task.title, version: "abc", created_at: task.created_at,
-      details: [], steps: ["Check materials"], points: ["2. Expo"], source: false }
+      details: [], steps: ["Check materials"], attributed_steps: ["Check materials", "Review previous draft"], points: ["2. Expo"], source: false }
     await page.route("**/api/departments", route => route.fulfill({ json: [{ ...department, name, code }] }))
     await page.route(/\/api\/reports\/daily\?/, route => route.fulfill({ json: {
       tasks_today: [{ task }], tasks_overdue: [], system_today: [], system_overdue: [],
@@ -179,17 +179,19 @@ for (const { slug, name, code } of [
     await expect(row.getByRole("checkbox", { name: /E lexova/ })).toBeVisible()
     await expect(row).toContainText("Last line")
     await expect(row.locator(".line-through").filter({ hasText: "Manual detail" })).toBeVisible()
-    await expect(row.locator("[data-claude-point]")).toHaveCount(2)
-    await expect(row.locator(".claude-pending")).toHaveCount(1)
-    await expect(row.locator(".claude-pending")).toContainText("2. Expo")
+    await expect(row.locator("[data-claude-point]")).toHaveCount(4)
+    await expect(row.locator(".claude-pending")).toHaveCount(2)
+    await expect(row.locator(".claude-pending").filter({ hasText: "2. Expo" })).toBeVisible()
+    await expect(row.locator(".claude-pending").filter({ hasText: "Check materials" })).toBeVisible()
     await expect(row).toContainText("2 të reja")
     await expect(page.getByText(/Nga Claude · Për konfirmim/)).toHaveCount(0)
     await row.getByRole("checkbox", { name: /E lexova/ }).click()
     await expect(row.locator(".claude-pending")).toHaveCount(0)
-    await expect(row.locator("[data-claude-point]")).toHaveCount(2)
+    await expect(row.locator("[data-claude-point]")).toHaveCount(4)
     await expect(row.getByRole("img", { name: /Lexuar dhe kuptuar/ })).toBeVisible()
     await page.reload()
     await expect(row.getByRole("img", { name: /Lexuar dhe kuptuar/ })).toBeVisible()
+    await expect(row.locator("[data-claude-point]")).toHaveCount(4)
   })
 
   test(`${slug} hides the edit action on system task rows`, async ({ page }) => {
