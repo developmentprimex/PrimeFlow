@@ -228,6 +228,9 @@ class AuthorizationTests(unittest.IsolatedAsyncioTestCase):
 class CommandFlowTests(unittest.IsolatedAsyncioTestCase):
     async def test_px_note_strike_and_reopen_follow_real_manual_route_and_emit_events(self):
         from app.api.routers import ga_notes
+        from app.models.audit_log import AuditLog
+        from app.models.task_daily_progress import TaskDailyProgress
+        from app.models.task_strike_event import TaskStrikeEvent
         from app.schemas.ga_note import GaNoteUpdate
 
         original = "Heading\n1. [[added]]A[[/added]]\n2. B"
@@ -237,24 +240,48 @@ class CommandFlowTests(unittest.IsolatedAsyncioTestCase):
                     "_px_note": {"collection": "ga-notes", "id": USER_ID, "content": old}}
             operation = tools.compile_actions(plan(("set_points", {"field": "title", "numbers": [1], "done": desired})), task, [], [], "", NOW)[0]
             note = SimpleNamespace(id=uuid.UUID(USER_ID), content=old, knowledge_type=None)
-            linked = SimpleNamespace(id=uuid.UUID(TASK_ID), title=old, description=old)
+            linked = SimpleNamespace(
+                id=uuid.UUID(TASK_ID), title=old, description=old, is_active=True,
+                status="TODO" if desired else "IN_PROGRESS", pause_periods=None,
+                finish_period="AM", completed_at=None,
+            )
             first, second = Mock(), Mock()
             first.scalar_one_or_none.return_value = note
             second.scalars.return_value.all.return_value = [linked]
             owner_id = uuid.uuid4()
             short_assignments = [(note.id, {"note_assignee_ids": [str(owner_id)]})]
+            department_id = uuid.uuid4()
+            departments = Mock()
+            departments.scalars.return_value.all.return_value = [department_id]
+            daily_progress = Mock()
+            daily_progress.scalar_one_or_none.return_value = None
+            task_queries = [departments, second, daily_progress] if desired else [second]
             # No Claude receipts or pending assignments for this manual note.
-            db = SimpleNamespace(execute=AsyncMock(side_effect=[first, second, short_assignments, []]),
+            db = SimpleNamespace(execute=AsyncMock(side_effect=[first, *task_queries, short_assignments, []]),
                                  flush=AsyncMock(), scalar=AsyncMock(side_effect=[note.id, None]),
                                  add=Mock(), commit=AsyncMock(), refresh=AsyncMock())
-            with patch.object(ga_notes, "_note_out", return_value=note):
+            with (
+                patch.object(ga_notes, "_note_out", return_value=note),
+                patch.object(ga_notes, "ensure_daily_baselines_for_departments", new_callable=AsyncMock) as baselines,
+            ):
                 updated = await ga_notes.update_ga_note(note.id, GaNoteUpdate(**operation["body"]), db, SimpleNamespace(id=uuid.UUID(USER_ID)))
             self.assertEqual(updated.weekly_short_assignee_id, owner_id)
             self.assertEqual(updated.confirmations, [])
             self.assertEqual(note.content, linked.title)
             self.assertEqual(note.content, linked.description)
             self.assertEqual([p["done"] for p in tools.text_points(note.content, "title")], [desired, False])
-            events = [call.args[0] for call in db.add.call_args_list]
+            self.assertEqual(linked.status, "IN_PROGRESS")
+            added = [call.args[0] for call in db.add.call_args_list]
+            events = [row for row in added if isinstance(row, TaskStrikeEvent)]
+            daily_rows = [row for row in added if isinstance(row, TaskDailyProgress)]
+            status_changes = [row for row in added if isinstance(row, AuditLog)]
+            self.assertEqual([row.daily_status for row in daily_rows], ["IN_PROGRESS"] if desired else [])
+            self.assertEqual([row.action for row in status_changes], ["task.status_changed"] if desired else [])
+            if desired:
+                baselines.assert_awaited_once()
+                self.assertEqual(baselines.await_args.kwargs["department_ids"], {department_id})
+            else:
+                baselines.assert_not_awaited()
             self.assertEqual(len(events), 2)
             self.assertEqual({event.field_name for event in events}, {"TITLE", "DESCRIPTION"})
             self.assertTrue(all(event.action == ("STRUCK" if desired else "UNSTRUCK") for event in events))
