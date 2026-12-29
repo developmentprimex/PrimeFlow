@@ -99,6 +99,38 @@ for (const { slug, name, code } of [
   { slug: "finance", name: "Finance", code: "FIN" },
 ]) {
   if (slug !== "finance") {
+    test(`${slug} keeps paired project symbols out of the status column`, async ({ page }) => {
+      const { tasks } = await fixture(page)
+      const task = Object.assign(tasks[0], {
+        title: "Project with paired symbols", project_id: "77777777-7777-4777-8777-777777777777",
+        phase: "MEETINGS", status: "IN_PROGRESS", one_h_marker: "SHARE,BZ1N1", one_h_marker_by_ga: true,
+      })
+      await page.route("**/api/departments", route => route.fulfill({ json: [{ ...department, name, code }] }))
+      await page.route(/\/api\/reports\/daily\?/, route => route.fulfill({ json: {
+        tasks_today: [{ task }], tasks_overdue: [], system_today: [], system_overdue: [],
+      } }))
+      await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+      await page.goto(`/departments/${slug}?view=mine&daily=full`)
+
+      const row = page.getByRole("table").filter({ has: page.getByRole("columnheader", { name: "PROJECT TITLE", exact: true }) })
+        .getByRole("row").filter({ hasText: task.title }).filter({ visible: true }).first()
+      const trigger = row.getByRole("button", { name: "Task symbols (maximum 2)" })
+      await expect(row.getByRole("button", { name: "View task comment" })).toBeVisible()
+      await expect(trigger.locator("[data-task-marker-symbol]")).toHaveCount(2)
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 })
+        await expect.poll(() => trigger.evaluate((button) => {
+          const cell = button.closest("td")!.getBoundingClientRect()
+          const elements = [button, ...button.querySelectorAll("[data-task-marker-symbol]"),
+            button.parentElement!.querySelector('button[aria-label="View task comment"]')!]
+          return elements.every(element => {
+            const rect = element.getBoundingClientRect()
+            return rect.left >= cell.left && rect.right <= cell.right
+          })
+        })).toBe(true)
+      }
+    })
+
     test(`${slug} filters the task list and Excel by two selected people`, async ({ page }) => {
       const { tasks } = await fixture(page)
       tasks[0].title = "Task for first owner"

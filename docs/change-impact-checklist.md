@@ -3156,6 +3156,10 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
 - Në Daily Report të Development, Graphic Design, Product Content dhe Finance,
   dy simbolet kalojnë në rresht tjetër kur qeliza është e ngushtë. Kontrollo që
   ikona e komentit të mbetet brenda kolonës SIMBOLI, edhe në My View.
+  Listat Project Tasks, Fast Tasks dhe WFC INT në Development, Graphic Design
+  dhe Product Content përdorin të njëjtën paraqitje kompakte në My View dhe
+  Department. Në Project Tasks kontrollo që dy simbolet dhe ikona e komentit
+  të mos hyjnë në kolonën STATUS edhe kur tabela ka gjerësi fikse.
   Printimi, Excel-i dhe raportet 1H, M1, M2 dhe M3 kanë paraqitje të veçanta.
 - Vendosja direkte e simboleve: Weekly Planner (kartat e projekteve, sistemore,
   të shpejta dhe kutia e planifikimit), Common View javore, Monthly Planner,

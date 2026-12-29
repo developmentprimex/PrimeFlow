@@ -8409,7 +8409,7 @@ export default function DepartmentKanban() {
                             </TableCell>
                             <TableCell className={TODAY_TASK_CELL_CLASS}>{confirmerLabel}</TableCell>
                             <TableCell className="w-[100px] min-w-[100px] px-2 py-2 text-center align-middle">
-                              <TaskOneHMarkerEditor taskId={task.id} marker={task.one_h_marker} markerByGa={task.one_h_marker_by_ga} markerComment={task.one_h_marker_comment} className="mx-auto shrink-0" />
+                              <TaskOneHMarkerEditor fitCell taskId={task.id} marker={task.one_h_marker} markerByGa={task.one_h_marker_by_ga} markerComment={task.one_h_marker_comment} className="mx-auto shrink-0" />
                             </TableCell>
                             <TableCell className={`${TODAY_TASK_CELL_CLASS} ${weeklyPlanStatusBgClass(taskStatusValue(task))}`}>
                               {waitingConfirmationStatusLabel(task)}
@@ -8569,7 +8569,7 @@ export default function DepartmentKanban() {
                               </div>
                             </TableCell>
                             <TableCell className="w-[100px] min-w-[100px] px-2 py-2 text-center align-middle">
-                              <TaskOneHMarkerEditor taskId={task.id} marker={task.one_h_marker} markerByGa={task.one_h_marker_by_ga} markerComment={task.one_h_marker_comment} className="mx-auto shrink-0" />
+                              <TaskOneHMarkerEditor fitCell taskId={task.id} marker={task.one_h_marker} markerByGa={task.one_h_marker_by_ga} markerComment={task.one_h_marker_comment} className="mx-auto shrink-0" />
                             </TableCell>
                             <TableCell className={`${TODAY_TASK_CELL_CLASS} ${weeklyPlanStatusBgClass(taskStatusValue(task))}`}>
                               {reportStatusLabel(taskStatusValue(task))}
@@ -8692,7 +8692,7 @@ export default function DepartmentKanban() {
                               </div>
                             </TableCell>
                             <TableCell className="w-[100px] min-w-[100px] px-2 py-2 text-center align-middle">
-                              <TaskOneHMarkerEditor taskId={task.id} marker={task.one_h_marker} markerByGa={task.one_h_marker_by_ga} markerComment={task.one_h_marker_comment} className="mx-auto shrink-0" />
+                              <TaskOneHMarkerEditor fitCell taskId={task.id} marker={task.one_h_marker} markerByGa={task.one_h_marker_by_ga} markerComment={task.one_h_marker_comment} className="mx-auto shrink-0" />
                             </TableCell>
                             <TableCell className={`${TODAY_TASK_CELL_CLASS} ${weeklyPlanStatusBgClass(taskStatusValue(task))}`}>
                               {reportStatusLabel(taskStatusValue(task))}
