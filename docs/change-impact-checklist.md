@@ -2138,7 +2138,8 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   përdor përzgjedhjen në textarea dhe `editDoneRanges`; vetëm `Save changes`
   ruan përmbajtjen me serializimin ekzistues. Cancel nuk dërgon ndryshimet.
   PATCH ekzistues i `plan_notes` sinkronizon titullin/markat e detyrave të
-  lidhura dhe regjistron strike events, pa ndryshuar statusin e detyrës.
+  lidhura, regjistron strike events dhe kalon kopjet aktive nga To Do në
+  In Progress kur shtohet një strike i ri.
   Këto shenja duhen renderuar
   edhe në My View / Department Views për detyra që kanë nisur para ditës së
   zgjedhur, njësoj si PX Notes. Kontrollo veçmas Development, Graphic Design,
@@ -3054,6 +3055,18 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   Excel. Raportet e gjeneruara marrin ndryshimin gjatë rifreskimit ose
   rigjenerimit. Skedarët dhe snapshot-et e ruajtura përdorin gjendjen e
   datës së tyre.
+
+- Kur `PATCH /tasks/{id}` ruan një strike të ri në titull ose përshkrim,
+  detyra e redaktuar kalon nga To Do në In Progress. Përditësohen statusi
+  ditor i Weekly Planner dhe historiku që përdorin Realization dhe 1H Reports.
+  Për kopjet me status për person, kontrollo veçmas detyrën e redaktuar.
+  PATCH i PX Notes dhe PX JAV, editorët `task-bundle` dhe sinkronizimi nga
+  Regjistrimet e zbatojnë kalimin për kopjet aktive To Do që marrin të njëjtin
+  strike. Weekly Planner Short dhe komandat e Discord/Mira përdorin të njëjtat
+  rrugë. Shënimet pa detyrë nuk krijojnë detyrë nga strike.
+  Provo Strike, Undo, ruajtjen e përsëritur, statusin e zgjedhur në formular
+  dhe detyrën me pushim aktiv. Kontrollo klasifikimin e statusit në
+  Common View, Daily Report dhe M1/M2/M3 pas rifreskimit.
 
 - Në My View, qeliza TITULLI në Daily Report (Development, Graphic Design
   dhe Product Content) dhe në tabelën e Finance hap tekstin e plotë me klikim

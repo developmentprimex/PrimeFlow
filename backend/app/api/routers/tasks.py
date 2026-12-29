@@ -84,8 +84,10 @@ from app.services.project_classification import (
     is_mst_project,
 )
 from app.services.task_strike_events import (
+    DONE_BLOCK,
     record_description_strike_events,
     record_title_strike_events,
+    start_task_on_strike,
 )
 from app.services.task_title_rules import (
     normalize_email_task_title as _normalize_email_task_title,
@@ -3147,12 +3149,22 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
     lock_title_group = share_title or title_group == "fast_task_group_id"
     reporting_group = []
 
+    recording_note = None
+    if task.ga_note_origin_id is not None:
+        # Match the note editor's lock order before updating its linked tasks.
+        recording_note = (await db.execute(
+            select(GaNote).where(GaNote.id == task.ga_note_origin_id, GaNote.knowledge_type == "RECORDING")
+            .with_for_update().execution_options(populate_existing=True)
+        )).scalar_one_or_none()
+
     prepared_date_departments = None
     product_phases = {ProjectPhaseStatus.PRODUCT, ProjectPhaseStatus.CONTROL}
     if (
         any(_payload_has_field(payload, field) for field in ("start_date", "due_date"))
         or pause_changed
         or payload.status is not None
+        or DONE_BLOCK.search(payload.title or "")
+        or DONE_BLOCK.search(payload.description or "")
         or task.phase in product_phases
         or payload.phase in product_phases
     ):
@@ -3162,6 +3174,11 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
         owner_ids.update(payload.assignees or [])
         owner_ids.update(value for value in (task.assigned_to, payload.assigned_to) if value)
         department_ids = {task.department_id, payload.department_id}
+        if recording_note is not None:
+            department_ids.update((await db.execute(
+                select(Task.department_id)
+                .where(Task.ga_note_origin_id == recording_note.id, Task.is_active.is_(True))
+            )).scalars().all())
         if owner_ids:
             department_ids.update((await db.execute(select(User.department_id).where(User.work_staff_filter()).where(User.id.in_(owner_ids)))).scalars().all())
         await ensure_daily_baselines_for_departments(
@@ -3889,6 +3906,14 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
         )
         if not status_was_explicitly_set and not preserve_status and (not pause_changed or values_changed):
             auto_status = _compute_status_from_completed(total, completed)
+            if (
+                auto_status == TaskStatus.TODO
+                and task.status == TaskStatus.IN_PROGRESS
+                and not values_changed
+                and before["phase"] == _enum_value(task.phase)
+            ):
+                # Work can start with a strike before any products are counted.
+                auto_status = None
             if auto_status is not None:
                 task.status = auto_status
                 if task.status == TaskStatus.DONE:
@@ -4135,13 +4160,13 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
     # task is edited. This also repairs older rows whose flag was cleared while
     # the linked task remained active.
     if task.is_active and task.ga_note_origin_id is not None:
-        source_note = (
+        source_note = recording_note or (
             await db.execute(select(GaNote).where(GaNote.id == task.ga_note_origin_id))
         ).scalar_one_or_none()
         if source_note is not None:
             source_note.is_converted_to_task = True
             from app.services.recording_task_notes import sync_recording_note_from_task
-            await sync_recording_note_from_task(db, source_note, task, payload.model_fields_set, user.id)
+            await sync_recording_note_from_task(db, source_note, task, payload.model_fields_set, user.id, day=pause_day)
     if task.is_active and task.plan_note_origin_id is not None:
         source_plan_note = (
             await db.execute(select(PlanNote).where(PlanNote.id == task.plan_note_origin_id))
@@ -4157,6 +4182,13 @@ async def update_task_in_session(task_id: uuid.UUID, payload: TaskUpdate, db: As
         )
         if pause_today:
             await reporting_choices.clear_marker_for_pause(db, task, user, pause_day, owner_id=report_subject_id)
+
+    if not status_was_explicitly_set and not pause_today and before["status"] == TaskStatus.TODO:
+        await start_task_on_strike(
+            db, task, day=pause_day,
+            title_change=(before["title"], task.title),
+            description_change=(before["description"], task.description),
+        )
 
     if before["status"] != TaskStatus.DONE and task.status == TaskStatus.DONE:
         if email_completion is None and await is_email_task(db, task, previous_title=before["title"]):

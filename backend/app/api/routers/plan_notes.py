@@ -47,7 +47,9 @@ from app.services.ga_note_task_instances import (
     reconcile_plan_note_task_assignees,
     sync_ga_note_assignee_report_slots,
 )
-from app.services.task_strike_events import record_description_strike_events, record_title_strike_events
+from app.services.task_strike_events import (
+    has_new_task_strike, record_description_strike_events, record_title_strike_events, start_task_on_strike,
+)
 from app.services.task_daily_progress import sync_task_daily_finish_period, upsert_explicit_task_daily_status
 from app.services.task_marker import active_one_h_marker, current_effective_marker_date, marker_is_by_ga, normalize_marker_comment, note_bundle_marker_update, sync_note_task_marker, sync_note_assignee_markers
 from app.services.marker_comments import record_initial_marker_comments
@@ -494,9 +496,16 @@ async def update_plan_note_in_session(note_id, payload, db, user, *, preserve_ta
         old_default_description = _plan_note_default_task_description(old_content)
         new_default_description = _plan_note_default_task_description(note.content)
 
-        linked_tasks = (
-            await db.execute(select(Task).where(Task.plan_note_origin_id == note.id))
-        ).scalars().all()
+        linked_query = select(Task).where(Task.plan_note_origin_id == note.id)
+        start_on_strike = has_new_task_strike(old_content, note.content)
+        if start_on_strike:
+            strike_day = datetime.now(ZoneInfo(settings.REALIZATION_TIMEZONE)).date()
+            departments = set((await db.execute(
+                select(Task.department_id).where(Task.plan_note_origin_id == note.id, Task.is_active.is_(True)),
+            )).scalars().all())
+            await ensure_daily_baselines_for_departments(db, department_ids=departments, day=strike_day, actor=user)
+            linked_query = linked_query.order_by(Task.id).with_for_update().execution_options(populate_existing=True)
+        linked_tasks = (await db.execute(linked_query)).scalars().all()
 
         for task in linked_tasks:
             previous_title = task.title
@@ -519,6 +528,11 @@ async def update_plan_note_in_session(note_id, payload, db, user, *, preserve_ta
                     actor_user_id=user.id,
                     before_description=old_default_description,
                     after_description=new_default_description,
+                )
+            if start_on_strike:
+                await start_task_on_strike(
+                    db, task, day=strike_day, title_change=(old_content, note.content),
+                    audit_actor_id=user.id,
                 )
 
     await db.commit()
@@ -584,9 +598,10 @@ async def update_plan_note_task_bundle(
                 await db.execute(select(User.department_id).where(User.id.in_(payload.assignee_ids)))
             ).scalars().all() if department_id
         )
+    today = datetime.now(ZoneInfo(settings.REALIZATION_TIMEZONE)).date()
     await ensure_daily_baselines_for_departments(
         db, department_ids=affected_department_ids, actor=user,
-        day=datetime.now(ZoneInfo(settings.REALIZATION_TIMEZONE)).date(),
+        day=today,
     )
 
     existing_tasks = (await db.execute(select(Task).where(Task.plan_note_origin_id == note.id)
@@ -758,7 +773,6 @@ async def update_plan_note_task_bundle(
                     if "one_h_report_slot" in item.model_fields_set
                 ],
             )
-            today = datetime.now(ZoneInfo(settings.REALIZATION_TIMEZONE)).date()
             for item in execution_items:
                 matching_task = tasks_by_assignee.get(item.assignee_id)
                 if matching_task is None:
@@ -828,6 +842,14 @@ async def update_plan_note_task_bundle(
                 before_description=previous_description,
                 after_description=task.description,
             )
+        previous_state = semantic_before.get(task.id)
+        if previous_state and previous_state["is_active"] and previous_state["status"] == TaskStatus.TODO:
+            if await start_task_on_strike(
+                db, task, day=today,
+                title_change=(old_content, note.content) if "content" in fields_set else (None, None),
+                description_change=(previous_description, task.description),
+            ):
+                updated_count += 1
 
     if payload.assignee_ids is not None or payload.assignee_states is not None:
         from app.api.routers.tasks import _clear_task_planner_exclusions_for_current_plan

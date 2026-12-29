@@ -9,7 +9,12 @@ from typing import Iterable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.enums import TaskStatus
+from app.models.task import Task
 from app.models.task_strike_event import TaskStrikeEvent
+from app.services.daily_realization_events import record_task_semantic_events
+from app.services.task_daily_progress import upsert_explicit_task_daily_status
+from app.services.task_pause import pause_until_on_day
 
 
 DONE_BLOCK = re.compile(r"\[\[\s*done\s*\]\](.*?)\[\[\s*/\s*done\s*\]\]", re.IGNORECASE | re.DOTALL)
@@ -173,6 +178,47 @@ def _struck_points_by_identity(value: str | None, *, field_name: str) -> dict[st
             if start < done_end and done_start < end:
                 result[point.key] = point
     return result
+
+
+def has_new_task_strike(before: str | None, after: str | None, *, field_name: str = "TITLE") -> bool:
+    if before == after or not DONE_BLOCK.search(after or ""):
+        return False
+    previous = _struck_points_by_identity(before, field_name=field_name)
+    current = _struck_points_by_identity(after, field_name=field_name)
+    return bool(current.keys() - previous.keys())
+
+
+async def start_task_on_strike(
+    db: AsyncSession,
+    task: Task,
+    *,
+    day: date,
+    title_change: tuple[str | None, str | None] = (None, None),
+    description_change: tuple[str | None, str | None] = (None, None),
+    audit_actor_id: uuid.UUID | None = None,
+) -> bool:
+    """Start a To Do task when an edit strikes a new point."""
+    if not task.is_active or task.status != TaskStatus.TODO or pause_until_on_day(task.pause_periods, day):
+        return False
+
+    if not (
+        has_new_task_strike(*title_change)
+        or has_new_task_strike(*description_change, field_name="DESCRIPTION")
+    ):
+        return False
+
+    task.status = TaskStatus.IN_PROGRESS
+    task.completed_at = None
+    await upsert_explicit_task_daily_status(
+        db, task_id=task.id, day_date=day, status=TaskStatus.IN_PROGRESS,
+        finish_period=task.finish_period,
+    )
+    if audit_actor_id is not None:
+        record_task_semantic_events(
+            db=db, task_id=task.id, actor_user_id=audit_actor_id,
+            before={"status": TaskStatus.TODO.value}, after={"status": TaskStatus.IN_PROGRESS.value},
+        )
+    return True
 
 
 def struck_points(value: str | None, *, field_name: str = "DESCRIPTION") -> dict[str, StrikePoint]:
