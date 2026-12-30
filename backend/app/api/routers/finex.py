@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import secrets
+from calendar import monthrange
 from datetime import date
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Response
 
 from app.config import settings
 from app.db import get_db
@@ -50,3 +51,18 @@ async def absences(start: date = Query(alias="from"), end: date = Query(alias="t
 @router.get("/leave-balances")
 async def leave_balances(db=Depends(get_db)):
     return {"as_of": local_today(), "balances": await finex_export.leave_balances(db)}
+
+
+@router.get("/months/{month}")
+async def month(month: str = Path(pattern=r"^20\d\d-(0[1-9]|1[0-2])$"), db=Depends(get_db)):
+    year, number = map(int, month.split("-"))
+    last = date(year, number, monthrange(year, number)[1])
+    people, unreadable = await finex_export.month(db, last.replace(day=1), last)
+    return {"month": month, "people": people, "unreadable_entries": unreadable}
+
+
+@router.get("/realization")
+async def realization(day: date, db=Depends(get_db)):
+    if day > local_today():
+        raise HTTPException(422, "Dita nuk ka ardhur ende.")
+    return {"day": day, "people": await finex_export.realization(db, day)}

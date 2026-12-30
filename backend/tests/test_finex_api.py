@@ -5,7 +5,7 @@ import unittest
 import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 from fastapi import FastAPI
@@ -24,10 +24,12 @@ from app.models.common_entry import CommonEntry
 from app.models.department import Department
 from app.models.enums import CommonApprovalStatus, CommonCategory
 from app.models.user import User
-from app.services.finex_export import absence_row
+from app.services import finex_export
+from app.services.finex_export import absence_row, month_totals
 
 KEY = "finex-test-key-" + "x" * 32
-PATHS = ("/health", "/staff", "/absences?from=2026-12-01&to=2026-12-31", "/leave-balances")
+PATHS = ("/health", "/staff", "/absences?from=2026-12-01&to=2026-12-31", "/leave-balances",
+         "/months/2026-12", "/realization?day=2026-12-29")
 
 
 def entry(category, note=None, day=date(2026, 12, 28), status=CommonApprovalStatus.approved, **values):
@@ -81,6 +83,8 @@ class KeyTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(answer.headers["cache-control"], "no-store")
                 for query in ("from=2026-12-31&to=2026-12-01", "from=2025-01-01&to=2026-12-31", "from=x&to=y", ""):
                     self.assertEqual((await http.get(f"/absences?{query}")).status_code, 422)
+                for path in ("/months/2026-13", "/months/2026-1", "/realization?day=2999-01-01", "/realization"):
+                    self.assertEqual((await http.get(path)).status_code, 422)
                 self.assertEqual((await http.post("/staff")).status_code, 405)
 
 
@@ -117,6 +121,47 @@ class AbsenceRowTests(unittest.TestCase):
     def test_impossible_date(self):
         with self.assertRaises(ValueError):
             absence_row(entry(CommonCategory.absences, "Date: 2026-02-31"))
+
+
+class MonthTests(unittest.TestCase):
+    def totals(self, *entries, **options):
+        self.me = uuid.uuid4()
+        rows = []
+        for category, note, day, *status in entries:
+            rows.append(absence_row(entry(category, note, day, *status[:1], created_by_user_id=self.me)))
+        return month_totals(self.me, rows, date(2026, 12, 1), date(2026, 12, 31), **options)
+
+    def check(self, totals, **expected):
+        self.assertEqual({key: float(totals[key]) for key in expected}, expected)
+
+    def test_days_skip_weekends_holidays_and_other_months(self):
+        totals = self.totals(
+            # Thu 24.12 to Tue 05.01: 24, 25 (holiday), 28, 29, 30, 31 belong to December
+            (CommonCategory.annual_leave, "Date range: 2026-12-24 to 2027-01-05 (Full day)", date(2026, 12, 24)),
+            (CommonCategory.px_holiday, None, date(2026, 12, 25)),
+        )
+        self.check(totals, working_days=22, annual_leave_days=5, absence_days=0, pending_leave_entries=0)
+
+    def test_absences_and_delays_count_while_pending_but_leave_does_not(self):
+        pending = CommonApprovalStatus.pending
+        totals = self.totals(
+            (CommonCategory.absences, None, date(2026, 12, 1), pending),
+            (CommonCategory.absences, "From: 08:00 - To: 10:00", date(2026, 12, 2), pending),
+            (CommonCategory.absences, "From: 09:00 - To: 10:00", date(2026, 12, 2), pending),  # overlaps
+            (CommonCategory.delays, "Start: 08:00 Until: 08:25", date(2026, 12, 3), pending),
+            (CommonCategory.delays, None, date(2026, 12, 4), pending),
+            (CommonCategory.annual_leave, None, date(2026, 12, 7), pending),
+        )
+        self.check(totals, absence_days=1.25, late_count=2, late_minutes=25, late_without_arrival=1,
+                   annual_leave_days=0, pending_leave_entries=1)
+
+    def test_leave_before_eligibility_is_unpaid(self):
+        leave = (CommonCategory.annual_leave, "Date range: 2026-12-14 to 2026-12-16 (Full day)", date(2026, 12, 14))
+        self.check(self.totals(leave, eligible_from=date(2026, 12, 16)), annual_leave_days=1, unpaid_leave_days=2)
+
+    def test_other_people_do_not_count(self):
+        row = absence_row(entry(CommonCategory.absences, None, date(2026, 12, 1)))
+        self.check(month_totals(uuid.uuid4(), [row], date(2026, 12, 1), date(2026, 12, 31)), absence_days=0)
 
 
 @unittest.skipUnless(os.getenv("ANNUAL_LEAVE_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
@@ -197,3 +242,25 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         rows = (await self.get("/leave-balances"))["balances"]
         self.assertEqual([row["user_id"] for row in rows], [str(self.arta)])
         self.assertEqual((float(rows[0]["used_days"]), float(rows[0]["remaining_days"])), (3, 7))
+
+    async def test_month(self):
+        data = await self.get("/months/2026-12")
+        rows = {row["user_id"]: row for row in data["people"]}
+        self.assertEqual(set(rows), {str(self.arta), str(self.beni)})
+        self.assertEqual((float(rows[str(self.arta)]["annual_leave_days"]), rows[str(self.arta)]["working_days"]), (3, 22))
+        self.assertEqual(float(rows[str(self.beni)]["absence_days"]), 1)
+        self.assertEqual(data["unreadable_entries"], 1)
+
+    async def test_realization_uses_each_persons_own_department(self):
+        def person(user_id, percent):
+            return {"user_id": str(user_id), "close_state": "SAVED", "tasks": [{"title": "arsye"}], "metrics": {
+                "raw_plan_realization": percent, "original_planned_count": 4, "planned_completed_today_count": 3,
+                "additional_completed_count": 1}}
+
+        live = {"baseline_available": True, "people": [person(self.arta, 86.6), person(self.familja, 10.0)]}
+        with patch.object(finex_export, "build_live_daily_realization", AsyncMock(return_value=live)) as build:
+            data = await self.get("/realization?day=2026-12-29")
+        self.assertEqual(build.await_count, 1)  # the household department is not asked
+        self.assertEqual(data["people"], [{
+            "user_id": str(self.arta), "percent": 86.6, "planned": 4, "completed": 3, "extra_completed": 1,
+            "plan_available": True, "close_state": "SAVED"}])

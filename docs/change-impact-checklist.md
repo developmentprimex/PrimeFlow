@@ -66,10 +66,11 @@ detyrim dhe nuk nënkuptojnë se ngjyra përditësohet automatikisht gjithkund.
   përbashkët të M1 pa këtë shtesë të ekranit. Raportet M1/M2/M3 dhe M1 PIKAT
   përdorin rrjedha të veçanta. Për konfigurim, përdor të njëjtin sekret në
   `PRIMEFLOW_M1_API_KEY` në Fragmento dhe `FRAGMENTO_PRIMEFLOW_M1_API_KEY` në PrimeFlow.
-- **FinEx**: aplikacioni i financave lexon stafin, mungesat, vonesat, pushimet dhe
+- **FinEx**: aplikacioni i financave lexon stafin, mungesat, vonesat, pushimet, realizimin dhe
   bilancin e pushimit vjetor nga `/api/integrations/finex` (`docs/finex-api.md`).
   Kontrolloje kur ndryshon formati i shënimit në Common View, kategoritë e
-  mungesave, llojet e pushimit ose llogaritja e pushimit vjetor.
+  mungesave, llojet e pushimit, llogaritja e pushimit vjetor ose përqindja e
+  *Realizimi ditor*. Këto të dhëna do të përdoren për pagat.
 - **Projects**: përfshin faqet e projektit të përgjithshëm, Development,
   Product Content dhe Graphic Design, sipas llojit të projektit.
 - **Reports** dhe **Exports**: kontrollohen raporti/formati konkret që përdor
