@@ -56,6 +56,8 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379/0"
     APP_TIMEZONE: str = "Europe/Budapest"
     FRAGMENTO_PRIMEFLOW_M1_API_KEY: SecretStr | None = None
+    # Read-only key for FinEx (staff, absences, annual leave); at least 32 characters, empty = off.
+    FINEX_API_KEY: SecretStr | None = None
     # The GA (CEO) account identity. Every lookup of "the GA user" reads these
     # two values through app.services.ga_identity; the defaults keep the
     # historical behaviour (username first, then email).

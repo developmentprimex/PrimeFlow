@@ -202,3 +202,7 @@ api_router.include_router(ga_discord_bot_router, prefix="/ga-discord-bot", tags=
 # M3 Control: read-only data for the M3 Control MCP tools (GA + authorized M3 controllers).
 from app.api.routers.m3_control import router as m3_control_router
 api_router.include_router(m3_control_router, prefix="/m3-control", tags=["m3-control"])
+
+# Read-only staff, absences and annual leave for FinEx (own key).
+from app.api.routers.finex import router as finex_router
+api_router.include_router(finex_router, prefix="/integrations/finex", tags=["finex"])
