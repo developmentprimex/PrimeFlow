@@ -4,29 +4,21 @@ import path from "node:path"
 
 const backend = path.resolve(__dirname, "../../../backend")
 
-test("GA staff points are shared across 1H, M1, M2 and M3", async ({ page }) => {
-  const user = { id: "ga-test", username: "gane.arifaj", email: "ga@example.test", full_name: "GA", role: "ADMIN", is_active: true }
-  const original = {
-    author: "Stafi", content: "A e konfirmojmë porosinë?", attachments: [],
-    created_at: "2026-11-26T09:00:00Z", url: "https://discord.com/channels/1/2/100",
-  }
-  let closed = false
+test("GA staff points are absent from M1, M2, M3 and both 1H Reports views", async ({ page }) => {
+  const admin = { id: "ga-test", username: "gane.arifaj", email: "ga@example.test", full_name: "GA", role: "ADMIN", is_active: true }
+  const staff = { id: "staff-test", username: "other.staff", email: "staff@example.test", full_name: "Staff", role: "STAFF", is_active: true }
+  let user = admin
+  const openPointsRequests: string[] = []
   await page.addInitScript(account => {
     localStorage.setItem("primex_access_token", "test-only-browser-token")
     localStorage.setItem("primex_user", JSON.stringify(account))
-  }, user)
+  }, admin)
   await page.route("**/api/**", route => {
     const pathname = new URL(route.request().url()).pathname
     if (pathname === "/api/auth/me") return route.fulfill({ json: user })
-    if (pathname.endsWith("/staff-discord/open-points")) {
-      return route.fulfill({ json: {
-        available: true, points: closed ? [] : [{ id: "100", waiting_for: "ga", original, reply: null, can_close: true }],
-      } })
-    }
-    if (pathname.endsWith("/staff-discord/open-points/close")) {
-      expect(route.request().postDataJSON()).toEqual({ message_id: "100" })
-      closed = true
-      return route.fulfill({ status: 204 })
+    if (pathname.includes("/staff-discord/open-points")) {
+      openPointsRequests.push(pathname)
+      return route.fulfill({ json: { available: true, points: [] } })
     }
     if (/\/primeflow-1h-reports\/(recipients|schedules|runs|audit)$/.test(pathname)) {
       return route.fulfill({ json: [] })
@@ -34,15 +26,22 @@ test("GA staff points are shared across 1H, M1, M2 and M3", async ({ page }) => 
     return route.fulfill({ status: 404, json: { detail: "Test fixture" } })
   })
 
-  for (const path of ["/admin/1h-reports", "/morning-report", "/after-break-report", "/meetings-report"]) {
-    await page.goto(path)
-    await expect(page.getByText("Pret GA", { exact: true })).toBeVisible()
-    await expect(page.getByText(original.content)).toBeVisible()
+  for (const [route, heading] of [
+    ["/morning-report", "Hapja e dites M1"],
+    ["/after-break-report", "Permbledhja pas pauzes"],
+    ["/meetings-report", "Mbyllja e dites M3"],
+    ["/admin/1h-reports", "Report Management"],
+  ]) {
+    await page.goto(route)
+    await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible()
+    await expect(page.getByText("Pika të hapura nga stafi për GA")).toHaveCount(0)
   }
-  await page.getByRole("button", { name: "Mbylle pikën" }).click()
-  await expect(page.getByText("Nuk ka pika të hapura.")).toBeVisible()
+
+  user = staff
   await page.goto("/admin/1h-reports")
-  await expect(page.getByText("Nuk ka pika të hapura.")).toBeVisible()
+  await expect(page.getByRole("heading", { name: "1H Reports", exact: true })).toBeVisible()
+  await expect(page.getByText("Pika të hapura nga stafi për GA")).toHaveCount(0)
+  expect(openPointsRequests).toEqual([])
 })
 
 for (const isGa of [true, false]) {

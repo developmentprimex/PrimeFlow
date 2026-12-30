@@ -24,7 +24,6 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useAuth } from "@/lib/auth"
-import { GaStaffOpenPoints } from "@/components/ga-staff-open-points"
 import { addManualReportSection, isCustomManualReportSection, ManualReportQuestionAdd, ManualReportQuestionDelete, orderManualReportSections } from "@/components/manual-report-question-add"
 
 type Section = { section_key?: string; title: string; body: string }
@@ -646,7 +645,6 @@ export default function MeetingsReportPage() {
         </div>
       </div>
 
-      <GaStaffOpenPoints />
       <Tabs defaultValue="report" className="gap-5">
         <TabsList className="h-10 rounded-md">
           <TabsTrigger value="report"><Pencil /> Report</TabsTrigger>

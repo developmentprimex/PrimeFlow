@@ -28,7 +28,6 @@ import {
   reportSectionPreviewText,
 } from "@/components/report-section-editor"
 import { useAuth } from "@/lib/auth"
-import { GaStaffOpenPoints } from "@/components/ga-staff-open-points"
 import { useReportDate } from "@/lib/report-link-date"
 import { addManualReportSection, isCustomManualReportSection, ManualReportQuestionAdd, ManualReportQuestionDelete } from "@/components/manual-report-question-add"
 
@@ -540,7 +539,6 @@ export default function MorningReportPage() {
         </TabsList>
 
         <TabsContent value="report" className="space-y-5">
-          <GaStaffOpenPoints />
           <details className="group rounded-lg border bg-white">
             <summary className="flex cursor-pointer list-none items-center gap-3 rounded-lg bg-slate-50 px-4 py-3 text-sm font-semibold group-open:rounded-b-none [&::-webkit-details-marker]:hidden">
               <span aria-hidden="true" className="w-4 text-center text-xl leading-none group-open:hidden">+</span>
