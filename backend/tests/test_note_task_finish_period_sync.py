@@ -58,10 +58,17 @@ class TestNoteTaskFinishPeriodSync(unittest.IsolatedAsyncioTestCase):
             with self.subTest(source=source):
                 await self._edit_and_check(source, "department", None, claude_note="Kontrollo materialet.")
 
-    async def _edit_and_check(self, source, editor, next_status, pause=None, claude_note=None):
+    async def test_note_editor_starts_todo_task_when_saving_a_strike(self):
+        for source in ("GA_KA", "PX_JAV"):
+            with self.subTest(source=source):
+                await self._edit_and_check(source, "note", TaskStatus.TODO, strike=True)
+
+    async def _edit_and_check(self, source, editor, next_status, pause=None, claude_note=None, strike=False):
         note_id, owner_id = uuid.uuid4(), uuid.uuid4()
         task = _task(note_id, owner_id, TaskStatus.TODO)
         task.finish_period = TaskFinishPeriod.AM
+        if strike:
+            task.title = "Review\n1. Check draft"
         now = datetime(2026, 9, 16, tzinfo=timezone.utc)
         task.created_at = task.updated_at = now
         if source == "PX_JAV":
@@ -71,6 +78,7 @@ class TestNoteTaskFinishPeriodSync(unittest.IsolatedAsyncioTestCase):
             id=note_id, content=task.title, project_id=None,
             department_id=task.department_id, updated_at=now,
             one_h_marker=None, one_h_marker_date=None, is_converted_to_task=True,
+            knowledge_type=None,
         )
         daily_row = SimpleNamespace(
             daily_status="TODO", finish_period="AM",
@@ -117,6 +125,10 @@ class TestNoteTaskFinishPeriodSync(unittest.IsolatedAsyncioTestCase):
             # Response serialization is covered separately by the summary reload test.
             stack.enter_context(patch.object(router, "_note_out", return_value=note))
             stack.enter_context(patch.object(router, "GaNoteTaskBundleResponse" if source == "GA_KA" else "PlanNoteTaskBundleResponse"))
+            if source == "GA_KA":
+                stack.enter_context(patch.object(ga_notes, "_with_short_assignments", new=AsyncMock(return_value=[note])))
+                stack.enter_context(patch.object(ga_notes, "refresh_note_summary", new=AsyncMock()))
+                stack.enter_context(patch("app.services.claude_note_read.refresh_note_summary", new=AsyncMock()))
 
             if editor == "department":
                 if claude_note:
@@ -132,14 +144,22 @@ class TestNoteTaskFinishPeriodSync(unittest.IsolatedAsyncioTestCase):
             else:
                 payload_type = GaNoteTaskBundleUpdate if source == "GA_KA" else PlanNoteTaskBundleUpdate
                 endpoint = router.update_ga_note_task_bundle if source == "GA_KA" else router.update_plan_note_task_bundle
+                note_content = {"content": "Review\n1. [[done]]Check draft[[/done]]"} if strike else {}
                 await endpoint(note_id, payload_type(assignee_states=[{
                     "assignee_id": owner_id, "status": next_status, "finish_period": "PM",
                     **(pause or {}),
-                }]), db, user)
+                }], **note_content), db, user)
+                if strike:
+                    (event,) = router.record_task_semantic_events.call_args_list
+                    self.assertEqual(event.kwargs["before"]["status"], TaskStatus.TODO)
+                    self.assertEqual(event.kwargs["after"]["status"], TaskStatus.IN_PROGRESS)
 
+        if strike:
+            self.assertEqual(task.status, TaskStatus.IN_PROGRESS)
         self.assertEqual(task.finish_period, "PM")
         self.assertEqual(daily_row.finish_period, "PM")
-        self.assertEqual(daily_row.daily_status, (next_status or TaskStatus.TODO).value)
+        expected_status = TaskStatus.IN_PROGRESS if strike else (next_status or TaskStatus.TODO)
+        self.assertEqual(daily_row.daily_status, expected_status.value)
         self.assertEqual((daily_row.completed_value, daily_row.total_value, daily_row.completed_delta), (2, 5, 2))
         self.assertTrue(requested_days)
         db.commit.assert_awaited_once()

@@ -6640,6 +6640,7 @@ export default function DepartmentKanban() {
                               const { taskId } = row
                               const commentKey = taskId ? `task:${taskId}` : ""
                               const planningTask = taskId ? dailyStatusTaskLookup.get(taskId) : undefined
+                              const pendingClaude = dailyRead.pendingFor(taskId, planningTask?.ga_note_origin_id)
                               const canEditTaskPlanning = Boolean(planningTask && planningTask.is_active !== false && (canEditDepartmentReport || isTaskAssignedToUser(planningTask, user?.id)))
                               const previousValue = row.comment ?? ""
                               const isDeadlineImportant = planningTask?.is_deadline_important ?? Boolean(row.taskId && deadlineImportantTaskIds.has(row.taskId))
@@ -6716,7 +6717,8 @@ export default function DepartmentKanban() {
                                       await Promise.all([refreshDailyReport(), loadBootstrapData({ silent: true })])
                                     }}
                                   />
-                              <DailyTaskTitleCell
+                              <DailyTaskTitleCell pending={pendingClaude}
+                                attributedSteps={dailyRead.entryFor(taskId, planningTask?.ga_note_origin_id)?.attributed_steps}
                                 allowTaskEdit={canEditDepartmentReport && row.typeLabel !== "SYS"}
                                 editAction={row.typeLabel !== "SYS" && taskId && user?.id && (
                                   <Button
@@ -7060,7 +7062,7 @@ export default function DepartmentKanban() {
                                 </TableCell>
                                 <TableCell className={TODAY_TASK_CELL_CLASS}>{confirmerLabel}</TableCell>
                                 <TableCell className="w-[100px] min-w-[100px] px-2 py-2 text-center align-middle">
-                                  <TaskOneHMarkerEditor taskId={task.id} marker={task.one_h_marker} className="mx-auto shrink-0" />
+                                  <TaskOneHMarkerEditor fitCell taskId={task.id} marker={task.one_h_marker} className="mx-auto shrink-0" />
                                 </TableCell>
                                 <TableCell className={`${TODAY_TASK_CELL_CLASS} ${weeklyPlanStatusBgClass(taskStatusValue(task))}`}>
                                   {waitingConfirmationStatusLabel(task)}
@@ -7216,7 +7218,7 @@ export default function DepartmentKanban() {
                               </div>
                             </TableCell>
                             <TableCell className="w-[100px] min-w-[100px] px-2 py-2 text-center align-middle">
-                              <TaskOneHMarkerEditor taskId={task.id} marker={task.one_h_marker} className="mx-auto shrink-0" />
+                              <TaskOneHMarkerEditor fitCell taskId={task.id} marker={task.one_h_marker} className="mx-auto shrink-0" />
                             </TableCell>
                             <TableCell className={`${TODAY_TASK_CELL_CLASS} ${weeklyPlanStatusBgClass(taskStatusValue(task))}`}>
                               {reportStatusLabel(taskStatusValue(task))}
@@ -7337,7 +7339,7 @@ export default function DepartmentKanban() {
                               </div>
                             </TableCell>
                             <TableCell className="w-[100px] min-w-[100px] px-2 py-2 text-center align-middle">
-                              <TaskOneHMarkerEditor taskId={task.id} marker={task.one_h_marker} className="mx-auto shrink-0" />
+                              <TaskOneHMarkerEditor fitCell taskId={task.id} marker={task.one_h_marker} className="mx-auto shrink-0" />
                             </TableCell>
                             <TableCell className={`${TODAY_TASK_CELL_CLASS} ${weeklyPlanStatusBgClass(taskStatusValue(task))}`}>
                               {reportStatusLabel(taskStatusValue(task))}

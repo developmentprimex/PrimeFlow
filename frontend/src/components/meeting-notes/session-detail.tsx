@@ -8,7 +8,7 @@ import * as React from "react"
 import Link from "next/link"
 import { recordingKindLabel } from "@/lib/recording-types"
 import { useRouter, useSearchParams } from "next/navigation"
-import { ChevronDown, ChevronLeft, ChevronRight, ImagePlus, Mic, Upload } from "lucide-react"
+import { ChevronDown, ChevronLeft, ChevronRight, Mic, Upload } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/lib/auth"
 import {
@@ -25,18 +25,20 @@ import { noteWasDiscussed, SharedNoteOrigin } from "@/components/meeting-notes/s
 import { MeetingClientPicker, type MeetingClientSelection } from "@/components/meeting-notes/client-picker"
 import { TakIntRecording } from "@/components/meeting-notes/tak-int-recording"
 import { RelatedRecordingStatus } from "@/components/meeting-recordings/related-recording-status"
-import { PendingThumb } from "@/components/meeting-notes/attachment-thumb"
+import { MeetingNoteForm } from "./meeting-note-form"
 import { StatusLegend } from "@/components/meeting-notes/status-legend"
 import { useUsersMap } from "@/components/meeting-notes/use-lookups"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
 
-export function MeetingSessionDetail({ id, date }: { id: string; date?: string }) {
+export function MeetingSessionDetail({ id, protocol }: {
+  id: string
+  protocol?: { pageId: string; day: string; title: string }
+}) {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const requestedDate = date ?? searchParams.get("date")
+  const requestedDate = protocol?.day ?? searchParams.get("date")
   const { apiFetch } = useAuth()
   const users = useUsersMap()
   const [loadedDetail, setLoadedDetail] = React.useState<MeetingDetail | null>(null)
@@ -44,33 +46,30 @@ export function MeetingSessionDetail({ id, date }: { id: string; date?: string }
   const english = detail?.kind === "EXTERNAL"
   const t = meetingTranslator(english)
   const dates = detail?.sessions.map((item) => item.date) ?? []
-  const session = detail ? date ?? (requestedDate && dates.includes(requestedDate) ? requestedDate
+  const session = detail ? protocol?.day ?? (requestedDate && dates.includes(requestedDate) ? requestedDate
     : dates.filter((day) => day <= detail.today).at(-1) || dates[0] || detail.today) : null
   const [notes, setNotes] = React.useState<MeetingNote[]>([])
   const [sharedPage, setSharedPage] = React.useState<MeetingNotePageDetail | null>(null)
-  const sessionOnly = Boolean(date) || searchParams.get("notes") === "session"
+  const sessionOnly = searchParams.get("notes") === "session"
   const [newPageTitle, setNewPageTitle] = React.useState<string | null>(null)
   const [savingPage, setSavingPage] = React.useState(false)
   const [error, setError] = React.useState("")
   const [loadedNotesScope, setLoadedNotesScope] = React.useState("")
   const [pointStatus, setPointStatus] = React.useState<MeetingPointStatusFilter | null>(null)
+  const [filterMeeting, setFilterMeeting] = React.useState("")
+  const [filterDay, setFilterDay] = React.useState("")
   const [selected, setSelected] = React.useState<Set<string>>(new Set())
   const [linkSelection, setLinkSelection] = React.useState<{ scope: string; notes: MeetingNote[] } | null>(null)
-  const [text, setText] = React.useState("")
-  const [isQuestion, setIsQuestion] = React.useState(false)
-  const [files, setFiles] = React.useState<File[]>([])
-  const [saving, setSaving] = React.useState(false)
   const [bulkBusy, setBulkBusy] = React.useState(false)
   const [clientDraft, setClientDraft] = React.useState<MeetingClientSelection | null | undefined>(undefined)
   const [savingClient, setSavingClient] = React.useState(false)
   const savingClientRef = React.useRef(false)
-  const fileInput = React.useRef<HTMLInputElement>(null)
   const notesRequest = React.useRef(0)
   const currentSession = detail?.sessions.find((item) => item.date === session)
   const sessionPageId = currentSession?.note_page_id
-  const pageId = sessionPageId === undefined ? detail?.note_page_id : sessionPageId
+  const pageId = protocol?.pageId ?? (sessionPageId === undefined ? detail?.note_page_id : sessionPageId)
   const view = searchParams.get("view")
-  const protocolId = date || view === "session" || view === "bz-me" ? null
+  const protocolId = protocol || view === "session" || view === "bz-me" ? null
     : requestedDate === session ? pageId : detail?.note_page_id ?? pageId
   const summaryRevision = `${pageId ?? ""}:${JSON.stringify([
     currentSession?.recordings.map(item => [item.id, item.status]),
@@ -84,6 +83,16 @@ export function MeetingSessionDetail({ id, date }: { id: string; date?: string }
   const notesScope = `${id}:${pageId ?? ""}:${session ?? ""}`
   const loadingNotes = loadedNotesScope !== notesScope
   const noteContext = pageId && session ? { page_id: pageId, meeting_id: id, occurrence_date: session } : undefined
+  const contextFor = (note: MeetingNote) => {
+    if (!protocol || !sharedPage) return noteContext
+    const matching = filterDay ? sharedPage.linked_sessions?.filter(item =>
+      item.date === filterDay && (!filterMeeting || item.meeting_id === filterMeeting)) : []
+    if (matching?.length === 1 && noteWasDiscussed(sharedPage, note, matching[0].meeting_id, filterDay)) {
+      return { page_id: protocol.pageId, meeting_id: matching[0].meeting_id, occurrence_date: filterDay }
+    }
+    const origin = sharedPage.linked_sessions?.find(item => item.meeting_id === note.meeting_id && item.date === note.occurrence_date)
+    return origin ? { page_id: protocol.pageId, meeting_id: origin.meeting_id, occurrence_date: origin.date } : undefined
+  }
   const recordingHref = (recordingId: string, seconds?: number) => {
     const params = new URLSearchParams({ fromMeeting: id })
     if (session) params.set("fromSession", session)
@@ -127,21 +136,27 @@ export function MeetingSessionDetail({ id, date }: { id: string; date?: string }
   React.useEffect(() => {
     if (protocolId) {
       const hash = window.location.hash
-      router.replace(meetingProtocolHref(id, protocolId) + (/^#note-[\da-f-]+$/i.test(hash) ? hash : ""))
+      router.replace(meetingProtocolHref(id, protocolId, requestedDate) + (/^#(?:note-[\da-f-]+|meeting-new-note)$/i.test(hash) ? hash : ""))
     } else if (session) {
       void Promise.resolve().then(() => loadNotes(session, pageId))
     }
-  }, [id, protocolId, router, session, pageId, loadNotes])
+  }, [id, protocolId, requestedDate, router, session, pageId, loadNotes])
   React.useEffect(() => {
-    if (date) return
     const anchor = window.location.hash.slice(1)
     if (anchor === "shared-notes-page" && detail) document.getElementById(anchor)?.scrollIntoView({ block: "nearest" })
     if (!loadingNotes && (anchor === "meeting-new-note" || anchor.startsWith("note-"))) {
       document.getElementById(anchor)?.scrollIntoView({ block: anchor === "meeting-new-note" ? "start" : "nearest" })
     }
-  }, [date, detail, loadingNotes])
+  }, [detail, loadingNotes])
 
   const changeSession = (meetingId: string, day: string) => {
+    if (protocol) {
+      setFilterDay("")
+      setFilterMeeting("")
+      setSelected(new Set())
+      router.replace(meetingProtocolHref(meetingId, protocol.pageId, day), { scroll: false })
+      return
+    }
     if (meetingId !== id) {
       router.push(`/meetings/${meetingId}?view=session&date=${day}&notes=session`)
       return
@@ -160,37 +175,6 @@ export function MeetingSessionDetail({ id, date }: { id: string; date?: string }
   const removeNote = (noteId: string) => {
     setNotes((current) => current.filter((item) => item.id !== noteId))
     setSelected((current) => { const next = new Set(current); next.delete(noteId); return next })
-  }
-
-  const addNote = async (event: React.FormEvent) => {
-    event.preventDefault()
-    if (!session || (!text.trim() && !files.length)) return
-    setSaving(true)
-    try {
-      const response = await apiFetch(`/meeting-notes/meetings/${id}/notes`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ occurrence_date: session, content: text.trim() || "Screenshot", kind: isQuestion ? "QUESTION" : "NOTE" }),
-      })
-      if (!response.ok) throw new Error(await readError(response, t("Shënimi nuk u ruajt.")))
-      let note = (await response.json()) as MeetingNote
-      if (files.length) {
-        const form = new FormData()
-        files.forEach((file) => form.append("files", file))
-        const upload = await apiFetch(`/meeting-notes/${note.id}/attachments`, { method: "POST", body: form })
-        if (upload.ok) note = (await upload.json()) as MeetingNote
-        else toast.error(await readError(upload, t("Shënimi u ruajt, por screenshot-i jo.")))
-      }
-      setNotes((current) => [note, ...current])
-      setText(""); setFiles([]); setIsQuestion(false)
-    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)) }
-    finally { setSaving(false) }
-  }
-
-  const onPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const pasted = [...event.clipboardData.files].filter((file) => file.type.startsWith("image/"))
-    if (!pasted.length) return
-    event.preventDefault()
-    setFiles((current) => [...current, ...pasted.map((file, index) => new File([file], `screenshot-${new Date().toTimeString().slice(0, 8).replaceAll(":", "-")}${index ? `-${index}` : ""}.png`, { type: file.type }))])
   }
 
   const sendSelected = async (merge: boolean) => {
@@ -212,8 +196,9 @@ export function MeetingSessionDetail({ id, date }: { id: string; date?: string }
   const closeSelected = async () => {
     setBulkBusy(true)
     try {
-      for (const { id: noteId } of selectedNotes) {
-        const response = await apiFetch(`/meeting-notes/${noteId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ is_closed: true, session_context: noteContext }) })
+      for (const note of selectedNotes) {
+        const noteId = note.id
+        const response = await apiFetch(`/meeting-notes/${noteId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ is_closed: true, session_context: contextFor(note) }) })
         if (response.ok) replaceNote((await response.json()) as MeetingNote)
         else toast.error(await readError(response, t("Ndryshimi nuk u ruajt.")))
       }
@@ -233,6 +218,9 @@ export function MeetingSessionDetail({ id, date }: { id: string; date?: string }
       setLoadedDetail((current) => current && ({ ...current, note_page_id: page?.id ?? null,
         note_pages: page && !current.note_pages?.some((item) => item.id === page.id) ? [...(current.note_pages ?? []), page] : current.note_pages,
       }))
+      if (protocol && page?.id !== protocol.pageId) {
+        router.replace(meetingProtocolHref(id, page?.id, session))
+      }
       setNewPageTitle(null)
       const url = new URL(window.location.href)
       url.searchParams.delete("notes")
@@ -277,8 +265,15 @@ export function MeetingSessionDetail({ id, date }: { id: string; date?: string }
 
   const currentPage = sharedPage?.id === pageId ? sharedPage : null
   const activePointStatus = pointStatus ?? (pageId ? "all" : "open")
+  const filterSessions = currentPage?.linked_sessions?.filter(item => !filterMeeting || item.meeting_id === filterMeeting) ?? []
   const sessionNotes = notes.filter((note) => {
     if (!currentPage || !session) return true
+    if (protocol) {
+      const matches = (meeting: string | null, day: string) =>
+        (!filterMeeting || meeting === filterMeeting) && (!filterDay || day === filterDay)
+      return matches(note.meeting_id, note.occurrence_date)
+        || currentPage.history[note.id]?.some(change => matches(change.meeting_id, change.occurrence_date))
+    }
     const discussed = noteWasDiscussed(currentPage, note, id, session)
     if (sessionOnly) return discussed
     return discussed || (note.occurrence_date <= session && !isNoteDone(note))
@@ -296,7 +291,7 @@ export function MeetingSessionDetail({ id, date }: { id: string; date?: string }
   const pxSelection = selectedNotes.filter(note => !note.ga_note_id)
   const mixedSelection = new Set(pxSelection.map(note => note.meeting_id)).size > 1
   const pageTitle = detail.note_pages?.find((page) => page.id === pageId)?.title
-  const sessionOptions = [
+  const sessionOptions = protocol ? currentPage?.linked_sessions ?? [] : [
     ...(dates.length ? dates : [detail.today]).map((date) => ({ meeting_id: id, title: detail.meeting.title, date })),
     ...(loadingNotes ? [] : currentPage?.linked_sessions ?? []).filter((item) => item.meeting_id !== id),
   ].sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title) || a.meeting_id.localeCompare(b.meeting_id))
@@ -310,7 +305,7 @@ export function MeetingSessionDetail({ id, date }: { id: string; date?: string }
   ].flatMap(({ date, recordings }) => recordings.map((recording) => ({ date, recording })))
 
   return <div className="min-w-0 w-full space-y-2">
-    {!date && <div className="flex flex-wrap items-start justify-between gap-2">
+    <div className="flex flex-wrap items-start justify-between gap-2">
       <div className="min-w-0 space-y-2">
         <Link href="/meetings" className="text-xs text-muted-foreground">{t("← Protokolli i takimeve")}</Link>
         <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
@@ -320,7 +315,7 @@ export function MeetingSessionDetail({ id, date }: { id: string; date?: string }
                 ? detail.related_external_meeting?.calendar_categories
                 : detail.meeting.calendar_categories
             )} />
-            {detail.meeting.title}
+            {protocol?.title ?? detail.meeting.title}
           </h1>
           <div className="flex min-w-0 flex-wrap items-end gap-2">
             <div aria-busy={savingClient} className="w-56 max-w-full [&_select]:h-8 [&_select]:text-xs [&_input]:h-8 [&_input]:text-xs">
@@ -343,7 +338,7 @@ export function MeetingSessionDetail({ id, date }: { id: string; date?: string }
                   <Button size="sm" disabled={savingPage || savingClient || !newPageTitle.trim()}>{t("Ruaj")}</Button>
                   <Button type="button" size="sm" variant="ghost" disabled={savingPage} onClick={() => setNewPageTitle(null)}>{t("Anulo")}</Button>
                 </form>}
-              {pageId && <Button asChild size="sm" variant="link"><Link href={`/meetings/pages/${pageId}`}>{english ? "Open shared page" : "Hap faqen e përbashkët"}</Link></Button>}
+              {pageId && !protocol && <Button asChild size="sm" variant="link"><Link href={`/meetings/pages/${pageId}`}>{english ? "Open shared page" : "Hap faqen e përbashkët"}</Link></Button>}
               {english && sessionPageId !== undefined && sessionPageId !== detail.note_page_id &&
                 <span className="pb-2 text-xs text-muted-foreground">Session notes page · {pageTitle || "No shared page"}</span>}
             </section>
@@ -353,12 +348,12 @@ export function MeetingSessionDetail({ id, date }: { id: string; date?: string }
       <div className="flex flex-wrap gap-2">
         {detail.meeting.project_id && <Button asChild size="sm" variant="outline"><Link href={`/meetings/client/${detail.meeting.project_id}`}>{t("Historia e projektit")}</Link></Button>}
       </div>
-    </div>}
+    </div>
 
     {error && <p role="alert" className="text-sm text-destructive">{t(error)}</p>}
 
     <div className="flex flex-wrap items-center gap-2">
-      {!date && <div className="flex min-w-0 items-center gap-1" role="group" aria-label={t("Seancat")}>
+      <div className="flex min-w-0 items-center gap-1" role="group" aria-label={t("Seancat")}>
         <Button type="button" size="icon-sm" variant="outline" disabled={!previousSession}
           aria-label={english ? "Previous session" : "Seanca e mëparshme"}
           onClick={() => changeSession(previousSession.meeting_id, previousSession.date)}>
@@ -373,7 +368,7 @@ export function MeetingSessionDetail({ id, date }: { id: string; date?: string }
           {sessionOptions.map((item, index) => {
             const ownSession = item.meeting_id === id ? sessionDetails.get(item.date) : undefined
             return <option key={`${item.meeting_id}:${item.date}`} value={index}>
-              {dmy(item.date)}{item.meeting_id !== id ? ` · ${item.title}` : ""}
+              {dmy(item.date)}{protocol || item.meeting_id !== id ? ` · ${item.title}` : ""}
               {ownSession?.is_today ? (english ? " · Today" : " · Sot") : ""}
               {ownSession?.status === "canceled" ? ` · ${t("Anuluar")}` : ""}
             </option>
@@ -384,7 +379,7 @@ export function MeetingSessionDetail({ id, date }: { id: string; date?: string }
           onClick={() => changeSession(nextSession.meeting_id, nextSession.date)}>
           <ChevronRight aria-hidden="true" />
         </Button>
-      </div>}
+      </div>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button type="button" size="sm" variant="outline">
@@ -426,20 +421,14 @@ export function MeetingSessionDetail({ id, date }: { id: string; date?: string }
         day={session} initiallyOpen={searchParams.get("view") === "bz-me"} revision={bzRevision} onChanged={refreshBz} />}
     </SessionSummaryPanel>}
 
-    <form onSubmit={(e) => void addNote(e)} className="space-y-2">
-      {pageTitle && session && <p className="text-xs text-muted-foreground">{pageTitle} · {english ? "New note for" : "Pikë e re për"} {detail.meeting.title} · {dmy(session)}</p>}
-      <div className="flex flex-wrap items-end gap-2">
-        <Textarea id="meeting-new-note" aria-label={t("Shënim i ri")} rows={3} value={text} onChange={(e) => setText(e.target.value)} onPaste={onPaste} placeholder={t("Shkruaj pyetje ose shënim… (Ctrl+V për screenshot)")} className="min-h-24 min-w-0 flex-[1_1_360px] scroll-mt-20 resize-y border-neutral-400 bg-white px-3 py-2.5 text-base placeholder:text-slate-500 md:text-base" />
-        <Button type="button" variant="outline" className="h-10" onClick={() => fileInput.current?.click()}><ImagePlus aria-hidden="true" />Screenshot</Button>
-        <input ref={fileInput} type="file" accept="image/*" multiple className="sr-only" onChange={(e) => { setFiles((current) => [...current, ...(e.target.files ? [...e.target.files] : [])]); e.target.value = "" }} />
-        <Button type="button" variant={isQuestion ? "default" : "outline"} className="h-10" aria-pressed={isQuestion} onClick={() => setIsQuestion((v) => !v)}>{t("? Pyetje")}</Button>
-        <Button type="submit" className="h-10" disabled={saving || savingPage || !session || (!text.trim() && !files.length)}>{saving ? t("Duke ruajtur…") : t("Shto shënim")}</Button>
-      </div>
-      {files.length > 0 && <div className="flex flex-wrap items-center gap-2">
-        {files.map((file, index) => <PendingThumb english={english} key={`${file.name}-${index}`} file={file} onRemove={() => setFiles((current) => current.filter((_, i) => i !== index))} />)}
-        <span className="text-xs text-muted-foreground">{t("Ruhet si bashkëngjitje te shënimi")}</span>
-      </div>}
-    </form>
+    {session && <MeetingNoteForm english={english} disabled={savingPage || loadingNotes || Boolean(protocol && sessionIndex < 0)}
+      targets={[{ meeting_id: id, date: session, title: detail.meeting.title }]}
+      onAdded={note => {
+        setNotes(current => [note, ...current])
+        setPointStatus("all")
+        setFilterMeeting("")
+        setFilterDay("")
+      }} />}
 
     {linkSelection?.scope === notesScope && session && <LinkPointsDialog meetingId={id} day={session} notes={linkSelection.notes}
       english={english} onClose={() => setLinkSelection(null)} onLinked={() => {
@@ -453,21 +442,40 @@ export function MeetingSessionDetail({ id, date }: { id: string; date?: string }
       {english ? "Items discussed in this session. Answer and status fields show their current values."
         : "Pikat e trajtuara në këtë seancë. Përgjigjet dhe statuset shfaqin vlerat aktuale."}
     </p>}
-    <PointStatusFilter english={english} value={activePointStatus} onChange={(value) => {
-      setPointStatus(value)
-      setSelected(new Set())
-    }} />
+    <div className="flex flex-wrap items-end gap-2">
+      {protocol && currentPage && <>
+        {currentPage.meetings.length > 1 && <label className="grid gap-1 text-xs font-medium">{english ? "Meeting" : "Takimi"}
+          <select className="h-9 rounded-md border bg-background px-2 text-sm" value={filterMeeting}
+            onChange={event => { setFilterMeeting(event.target.value); setFilterDay(""); setSelected(new Set()) }}>
+            <option value="">{english ? "All meetings" : "Të gjitha takimet"}</option>
+            {currentPage.meetings.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+          </select>
+        </label>}
+        <label className="grid gap-1 text-xs font-medium">{english ? "Session" : "Seanca"}
+          <select className="h-9 rounded-md border bg-background px-2 text-sm" value={filterDay}
+            onChange={event => { setFilterDay(event.target.value); setSelected(new Set()) }}>
+            <option value="">{english ? "All sessions" : "Të gjitha seancat"}</option>
+            {Array.from(new Set(filterSessions.map(item => item.date))).sort().reverse().map(day =>
+              <option key={day} value={day}>{dmy(day)}</option>)}
+          </select>
+        </label>
+      </>}
+      <PointStatusFilter english={english} value={activePointStatus} onChange={(value) => {
+        setPointStatus(value)
+        setSelected(new Set())
+      }} />
+    </div>
     {loadingNotes ? <p role="status" className="text-sm text-muted-foreground">{t("Duke ngarkuar…")}</p>
-      : visibleNotes.length ? <MeetingNoteSession.Provider value={noteContext}><NotesTable notes={visibleNotes} kind={detail.kind} users={users} selected={selected} recordingHref={recordingHref}
+      : visibleNotes.length ? <MeetingNoteSession.Provider value={protocol ? undefined : noteContext}><NotesTable getSessionContext={contextFor} notes={visibleNotes} kind={detail.kind} users={users} selected={selected} recordingHref={recordingHref}
         renderTaskActions={detail.can_review_bz && session ? (note) => <NoteTaskActions key={`${session}:${note.id}`}
           note={note} users={users} review={noteTasks} /> : undefined}
         onToggleSelect={(noteId) => setSelected((current) => { const next = new Set(current); if (next.has(noteId)) next.delete(noteId); else next.add(noteId); return next })}
         onChanged={(note) => { replaceNote(note); refreshHistory() }} onRemoved={removeNote}
         onTasksChanged={() => { if (!pageId && session) void loadNotes(session, pageId) }}
-        renderNoteContext={currentPage ? (note) => <SharedNoteOrigin page={currentPage} note={note} users={users} english={english} showSessionLinks={!date} /> : undefined}
+        renderNoteContext={currentPage ? (note) => <SharedNoteOrigin page={currentPage} note={note} users={users} english={english} /> : undefined}
         renderAnswerDetails={english && summary.data?.result ? (note) => <TranscriptAnswer note={note}
           findings={summary.data?.result?.notes.find(item => item.id === note.id)?.findings ?? []}
-          context={noteContext} recordingHref={recordingHref} onChanged={(updated) => { replaceNote(updated); refreshHistory() }}
+          context={contextFor(note)} recordingHref={recordingHref} onChanged={(updated) => { replaceNote(updated); refreshHistory() }}
           onConflict={() => { if (session) void loadNotes(session, pageId, true) }} /> : undefined}
       /></MeetingNoteSession.Provider>
       : <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">

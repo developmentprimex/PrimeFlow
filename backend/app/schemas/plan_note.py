@@ -105,6 +105,7 @@ class PlanNoteCreate(BaseModel):
 
 class PlanNoteUpdate(BaseModel):
     content: str | None = None
+    expected_updated_at: datetime | None = None
     comment: str | None = None
     comment_review_date: date | None = None
     status: GaNoteStatus | None = None

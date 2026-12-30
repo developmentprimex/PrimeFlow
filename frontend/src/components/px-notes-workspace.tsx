@@ -1,5 +1,6 @@
 "use client"
 
+import { notifySourceNoteSaved } from "@/lib/source-note-saved"
 import { EMAIL_NOTE_COLOR, EMAIL_NOTE_GLYPH, EmailNoteDisclosure, EmailNoteIcon, isEmailNoteText, NoteEmailPreview, splitManualEmailNote } from "@/components/note-email-preview"
 
 import { taskMarkerLabel, splitTaskMarkers, type TaskMarkerValue } from "@/lib/task-markers"
@@ -37,7 +38,7 @@ import { ClaudeSourceBadge } from "@/components/claude-source-badge"
 import { ClaudePreviewReadControl, ClaudePreviewReset, ClaudePreviewTitle, claudeExamples, useClaudePreviewRead } from "@/components/daily-report-claude-preview"
 import { ClaudeConfirmationBody, ClaudeReadControl } from "@/components/daily-report-claude-notes"
 import { CLAUDE_NOTE_READ_EVENT, useUnreadClaudeNotes, type ClaudeNoteRead } from "@/lib/use-unread-claude-notes"
-import { ClaudePointOffset, CLAUDE_POINT_PREFIX, ClaudePointBadge, renderClaudePoint, addInsertedTextRange, adjustTextRangesForTextChange, getPlainMarkedText, hasNewNoteContent, NEW_NOTE_TEMPLATE, normalizeAddedRanges, normalizeTextRanges, serializeMarkedNoteContent, toggleDoneRange } from "@/lib/note-markup"
+import { isPendingClaudePoint, type PendingClaude, ClaudePointOffset, CLAUDE_POINT_PREFIX, ClaudePointBadge, addInsertedTextRange, adjustTextRangesForTextChange, getPlainMarkedText, hasNewNoteContent, mergeLinkedClaudePoints, missingLinkedClaudePoints, NEW_NOTE_TEMPLATE, normalizeAddedRanges, normalizeTextRanges, serializeMarkedNoteContent, toggleDoneRange } from "@/lib/note-markup"
 import { useNewNoteDraft } from "@/lib/use-new-note-draft"
 import { TeamMarkerCommentsButton } from "@/components/team-marker-comments-button"
 import { KNOWLEDGE_CONFIG, knowledgeText, type KnowledgeType } from "@/components/knowledge/knowledge-config"
@@ -599,14 +600,14 @@ function ClaudeAuthorMark() {
 }
 
 function renderMarkedNoteContent(
-  content?: string | null, showStrikeTimestamps = false, commentLines: string[] = [], sourceLabel?: string, sourceRead?: boolean,
+  content?: string | null, showStrikeTimestamps = false, commentLines: string[] = [], sourceLabel?: string, sourceRead?: boolean, pending?: PendingClaude,
 ) {
   if (!content) return "-"
   const parsed = parseMarkedNoteContentWithProgress(content)
   const display = projectNoteComments(parsed.text, commentLines)
   return renderNoteContentWithRanges(
     display.text, display.displayRanges(parsed.doneRanges), display.displayRanges(parsed.addedRanges),
-    showStrikeTimestamps, sourceLabel, sourceRead,
+    showStrikeTimestamps, sourceLabel, sourceRead, pending,
   )
 }
 
@@ -798,6 +799,7 @@ function renderNoteContentWithRanges(
   showStrikeTimestamps = false,
   sourceLabel?: string,
   sourceRead?: boolean,
+  pending?: PendingClaude,
 ) {
   if (!content) return "-"
   const lines = splitSegmentsByNewline(buildMarkedSegments(content, doneRanges, addedRanges))
@@ -809,7 +811,7 @@ function renderNoteContentWithRanges(
     const lineText = lineSegments.map((segment) => segment.text).join("")
     if (lineText.startsWith(CLAUDE_POINT_PREFIX)) {
       blocks.push(
-        <div key={index} data-note-line-index={index}>
+        <div key={index} data-note-line-index={index} className={isPendingClaudePoint(lineText, pending?.points) ? "claude-pending" : undefined}>
           <ClaudePointOffset />
           {renderInlineMarkedSegments(trimLinePrefix(lineSegments, CLAUDE_POINT_PREFIX.length), `claude-${index}`, showStrikeTimestamps)}
           <ClaudePointBadge />
@@ -874,7 +876,7 @@ function renderNoteContentWithRanges(
     }
 
     blocks.push(
-      <div key={`note-line-${index}`} data-note-line-index={index} className={lineText ? "" : "min-h-[1.25rem]"}>
+      <div key={`note-line-${index}`} data-note-line-index={index} className={index === 0 && pending?.source ? "claude-pending" : lineText ? "" : "min-h-[1.25rem]"}>
         {lineText ? renderInlineMarkedSegments(lineSegments, `note-line-${index}`, showStrikeTimestamps) : "\u00A0"}
       </div>
     )
@@ -1301,6 +1303,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   const [exportingDailyReport, setExportingDailyReport] = React.useState(false)
   const [showLegend, setShowLegend] = React.useState(false)
   const [taskTitle, setTaskTitle] = React.useState("")
+  const taskTitleSource = React.useRef<{ title: string; content: string } | null>(null)
   const [taskDescription, setTaskDescription] = React.useState("")
   const [taskPriority, setTaskPriority] = React.useState<TaskTypeOption>("NORMAL")
   const [taskFinishPeriod, setTaskFinishPeriod] = React.useState<TaskFinishPeriod | typeof FINISH_PERIOD_NONE_VALUE>(
@@ -2253,7 +2256,8 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         editNote = { ...note, ...freshNote }
         setNotes((current) => current.map((item) => item.id === note.id ? editNote : item))
       }
-      const parsedContent = parseMarkedNoteContentWithProgress(editNote.content.replace(/\r\n?/g, "\n"))
+      const contentWithPoints = mergeLinkedClaudePoints(editNote.content, taskInfo?.claudePoints)
+      const parsedContent = parseMarkedNoteContentWithProgress(contentWithPoints.replace(/\r\n?/g, "\n"))
       const normalizedText = capitalizeNoteFirstLetter(parsedContent.text)
       const doneRanges = adjustTextRangesForTextChange(parsedContent.text, normalizedText, parsedContent.doneRanges)
       const addedRanges = adjustTextRangesForTextChange(parsedContent.text, normalizedText, parsedContent.addedRanges)
@@ -2443,6 +2447,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     if (!container || !selection || selection.rangeCount === 0 || selection.isCollapsed) return null
 
     const range = selection.getRangeAt(0)
+    if (Array.from(container.querySelectorAll("[data-linked-claude-point]")).some((point) => range.intersectsNode(point))) return null
     const containsNode = (node: Node) => node === container || container.contains(node)
     if (!containsNode(range.startContainer) || !containsNode(range.endContainer)) return null
     const note = notes.find(item => item.id === noteId)
@@ -2646,6 +2651,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
       if (res?.ok) {
         const payload = (await res.json()) as GaNote | { note: GaNote }
         const updated = "note" in payload ? payload.note : payload
+        notifySourceNoteSaved(`/${noteBasePath}/${updated.id}`, updated.content)
         setNotes((prev) =>
           prev.map((n) => (n.id === updated.id ? { ...updated, source: n.source } : n))
         )
@@ -2760,6 +2766,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     // Knowledge PX: the prompt creator's task is "PROMPT: …" (renamed to the prompt title once it is saved).
     const defaultTitle = isKnowledgeNote(note) ? `${KNOWLEDGE_CONFIG[note.knowledge_type || "PROMPT"].prefix}: ${noteTitle}` : noteTitle
     setTaskDialogNoteId(note.id)
+    taskTitleSource.current = { title: defaultTitle, content: note.content }
     setTaskTitle(defaultTitle)
     setTaskDescription(fromGmail ? noteLines.slice(1).join("\n").trim() : emailHeading || fromShort ? noteLines.join("\n").trim() : "")
     setTaskPriority(emailTitle ? "1H" : note.priority === "HIGH" ? "HIGH" : "NORMAL")
@@ -2826,7 +2833,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     return TASK_TYPE_OPTIONS_NO_PROJECT
   }, [taskProjectId])
 
-  const createTaskFromNote = async (note: GaNote) => {
+  const createTaskFromNote = async (note: GaNotesTableNote) => {
     if (creatingTaskRef.current) return
     if (note.is_converted_to_task || noteTaskInfo.has(note.id)) {
       setNotes((prev) =>
@@ -2974,6 +2981,30 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
           prev.map((item) => (item.id === note.id ? { ...item, knowledge_tester_id: taskPromptTesterId } : item))
         )
       }
+      const source = taskTitleSource.current
+      const editedTitle = taskTitle.trim()
+      let noteEdit: { content: string; expected_content: string } | undefined
+      if (source && editedTitle !== source.title.trim() && note.source !== "PX_JAV" && !isKnowledgeNote(note)) {
+        const original = parseMarkedNoteContent(source.content)
+        const [heading, ...lines] = editedTitle.split(/\r?\n/)
+        const emailPrefix = source.title.match(/^(EM (?:INFO PX|IT|HF|PX EU|GA|GMAIL)):\s*08:00\s+/i)?.[1]
+        const savedHeading = emailPrefix && !/^(EM (?:INFO PX|IT|HF|PX EU|GA|GMAIL)):\s*\d{1,2}:\d{2}\s+/i.test(heading)
+          ? `${emailPrefix}: 08:00 ${heading}`
+          : heading
+        const originalTitleLines = source.title.trim().split("\n").slice(1)
+        const onlyHeadingChanged = lines.join("\n") === originalTitleLines.join("\n")
+        const text = !lines.length || !originalTitleLines.length || onlyHeadingChanged
+          ? original.text.replace(/^[^\S\n]*\S[^\n]*/m, () => [savedHeading, ...lines].join("\n"))
+          : [savedHeading, ...lines].join("\n")
+        noteEdit = {
+          expected_content: source.content,
+          content: serializeMarkedNoteContent(
+            text,
+            adjustTextRangesForTextChange(original.text, text, original.doneRanges),
+            adjustTextRangesForTextChange(original.text, text, original.addedRanges),
+          ),
+        }
+      }
       const taskRes = await apiFetch(reportTaskNote ? "/tasks?require_open_ga_note=true" : "/tasks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2990,6 +3021,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
           assigned_to: taskAssigneeIds[0] ?? null,
           assignees: taskAssigneeIds,
           ga_note_origin_id: note.id,
+          ga_note_edit: noteEdit,
           department_id: primaryDepartmentId,
           project_id: taskProjectId !== "NONE" ? taskProjectId : null,
           is_bllok: isBllok,
@@ -3007,11 +3039,11 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         }),
       })
       if (!taskRes.ok) {
-        const failure = reportTaskNote && taskRes.status === 409 ? await taskRes.json().catch(() => null) : null
+        const failure = taskRes.status === 409 ? await taskRes.json().catch(() => null) : null
         if (failure?.detail === "PX Note is closed") {
           toast.info("Ky shënim është mbyllur.")
           onReportTaskUnavailable?.()
-        } else toast.error("Failed to create task")
+        } else toast.error(typeof failure?.detail === "string" ? failure.detail : "Failed to create task")
         return
       }
       // Task creation already marks the note converted in the same backend
@@ -3020,6 +3052,15 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
       setNotes((prev) =>
         prev.map((item) => (item.id === note.id ? { ...item, is_converted_to_task: true } : item))
       )
+      if (noteEdit) {
+        const path = `/ga-notes/${note.id}`
+        const refreshed = await apiFetch(path, { cache: "no-store" }).catch(() => null)
+        if (refreshed?.ok) {
+          const updated: GaNote = await refreshed.json()
+          notifySourceNoteSaved(path, updated.content)
+          setNotes(prev => prev.map(item => item.id === updated.id ? { ...item, ...updated } : item))
+        }
+      }
       if (!reportTaskNote) await loadNoteTasks([note.id])
       setTaskDialogNoteId(null)
       toast.success("Task created from note")
@@ -3869,11 +3910,11 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                       const pause = state.pauseRange === undefined ? state.existingPause : state.pauseRange
                       const paused = isPauseRangeOnDay(pause, currentTaskPauseDay())
                       return (
-                        <div key={assigneeId} role="group" aria-label={`Task for ${person?.full_name || person?.username || assigneeId}`} className="space-y-3 rounded-md border border-slate-200 bg-slate-50/60 p-3">
+                        <div key={assigneeId} role="group" aria-label={`Task for ${person?.full_name || person?.username || assigneeId}`} className="@container min-w-0 space-y-3 rounded-md border border-slate-200 bg-slate-50/60 p-3">
                           <div className="text-sm font-semibold text-slate-800">
                             {person?.full_name || person?.username || assigneeId}
                           </div>
-                          <div className={`grid gap-2 sm:grid-cols-2 ${state.type === "1H" && !paused ? "lg:grid-cols-6" : "lg:grid-cols-5"}`}>
+                          <div className="grid gap-3 @min-[22rem]:grid-cols-2 @min-[36rem]:grid-cols-3">
                             <div className="space-y-1">
                               <Label className="text-xs text-muted-foreground">Type</Label>
                               <Select
@@ -3943,10 +3984,6 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                 </SelectContent>
                               </Select>
                             </div>
-                            {state.status !== "DONE" && (
-                              <TaskPauseField value={state.pauseRange} existing={state.existingPause}
-                                onChange={(pauseRange) => updateEditTaskAssigneeState(assigneeId, { pauseRange })} />
-                            )}
                             {isWaitingConfirmation(state.status) ? (
                               <div className="space-y-1">
                                 <Label className="text-xs text-muted-foreground">Confirm by</Label>
@@ -3975,6 +4012,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                               <Label className="text-xs text-muted-foreground">Start date</Label>
                               <Input
                                 type="date"
+                                aria-label="Start date"
                                 value={state.startDate}
                                 onChange={(event) => updateEditTaskAssigneeState(assigneeId, { startDate: event.target.value })}
                                 disabled={savingEdit}
@@ -3984,6 +4022,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                               <Label className="text-xs text-muted-foreground">Due date</Label>
                               <Input
                                 type="date"
+                                aria-label="Due date"
                                 value={state.dueDate}
                                 onChange={(event) => updateEditTaskAssigneeState(assigneeId, { dueDate: event.target.value })}
                                 disabled={savingEdit}
@@ -4021,6 +4060,10 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                aria-label={`Symbol for ${person?.full_name || person?.username || assigneeId}`} />
                             </div>
                           </div>
+                          {state.status !== "DONE" && (
+                            <TaskPauseField value={state.pauseRange} existing={state.existingPause} disabled={savingEdit}
+                              onChange={(pauseRange) => updateEditTaskAssigneeState(assigneeId, { pauseRange })} />
+                          )}
                           <label className="flex items-center gap-2 text-xs text-slate-700">
                             <Checkbox
                               checked={state.isDeadlineImportant}
@@ -5023,24 +5066,21 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                     const canCreateTask = !isPxJavNote && !isClosed && (!hasProject || isDevLinked)
                     const showManualOnly = hasProject && !isDevLinked
                     const dictationSource = miraDictationLabel(note.mira_dictation_source)
-                    const claudeSource = note.from_claude || taskInfo?.fromClaude ? CLAUDE_SOURCE_LABEL : undefined
+                    const claudeUnread = renderingPrintTable ? undefined : pendingById.get(note.id)
+                    const claudeSource = claudeUnread?.source ? "Nga Claude · E re" : note.from_claude || taskInfo?.fromClaude ? CLAUDE_SOURCE_LABEL : undefined
                     const manualEmail = note.email_preview ? null : splitManualEmailNote(note.content || "")
                     const shownContent = note.email_preview ? "" : manualEmail?.body ?? note.content
-                    const linkedPoints = new Set((taskInfo?.claudePoints ?? []).map(getPlainMarkedText))
-                    if (note.email_preview) {
-                      for (const line of getPlainMarkedText(note.content).split(/\r?\n/)) {
-                        if (line.trim().startsWith("Shtuar nga Claude · ")) linkedPoints.add(line.trim())
-                      }
-                    }
-                    if (linkedPoints.size) {
-                      for (const line of getPlainMarkedText(shownContent).split(/\r?\n/)) linkedPoints.delete(line.trim())
-                    }
+                    const sourceEmailPoints = note.email_preview ? note.content.split(/\r?\n/).filter((line) =>
+                      getPlainMarkedText(line).trim().startsWith(CLAUDE_POINT_PREFIX)) : []
+                    const linkedPoints = [
+                      ...sourceEmailPoints,
+                      ...missingLinkedClaudePoints(note.email_preview ? note.content : shownContent, taskInfo?.claudePoints),
+                    ]
                     const claudeRead = Boolean(note.claude_read_at)
-                    const claudeUnread = pendingById.get(note.id)
                     const legacyClaudeNote = note.confirmations == null &&
-                      (claudeSource || linkedPoints.size > 0 || note.content.includes(CLAUDE_POINT_PREFIX))
-                    const shenimiCellClass = claudeUnread
-                      ? "bg-sky-200"
+                      (claudeSource || linkedPoints.length > 0 || note.content.includes(CLAUDE_POINT_PREFIX))
+                    const shenimiCellClass = claudeUnread?.source
+                      ? "bg-orange-50"
                       : isClosed
                       ? "bg-slate-300 opacity-70"
                       : hasTask
@@ -5172,9 +5212,12 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                       ) : null)}
                                       {note.email_preview ? <NoteEmailPreview email={note.email_preview} outlookClassic hideIcon /> : manualEmail
                                         ? <EmailNoteDisclosure title={manualEmail.title} sourceUrl={manualEmail.sourceUrl} kind={manualEmail.kind} hideIcon>{renderMarkedNoteContent(manualEmail.body, canViewStrikeTimestamps)}</EmailNoteDisclosure>
-                                        : renderMarkedNoteContent(note.content, canViewStrikeTimestamps, commentLines, claudeSource, claudeRead)}
-                                      {Array.from(linkedPoints, (point) => (
-                                        <div key={point} className="mt-1 whitespace-pre-wrap normal-case">{renderClaudePoint(point)}</div>
+                                        : renderMarkedNoteContent(note.content, canViewStrikeTimestamps, commentLines, claudeSource, claudeRead, claudeUnread)}
+                                      {linkedPoints.map((point, index) => (
+                                        <div key={index} data-linked-claude-point className="mt-1 whitespace-pre-wrap normal-case">
+                                          {renderMarkedNoteContent(point, canViewStrikeTimestamps, [], undefined, undefined,
+                                            claudeUnread && { ...claudeUnread, source: false })}
+                                        </div>
                                       ))}
                                       {(note.email_preview || manualEmail) && commentLines.length > 0 && (
                                         <div className="whitespace-pre-wrap">{commentLines.join("\n")}</div>

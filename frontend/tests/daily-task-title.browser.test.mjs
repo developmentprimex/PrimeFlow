@@ -107,6 +107,7 @@ test("system planning is read-only and regular rows retain deadline and strike c
         ["react-dom/client", readRuntime("react-dom", "react-dom-client.production.js")],
         ["@/lib/dates", compile("../src/lib/dates.ts")],
         ["@/lib/note-markup", compile("../src/lib/note-markup.tsx")],
+        ["@/lib/source-note-saved", compile("../src/lib/source-note-saved.ts")],
       ],
       editorSource: compile("../src/components/daily-task-title-cell.tsx"),
       planningSource: compile("../src/components/daily-task-dates.tsx"),
@@ -122,9 +123,10 @@ test("system planning is read-only and regular rows retain deadline and strike c
     assert.equal(await badges.first().getAttribute("title"), "Shtuar nga Claude")
     assert.equal(await badges.first().evaluate(el => el.previousSibling.textContent), "1. LinkedIn")
     assert.equal(await badges.first().evaluate(el => getComputedStyle(el).backgroundColor), "rgb(255, 237, 213)")
+    await points.getByRole("button", { name: "Palos detyrën" }).click()
+    assert.equal(await badges.count(), 0)
     await points.getByRole("button", { name: "Hap detyrën" }).click()
     assert.equal(await badges.count(), 2)
-    await points.getByRole("button", { name: "Palos detyrën" }).click()
     const systemPlanning = page.getByRole("region", { name: "System task planning" })
     await systemPlanning.getByText("02/12/2026", { exact: true }).waitFor()
     await systemPlanning.getByText("03/12/2026", { exact: true }).waitFor()
@@ -142,7 +144,7 @@ test("system planning is read-only and regular rows retain deadline and strike c
       { path: "/tasks/test-task", is_deadline_important: false },
     ])
     await cell.click({ position: { x: 4, y: 4 } })
-    await page.getByRole("button", { name: "Palos detyrën" }).waitFor()
+    await cell.getByRole("button", { name: "Palos detyrën" }).waitFor()
     const selectText = async (text, target = cell) => {
       const { x, y, width, height } = await target.evaluate((element, text) => {
         const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
@@ -178,7 +180,7 @@ test("system planning is read-only and regular rows retain deadline and strike c
     await page.keyboard.press("Control+X")
     assert.equal(await page.evaluate(() => window.requests.length), 2)
     await selectText("this")
-    await page.getByRole("button", { name: "Strike / Undo" }).click()
+    await cell.getByRole("button", { name: "Strike / Undo" }).click()
     await page.waitForFunction(() => window.requests.length === 3 && document.querySelector("#root .line-through"))
     const input = page.getByRole("textbox", { name: "Editable text" })
     await input.focus()
@@ -191,7 +193,7 @@ test("system planning is read-only and regular rows retain deadline and strike c
       { path: "/tasks/test-task", expected_title: "Title\nSelect this text", title: "Title\nSelect [[done]]this[[/done]] text" },
     ])
     const linkedCell = page.getByRole("region", { name: "Linked note" }).getByRole("cell")
-    await linkedCell.getByRole("button", { expanded: false }).click()
+    await linkedCell.getByRole("button", { expanded: true }).waitFor()
     assert.match(await linkedCell.textContent(), /Title\nCOM: New comment\nSource details/)
     await selectText("details", linkedCell)
     await linkedCell.getByRole("button", { name: "Strike / Undo" }).click()

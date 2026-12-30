@@ -138,6 +138,11 @@ class GaNoteTaskSummaryOut(BaseModel):
     updated_at: datetime
 
 
+class GaNoteConversionEdit(BaseModel):
+    expected_content: str
+    content: str = Field(min_length=2)
+
+
 class TaskCreate(BaseModel):
     title: str = Field(min_length=2)
     description: str | None = Field(default=None)
@@ -150,6 +155,7 @@ class TaskCreate(BaseModel):
     confirmation_assignee_id: uuid.UUID | None = None
     assignees: list[uuid.UUID] | None = None
     ga_note_origin_id: uuid.UUID | None = None
+    ga_note_edit: GaNoteConversionEdit | None = Field(default=None, exclude=True)
     plan_note_origin_id: uuid.UUID | None = None
     weekly_planner_short_week: date | None = Field(default=None, exclude=True)
     weekly_planner_short_interval: SlotRange | None = Field(default=None, exclude=True)

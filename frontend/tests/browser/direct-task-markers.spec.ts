@@ -99,6 +99,38 @@ for (const { slug, name, code } of [
   { slug: "finance", name: "Finance", code: "FIN" },
 ]) {
   if (slug !== "finance") {
+    test(`${slug} keeps paired project symbols out of the status column`, async ({ page }) => {
+      const { tasks } = await fixture(page)
+      const task = Object.assign(tasks[0], {
+        title: "Project with paired symbols", project_id: "77777777-7777-4777-8777-777777777777",
+        phase: "MEETINGS", status: "IN_PROGRESS", one_h_marker: "SHARE,BZ1N1", one_h_marker_by_ga: true,
+      })
+      await page.route("**/api/departments", route => route.fulfill({ json: [{ ...department, name, code }] }))
+      await page.route(/\/api\/reports\/daily\?/, route => route.fulfill({ json: {
+        tasks_today: [{ task }], tasks_overdue: [], system_today: [], system_overdue: [],
+      } }))
+      await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+      await page.goto(`/departments/${slug}?view=mine&daily=full`)
+
+      const row = page.getByRole("table").filter({ has: page.getByRole("columnheader", { name: "PROJECT TITLE", exact: true }) })
+        .getByRole("row").filter({ hasText: task.title }).filter({ visible: true }).first()
+      const trigger = row.getByRole("button", { name: "Task symbols (maximum 2)" })
+      await expect(row.getByRole("button", { name: "View task comment" })).toBeVisible()
+      await expect(trigger.locator("[data-task-marker-symbol]")).toHaveCount(2)
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 })
+        await expect.poll(() => trigger.evaluate((button) => {
+          const cell = button.closest("td")!.getBoundingClientRect()
+          const elements = [button, ...button.querySelectorAll("[data-task-marker-symbol]"),
+            button.parentElement!.querySelector('button[aria-label="View task comment"]')!]
+          return elements.every(element => {
+            const rect = element.getBoundingClientRect()
+            return rect.left >= cell.left && rect.right <= cell.right
+          })
+        })).toBe(true)
+      }
+    })
+
     test(`${slug} filters the task list and Excel by two selected people`, async ({ page }) => {
       const { tasks } = await fixture(page)
       tasks[0].title = "Task for first owner"
@@ -154,9 +186,14 @@ for (const { slug, name, code } of [
   test(`${slug} keeps Claude confirmations inside Daily Report`, async ({ page }) => {
     const { tasks } = await fixture(page)
     const task = tasks[0]
+    const origin = "77777777-7777-4777-8777-777777777777"
+    Object.assign(task, { ga_note_origin_id: origin })
+    await page.route(`**/api/ga-notes/${origin}`, route => route.fulfill({ json: {
+      content: "Shared task\nOH: Aktivitetet\n[[added]]Shtuar nga Claude · 1. LinkedIn[[/added]]\n[[done]]Manual detail[[/done]]\n[[added]]Shtuar nga Claude · 2. Expo[[/added]]\nCheck materials\nLast line",
+    } }))
     let confirmed_at: string | null = null
     const item = { id: task.id, task_id: task.id, title: task.title, version: "abc", created_at: task.created_at,
-      details: [], steps: ["Check materials"], points: [], source: false }
+      details: [], steps: ["Check materials"], attributed_steps: ["Check materials", "Review previous draft"], points: ["2. Expo"], source: false }
     await page.route("**/api/departments", route => route.fulfill({ json: [{ ...department, name, code }] }))
     await page.route(/\/api\/reports\/daily\?/, route => route.fulfill({ json: {
       tasks_today: [{ task }], tasks_overdue: [], system_today: [], system_overdue: [],
@@ -172,11 +209,21 @@ for (const { slug, name, code } of [
     await page.goto(`/departments/${slug}?view=mine&daily=full`)
     const row = page.locator("table:visible tr").filter({ hasText: task.title }).first()
     await expect(row.getByRole("checkbox", { name: /E lexova/ })).toBeVisible()
+    await expect(row).toContainText("Last line")
+    await expect(row.locator(".line-through").filter({ hasText: "Manual detail" })).toBeVisible()
+    await expect(row.locator("[data-claude-point]")).toHaveCount(4)
+    await expect(row.locator(".claude-pending")).toHaveCount(2)
+    await expect(row.locator(".claude-pending").filter({ hasText: "2. Expo" })).toBeVisible()
+    await expect(row.locator(".claude-pending").filter({ hasText: "Check materials" })).toBeVisible()
+    await expect(row).toContainText("2 të reja")
     await expect(page.getByText(/Nga Claude · Për konfirmim/)).toHaveCount(0)
     await row.getByRole("checkbox", { name: /E lexova/ }).click()
+    await expect(row.locator(".claude-pending")).toHaveCount(0)
+    await expect(row.locator("[data-claude-point]")).toHaveCount(4)
     await expect(row.getByRole("img", { name: /Lexuar dhe kuptuar/ })).toBeVisible()
     await page.reload()
     await expect(row.getByRole("img", { name: /Lexuar dhe kuptuar/ })).toBeVisible()
+    await expect(row.locator("[data-claude-point]")).toHaveCount(4)
   })
 
   test(`${slug} hides the edit action on system task rows`, async ({ page }) => {
@@ -335,6 +382,47 @@ for (const { slug, name, code } of [
   })
 }
 
+test("Finance shows the selected person's system occurrence and refreshes its Done status", async ({ page }) => {
+  const { tasks, writes } = await fixture(page)
+  const [financeTask, otherCopy] = tasks
+  const title = "Weekly bank transfer"
+  const occurrence = {
+    title, system_template_origin_id: "weekly-bank-template", origin_run_at: "2026-11-30T08:00:00Z",
+    start_date: "2026-11-30", due_date: "2026-11-30", alignment_user_ids: [owners[0].id],
+    shared_assignee_ids: owners.map(({ id }) => id),
+  }
+  Object.assign(financeTask, occurrence)
+  Object.assign(otherCopy, occurrence, { department_id: "product-content" })
+  await page.route("**/api/departments", route => route.fulfill({ json: [{ ...department, name: "Finance", code: "FIN" }] }))
+  await page.route(/\/api\/reports\/daily\?/, route => {
+    const subject = new URL(route.request().url()).searchParams.get("user_id")
+    return route.fulfill({ json: {
+      day: "2026-11-30", tasks_today: [], tasks_overdue: [], system_overdue: [],
+      system_today: subject === owners[0].id ? [{ task: financeTask }] : [],
+    } })
+  })
+  await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+  await page.goto("/departments/finance?view=department")
+  const rows = page.locator("table.daily-report-table:visible").getByRole("row").filter({ hasText: title })
+  await expect(rows).toHaveCount(2)
+  await page.getByRole("combobox").filter({ hasText: "All people" }).first().click()
+  await page.getByRole("option", { name: owners[0].full_name, exact: true }).click()
+  await expect(rows).toHaveCount(1)
+  await expect(rows.getByRole("combobox", { name: `Statusi i detyrës: ${title}` })).toBeVisible()
+  await rows.getByRole("button", { name: "Done", exact: true }).click()
+  await expect(rows).toHaveCount(0)
+  expect(writes).toEqual([{ id: financeTask.id, body: { status: "DONE" } }])
+  await page.getByRole("button", { name: "Show done", exact: true }).click()
+  await expect(rows).toHaveCount(1)
+  await expect(rows.getByRole("combobox", { name: `Statusi i detyrës: ${title}` })).toHaveValue("DONE")
+  await expect(rows.getByRole("button", { name: "Done", exact: true })).toHaveCount(0)
+  const [excelRequest] = await Promise.all([
+    page.waitForRequest("**/api/exports/all-tasks-report.xlsx"),
+    page.getByRole("button", { name: "Export Excel", exact: true }).click(),
+  ])
+  expect(excelRequest.postDataJSON().rows).toEqual([expect.objectContaining({ title, status: "DONE" })])
+})
+
 for (const { slug, name, code, type } of [
   { slug: "development", name: "Development", code: "DEV", type: "1H" },
   { slug: "graphic-design", name: "Graphic Design", code: "GD", type: "R1" },
@@ -394,6 +482,39 @@ for (const { slug, name, code, type } of [
   })
 }
 
+test("My View shows a saved PX Notes point even when the report task stays unchanged", async ({ page }) => {
+  const { tasks } = await fixture(page)
+  const note = {
+    id: "77777777-7777-4777-8777-777777777777",
+    content: "SMM DSHB\n1. Existing point",
+    author_id: owners[0].id,
+    updated_at: "2026-11-16T08:00:00Z",
+    is_converted_to_task: true,
+  }
+  Object.assign(tasks[0], { title: "SMM DSHB", ga_note_origin_id: note.id })
+  await page.route(/\/api\/reports\/daily\?/, route => route.fulfill({ json: {
+    tasks_today: [{ task: tasks[0] }], tasks_overdue: [], system_today: [], system_overdue: [],
+  } }))
+  await page.route("**/api/tasks/by-ga-notes/summary", route => route.fulfill({ json: [tasks[0]] }))
+  await page.route(`**/api/ga-notes/${note.id}`, route => route.fulfill({ json: note }))
+  await page.route(`**/api/ga-notes/${note.id}/task-bundle`, route => {
+    note.content = route.request().postDataJSON().content
+    return route.fulfill({ json: { note } })
+  })
+  await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+  await page.goto("/departments/development?view=mine&daily=full")
+  const row = page.locator("table.daily-report-table:visible").first().getByRole("row").filter({ hasText: "SMM DSHB" }).first()
+  await expect(row).toContainText("Existing point")
+  await row.getByRole("button", { name: "Edit task", exact: true }).click()
+  const editor = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Edit Note", exact: true }) })
+  const content = editor.locator("textarea").first()
+  await content.fill(await content.inputValue() + "\n2. New point")
+  await editor.getByRole("button", { name: "Save changes", exact: true }).filter({ visible: true }).click()
+  await expect(editor).toBeHidden()
+  expect(note.content).toContain("New point")
+  await expect(row).toContainText("New point")
+})
+
 test("My View edits a PX JAV task through the source note for all assignees", async ({ page }) => {
   const { tasks, writes } = await fixture(page)
   const note = {
@@ -448,6 +569,7 @@ test("My View edits a PX JAV task through the source note for all assignees", as
   expect(note.content).not.toContain("COM:")
   expect(writes).toEqual([])
   await expect(editor).toBeHidden()
+  await expect(taskRow).toContainText("Complete the revised draft")
   await taskRow.getByRole("button", { name: "Edit task", exact: true }).click()
   await expect(editor.locator("textarea").first()).toHaveValue(/Complete the revised draft/)
   const revisedItem = editor.getByRole("listitem").filter({ hasText: "Complete the revised draft" })
@@ -1168,8 +1290,8 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
     for (const title of [...excluded, ...hiddenInShort]) await expect(table.getByText(title)).toHaveCount(0)
     await expect(rowWithLabel("P: PX").getByText("PX weekly goal")).toBeVisible()
     await expect(firstGA).toHaveCSS("background-color", "rgb(216, 180, 254)")
-    await expect(repeatedGA).toHaveCSS("background-color", "rgb(216, 180, 254)")
-    await expect(repeatedGA).toHaveCSS("color", "rgb(76, 58, 97)")
+    await expect(repeatedGA).toHaveCSS("background-color", "rgb(243, 244, 246)")
+    await expect(repeatedGA).toHaveCSS("color", "rgb(107, 114, 128)")
     await expect(firstGA.getByText("GA: Repeated GA review")).toHaveCSS("font-weight", "600")
     await expect(repeatedGA.getByText("GA: Repeated GA review")).not.toHaveCSS("font-weight", "600")
     await expect(rowWithLabel("PRJK").getByText("20/12 pcs")).toBeVisible()
@@ -1190,8 +1312,8 @@ test("Common View Short filters both workweeks and the weekly print", async ({ p
   for (const title of hiddenInShort) await expect(table.getByText(title)).toHaveCount(0)
   await expect(rowWithLabel("P: PX")).toBeHidden()
   await expect(repeatedGA).toBeVisible()
-  await expect(repeatedGA).toHaveCSS("background-color", "rgb(216, 180, 254)")
-  await expect(repeatedGA).toHaveCSS("color", "rgb(76, 58, 97)")
+  await expect(repeatedGA).toHaveCSS("background-color", "rgb(243, 244, 246)")
+  await expect(repeatedGA).toHaveCSS("color", "rgb(107, 114, 128)")
   await expect(firstGA.getByText("GA: Repeated GA review")).toHaveCSS("font-weight", "600")
   await expect(repeatedGA.getByText("GA: Repeated GA review")).not.toHaveCSS("font-weight", "600")
   await expect(rowWithLabel("PRJK").getByText("20/12 pcs")).toBeVisible()
@@ -1845,6 +1967,146 @@ test("Weekly Planner Short point 8 keeps the comment after a failed save", async
   await finding.click()
   await expect(comment).toHaveValue(updatedComment)
 })
+
+test("PX Notes Create Task saves an edited email heading with the original note body", async ({ page }) => {
+  await fixture(page)
+  const note = {
+    id: "11111111-1111-4111-8111-111111111111",
+    content: "EM INFO PX: 08:00 OLD TITLE\n[[done]]1. Existing point[[/done]]",
+    note_type: "GA", status: "OPEN", created_by: owners[0].id,
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+    is_converted_to_task: false, attachments: [],
+  }
+  const oldContent = note.content
+  await page.route(/\/api\/ga-notes(\?|$)/, route => route.fulfill({ json: [note] }))
+  await page.route(`**/api/ga-notes/${note.id}`, route => route.fulfill({ json: note }))
+  await page.route("**/api/tasks", route => {
+    if (route.request().method() !== "POST") return route.fallback()
+    const body = route.request().postDataJSON()
+    note.content = body.ga_note_edit?.content ?? note.content
+    note.is_converted_to_task = true
+    return route.fulfill({ json: { ...body, id: taskIds[0] } })
+  })
+  await page.goto("/ga-ka-notes")
+  const row = page.getByRole("row").filter({ hasText: "OLD TITLE" })
+  await row.getByRole("button", { name: "Create Task", exact: true }).first().click()
+  const dialog = page.getByRole("dialog", { name: "Create Task from Note" })
+  await dialog.locator("textarea").first().fill("NEW TITLE")
+  await dialog.getByText("Add assignee", { exact: true }).click()
+  await page.getByRole("option", { name: /First Owner/ }).click()
+  const creation = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/api/tasks"))
+  await dialog.getByRole("button", { name: "Create task", exact: true }).click()
+  expect((await creation).postDataJSON()).toMatchObject({
+    ga_note_origin_id: note.id,
+    ga_note_edit: { expected_content: oldContent, content: oldContent.replace("OLD TITLE", "NEW TITLE") },
+  })
+  await expect(page.getByRole("row").filter({ hasText: "NEW TITLE" })).toBeVisible()
+})
+
+test("PX Notes keeps pause controls and full dates visible for each assignee", async ({ page }) => {
+  const { tasks } = await fixture(page)
+  const note = {
+    id: "11111111-1111-4111-8111-111111111111", content: "Scheduled note for two people",
+    note_type: "GA", status: "OPEN", created_by: owners[0].id, department_id: department.id,
+    created_at: "2026-11-30T08:00:00Z", updated_at: "2026-11-30T08:00:00Z",
+    is_converted_to_task: true, attachments: [],
+  }
+  const linked = tasks.map(task => ({ ...task, ga_note_origin_id: note.id }))
+  await page.route("**/api/tasks/by-ga-notes/summary", route => route.fulfill({ json: linked }))
+  await page.route(/\/api\/ga-notes(\?|$)/, route => route.fulfill({ json: [note] }))
+  await page.route(`**/api/ga-notes/${note.id}`, route => route.fulfill({ json: note }))
+  await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+  await page.setViewportSize({ width: 1752, height: 930 })
+  await page.goto("/ga-ka-notes")
+  await page.getByRole("row").filter({ hasText: note.content }).getByRole("button", { name: "Edit", exact: true }).first().click()
+  const editor = page.getByRole("dialog", { name: "Edit Note" })
+  const firstPerson = editor.getByRole("group", { name: "Task for First Owner" })
+  const secondPerson = editor.getByRole("group", { name: "Task for Second Owner" })
+  const firstPause = firstPerson.getByRole("button", { name: "Vendos në pauzë" })
+  const checkDates = async (person: typeof firstPerson, labels: string[]) => {
+    for (const label of labels) {
+      const input = person.getByRole("textbox", { name: label, exact: true })
+      await expect(input).toHaveValue(/^\d{2}\/\d{2}\/\d{4}$/)
+      expect(await input.evaluate((field: HTMLInputElement) => {
+        const style = getComputedStyle(field)
+        const measure = document.createElement("canvas").getContext("2d")!
+        measure.font = `${style.fontSize} ${style.fontFamily}`
+        const available = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+        return available >= measure.measureText(field.value).width
+      })).toBe(true)
+    }
+  }
+  for (const width of [1752, 390]) {
+    await page.setViewportSize({ width, height: 930 })
+    for (const person of [firstPerson, secondPerson]) {
+      await checkDates(person, ["Start date", "Due date"])
+      const due = await person.getByRole("textbox", { name: "Due date" }).boundingBox()
+      const pause = await person.getByRole("button", { name: "Vendos në pauzë" }).boundingBox()
+      expect(pause!.y).toBeGreaterThanOrEqual(due!.y + due!.height)
+    }
+  }
+  await firstPause.click()
+  await checkDates(firstPerson, ["Nga", "Deri"])
+  await expect(secondPerson.getByRole("button", { name: "Vendos në pauzë" })).toBeVisible()
+})
+
+for (const source of ["ga-notes", "plan-notes"]) {
+  test(`${source}: Edit Note strikes and reopens task-only Claude points`, async ({ page }) => {
+    const { tasks } = await fixture(page)
+    const note = {
+      id: "11111111-1111-4111-8111-111111111111", content: "NLP ORDERS KO\n1. Existing point",
+      note_type: "GA", status: "OPEN", created_by: owners[0].id, department_id: department.id,
+      created_at: "2026-11-30T08:00:00Z", updated_at: "2026-11-30T08:00:00Z",
+      is_converted_to_task: true, attachments: [],
+    }
+    const points = ["Kontrolloni tetë listat", "Plotësoni listën e gabimeve"]
+      .map(point => `[[added]]Shtuar nga Claude · ${point}[[/added]]`)
+    const linked = tasks.map(task => ({
+      ...task, claude_task_notes: points,
+      ga_note_origin_id: source === "ga-notes" ? note.id : null,
+      plan_note_origin_id: source === "plan-notes" ? note.id : null,
+    }))
+    await page.route("**/api/tasks/by-ga-notes/summary", route => route.fulfill({ json: linked }))
+    await page.route(new RegExp(`/api/${source}(\\?|$)`), route => route.fulfill({ json: [note] }))
+    for (const suffix of ["", "/task-bundle"]) {
+      await page.route(`**/api/${source}/${note.id}${suffix}`, route => {
+        if (route.request().method() === "PATCH") note.content = route.request().postDataJSON().content
+        return route.fulfill({ json: suffix ? { note } : note })
+      })
+    }
+    await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+    await page.goto(source === "ga-notes" ? "/ga-ka-notes" : "/next-week-plan")
+    const row = page.getByRole("row").filter({ hasText: "NLP ORDERS KO" })
+    const editor = page.getByRole("dialog", { name: "Edit Note" })
+    const textarea = editor.locator("textarea").first()
+    const strike = editor.getByRole("button", { name: /Mark \/ undo selected done|Strike \/ Undo/ })
+    const save = editor.getByRole("button", { name: "Save changes", exact: true }).filter({ visible: true })
+    const open = () => row.getByRole("button", { name: "Edit", exact: true }).first().click()
+    const selectFirstPoint = () => textarea.evaluate((element: HTMLTextAreaElement) => {
+      const line = "Shtuar nga Claude · Kontrolloni tetë listat"
+      const start = element.value.indexOf(line)
+      element.focus()
+      element.setSelectionRange(start, start + line.length)
+    })
+    await open()
+    await expect(textarea).toHaveValue(/Kontrolloni tetë listat\nShtuar nga Claude · Plotësoni listën e gabimeve$/)
+    await selectFirstPoint()
+    await strike.click()
+    await expect(editor.locator(".line-through").filter({ hasText: "Kontrolloni tetë listat" })).toBeVisible()
+    await save.click()
+    await expect(editor).toBeHidden()
+    expect(note.content.match(/Kontrolloni tetë listat/g)).toHaveLength(1)
+    expect(note.content).toContain("[[done]][[added]]Shtuar nga Claude · Kontrolloni tetë listat")
+    await open()
+    await expect(textarea).toHaveValue(/Kontrolloni tetë listat[^\n]*\nShtuar nga Claude · Plotësoni listën e gabimeve$/)
+    await selectFirstPoint()
+    await strike.click()
+    await save.click()
+    await expect(editor).toBeHidden()
+    expect(note.content).not.toContain("[[done]]")
+    expect(note.content.match(/Kontrolloni tetë listat/g)).toHaveLength(1)
+  })
+}
 
 for (const source of ['ga-notes', 'plan-notes']) {
   test(`${source}: an unconverted Note ${source === 'ga-notes' ? 'shows read-only symbols in PX Notes' : 'edits its own symbol without changing task copies'}`, async ({ page }) => {

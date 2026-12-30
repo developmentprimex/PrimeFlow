@@ -48,6 +48,28 @@ class ReportNoteAttachmentsTests(IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.status_code, 409)
         db.commit.assert_not_awaited()
 
+    async def test_create_task_rejects_title_edit_based_on_stale_px_note(self):
+        note = SimpleNamespace(
+            id=uuid4(), status=GaNoteStatus.OPEN, content="Edited by a colleague",
+            department_id=None, project_id=None, from_claude=False, is_converted_to_task=False,
+        )
+        db = AsyncMock()
+        db.execute.side_effect = [
+            SimpleNamespace(scalar_one_or_none=lambda: note),
+            SimpleNamespace(scalar_one_or_none=lambda: None),
+        ]
+        with self.assertRaises(HTTPException) as raised:
+            await tasks_api.create_task_in_session(
+                TaskCreate(title="New heading", ga_note_origin_id=note.id, ga_note_edit={
+                    "content": "New heading", "expected_content": "Original heading",
+                }),
+                db, SimpleNamespace(id=uuid4()),
+            )
+        assert raised.exception.status_code == 409
+        assert note.content == "Edited by a colleague"
+        assert not note.is_converted_to_task
+        db.commit.assert_not_awaited()
+
     async def test_report_actions_require_saved_source_ids(self):
         note_id = uuid4()
         values = ["1", "NO", "Legacy note", "GA", "09:15"]

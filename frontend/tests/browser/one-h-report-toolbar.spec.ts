@@ -4,6 +4,46 @@ import path from "node:path"
 
 const backend = path.resolve(__dirname, "../../../backend")
 
+test("GA staff points are absent from M1, M2, M3 and both 1H Reports views", async ({ page }) => {
+  const admin = { id: "ga-test", username: "gane.arifaj", email: "ga@example.test", full_name: "GA", role: "ADMIN", is_active: true }
+  const staff = { id: "staff-test", username: "other.staff", email: "staff@example.test", full_name: "Staff", role: "STAFF", is_active: true }
+  let user = admin
+  const openPointsRequests: string[] = []
+  await page.addInitScript(account => {
+    localStorage.setItem("primex_access_token", "test-only-browser-token")
+    localStorage.setItem("primex_user", JSON.stringify(account))
+  }, admin)
+  await page.route("**/api/**", route => {
+    const pathname = new URL(route.request().url()).pathname
+    if (pathname === "/api/auth/me") return route.fulfill({ json: user })
+    if (pathname.includes("/staff-discord/open-points")) {
+      openPointsRequests.push(pathname)
+      return route.fulfill({ json: { available: true, points: [] } })
+    }
+    if (/\/primeflow-1h-reports\/(recipients|schedules|runs|audit)$/.test(pathname)) {
+      return route.fulfill({ json: [] })
+    }
+    return route.fulfill({ status: 404, json: { detail: "Test fixture" } })
+  })
+
+  for (const [route, heading] of [
+    ["/morning-report", "Hapja e dites M1"],
+    ["/after-break-report", "Permbledhja pas pauzes"],
+    ["/meetings-report", "Mbyllja e dites M3"],
+    ["/admin/1h-reports", "Report Management"],
+  ]) {
+    await page.goto(route)
+    await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible()
+    await expect(page.getByText("Pika të hapura nga stafi për GA")).toHaveCount(0)
+  }
+
+  user = staff
+  await page.goto("/admin/1h-reports")
+  await expect(page.getByRole("heading", { name: "1H Reports", exact: true })).toBeVisible()
+  await expect(page.getByText("Pika të hapura nga stafi për GA")).toHaveCount(0)
+  expect(openPointsRequests).toEqual([])
+})
+
 for (const isGa of [true, false]) {
   test(`Plan comparison sidebar placement for ${isGa ? "GA" : "other staff"}`, async ({ page }) => {
     const username = isGa ? "gane.arifaj" : "other.staff"

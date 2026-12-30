@@ -66,7 +66,8 @@ async def process_recording_protocols(session_factory):
             await db.commit()
     except Exception as exc:
         # Do not log private source content or provider response bodies.
-        logger.warning('Protocol generation failed: recording=%s language=%s type=%s', sid, language, type(exc).__name__)
+        reason = str(exc) if isinstance(exc, provider.ProtocolResponseError) else type(exc).__name__
+        logger.warning('Protocol generation failed: recording=%s language=%s reason=%s', sid, language, reason)
         async with session_factory() as db:
             try:
                 current = await fenced(db)

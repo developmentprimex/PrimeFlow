@@ -275,3 +275,35 @@ class RecentPostgresMigrationTests(unittest.TestCase):
                 "RETURNING is_discussed, is_closed",
             ).one()
             self.assertEqual(statuses, (False, False))
+
+    @unittest.skipUnless(os.getenv("MIGRATION_TEST_DATABASE_URL"), "Requires disposable PostgreSQL")
+    def test_shared_mailboxes_tables_enforce_send_modes_and_downgrade(self):
+        url = sa.make_url(os.environ["MIGRATION_TEST_DATABASE_URL"])
+        if url.host not in {"127.0.0.1", "localhost"} or url.database != "primeflow_migration_test":
+            self.fail("Use a disposable local primeflow_migration_test database.")
+        engine = sa.create_engine(url)
+        self.addCleanup(engine.dispose)
+        with engine.connect() as connection:
+            connection.exec_driver_sql("CREATE TABLE users (id uuid PRIMARY KEY)")
+            connection.exec_driver_sql("INSERT INTO users VALUES ('00000000-0000-0000-0000-000000000001')")
+            migration = migration_scripts().get_revision("0268_shared_mailboxes").module
+            with patch.object(migration, "op", Operations(MigrationContext.configure(connection))):
+                migration.upgrade()
+                connection.exec_driver_sql("""INSERT INTO shared_mailboxes (id, email, display_name)
+                    VALUES ('00000000-0000-0000-0000-0000000000a1', 'nlp@example.com', 'NLP')""")
+                connection.exec_driver_sql("""INSERT INTO shared_mailbox_members (mailbox_id, user_id, send_mode)
+                    VALUES ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'approval')""")
+                connection.exec_driver_sql("""INSERT INTO shared_mailbox_outgoing (id, mailbox_id, author_id, kind)
+                    VALUES (gen_random_uuid(), '00000000-0000-0000-0000-0000000000a1',
+                            '00000000-0000-0000-0000-000000000001', 'reply')""")
+                self.assertEqual(connection.exec_driver_sql(
+                    "SELECT status, to_addresses::text FROM shared_mailbox_outgoing").one(), ("pending", "[]"))
+                with connection.begin_nested() as savepoint:
+                    with self.assertRaises(sa.exc.IntegrityError):
+                        connection.exec_driver_sql("UPDATE shared_mailbox_members SET send_mode = 'always'")
+                    savepoint.rollback()
+                migration.downgrade()
+            remaining = connection.exec_driver_sql(
+                "SELECT count(*) FROM pg_tables WHERE tablename IN ('shared_mailboxes', 'shared_mailbox_members', "
+                "'shared_mailbox_managers', 'shared_mailbox_outgoing')").scalar()
+            self.assertEqual(remaining, 0)

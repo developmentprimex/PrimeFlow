@@ -10,6 +10,7 @@ type UnreadNote = {
   confirmed_at?: string | null
   id: string; title: string; created_at: string; task_id: string | null; version: string
   source: boolean; details: string[]; steps: string[]; points: string[]
+  attributed_steps?: string[]
 }
 export type ClaudeConfirmation = { user_id: string; name: string; confirmed_at: string | null }
 export type ClaudeNoteRead = { id: string; claude_read_at: string; claude_read_by: string | null; version: string; confirmations: ClaudeConfirmation[] }

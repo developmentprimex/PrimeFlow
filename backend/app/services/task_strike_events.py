@@ -9,7 +9,13 @@ from typing import Iterable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.enums import TaskStatus
+from app.models.task import Task
 from app.models.task_strike_event import TaskStrikeEvent
+from app.services.daily_realization_events import record_task_semantic_events
+from app.services.task_daily_progress import upsert_explicit_task_daily_status
+from app.services.task_marker_comment_title import CLAUDE_TASK_NOTE_PREFIX
+from app.services.task_pause import pause_until_on_day
 
 
 DONE_BLOCK = re.compile(r"\[\[\s*done\s*\]\](.*?)\[\[\s*/\s*done\s*\]\]", re.IGNORECASE | re.DOTALL)
@@ -19,6 +25,7 @@ STRIKE_TIMESTAMP_SUFFIX = re.compile(
     r"\s+(?P<hour>\d{2}):(?P<minute>\d{2})\s+(?P<day>\d{2})\.(?P<month>\d{2})\s*$"
 )
 CHECKLIST_ITEM = re.compile(r"(?m)^\s*(?:\d+\.\s+|[•*-]\s+)")
+CLAUDE_POINT_LINE = re.compile(rf"(?m)^[^\S\r\n]*{re.escape(CLAUDE_TASK_NOTE_PREFIX)}")
 
 
 @dataclass(frozen=True)
@@ -106,19 +113,20 @@ def _numbered_points(value: str) -> list[str]:
     ]
 
 
-def _numbered_point_spans(value: str) -> list[tuple[int, int]]:
+def _numbered_point_spans(masked: str) -> list[tuple[int, int]]:
     """Return checklist-line ranges using offsets from the original marked text.
 
     The browser may wrap only the selected part of a numbered line in
     ``[[done]]`` tags.  Replacing tags with spaces preserves its offsets so a
     partial selection can still be associated with its complete checklist item.
+    Claude points remain separate from the numbered items next to them.
     """
 
-    raw = value or ""
-    masked = TECHNICAL_TAGS.sub(lambda match: " " * len(match.group(0)), raw)
     matches = list(CHECKLIST_ITEM.finditer(masked))
+    if matches:
+        matches = sorted([*matches, *CLAUDE_POINT_LINE.finditer(masked)], key=lambda match: match.start())
     return [
-        (match.start(), matches[index + 1].start() if index + 1 < len(matches) else len(raw))
+        (match.start(), matches[index + 1].start() if index + 1 < len(matches) else len(masked))
         for index, match in enumerate(matches)
     ]
 
@@ -128,13 +136,8 @@ def _point_entries(value: str | None, *, field_name: str) -> list[tuple[StrikePo
 
     raw = value or ""
     masked = TECHNICAL_TAGS.sub(lambda match: " " * len(match.group(0)), raw)
-    checklist_matches = list(CHECKLIST_ITEM.finditer(masked))
-    if checklist_matches:
-        spans = [
-            (match.start(), checklist_matches[index + 1].start() if index + 1 < len(checklist_matches) else len(raw))
-            for index, match in enumerate(checklist_matches)
-        ]
-    else:
+    spans = _numbered_point_spans(masked)
+    if not spans:
         # Plain multiline text has one independently strikable point per line.
         spans = [(match.start(), match.end()) for match in re.finditer(r"(?m)^.*\S.*$", masked)]
 
@@ -175,12 +178,54 @@ def _struck_points_by_identity(value: str | None, *, field_name: str) -> dict[st
     return result
 
 
+def has_new_task_strike(before: str | None, after: str | None, *, field_name: str = "TITLE") -> bool:
+    if before == after or not DONE_BLOCK.search(after or ""):
+        return False
+    previous = _struck_points_by_identity(before, field_name=field_name)
+    current = _struck_points_by_identity(after, field_name=field_name)
+    return bool(current.keys() - previous.keys())
+
+
+async def start_task_on_strike(
+    db: AsyncSession,
+    task: Task,
+    *,
+    day: date,
+    title_change: tuple[str | None, str | None] = (None, None),
+    description_change: tuple[str | None, str | None] = (None, None),
+    audit_actor_id: uuid.UUID | None = None,
+) -> bool:
+    """Start a To Do task when an edit strikes a new point."""
+    if not task.is_active or task.status != TaskStatus.TODO or pause_until_on_day(task.pause_periods, day):
+        return False
+
+    if not (
+        has_new_task_strike(*title_change)
+        or has_new_task_strike(*description_change, field_name="DESCRIPTION")
+    ):
+        return False
+
+    task.status = TaskStatus.IN_PROGRESS
+    task.completed_at = None
+    await upsert_explicit_task_daily_status(
+        db, task_id=task.id, day_date=day, status=TaskStatus.IN_PROGRESS,
+        finish_period=task.finish_period,
+    )
+    if audit_actor_id is not None:
+        record_task_semantic_events(
+            db=db, task_id=task.id, actor_user_id=audit_actor_id,
+            before={"status": TaskStatus.TODO.value}, after={"status": TaskStatus.IN_PROGRESS.value},
+        )
+    return True
+
+
 def struck_points(value: str | None, *, field_name: str = "DESCRIPTION") -> dict[str, StrikePoint]:
     """Return the individual checklist points currently wrapped in [[done]]."""
 
     raw = value or ""
     result: dict[str, StrikePoint] = {}
-    numbered_spans = _numbered_point_spans(raw)
+    masked = TECHNICAL_TAGS.sub(lambda match: " " * len(match.group(0)), raw)
+    numbered_spans = _numbered_point_spans(masked)
     for match in DONE_BLOCK.finditer(raw):
         done_start, done_end = match.span(1)
         affected_spans = [

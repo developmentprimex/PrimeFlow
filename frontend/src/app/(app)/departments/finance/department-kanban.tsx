@@ -500,16 +500,17 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
   }, [dailyTaskById, showingPersonDailyReport, systemTasksByTemplateId, tasks, user?.id, user?.role, users, usersById])
 
   const financeDepartmentId = department?.id
+  const financeOwnerId = selectedUserId === ALL_USERS_VALUE ? haxhereId : selectedUserId
   const visibleFinanceRows = React.useMemo(
-    () => haxhereId && financeDepartmentId
-      ? financeRowsWithoutOtherDepartmentCopies(rows, financeDepartmentId, haxhereId)
+    () => financeOwnerId && financeDepartmentId
+      ? financeRowsWithoutOtherDepartmentCopies(rows, financeDepartmentId, financeOwnerId)
       : rows,
-    [financeDepartmentId, haxhereId, rows],
+    [financeDepartmentId, financeOwnerId, rows],
   )
 
   const selectableUsers = React.useMemo(() => {
     const ids = new Set<string>()
-    for (const row of visibleFinanceRows) {
+    for (const row of rows) {
       for (const id of row.assigneeIds) ids.add(id)
       for (const id of row.alignment.userIds) ids.add(id)
     }
@@ -517,7 +518,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
     return users
       .filter((entry) => entry.is_active && ids.has(entry.id))
       .sort((a, b) => (userLabel(a) || a.email).localeCompare(userLabel(b) || b.email))
-  }, [users, visibleFinanceRows])
+  }, [rows, users])
 
   React.useEffect(() => {
     if (selectedUserId === ALL_USERS_VALUE) return
@@ -655,6 +656,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
         )
         if (!updatedTask) return
         handleTaskUpdated(updatedTask)
+        if (showingPersonDailyReport) await refreshDailyReport()
         toast.success("Task marked as done")
       } catch (markError) {
         const message = markError instanceof Error ? markError.message : "Failed to mark task as done."
@@ -667,7 +669,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
         })
       }
     },
-    [apiFetch, completionActorId, handleTaskUpdated]
+    [apiFetch, completionActorId, handleTaskUpdated, refreshDailyReport, showingPersonDailyReport]
   )
 
   const handleExportExcel = React.useCallback(async () => {
@@ -908,6 +910,8 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                         <TableCell className="sticky left-0 z-10 bg-background font-semibold text-slate-700 group-hover/finance-row:bg-muted print:static">{index + 1}</TableCell>
                         {showingPersonDailyReport ? (
                           <DailyTaskTitleCell
+                            pending={dailyRead.pendingFor(row.task.id, row.task.ga_note_origin_id)}
+                            attributedSteps={dailyRead.entryFor(row.task.id, row.task.ga_note_origin_id)?.attributed_steps}
                             financeCell
                             allowTaskEdit={canEditDepartmentReport && row.kind !== "SYS"}
                             className="sticky left-[var(--finance-row-number-width)] z-10 whitespace-normal border-r border-slate-200 bg-background font-medium text-slate-800 group-hover/finance-row:bg-muted print:static"
@@ -920,7 +924,7 @@ export default function DepartmentKanban({ mine = false }: { mine?: boolean }) {
                             }}
                           >
                             {row.task.mira_dictation_source && <span className="block text-xs text-muted-foreground">{miraDictationLabel(row.task.mira_dictation_source)}</span>}
-                            {row.task.from_claude && <ClaudeSourceBadge />}
+                            {row.task.from_claude && !dailyRead.pendingFor(row.task.id, row.task.ga_note_origin_id)?.source && <ClaudeSourceBadge />}
                           </DailyTaskTitleCell>
                         ) : (
                           <TableCell className="sticky left-[var(--finance-row-number-width)] z-10 whitespace-normal border-r border-slate-200 bg-background font-medium text-slate-800 group-hover/finance-row:bg-muted print:static">

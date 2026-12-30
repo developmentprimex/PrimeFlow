@@ -102,6 +102,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 | Claude → Lexuar dhe kuptuar | `claude_confirmations` ruan konfirmimin personal sipas përdoruesit, detyrës ose PX Note dhe versionit. Vetëm përgjegjësit aktivë të detyrës ose të shënimit të pacaktuar ende në detyrë në Weekly Planner Short marrin kërkesë. Për hapat me përgjegjës kontrollo edhe caktimin e hapit. Pa përgjegjës nuk ka kërkesë. Testo dy përgjegjës, një person jashtë detyrës (edhe admin), ricaktimin dhe shtimin e pikave. Kontrollo Notifications (veprimet masive nuk konfirmojnë), PX Notes, filtrat, printimin, Excel dhe My View në Development, Graphic Design, Product Content e Finance. Statusi i përmbledhur në Common View, Short, M1/M2, M1 PIKAT dhe 1H kërkon konfirmimin e të gjithë përgjegjësve aktualë. Diskutimi mbetet i veçantë. |
 | PX Notes - inicialet e pikave | Kontrollo `getInitials`, `_px_initials` dhe konfirmimin direkt nga rreshti. Provo 1. RA:, RA/EF:, emra me iniciale identike dhe pika pa iniciale. Vetëm prefiksi i pikës përcakton marrësit brenda ekipit të caktuar. Caktimi i drejtpërdrejtë i një hapi ka përparësi. |
 | Konfirmimi në tabelë | Në My View të Development, Graphic Design, Product Content dhe Finance, kontrollo kolonën Lexuar pas titullit, lidhjen me ID të detyrës ose shënimit burimor dhe tikun personal pas rifreskimit. Në PX Notes provo listën e mbyllur “Për konfirmim”, kalimin te rreshti, kthimin te filtrat dhe një detyrë pa shënim. Hapja e pikave nuk konfirmon leximin. Notifications dhe printimi vazhdojnë të përdorin vetëm kërkesat e pakonfirmuara. |
+| Daily Report → shënimi i plotë dhe pikat e reja | Në të katër departamentet krahaso `DailyTaskTitleCell` me Edit Note për PX Notes dhe PX JAV. Ruaj rendin, komentet, vijëzimin dhe ikonat. Në My View, PX Notes dhe Notifications provo një pikë të lexuar dhe një të re në të njëjtën detyrë. Vetëm shtesat personale në pritje dallohen me portokalli. Kontrollo numrin e pikave, një tik për grupin, rinumërimin dhe historikun nga versionet e vjetra. |
+| Daily Report → hapat e Claude | Në Development, Graphic Design, Product Content dhe Finance provo një hap që gjendet në tekstin e detyrës dhe një hap vetëm te Steps. Ikona në fund ruhet pas konfirmimit dhe rifreskimit. Theksimi tregon vetëm hapat në pritje të konfirmimit. |
+| Claude → redaktimi i shënimit të plotë | Në PX Notes dhe detyrat e redaktuara nga Claude provo pika mes rreshtave COM dhe pas trupit të shënimit. Krahaso rendin me Edit Note, My View, Common View dhe Task Details. Provo dërgimin e përsëritur, ruajtjen e komenteve të mëparshme dhe të vijëzimeve. |
+| Edit Note → pikat e Claude të ruajtura vetëm te detyrat e lidhura | Editori i PX Notes, dialogu i përbashkët dhe faqja PX JAV marrin `claude_task_notes` nga përmbledhja e detyrave. Provo dy kopje me të njëjtën pikë, Strike, Save, rihapje dhe Undo. Kontrollo që pika të ruhet vetëm një herë në shënim dhe në detyrat e lidhura. Verifiko paraqitjen në My View, Common View, Task Details, 1H dhe M1/M2/M3. |
+| PX Notes → Create Task → Title | Provo titullin e ndryshuar në PX Notes dhe nga formulari i njëjtë në M1, 1H Reports, Morning Report, After Break dhe Tomorrow Print. Kontrollo shënimin burimor dhe kopjet në Daily Report pas ruajtjes. Për email provo prefiksin 08:00 dhe ruajtjen e pikave, vijëzimeve dhe lidhjes me emailin. Provo edhe ndryshimin e shënimit nga dikush tjetër ndërsa formulari është i hapur. |
+| Daily Report → Edit Note → Save changes | Për PX Notes dhe PX JAV provo shtimin e një pike pa ndryshuar titullin ose datën e detyrës në raport. Kontrollo që `source-note-saved` përditëson menjëherë kopjet e të njëjtit shënim në ekran dhe që përgjigjja e një leximi të nisur para ruajtjes nuk e kthen tekstin e vjetër. |
 | Claude → 1H | 1H SHTYPI Sot/Nesër lexon burimin e detyrës nga Common View. 1H Reports shënon detyrat dhe shënimet e padiskutuara që ruajnë burimin Claude. Kontrollo preview, printim dhe eksportet. Tabela e simboleve te M3 End of Day përdor gjeneruesin e SHTYPI Nesër me etiketën e burimit të çaktivizuar. |
 | Claude → planifikimi javor | Common View e shfaq burimin në tabelën javore, pamjen ditore, printim dhe Excel. Weekly Planner dhe snapshot-et e reja marrin `from_claude` nga `/planners/weekly-table` dhe e shfaqin në kartela, printim e Excel. Weekly Planner Short mban burimin për çdo detyrë të caktuar dhe shënim të planifikuar, me paraqitje në plan, printim, PNG dhe Excel. Kontrollo të njëjtin titull manual dhe nga Claude, si dhe një detyrë të kthyer nga PX Notes. |
 | Claude → M1/M2/M3 | Raportet kryesore përdorin `ReportSectionPreview` dhe shënojnë burimin pranë titullit të detyrës dhe te PX Notes ku raporti i liston. M1/M2/M3 PIKAT kanë të dhëna dhe eksporte të veçanta. Tabet M1/M2/M3 të Development përdorin komponent dhe gjenerues Excel të përbashkët. Kontrollo tabelat, versionet HTML (edhe pamjen e përmbledhur të email-eve të PX Notes) dhe eksportet me detyra manuale, detyra nga Claude dhe detyra të kthyera nga PX Notes. |
@@ -947,6 +953,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   PX Notes, PX JAV dhe Edit Note nga raportet lexojnë datat e pauzave nga
   `/tasks/by-ga-notes/summary`. Editori paraqet bashkë datat e njëpasnjëshme
   të pauzës edhe kur një ndryshim e ka ndarë historikun në disa intervale.
+  Te Edit Note, kontrollo fushat për secilin përgjegjës në dialog të ngushtë
+  dhe të gjerë. Butoni i pauzës dhe datat e saj kanë rresht më vete, ndërsa
+  Start date dhe Due date duhet të tregojnë datën e plotë.
   Fusha «Nga» shfaq fillimin e ruajtur, ndërsa ruajtja ndryshon nga sot e tutje.
   Kontrollo rihapjen e formularit pasi të zgjatet një pauzë, fillimin e
   ruajtur të një pauze aktive dhe shfaqjen e një pauze të ardhshme në formular.
@@ -1422,11 +1431,15 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Finance merr pjesë vetëm në BZ. Excel përdor rreshtat e filtruar dhe
   kolonat BZ ME, KOHA BZ dhe përgjegjësit.
   Kolona BZ ME paraqet inicialet në Finance dhe Excel.
-  Në llogarinë e Haxheres, kur Finance ka një instancë të caktuar asaj,
-  tabela dhe Excel-i i saj fshehin instancat e të njëjtit shabllon dhe
-  të së njëjtës datë-orë përsëritjeje të caktuara personave të tjerë në
-  departamente të tjera. Kontrollo rastin me Olsën në Product Content
-  dhe një detyrë ku Haxherja merr pjesë vetëm në BZ pa instancë të saj.
+  Kur **People** ka një person të zgjedhur, tabela dhe Excel-i i japin
+  përparësi instancës së caktuar atij personi në Finance. Fshehin kopjet e
+  të njëjtit shabllon dhe të së njëjtës datë-orë përsëritjeje të caktuara
+  personave të tjerë në departamente të tjera. Në **All people** ky rregull
+  vazhdon të zbatohet për përdoruesen Haxhere. Kontrollo nga llogaria e saj
+  dhe nga një llogari tjetër me filtrin e Haxheres, me kopjen e Olsës në
+  Product Content dhe me një detyrë ku Haxherja merr pjesë vetëm në BZ.
+  Pas **Done**, Finance rifreskon Daily Report kur shfaqet pamja personale.
+  Kontrollo që rreshti i mbyllur të dalë te **Show done** edhe në My View.
   Eksporti Excel i Finance vendos **USER** menjëherë pas **BZ ME**. **Admin Tasks**
   përdor të njëjtën API për Excel dhe e ka kolonën **USER** në fund.
   Të dy eksportet ruajnë rreshtat dhe renditjen e pamjes përkatëse, përfshirë
@@ -1556,6 +1569,8 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Week para grupimit të kartave. Kontrollo kolonat e hënë–e premte, përfshirjen
   sipas secilit kriter dhe printimin e së njëjtës tabelë. Kreu në ekran dhe
   në printimin javor Short përmbledh kriteret dhe rreshtat ku shfaqen detyrat.
+  Te Detyra personale me GA, kontrollo paraqitjen e parë të një ID-je dhe
+  kartat e zbehura në ditët vijuese, në ekran dhe në printimin javor Short.
   Për detyrat me `F` ose `GA` kërkohet edhe `08:00`, `DL` ose `!!!`.
   Te PRJK, të dyja pamjet Short
   dhe printimi javor shfaqin detyrat me `08:00`, `DL` ose `!!!`. Te Detyra të tjera
@@ -2128,7 +2143,8 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   përdor përzgjedhjen në textarea dhe `editDoneRanges`; vetëm `Save changes`
   ruan përmbajtjen me serializimin ekzistues. Cancel nuk dërgon ndryshimet.
   PATCH ekzistues i `plan_notes` sinkronizon titullin/markat e detyrave të
-  lidhura dhe regjistron strike events, pa ndryshuar statusin e detyrës.
+  lidhura, regjistron strike events dhe kalon kopjet aktive nga To Do në
+  In Progress kur shtohet një strike i ri.
   Këto shenja duhen renderuar
   edhe në My View / Department Views për detyra që kanë nisur para ditës së
   zgjedhur, njësoj si PX Notes. Kontrollo veçmas Development, Graphic Design,
@@ -2556,6 +2572,12 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   përdor API-të e detajit. Kur takimi ka faqe, shkëputja i paraprin ndryshimit
   të klientit. Kontrollo titujt identikë me data të ndryshme, faqen e
   përbashkët pas ruajtjes dhe lidhjen e takimit nga Regjistrimet.
+- Faqja e përbashkët dhe detaji i takimit përdorin `MeetingSessionDetail`.
+  Kontrollo seancën aktive sipër formularit veçmas nga filtrat e tabelës.
+  `MeetingNoteForm` përdoret edhe te Historia e klientit dhe te lista e
+  detaji i Regjistrimeve. Provo dy seanca me të njëjtin titull, Ctrl+V,
+  pyetjen dhe kthimin nga regjistrimi te data e saktë. Pika e shkruar
+  në këtë formular është manuale edhe kur hapet nga një regjistrim.
 - Në faqen e përbashkët, pikat redaktohen direkt në tabelë, ndërsa lapsi
   hap formularin e një pike. Ruajtja
   përditëson historikun e seancës së filtruar ose të origjinës së pikës.
@@ -3039,6 +3061,18 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   rigjenerimit. Skedarët dhe snapshot-et e ruajtura përdorin gjendjen e
   datës së tyre.
 
+- Kur `PATCH /tasks/{id}` ruan një strike të ri në titull ose përshkrim,
+  detyra e redaktuar kalon nga To Do në In Progress. Përditësohen statusi
+  ditor i Weekly Planner dhe historiku që përdorin Realization dhe 1H Reports.
+  Për kopjet me status për person, kontrollo veçmas detyrën e redaktuar.
+  PATCH i PX Notes dhe PX JAV, editorët `task-bundle` dhe sinkronizimi nga
+  Regjistrimet e zbatojnë kalimin për kopjet aktive To Do që marrin të njëjtin
+  strike. Weekly Planner Short dhe komandat e Discord/Mira përdorin të njëjtat
+  rrugë. Shënimet pa detyrë nuk krijojnë detyrë nga strike.
+  Provo Strike, Undo, ruajtjen e përsëritur, statusin e zgjedhur në formular
+  dhe detyrën me pushim aktiv. Kontrollo klasifikimin e statusit në
+  Common View, Daily Report dhe M1/M2/M3 pas rifreskimit.
+
 - Në My View, qeliza TITULLI në Daily Report (Development, Graphic Design
   dhe Product Content) dhe në tabelën e Finance hap tekstin e plotë me klikim
   ose me butonin plus. `DailyTaskTitleCell` përdor përzgjedhjen e tekstit për
@@ -3127,6 +3161,10 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
 - Në Daily Report të Development, Graphic Design, Product Content dhe Finance,
   dy simbolet kalojnë në rresht tjetër kur qeliza është e ngushtë. Kontrollo që
   ikona e komentit të mbetet brenda kolonës SIMBOLI, edhe në My View.
+  Listat Project Tasks, Fast Tasks dhe WFC INT në Development, Graphic Design
+  dhe Product Content përdorin të njëjtën paraqitje kompakte në My View dhe
+  Department. Në Project Tasks kontrollo që dy simbolet dhe ikona e komentit
+  të mos hyjnë në kolonën STATUS edhe kur tabela ka gjerësi fikse.
   Printimi, Excel-i dhe raportet 1H, M1, M2 dhe M3 kanë paraqitje të veçanta.
 - Vendosja direkte e simboleve: Weekly Planner (kartat e projekteve, sistemore,
   të shpejta dhe kutia e planifikimit), Common View javore, Monthly Planner,
@@ -3335,6 +3373,7 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
 | Common View | <code>frontend/src/app/(app)/common/page.tsx</code>, <code>backend/app/api/routers/common_view.py</code> |
 | SHTYPI Today / Tomorrow | <code>frontend/src/app/(app)/today-print-report/page.tsx</code>, <code>frontend/src/app/(app)/tomorrow-print-report/page.tsx</code>, <code>backend/app/services/tomorrow_print_report.py</code>, <code>backend/app/services/today_print_report_freeze.py</code> |
 | 1H Reports | <code>frontend/src/app/(app)/admin/1h-reports/page.tsx</code>, <code>backend/app/services/primeflow_report.py</code> |
+| Pikat e hapura nga stafi për GA | Seksioni është hequr nga M1, M2, M3 dhe nga pamjet e stafit dhe menaxhimit në 1H Reports. Email-et dhe eksportet e 1H/M1/M2/M3 dhe ASIST GA – DET GA kanë paraqitje të veçanta. |
 | PX Notes dhe PX JAV | <code>frontend/src/components/px-notes-workspace.tsx</code>, <code>frontend/src/app/(app)/next-week-plan/page.tsx</code>, <code>backend/app/api/routers/ga_notes.py</code>, <code>backend/app/api/routers/plan_notes.py</code>, <code>backend/app/services/ga_note_task_instances.py</code> |
 | Takimet | <code>backend/app/api/routers/meetings.py</code>, <code>backend/app/services/meeting_occurrence.py</code>, <code>backend/app/services/meeting_system_tasks.py</code>, <code>backend/app/services/meeting_cancellation.py</code>, <code>frontend/src/components/daily-report-meetings-table.tsx</code> |
 | Takimet / shënimet | <code>backend/app/api/routers/meeting_notes.py</code>, <code>backend/app/models/meeting_note.py</code>, <code>frontend/src/app/(app)/meetings/</code>, <code>frontend/src/components/meeting-notes/</code>, <code>frontend/src/lib/meeting-notes.ts</code> |
