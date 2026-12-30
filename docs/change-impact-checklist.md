@@ -953,6 +953,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   PX Notes, PX JAV dhe Edit Note nga raportet lexojnë datat e pauzave nga
   `/tasks/by-ga-notes/summary`. Editori paraqet bashkë datat e njëpasnjëshme
   të pauzës edhe kur një ndryshim e ka ndarë historikun në disa intervale.
+  Te Edit Note, kontrollo fushat për secilin përgjegjës në dialog të ngushtë
+  dhe të gjerë. Butoni i pauzës dhe datat e saj kanë rresht më vete, ndërsa
+  Start date dhe Due date duhet të tregojnë datën e plotë.
   Fusha «Nga» shfaq fillimin e ruajtur, ndërsa ruajtja ndryshon nga sot e tutje.
   Kontrollo rihapjen e formularit pasi të zgjatet një pauzë, fillimin e
   ruajtur të një pauze aktive dhe shfaqjen e një pauze të ardhshme në formular.

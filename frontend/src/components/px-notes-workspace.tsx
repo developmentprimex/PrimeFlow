@@ -3910,11 +3910,11 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                       const pause = state.pauseRange === undefined ? state.existingPause : state.pauseRange
                       const paused = isPauseRangeOnDay(pause, currentTaskPauseDay())
                       return (
-                        <div key={assigneeId} role="group" aria-label={`Task for ${person?.full_name || person?.username || assigneeId}`} className="space-y-3 rounded-md border border-slate-200 bg-slate-50/60 p-3">
+                        <div key={assigneeId} role="group" aria-label={`Task for ${person?.full_name || person?.username || assigneeId}`} className="@container min-w-0 space-y-3 rounded-md border border-slate-200 bg-slate-50/60 p-3">
                           <div className="text-sm font-semibold text-slate-800">
                             {person?.full_name || person?.username || assigneeId}
                           </div>
-                          <div className={`grid gap-2 sm:grid-cols-2 ${state.type === "1H" && !paused ? "lg:grid-cols-6" : "lg:grid-cols-5"}`}>
+                          <div className="grid gap-3 @min-[22rem]:grid-cols-2 @min-[36rem]:grid-cols-3">
                             <div className="space-y-1">
                               <Label className="text-xs text-muted-foreground">Type</Label>
                               <Select
@@ -3984,10 +3984,6 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                 </SelectContent>
                               </Select>
                             </div>
-                            {state.status !== "DONE" && (
-                              <TaskPauseField value={state.pauseRange} existing={state.existingPause}
-                                onChange={(pauseRange) => updateEditTaskAssigneeState(assigneeId, { pauseRange })} />
-                            )}
                             {isWaitingConfirmation(state.status) ? (
                               <div className="space-y-1">
                                 <Label className="text-xs text-muted-foreground">Confirm by</Label>
@@ -4016,6 +4012,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                               <Label className="text-xs text-muted-foreground">Start date</Label>
                               <Input
                                 type="date"
+                                aria-label="Start date"
                                 value={state.startDate}
                                 onChange={(event) => updateEditTaskAssigneeState(assigneeId, { startDate: event.target.value })}
                                 disabled={savingEdit}
@@ -4025,6 +4022,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                               <Label className="text-xs text-muted-foreground">Due date</Label>
                               <Input
                                 type="date"
+                                aria-label="Due date"
                                 value={state.dueDate}
                                 onChange={(event) => updateEditTaskAssigneeState(assigneeId, { dueDate: event.target.value })}
                                 disabled={savingEdit}
@@ -4062,6 +4060,10 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                aria-label={`Symbol for ${person?.full_name || person?.username || assigneeId}`} />
                             </div>
                           </div>
+                          {state.status !== "DONE" && (
+                            <TaskPauseField value={state.pauseRange} existing={state.existingPause} disabled={savingEdit}
+                              onChange={(pauseRange) => updateEditTaskAssigneeState(assigneeId, { pauseRange })} />
+                          )}
                           <label className="flex items-center gap-2 text-xs text-slate-700">
                             <Checkbox
                               checked={state.isDeadlineImportant}

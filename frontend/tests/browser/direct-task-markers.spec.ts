@@ -2003,6 +2003,53 @@ test("PX Notes Create Task saves an edited email heading with the original note 
   await expect(page.getByRole("row").filter({ hasText: "NEW TITLE" })).toBeVisible()
 })
 
+test("PX Notes keeps pause controls and full dates visible for each assignee", async ({ page }) => {
+  const { tasks } = await fixture(page)
+  const note = {
+    id: "11111111-1111-4111-8111-111111111111", content: "Scheduled note for two people",
+    note_type: "GA", status: "OPEN", created_by: owners[0].id, department_id: department.id,
+    created_at: "2026-11-30T08:00:00Z", updated_at: "2026-11-30T08:00:00Z",
+    is_converted_to_task: true, attachments: [],
+  }
+  const linked = tasks.map(task => ({ ...task, ga_note_origin_id: note.id }))
+  await page.route("**/api/tasks/by-ga-notes/summary", route => route.fulfill({ json: linked }))
+  await page.route(/\/api\/ga-notes(\?|$)/, route => route.fulfill({ json: [note] }))
+  await page.route(`**/api/ga-notes/${note.id}`, route => route.fulfill({ json: note }))
+  await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+  await page.setViewportSize({ width: 1752, height: 930 })
+  await page.goto("/ga-ka-notes")
+  await page.getByRole("row").filter({ hasText: note.content }).getByRole("button", { name: "Edit", exact: true }).first().click()
+  const editor = page.getByRole("dialog", { name: "Edit Note" })
+  const firstPerson = editor.getByRole("group", { name: "Task for First Owner" })
+  const secondPerson = editor.getByRole("group", { name: "Task for Second Owner" })
+  const firstPause = firstPerson.getByRole("button", { name: "Vendos në pauzë" })
+  const checkDates = async (person: typeof firstPerson, labels: string[]) => {
+    for (const label of labels) {
+      const input = person.getByRole("textbox", { name: label, exact: true })
+      await expect(input).toHaveValue(/^\d{2}\/\d{2}\/\d{4}$/)
+      expect(await input.evaluate((field: HTMLInputElement) => {
+        const style = getComputedStyle(field)
+        const measure = document.createElement("canvas").getContext("2d")!
+        measure.font = `${style.fontSize} ${style.fontFamily}`
+        const available = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+        return available >= measure.measureText(field.value).width
+      })).toBe(true)
+    }
+  }
+  for (const width of [1752, 390]) {
+    await page.setViewportSize({ width, height: 930 })
+    for (const person of [firstPerson, secondPerson]) {
+      await checkDates(person, ["Start date", "Due date"])
+      const due = await person.getByRole("textbox", { name: "Due date" }).boundingBox()
+      const pause = await person.getByRole("button", { name: "Vendos në pauzë" }).boundingBox()
+      expect(pause!.y).toBeGreaterThanOrEqual(due!.y + due!.height)
+    }
+  }
+  await firstPause.click()
+  await checkDates(firstPerson, ["Nga", "Deri"])
+  await expect(secondPerson.getByRole("button", { name: "Vendos në pauzë" })).toBeVisible()
+})
+
 for (const source of ["ga-notes", "plan-notes"]) {
   test(`${source}: Edit Note strikes and reopens task-only Claude points`, async ({ page }) => {
     const { tasks } = await fixture(page)
