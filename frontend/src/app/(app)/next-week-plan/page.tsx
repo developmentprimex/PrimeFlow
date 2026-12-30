@@ -36,7 +36,7 @@ import { parsePxJavDate, pxJavCommentPlan, pxJavWeekChoice } from "@/lib/px-jav-
 import { taskDateKey as primeFlowDateKey } from "@/lib/task-calendar-date"
 import { defaultShortWeek, monday, shiftDate } from "@/lib/weekly-planner-short-date"
 import { fetchUsersLookupCached } from "@/lib/users-cache"
-import { hasNewNoteContent } from "@/lib/note-markup"
+import { CLAUDE_POINT_PREFIX, ClaudePointBadge, ClaudePointOffset, hasNewNoteContent, mergeLinkedClaudePoints } from "@/lib/note-markup"
 import { useNewNoteDraft } from "@/lib/use-new-note-draft"
 import type { Department, PlanNote, PlanNoteAttachment, Project, PxJavPlanningBrief, Task, TaskAssignee, TaskFinishPeriod, TaskPriority, UserLookup } from "@/lib/types"
 
@@ -120,6 +120,7 @@ function planningBriefProgress(brief?: PxJavPlanningBrief | null) {
 
 type NoteTaskInfo = {
   assignees: TaskAssignee[]
+  claudePoints?: string[]
   markerCommentHistory?: string[]
   description: string | null
   taskId: string | null
@@ -663,6 +664,17 @@ function renderNoteContentWithRanges(content: string, doneRanges: TextMarkRange[
   while (index < lines.length) {
     const lineSegments = lines[index]
     const lineText = lineSegments.map((segment) => segment.text).join("")
+    if (lineText.startsWith(CLAUDE_POINT_PREFIX)) {
+      blocks.push(
+        <div key={index}>
+          <ClaudePointOffset />
+          {renderInlineMarkedSegments(trimLinePrefix(lineSegments, CLAUDE_POINT_PREFIX.length), `claude-${index}`)}
+          <ClaudePointBadge />
+        </div>
+      )
+      index += 1
+      continue
+    }
     const bulletMatch = lineText.match(/^\s*[•\-*]\s+/)
     const orderedMatch = lineText.match(/^\s*\d+\.\s+/)
 
@@ -1083,6 +1095,8 @@ export default function NextWeekPlanPage() {
   const [savingCommentIds, setSavingCommentIds] = React.useState<Record<string, boolean>>({})
   const [savingNextWeekIds, setSavingNextWeekIds] = React.useState<Record<string, boolean>>({})
   const [editNoteId, setEditNoteId] = React.useState<string | null>(null)
+  const editNoteVersionRef = React.useRef<string | null>(null)
+  const loadingEditNoteRef = React.useRef(false)
   const [editContent, setEditContent] = React.useState("")
   const [editDoneRanges, setEditDoneRanges] = React.useState<DoneMarkRange[]>([])
   const [editAddedRanges, setEditAddedRanges] = React.useState<TextMarkRange[]>([])
@@ -1317,6 +1331,7 @@ export default function NextWeekPlanPage() {
       const existing = map.get(t.plan_note_origin_id)
       map.set(t.plan_note_origin_id, {
         assignees: mergeAssignees(existing?.assignees ?? [], assignees),
+        claudePoints: Array.from(new Set([...(existing?.claudePoints ?? []), ...(t.claude_task_notes ?? [])])),
         markerCommentHistory: [...(existing?.markerCommentHistory ?? []), ...(t.one_h_marker_comment_history ?? [])],
         description: existing?.description ?? t.description ?? null,
         taskId: existing?.taskId ?? t.id,
@@ -1346,7 +1361,7 @@ export default function NextWeekPlanPage() {
     } else {
       setNoteTaskInfo(map)
     }
-    return true
+    return map
   }, [apiFetch])
 
   // Load tasks linked to notes to show assignees/descriptions
@@ -1761,15 +1776,28 @@ export default function NextWeekPlanPage() {
     }
   }
 
-  const openEditNote = (note: PlanNote) => {
-    const parsedContent = parseMarkedNoteContent(note.content)
+  const openEditNote = async (note: PlanNote) => {
+    if (loadingEditNoteRef.current) return
+    loadingEditNoteRef.current = true
+    let taskInfo: NoteTaskInfo | undefined
+    try {
+      const freshTaskInfo = await loadNoteTasks([note.id])
+      if (!freshTaskInfo) throw new Error("Failed to load linked tasks")
+      taskInfo = freshTaskInfo.get(note.id)
+    } catch {
+      toast.error("Failed to load the latest task changes. Please try again.")
+      return
+    } finally {
+      loadingEditNoteRef.current = false
+    }
+    const parsedContent = parseMarkedNoteContent(mergeLinkedClaudePoints(note.content, taskInfo?.claudePoints))
+    editNoteVersionRef.current = note.updated_at || null
     setEditOneHMarker(note.one_h_marker ?? ONE_H_MARKER_NONE)
     setEditOneHMarkerComment(note.one_h_marker_comment ?? "")
     setEditNoteId(note.id)
     setEditContent(parsedContent.text)
     setEditDoneRanges(parsedContent.doneRanges)
     setEditAddedRanges(parsedContent.addedRanges)
-    const taskInfo = noteTaskInfo.get(note.id)
     setEditDescription(taskInfo?.description || "")
     setEditTaskIsRepetitive(taskInfo?.isRepetitive ?? false)
     const isoDeadline = taskDateKey(taskInfo?.dueDate ?? null) || ""
@@ -1939,6 +1967,7 @@ export default function NextWeekPlanPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           content: serializeMarkedNoteContent(editContent, editDoneRanges, editAddedRanges).trim(),
+          expected_updated_at: editNoteVersionRef.current,
           planned_for_date: plannedHorizonToIso(editPlannedHorizon),
           one_h_marker: editOneHMarker === ONE_H_MARKER_NONE ? null : editOneHMarker,
           one_h_marker_comment: editOneHMarker === ONE_H_MARKER_NONE ? null : editOneHMarkerComment.trim() || null,
@@ -1946,6 +1975,7 @@ export default function NextWeekPlanPage() {
       })
       if (res?.ok) {
         const updated = (await res.json()) as PlanNote
+        editNoteVersionRef.current = updated.updated_at || null
         setNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)))
         
         // Update the task description if a task exists
@@ -3693,7 +3723,7 @@ export default function NextWeekPlanPage() {
                                   className={`h-7 w-7 shrink-0 ${editDisabled ? "opacity-50 cursor-not-allowed" : ""}`}
                                   aria-label={editDisabledTitle}
                                   title={editDisabledTitle}
-                                  onClick={() => !editDisabled && openEditNote(note)}
+                                  onClick={() => !editDisabled && void openEditNote(note)}
                                 >
                                   <Pencil className="h-4 w-4" />
                                 </Button>
@@ -3961,7 +3991,7 @@ export default function NextWeekPlanPage() {
                               aria-disabled={editDisabled}
                               title={editDisabledTitle}
                               className={`h-7 text-xs border-slate-200 text-slate-700 hover:bg-slate-50 ${editDisabled ? "opacity-50 cursor-not-allowed" : ""}`}
-                              onClick={() => !editDisabled && openEditNote(note)}
+                              onClick={() => !editDisabled && void openEditNote(note)}
                             >
                               Edit
                             </Button>

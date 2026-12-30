@@ -309,6 +309,31 @@ export function mergeMiraBzTitleAdditions(content: string, taskTitle: string) {
 export const CLAUDE_POINT_LABEL = "Shtuar nga Claude"
 export const CLAUDE_POINT_PREFIX = CLAUDE_POINT_LABEL + " · "
 
+export function missingLinkedClaudePoints(content: string, linkedPoints: readonly string[] = []) {
+  const pointKey = (line: string) => {
+    const parsed = parseMarkedNoteContent(line)
+    const stamp = parsed.text.match(/ \d{2}:\d{2} \d{2}\.\d{2}\s*$/)
+    const text = (stamp && parsed.doneRanges.some((range) => range.end === stamp.index)
+      ? parsed.text.slice(0, stamp.index) : parsed.text).trim()
+    if (!text.startsWith(CLAUDE_POINT_PREFIX)) return null
+    return text.slice(CLAUDE_POINT_PREFIX.length).replace(/^\d+[.)]\s+/, "").replace(/\s+/g, " ")
+  }
+  const existing = new Set(content.split(/\r?\n/).map(pointKey))
+  return linkedPoints.filter((point) => {
+    const key = pointKey(point)
+    if (!key || existing.has(key)) return false
+    existing.add(key)
+    return true
+  })
+}
+
+export function mergeLinkedClaudePoints(content: string, linkedPoints?: readonly string[]) {
+  const missing = missingLinkedClaudePoints(content, linkedPoints)
+  if (!missing.length) return content
+  const newline = content.includes("\r\n") ? "\r\n" : "\n"
+  return [content.trimEnd(), ...missing].filter(Boolean).join(newline)
+}
+
 export type PendingClaude = { source: boolean; points: string[]; steps: string[]; confirmed_at?: string | null }
 
 export function isPendingClaudePoint(text: string, points?: string[]) {

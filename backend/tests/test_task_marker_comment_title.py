@@ -9,8 +9,9 @@ from app.services.note_markup import parse_marked_note_content
 from app.services.meetings_report import _clean_task_title
 from app.services.task_marker import sync_task_marker_comment
 from app.services.task_marker_comment_title import (
-    add_claude_task_note, annotate_claude_insertions, claude_task_note_lines, claude_step_title,
-    insert_below_title_comments, preserve_title_comment_block, task_comment_history, update_comment_in_title,
+    add_claude_task_note, annotate_claude_insertions, attributed_title_lines, claude_task_note_lines, claude_step_title,
+    insert_below_title_comments, preserve_claude_task_notes, preserve_title_comment_block,
+    task_comment_history, update_comment_in_title,
 )
 from app.services.tomorrow_print_report import _html_table
 
@@ -77,6 +78,15 @@ def test_claude_step_annotations_distinguish_new_points_from_reordered_text():
     updated = add_claude_task_note(previous, "Next A\n\nNext B")
     assert len(claude_task_note_lines(updated)) == 2
     assert add_claude_task_note(updated, "Next A\nNext B") == updated
+
+
+def test_claude_point_is_not_duplicated_when_struck_or_reopened():
+    original = "[[added]]Shtuar nga Claude · 2. Kontrollo porositë[[/added]]"
+    struck = "[[done]][[added]]Shtuar nga Claude · 2. Kontrollo porositë[[/added]][[/done]] 10:00 30.12"
+    assert claude_task_note_lines(struck) == [struck]
+    assert attributed_title_lines(struck) == [struck]
+    assert preserve_claude_task_notes(original, struck) == struck
+    assert preserve_claude_task_notes(struck, original) == original
 
 
 def test_claude_mixed_edit_and_numbered_insertions():

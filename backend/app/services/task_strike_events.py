@@ -14,6 +14,7 @@ from app.models.task import Task
 from app.models.task_strike_event import TaskStrikeEvent
 from app.services.daily_realization_events import record_task_semantic_events
 from app.services.task_daily_progress import upsert_explicit_task_daily_status
+from app.services.task_marker_comment_title import CLAUDE_TASK_NOTE_PREFIX
 from app.services.task_pause import pause_until_on_day
 
 
@@ -24,6 +25,7 @@ STRIKE_TIMESTAMP_SUFFIX = re.compile(
     r"\s+(?P<hour>\d{2}):(?P<minute>\d{2})\s+(?P<day>\d{2})\.(?P<month>\d{2})\s*$"
 )
 CHECKLIST_ITEM = re.compile(r"(?m)^\s*(?:\d+\.\s+|[•*-]\s+)")
+CLAUDE_POINT_LINE = re.compile(rf"(?m)^[^\S\r\n]*{re.escape(CLAUDE_TASK_NOTE_PREFIX)}")
 
 
 @dataclass(frozen=True)
@@ -111,19 +113,20 @@ def _numbered_points(value: str) -> list[str]:
     ]
 
 
-def _numbered_point_spans(value: str) -> list[tuple[int, int]]:
+def _numbered_point_spans(masked: str) -> list[tuple[int, int]]:
     """Return checklist-line ranges using offsets from the original marked text.
 
     The browser may wrap only the selected part of a numbered line in
     ``[[done]]`` tags.  Replacing tags with spaces preserves its offsets so a
     partial selection can still be associated with its complete checklist item.
+    Claude points remain separate from the numbered items next to them.
     """
 
-    raw = value or ""
-    masked = TECHNICAL_TAGS.sub(lambda match: " " * len(match.group(0)), raw)
     matches = list(CHECKLIST_ITEM.finditer(masked))
+    if matches:
+        matches = sorted([*matches, *CLAUDE_POINT_LINE.finditer(masked)], key=lambda match: match.start())
     return [
-        (match.start(), matches[index + 1].start() if index + 1 < len(matches) else len(raw))
+        (match.start(), matches[index + 1].start() if index + 1 < len(matches) else len(masked))
         for index, match in enumerate(matches)
     ]
 
@@ -133,13 +136,8 @@ def _point_entries(value: str | None, *, field_name: str) -> list[tuple[StrikePo
 
     raw = value or ""
     masked = TECHNICAL_TAGS.sub(lambda match: " " * len(match.group(0)), raw)
-    checklist_matches = list(CHECKLIST_ITEM.finditer(masked))
-    if checklist_matches:
-        spans = [
-            (match.start(), checklist_matches[index + 1].start() if index + 1 < len(checklist_matches) else len(raw))
-            for index, match in enumerate(checklist_matches)
-        ]
-    else:
+    spans = _numbered_point_spans(masked)
+    if not spans:
         # Plain multiline text has one independently strikable point per line.
         spans = [(match.start(), match.end()) for match in re.finditer(r"(?m)^.*\S.*$", masked)]
 
@@ -226,7 +224,8 @@ def struck_points(value: str | None, *, field_name: str = "DESCRIPTION") -> dict
 
     raw = value or ""
     result: dict[str, StrikePoint] = {}
-    numbered_spans = _numbered_point_spans(raw)
+    masked = TECHNICAL_TAGS.sub(lambda match: " " * len(match.group(0)), raw)
+    numbered_spans = _numbered_point_spans(masked)
     for match in DONE_BLOCK.finditer(raw):
         done_start, done_end = match.span(1)
         affected_spans = [

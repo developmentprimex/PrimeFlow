@@ -388,12 +388,20 @@ async def update_plan_note_in_session(note_id, payload, db, user, *, preserve_ta
     from app.services.task_marker_comment_title import preserve_title_comment_block
 
     query = select(PlanNote).where(PlanNote.id == note_id)
-    if payload.comment_review_date is not None or payload.model_fields_set & {"content", "planning_brief", "review_week", "next_week"}:
+    if (payload.expected_updated_at is not None or payload.comment_review_date is not None
+            or payload.model_fields_set & {"content", "planning_brief", "review_week", "next_week"}):
         query = query.with_for_update().execution_options(populate_existing=True)
     note = (await db.execute(query)).scalar_one_or_none()
     if note is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan note not found")
     await _ensure_note_access(note, user, db)
+
+    if (payload.expected_updated_at is not None and note.updated_at is not None
+            and not _same_timestamp(payload.expected_updated_at, note.updated_at)):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This plan note was changed by another user. Reload it before saving.",
+        )
 
     old_content = note.content
     old_planning_brief = note.planning_brief

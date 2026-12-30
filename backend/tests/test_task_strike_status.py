@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from app.models.enums import TaskStatus
-from app.services.task_strike_events import start_task_on_strike
+from app.services.task_strike_events import has_new_task_strike, start_task_on_strike, struck_points
 
 
 @pytest.fixture
@@ -19,6 +19,20 @@ def make_task(status):
         id=uuid.uuid4(), is_active=True, status=status, finish_period="PM",
         completed_at=None, pause_periods=None,
     )
+
+
+def test_claude_points_are_counted_independently_after_a_numbered_list():
+    numbered = "Review\n1. [[done]]Check draft[[/done]]"
+    first = "Shtuar nga Claude · Check orders"
+    second = "Shtuar nga Claude · List errors"
+    before = f"{numbered}\n{first}\n{second}"
+    after = f"{numbered}\n[[done]]{first}[[/done]]\n{second}"
+
+    assert not has_new_task_strike(numbered, before)
+    assert has_new_task_strike(before, after)
+    assert {point.text for point in struck_points(after, field_name="TITLE").values()} == {
+        "1. Check draft", first,
+    }
 
 
 @pytest.mark.anyio

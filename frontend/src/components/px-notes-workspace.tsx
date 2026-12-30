@@ -38,7 +38,7 @@ import { ClaudeSourceBadge } from "@/components/claude-source-badge"
 import { ClaudePreviewReadControl, ClaudePreviewReset, ClaudePreviewTitle, claudeExamples, useClaudePreviewRead } from "@/components/daily-report-claude-preview"
 import { ClaudeConfirmationBody, ClaudeReadControl } from "@/components/daily-report-claude-notes"
 import { CLAUDE_NOTE_READ_EVENT, useUnreadClaudeNotes, type ClaudeNoteRead } from "@/lib/use-unread-claude-notes"
-import { isPendingClaudePoint, type PendingClaude, ClaudePointOffset, CLAUDE_POINT_PREFIX, ClaudePointBadge, renderClaudePoint, addInsertedTextRange, adjustTextRangesForTextChange, getPlainMarkedText, hasNewNoteContent, NEW_NOTE_TEMPLATE, normalizeAddedRanges, normalizeTextRanges, serializeMarkedNoteContent, toggleDoneRange } from "@/lib/note-markup"
+import { isPendingClaudePoint, type PendingClaude, ClaudePointOffset, CLAUDE_POINT_PREFIX, ClaudePointBadge, addInsertedTextRange, adjustTextRangesForTextChange, getPlainMarkedText, hasNewNoteContent, mergeLinkedClaudePoints, missingLinkedClaudePoints, NEW_NOTE_TEMPLATE, normalizeAddedRanges, normalizeTextRanges, serializeMarkedNoteContent, toggleDoneRange } from "@/lib/note-markup"
 import { useNewNoteDraft } from "@/lib/use-new-note-draft"
 import { TeamMarkerCommentsButton } from "@/components/team-marker-comments-button"
 import { KNOWLEDGE_CONFIG, knowledgeText, type KnowledgeType } from "@/components/knowledge/knowledge-config"
@@ -2256,7 +2256,8 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         editNote = { ...note, ...freshNote }
         setNotes((current) => current.map((item) => item.id === note.id ? editNote : item))
       }
-      const parsedContent = parseMarkedNoteContentWithProgress(editNote.content.replace(/\r\n?/g, "\n"))
+      const contentWithPoints = mergeLinkedClaudePoints(editNote.content, taskInfo?.claudePoints)
+      const parsedContent = parseMarkedNoteContentWithProgress(contentWithPoints.replace(/\r\n?/g, "\n"))
       const normalizedText = capitalizeNoteFirstLetter(parsedContent.text)
       const doneRanges = adjustTextRangesForTextChange(parsedContent.text, normalizedText, parsedContent.doneRanges)
       const addedRanges = adjustTextRangesForTextChange(parsedContent.text, normalizedText, parsedContent.addedRanges)
@@ -2446,6 +2447,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     if (!container || !selection || selection.rangeCount === 0 || selection.isCollapsed) return null
 
     const range = selection.getRangeAt(0)
+    if (Array.from(container.querySelectorAll("[data-linked-claude-point]")).some((point) => range.intersectsNode(point))) return null
     const containsNode = (node: Node) => node === container || container.contains(node)
     if (!containsNode(range.startContainer) || !containsNode(range.endContainer)) return null
     const note = notes.find(item => item.id === noteId)
@@ -5066,18 +5068,15 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                     const claudeSource = claudeUnread?.source ? "Nga Claude · E re" : note.from_claude || taskInfo?.fromClaude ? CLAUDE_SOURCE_LABEL : undefined
                     const manualEmail = note.email_preview ? null : splitManualEmailNote(note.content || "")
                     const shownContent = note.email_preview ? "" : manualEmail?.body ?? note.content
-                    const linkedPoints = new Set((taskInfo?.claudePoints ?? []).map(getPlainMarkedText))
-                    if (note.email_preview) {
-                      for (const line of getPlainMarkedText(note.content).split(/\r?\n/)) {
-                        if (line.trim().startsWith("Shtuar nga Claude · ")) linkedPoints.add(line.trim())
-                      }
-                    }
-                    if (linkedPoints.size) {
-                      for (const line of getPlainMarkedText(shownContent).split(/\r?\n/)) linkedPoints.delete(line.trim())
-                    }
+                    const sourceEmailPoints = note.email_preview ? note.content.split(/\r?\n/).filter((line) =>
+                      getPlainMarkedText(line).trim().startsWith(CLAUDE_POINT_PREFIX)) : []
+                    const linkedPoints = [
+                      ...sourceEmailPoints,
+                      ...missingLinkedClaudePoints(note.email_preview ? note.content : shownContent, taskInfo?.claudePoints),
+                    ]
                     const claudeRead = Boolean(note.claude_read_at)
                     const legacyClaudeNote = note.confirmations == null &&
-                      (claudeSource || linkedPoints.size > 0 || note.content.includes(CLAUDE_POINT_PREFIX))
+                      (claudeSource || linkedPoints.length > 0 || note.content.includes(CLAUDE_POINT_PREFIX))
                     const shenimiCellClass = claudeUnread?.source
                       ? "bg-orange-50"
                       : isClosed
@@ -5212,8 +5211,11 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                                       {note.email_preview ? <NoteEmailPreview email={note.email_preview} outlookClassic hideIcon /> : manualEmail
                                         ? <EmailNoteDisclosure title={manualEmail.title} sourceUrl={manualEmail.sourceUrl} kind={manualEmail.kind} hideIcon>{renderMarkedNoteContent(manualEmail.body, canViewStrikeTimestamps)}</EmailNoteDisclosure>
                                         : renderMarkedNoteContent(note.content, canViewStrikeTimestamps, commentLines, claudeSource, claudeRead, claudeUnread)}
-                                      {Array.from(linkedPoints, (point) => (
-                                        <div key={point} className={isPendingClaudePoint(point, claudeUnread?.points) ? "mt-1 whitespace-pre-wrap normal-case claude-pending" : "mt-1 whitespace-pre-wrap normal-case"}>{renderClaudePoint(point)}</div>
+                                      {linkedPoints.map((point, index) => (
+                                        <div key={index} data-linked-claude-point className="mt-1 whitespace-pre-wrap normal-case">
+                                          {renderMarkedNoteContent(point, canViewStrikeTimestamps, [], undefined, undefined,
+                                            claudeUnread && { ...claudeUnread, source: false })}
+                                        </div>
                                       ))}
                                       {(note.email_preview || manualEmail) && commentLines.length > 0 && (
                                         <div className="whitespace-pre-wrap">{commentLines.join("\n")}</div>

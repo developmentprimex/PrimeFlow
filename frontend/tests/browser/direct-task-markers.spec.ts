@@ -2003,6 +2003,64 @@ test("PX Notes Create Task saves an edited email heading with the original note 
   await expect(page.getByRole("row").filter({ hasText: "NEW TITLE" })).toBeVisible()
 })
 
+for (const source of ["ga-notes", "plan-notes"]) {
+  test(`${source}: Edit Note strikes and reopens task-only Claude points`, async ({ page }) => {
+    const { tasks } = await fixture(page)
+    const note = {
+      id: "11111111-1111-4111-8111-111111111111", content: "NLP ORDERS KO\n1. Existing point",
+      note_type: "GA", status: "OPEN", created_by: owners[0].id, department_id: department.id,
+      created_at: "2026-11-30T08:00:00Z", updated_at: "2026-11-30T08:00:00Z",
+      is_converted_to_task: true, attachments: [],
+    }
+    const points = ["Kontrolloni tetë listat", "Plotësoni listën e gabimeve"]
+      .map(point => `[[added]]Shtuar nga Claude · ${point}[[/added]]`)
+    const linked = tasks.map(task => ({
+      ...task, claude_task_notes: points,
+      ga_note_origin_id: source === "ga-notes" ? note.id : null,
+      plan_note_origin_id: source === "plan-notes" ? note.id : null,
+    }))
+    await page.route("**/api/tasks/by-ga-notes/summary", route => route.fulfill({ json: linked }))
+    await page.route(new RegExp(`/api/${source}(\\?|$)`), route => route.fulfill({ json: [note] }))
+    for (const suffix of ["", "/task-bundle"]) {
+      await page.route(`**/api/${source}/${note.id}${suffix}`, route => {
+        if (route.request().method() === "PATCH") note.content = route.request().postDataJSON().content
+        return route.fulfill({ json: suffix ? { note } : note })
+      })
+    }
+    await page.clock.setFixedTime(new Date("2026-11-30T10:00:00+01:00"))
+    await page.goto(source === "ga-notes" ? "/ga-ka-notes" : "/next-week-plan")
+    const row = page.getByRole("row").filter({ hasText: "NLP ORDERS KO" })
+    const editor = page.getByRole("dialog", { name: "Edit Note" })
+    const textarea = editor.locator("textarea").first()
+    const strike = editor.getByRole("button", { name: /Mark \/ undo selected done|Strike \/ Undo/ })
+    const save = editor.getByRole("button", { name: "Save changes", exact: true }).filter({ visible: true })
+    const open = () => row.getByRole("button", { name: "Edit", exact: true }).first().click()
+    const selectFirstPoint = () => textarea.evaluate((element: HTMLTextAreaElement) => {
+      const line = "Shtuar nga Claude · Kontrolloni tetë listat"
+      const start = element.value.indexOf(line)
+      element.focus()
+      element.setSelectionRange(start, start + line.length)
+    })
+    await open()
+    await expect(textarea).toHaveValue(/Kontrolloni tetë listat\nShtuar nga Claude · Plotësoni listën e gabimeve$/)
+    await selectFirstPoint()
+    await strike.click()
+    await expect(editor.locator(".line-through").filter({ hasText: "Kontrolloni tetë listat" })).toBeVisible()
+    await save.click()
+    await expect(editor).toBeHidden()
+    expect(note.content.match(/Kontrolloni tetë listat/g)).toHaveLength(1)
+    expect(note.content).toContain("[[done]][[added]]Shtuar nga Claude · Kontrolloni tetë listat")
+    await open()
+    await expect(textarea).toHaveValue(/Kontrolloni tetë listat[^\n]*\nShtuar nga Claude · Plotësoni listën e gabimeve$/)
+    await selectFirstPoint()
+    await strike.click()
+    await save.click()
+    await expect(editor).toBeHidden()
+    expect(note.content).not.toContain("[[done]]")
+    expect(note.content.match(/Kontrolloni tetë listat/g)).toHaveLength(1)
+  })
+}
+
 for (const source of ['ga-notes', 'plan-notes']) {
   test(`${source}: an unconverted Note ${source === 'ga-notes' ? 'shows read-only symbols in PX Notes' : 'edits its own symbol without changing task copies'}`, async ({ page }) => {
     const { writes } = await fixture(page)

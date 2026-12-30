@@ -10,7 +10,7 @@ from sqlalchemy.orm import noload
 
 from app.models.ga_note import GaNote
 from app.models.plan_note import PlanNote
-from app.services.note_markup import NOTE_MARK_TOKEN_RE
+from app.services.note_markup import NOTE_MARK_TOKEN_RE, parse_marked_note_content
 
 CLAUDE_TASK_NOTE_PREFIX = "Shtuar nga Claude · "
 
@@ -86,21 +86,25 @@ def insert_below_title_comments(title: str, text: str) -> str:
 
 def attributed_title_lines(content: str) -> list[str]:
     return [line.strip() for line in content.splitlines()
-            if line.lstrip().startswith(("[[added]]Mira BZ · ", "[[added]]Nga Takimet · ", f"[[added]]{CLAUDE_TASK_NOTE_PREFIX}"))
-            and line.rstrip().endswith("[[/added]]")]
+            if NOTE_MARK_TOKEN_RE.sub("", line).lstrip().startswith(CLAUDE_TASK_NOTE_PREFIX)
+            or (line.lstrip().startswith(("[[added]]Mira BZ · ", "[[added]]Nga Takimet · "))
+                and line.rstrip().endswith("[[/added]]"))]
 
 
 def claude_task_note_lines(content: str) -> list[str]:
-    return [line for line in attributed_title_lines(content) if line.startswith(f"[[added]]{CLAUDE_TASK_NOTE_PREFIX}")]
+    return [line.strip() for line in content.splitlines()
+            if NOTE_MARK_TOKEN_RE.sub("", line).lstrip().startswith(CLAUDE_TASK_NOTE_PREFIX)]
 
 
 def preserve_claude_task_notes(previous: str, content: str) -> str:
     def point_key(line: str) -> str:
-        text = NOTE_MARK_TOKEN_RE.sub("", line).strip().removeprefix(CLAUDE_TASK_NOTE_PREFIX)
+        parsed = parse_marked_note_content(line)
+        stamp = re.search(r" \d{2}:\d{2} \d{2}\.\d{2}\s*$", parsed.text)
+        text = parsed.text[:stamp.start()] if stamp and any(end == stamp.start() for _, end in parsed.done_ranges) else parsed.text
+        text = text.strip().removeprefix(CLAUDE_TASK_NOTE_PREFIX)
         return re.sub(r"^\d+[.)]\s+", "", " ".join(text.split()))
 
-    existing = {point_key(line) for line in content.splitlines()
-                if NOTE_MARK_TOKEN_RE.sub("", line).strip().startswith(CLAUDE_TASK_NOTE_PREFIX)}
+    existing = {point_key(line) for line in claude_task_note_lines(content)}
     missing = [line for line in dict.fromkeys(claude_task_note_lines(previous)) if point_key(line) not in existing]
     return insert_below_title_comments(content, "\n".join(missing)) if missing else content
 
