@@ -9,7 +9,7 @@ from typing import Literal
 from zipfile import ZipFile
 
 from lxml import etree as ET
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.config import settings
 from app.services.recording_analysis_provider import normalize, request
 from app.services.discord_voice_openai import ProviderError
@@ -18,6 +18,10 @@ TEMPLATES = Path(__file__).resolve().parents[1] / 'templates' / 'meeting-protoco
 NS = {'w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}
 W = '{' + NS['w'] + '}'
 MISSING = {'en': 'Not specified', 'de': 'Nicht festgelegt'}
+
+
+class ProtocolResponseError(ValueError):
+    """A provider response failed a protocol check with a log-safe reason."""
 
 
 async def with_retries(call):
@@ -99,12 +103,25 @@ def validate_content(value, transcript):
         facts.extend([item.description, item.responsible, item.deadline, item.status])
         # A party assignment needs its own responsibility evidence.
         if item.party != 'UNSPECIFIED' and item.responsible is None:
-            raise ValueError('unsupported_protocol_party')
+            raise ProtocolResponseError('unsupported_protocol_party')
     for fact in [f for f in facts if f is not None] + result.attendees:
         quote = normalize(fact.evidence)
         if len(quote) < 4 or quote not in source:
-            raise ValueError('unsupported_protocol_fact')
+            raise ProtocolResponseError('unsupported_protocol_fact')
     return result.model_dump()
+
+
+def response_content(response, transcript):
+    if response.get('status') == 'incomplete':
+        raise ProtocolResponseError('incomplete_protocol')
+    content = ''.join(part['text'] for entry in response.get('output', []) if entry.get('type') == 'message'
+        for part in entry.get('content', []) if part.get('type') == 'output_text')
+    if not content or len(content) > 150000:
+        raise ProtocolResponseError('invalid_protocol_response')
+    try:
+        return validate_content(json.loads(content), transcript)
+    except (json.JSONDecodeError, ValidationError):
+        raise ProtocolResponseError('invalid_protocol_schema') from None
 
 
 async def generate_content(source, language, cache=None, checkpoint=None):
@@ -126,13 +143,22 @@ async def generate_content(source, language, cache=None, checkpoint=None):
         key = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
         if key not in cache:
             response = await with_retries(lambda: request('responses', timeout=240, scope='general', json=payload))
-            if response.get('status') == 'incomplete':
-                raise ValueError('incomplete_protocol')
-            text = ''.join(part['text'] for entry in response.get('output', []) if entry.get('type') == 'message'
-                for part in entry.get('content', []) if part.get('type') == 'output_text')
-            if not text or len(text) > 150000:
-                raise ValueError('invalid_protocol_response')
-            cache[key] = {'content': validate_content(json.loads(text), transcript), 'usage': response.get('usage', {})}
+            try:
+                verified = response_content(response, transcript)
+            except ProtocolResponseError as exc:
+                correction = (
+                    f'\nThe previous response failed the protocol check ({exc}). Return a shorter protocol. '
+                    'Copy evidence exactly from the supplied material, including spelling and punctuation. '
+                    'When given grounded notes, copy their evidence strings without shortening or combining them. '
+                    'Omit unsupported rows and set unsupported optional fields to null. Use UNSPECIFIED '
+                    'when there is no supported responsible party.'
+                )
+                system, meeting = payload['input']
+                retry_payload = {**payload, 'input': [{**system, 'content': system['content'] + correction}, meeting]}
+                # One extra request keeps the worst-case time below the worker lease.
+                response = await request('responses', timeout=240, scope='general', json=retry_payload)
+                verified = response_content(response, transcript)
+            cache[key] = {'content': verified, 'usage': response.get('usage', {})}
             if checkpoint:
                 await checkpoint(dict(cache))
         return cache[key]['content']

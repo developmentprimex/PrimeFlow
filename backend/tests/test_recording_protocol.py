@@ -125,6 +125,29 @@ class ProtocolProviderTests(unittest.IsolatedAsyncioTestCase):
         with patch('app.services.recording_protocol.request', new=AsyncMock(return_value=response)):
             with self.assertRaises(ValueError): await generate_content(source(), 'en')
 
+    async def test_retries_invalid_evidence_and_only_checkpoints_verified_content(self):
+        from app.services.recording_protocol import generate_content
+
+        def response(content):
+            return {'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': json.dumps(content)}]}]}
+
+        invalid = sample()
+        invalid['objective']['evidence'] = 'This sentence was never spoken.'
+        save = AsyncMock()
+        with patch('app.services.recording_protocol.request', new=AsyncMock(
+                side_effect=[response(invalid), response(sample())])) as request:
+            self.assertEqual(await generate_content(source(), 'en', checkpoint=save), sample())
+        self.assertEqual(request.await_count, 2)
+        initial, retry = [call.kwargs['json']['input'] for call in request.await_args_list]
+        self.assertEqual(initial[1], retry[1])
+        self.assertIn('unsupported_protocol_fact', retry[0]['content'])
+        save.assert_awaited_once()
+        cache = save.await_args.args[0]
+        self.assertEqual(next(iter(cache.values()))['content'], sample())
+        with patch('app.services.recording_protocol.request', new=AsyncMock()) as request:
+            self.assertEqual(await generate_content(source(), 'en', cache), sample())
+        request.assert_not_awaited()
+
 
 from recording_test_support import TEST_URL
 import test_recording_analysis_api as fixtures
