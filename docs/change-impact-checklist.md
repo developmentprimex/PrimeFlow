@@ -1299,9 +1299,10 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   detyrat e sistemit.
 
 - M2: **PROJEKTET: ATO QE KEMI PUNU DHE SKEMI PUNU** shfaq PO/JO për VS,
-  VL, MST dhe TT sipas kodeve në titujt e detyrave të caktuara stafit PCM.
-  MST dhe TT kërkojnë një detyrë të lidhur me projekt (`project_id`), ndërsa
-  VS dhe VL llogarisin edhe detyrat pa projekt.
+  VL dhe TT sipas kodeve në titujt e detyrave të caktuara stafit PCM.
+  TT kërkon një detyrë të lidhur me projekt (`project_id`). VS dhe VL
+  llogarisin edhe detyrat pa projekt. Nga raportet e ruajtura hiqet
+  rreshti MST dhe ruhen vlerat e VS, VL dhe TT.
   Data e raportit duhet të bjerë brenda Start Date–Due Date. Kontrollo caktimet
   kryesore dhe shtesë, rigjenerimin, preview, emailin dhe bashkëngjitjet e M2.
 
