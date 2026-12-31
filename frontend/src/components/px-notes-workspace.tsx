@@ -25,6 +25,15 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Textarea } from "@/components/ui/textarea"
 import { TaskTitleLimitHint } from "@/components/task-title-limit-hint"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -162,8 +171,7 @@ function shouldPreferCloudDictation(): boolean {
 }
 
 type NormalizedTaskStatus = "TODO" | "IN_PROGRESS" | "PAUSED" | "WAITING_CLIENT" | "WAITING_CONFIRMATION" | "DONE" | "UNKNOWN"
-type TaskStatusFilter = "all" | "notes" | "mira" | "tasks" | "open" | "closed" | NormalizedTaskStatus
-type ContentFilter = "all" | "emails"
+type TaskStatusFilter = "all" | "notes" | "emails" | "mira" | "tasks" | "open" | "closed" | NormalizedTaskStatus
 type TextMarkRange = { start: number; end: number }
 type DoneMarkRange = TextMarkRange
 type ParsedMarkedNoteContent = {
@@ -1262,11 +1270,11 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
   const [rangeFilter, setRangeFilter] = React.useState<"week" | "all">("all")
   const [taskStatusFilter, setTaskStatusFilter] = React.useState<TaskStatusFilter>("all")
   const [assigneeFilter, setAssigneeFilter] = React.useState("all")
-  const [contentFilter, setContentFilter] = React.useState<ContentFilter>("all")
   const [oneHMarkerFilter, setOneHMarkerFilter] = React.useState<OneHMarkerFilter>("all")
   const [searchQuery, setSearchQuery] = React.useState("")
   const [sourceFilter, setSourceFilter] = React.useState("all")
   const [claudeReadFilter, setClaudeReadFilter] = React.useState("all")
+  const activeSourceAndConfirmationFilters = Number(sourceFilter !== "all") + Number(claudeReadFilter !== "all")
   const [onlyMyPending, setOnlyMyPending] = React.useState(false)
   const inbox = useUnreadClaudeNotes(!reportTaskNote)
   const { notes: unreadClaudeNotes } = inbox
@@ -3378,6 +3386,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     const matchesTaskStatusFilter = (note: GaNote) => {
       if (note.from_mira && !note.mira_shared_to_px && taskStatusFilter !== "mira") return false
       if (taskStatusFilter === "all") return true
+      if (taskStatusFilter === "emails") return isEmailNote(note)
       if (taskStatusFilter === "open") return note.status !== "CLOSED"
       if (taskStatusFilter === "closed") return note.status === "CLOSED"
       const hasTask = note.is_converted_to_task === true || noteTaskInfo.has(note.id)
@@ -3392,10 +3401,6 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
           : normalizeTaskStatus(taskInfo?.taskStatus)
       if (aggregatedStatus === "UNKNOWN") return false
       return aggregatedStatus === taskStatusFilter
-    }
-    const matchesContentFilter = (note: GaNote) => {
-      if (contentFilter === "all") return true
-      return isEmailNote(note)
     }
     const matchesOneHMarkerFilter = (note: GaNote) => {
       const markers = noteDisplayMarkers(note, noteTaskInfo.get(note.id))
@@ -3454,7 +3459,6 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
     const sorted = [...notes]
       .filter(withinRange)
       .filter(matchesTaskStatusFilter)
-      .filter(matchesContentFilter)
       .filter(matchesOneHMarkerFilter)
       .filter((note) => {
         const info = noteTaskInfo.get(note.id)
@@ -3483,7 +3487,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
         return bCreated - aCreated
       })
     return sorted
-  }, [notes, rangeFilter, taskStatusFilter, contentFilter, oneHMarkerFilter, sourceFilter, claudeReadFilter, deferredSearchQuery, noteTaskInfo, users, departments, projects])
+  }, [notes, rangeFilter, taskStatusFilter, oneHMarkerFilter, sourceFilter, claudeReadFilter, deferredSearchQuery, noteTaskInfo, users, departments, projects])
 
   const matchingNotes = React.useMemo(() => {
     if (assigneeFilter === "all") return notesMatchingExistingFilters
@@ -3498,7 +3502,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
 
   React.useEffect(() => {
     setNotesRenderLimit(INITIAL_NOTES_RENDER_LIMIT)
-  }, [assigneeFilter, contentFilter, deferredSearchQuery, departmentId, oneHMarkerFilter, projectId, rangeFilter, taskStatusFilter, onlyMyPending])
+  }, [assigneeFilter, deferredSearchQuery, departmentId, oneHMarkerFilter, projectId, rangeFilter, taskStatusFilter, onlyMyPending])
 
   const renderedNotes = React.useMemo(() => {
     const page = visibleNotes.slice(0, notesRenderLimit)
@@ -4532,6 +4536,7 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                   >
                     Notes
                   </SelectItem>
+                  <SelectItem value="emails">Emails</SelectItem>
                   <SelectItem
                     value="mira"
                     className="bg-violet-100 text-violet-900 focus:bg-violet-200 focus:text-violet-900"
@@ -4579,20 +4584,6 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
             </div>
             <div className="min-w-0 space-y-1">
               <Select
-                value={contentFilter}
-                onValueChange={(v) => setContentFilter(v as ContentFilter)}
-              >
-                <SelectTrigger aria-label="Content" className="h-9 w-full min-w-0 gap-1 px-2 text-xs sm:w-[140px] sm:gap-2 sm:px-3 sm:text-sm [&_[data-slot=select-value]]:min-w-0">
-                  <SelectValue placeholder="Content" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All</SelectItem>
-                  <SelectItem value="emails">Emails</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="min-w-0 space-y-1">
-              <Select
                 value={oneHMarkerFilter}
                 onValueChange={(value) => setOneHMarkerFilter(value as OneHMarkerFilter)}
               >
@@ -4622,42 +4613,59 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
                 </SelectContent>
               </Select>
             </div>
-            <div className="min-w-0">
-              <Select value={sourceFilter} onValueChange={setSourceFilter}>
-                <SelectTrigger aria-label="Burimi" className="h-9 w-full min-w-0 sm:w-auto">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Të gjitha burimet</SelectItem>
-                  <SelectItem value="claude">{CLAUDE_SOURCE_LABEL}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="min-w-0">
-              <Select value={claudeReadFilter} onValueChange={setClaudeReadFilter}>
-                <SelectTrigger aria-label="Leximi i shënimeve nga Claude" className="h-9 w-full min-w-0 sm:w-auto">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Të gjitha</SelectItem>
-                  <SelectItem value="unread">Në pritje</SelectItem>
-                  <SelectItem value="read">Të konfirmuara</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="col-span-2 min-w-0 space-y-1">
-              <Input
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="Search notes..."
-                className="h-9 w-full sm:w-[220px]"
-                aria-label="Search notes"
-              />
-            </div>
-            <div className="col-span-2 flex w-full flex-wrap items-center gap-2 sm:relative sm:basis-full">
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="outline"
+                  className="h-9 w-full min-w-0 justify-between gap-1 px-2 text-xs font-normal sm:w-auto sm:gap-2 sm:px-3 sm:text-sm"
+                >
+                  <span className="truncate">
+                    Burimi / Konfirmimi
+                    {activeSourceAndConfirmationFilters > 0 && ` (${activeSourceAndConfirmationFilters})`}
+                  </span>
+                  <ChevronDown aria-hidden="true" className="size-4 opacity-50" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="min-w-48">
+                <DropdownMenuLabel>Burimi</DropdownMenuLabel>
+                <DropdownMenuRadioGroup aria-label="Burimi" value={sourceFilter} onValueChange={setSourceFilter}>
+                  <DropdownMenuRadioItem value="all" onSelect={(event) => event.preventDefault()}>Të gjitha burimet</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="claude" onSelect={(event) => event.preventDefault()}>{CLAUDE_SOURCE_LABEL}</DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel>Konfirmimi</DropdownMenuLabel>
+                <DropdownMenuRadioGroup aria-label="Konfirmimi" value={claudeReadFilter} onValueChange={setClaudeReadFilter}>
+                  <DropdownMenuRadioItem value="all" onSelect={(event) => event.preventDefault()}>Të gjitha</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="unread" onSelect={(event) => event.preventDefault()}>Në pritje</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="read" onSelect={(event) => event.preventDefault()}>Të konfirmuara</DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 lg:relative">
+            <Input
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Search notes..."
+              className="h-9 w-0 min-w-24 flex-1 sm:w-[220px] sm:flex-none"
+              aria-label="Search notes"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              aria-pressed={onlyMyPending}
+              title="Vetëm shënimet që presin konfirmimin tim"
+              className="order-last h-8 gap-2 rounded-lg border-orange-300 px-3 text-xs text-orange-900 hover:bg-orange-50 aria-pressed:bg-orange-700 aria-pressed:text-white lg:absolute lg:left-1/2 lg:-translate-x-1/2 print:hidden"
+              onClick={() => {
+                setFocusedReceipt(null)
+                setOnlyMyPending(current => !current)
+              }}
+            >
+              Të miat ({myPendingNotes.length})
+            </Button>
             <Button
               variant="outline"
-              className="h-8 rounded-lg border-slate-300 bg-white px-3 text-sm text-slate-900 shadow-sm hover:bg-slate-50"
+              className="ml-auto h-8 rounded-lg border-slate-300 bg-white px-3 text-sm text-slate-900 shadow-sm hover:bg-slate-50"
               onClick={() => {
                 const printWindow = window.open('', '_blank')
                 if (!printWindow) return
@@ -4916,20 +4924,6 @@ export default function PxNotesWorkspace({ editorNote, onEditorClose, onEditorSa
             >
               {exportingDailyReport ? "Exporting..." : "Export Excel"}
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              aria-pressed={onlyMyPending}
-              title="Vetëm shënimet që presin konfirmimin tim"
-              className="h-8 gap-2 rounded-lg border-orange-300 px-3 text-xs text-orange-900 hover:bg-orange-50 aria-pressed:bg-orange-700 aria-pressed:text-white sm:absolute sm:left-1/2 sm:-translate-x-1/2 print:hidden"
-              onClick={() => {
-                setFocusedReceipt(null)
-                setOnlyMyPending(current => !current)
-              }}
-            >
-              Të miat ({myPendingNotes.length})
-            </Button>
-            </div>
           </div>
           {loading ? (
             <div className="text-sm text-muted-foreground">Loading notes...</div>

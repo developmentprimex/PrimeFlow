@@ -103,8 +103,7 @@ const ADDED_MARK_END = "[[/added]]"
 const NOTE_MARK_TOKEN_RE = /\[\[(done|added)\]\]|\[\[\/(done|added)\]\]/g
 
 type NormalizedTaskStatus = "TODO" | "IN_PROGRESS" | "PAUSED" | "WAITING_CLIENT" | "WAITING_CONFIRMATION" | "DONE" | "UNKNOWN"
-type TaskStatusFilter = "all" | "notes" | "tasks" | "open" | "closed" | NormalizedTaskStatus
-type ContentFilter = "all" | "emails"
+type TaskStatusFilter = "all" | "notes" | "emails" | "tasks" | "open" | "closed" | NormalizedTaskStatus
 type NextWeekFilter = "all" | "this" | "next" | "unchecked"
 type TextMarkRange = { start: number; end: number }
 type DoneMarkRange = TextMarkRange
@@ -1053,7 +1052,6 @@ export default function NextWeekPlanPage() {
   const [shortStartOverride, setShortStartOverride] = React.useState("")
   const [shortEndOverride, setShortEndOverride] = React.useState("")
   const [taskStatusFilter, setTaskStatusFilter] = React.useState<TaskStatusFilter>("all")
-  const [contentFilter, setContentFilter] = React.useState<ContentFilter>("all")
   const [nextWeekFilter, setNextWeekFilter] = React.useState<NextWeekFilter>("all")
   const [searchQuery, setSearchQuery] = React.useState("")
   const deferredSearchQuery = React.useDeferredValue(searchQuery)
@@ -2716,6 +2714,7 @@ export default function NextWeekPlanPage() {
     }
     const matchesTaskStatusFilter = (note: PlanNote) => {
       if (taskStatusFilter === "all") return true
+      if (taskStatusFilter === "emails") return isEmailNoteText(note.content || "") || EMAIL_MARKER_RE.test(note.content || "")
       if (taskStatusFilter === "open") return note.status !== "CLOSED"
       if (taskStatusFilter === "closed") return note.status === "CLOSED"
       const hasTask = note.is_converted_to_task === true || noteTaskInfo.has(note.id)
@@ -2729,10 +2728,6 @@ export default function NextWeekPlanPage() {
           : normalizeTaskStatus(taskInfo.taskStatus)
       if (aggregatedStatus === "UNKNOWN") return false
       return aggregatedStatus === taskStatusFilter
-    }
-    const matchesContentFilter = (note: PlanNote) => {
-      if (contentFilter === "all") return true
-      return isEmailNoteText(note.content || "") || EMAIL_MARKER_RE.test(note.content || "")
     }
     const matchesNextWeekFilter = (note: PlanNote) => {
       if (nextWeekFilter === "all") return true
@@ -2789,7 +2784,6 @@ export default function NextWeekPlanPage() {
     const sorted = [...notes]
       .filter(withinRange)
       .filter(matchesTaskStatusFilter)
-      .filter(matchesContentFilter)
       .filter(matchesNextWeekFilter)
       .filter(matchesSearchQuery)
       .sort((a, b) => {
@@ -2808,11 +2802,11 @@ export default function NextWeekPlanPage() {
         return bCreated - aCreated
       })
     return sorted
-  }, [notes, planningWeek, taskStatusFilter, contentFilter, nextWeekFilter, deferredSearchQuery, noteTaskInfo, users, departments, projects])
+  }, [notes, planningWeek, taskStatusFilter, nextWeekFilter, deferredSearchQuery, noteTaskInfo, users, departments, projects])
 
   React.useEffect(() => {
     setNotesRenderLimit(INITIAL_NOTES_RENDER_LIMIT)
-  }, [contentFilter, deferredSearchQuery, departmentId, nextWeekFilter, projectId, taskStatusFilter])
+  }, [deferredSearchQuery, departmentId, nextWeekFilter, projectId, taskStatusFilter])
 
   const renderedNotes = React.useMemo(
     () => visibleNotes.slice(0, notesRenderLimit),
@@ -3161,6 +3155,7 @@ export default function NextWeekPlanPage() {
                   >
                     Notes
                   </SelectItem>
+                  <SelectItem value="emails">Emails</SelectItem>
                   <SelectItem
                     value="tasks"
                     className="bg-pink-100 text-pink-900 focus:bg-pink-200 focus:text-pink-900"
@@ -3208,20 +3203,6 @@ export default function NextWeekPlanPage() {
             </div>
             <div className="space-y-1">
               <Select
-                value={contentFilter}
-                onValueChange={(v) => setContentFilter(v as ContentFilter)}
-              >
-                <SelectTrigger className="h-9 w-[140px]">
-                  <SelectValue placeholder="Content" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All</SelectItem>
-                  <SelectItem value="emails">Emails</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Select
                 value={nextWeekFilter}
                 onValueChange={(v) => setNextWeekFilter(v as NextWeekFilter)}
               >
@@ -3236,17 +3217,16 @@ export default function NextWeekPlanPage() {
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-1">
-              <Input
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="Search notes..."
-                className="h-9 w-[220px]"
-                aria-label="Search notes"
-              />
-            </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Input
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Search notes..."
+              className="h-9 w-full sm:w-[220px]"
+              aria-label="Search notes"
+            />
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             <Button
               variant="outline"
               className="h-8 rounded-lg border-slate-300 bg-white px-3 text-sm text-slate-900 shadow-sm hover:bg-slate-50"
@@ -3524,6 +3504,7 @@ export default function NextWeekPlanPage() {
               <FileDown className="mr-2 h-4 w-4" />
               Export PDF
             </Button>
+            </div>
           </div>
           {loading ? (
             <div className="text-sm text-muted-foreground">Loading notes...</div>

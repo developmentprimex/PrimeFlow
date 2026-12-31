@@ -189,17 +189,21 @@ test("PX Notes compact confirmations jump to a row and require an explicit tick"
   expect(writes).toBe(1)
 })
 
-test("PX Notes displays and filters Claude provenance in the table and print", async ({ page }) => {
+test("PX Notes combines source and confirmation filters in the table, print and Excel", async ({ page }) => {
   await shell(page)
   await page.route("**/api/marker-comments?*", route => route.fulfill({ json: { items: [] } }))
   const date = new Date().toISOString()
   const fixture = { status: "OPEN", note_type: "GA", created_at: date, updated_at: date, attachments: [] }
+  const reader = { user_id: user.id, name: user.full_name, confirmed_at: null }
   await page.route(/\/api\/ga-notes(?:\?.*)?$/, route => route.fulfill({
     json: [
-      { ...fixture, id: "claude-note", content: "KRIJUAR NGA CLAUDE\nPërmbajtja", from_claude: true },
+      { ...fixture, id: "claude-note", content: "KRIJUAR NGA CLAUDE\nPërmbajtja", from_claude: true,
+        claude_read_at: date, confirmations: [{ ...reader, confirmed_at: date }] },
+      { ...fixture, id: "pending-note", content: "SHËNIM NË PRITJE", from_claude: true, confirmations: [reader] },
       { ...fixture, id: "manual-note", content: "KRIJUAR ME DORË", from_claude: false },
     ],
   }))
+  await page.route("**/api/exports/ga-notes.xlsx?*", route => route.fulfill({ body: "mock spreadsheet" }))
   await page.goto("/ga-ka-notes")
   const claudeRow = page.getByRole("row").filter({ hasText: "KRIJUAR NGA CLAUDE" })
   await expect(claudeRow.getByText("Nga Claude", { exact: true })).toBeVisible()
@@ -208,10 +212,18 @@ test("PX Notes displays and filters Claude provenance in the table and print", a
   await expect(manualRow).toBeVisible()
   await expect(manualRow.getByText("Nga Claude", { exact: true })).toHaveCount(0)
 
-  await page.getByRole("combobox", { name: "Burimi" }).click()
-  await page.getByRole("option", { name: "Nga Claude" }).click()
+  const pendingRow = page.getByRole("row").filter({ hasText: "SHËNIM NË PRITJE" })
+  const filters = page.getByRole("button", { name: /Burimi \/ Konfirmimi/ })
+  await filters.click()
+  await page.getByRole("menuitemradio", { name: "Nga Claude" }).click()
   await expect(claudeRow).toBeVisible()
+  await expect(pendingRow).toBeVisible()
   await expect(manualRow).toHaveCount(0)
+  await page.getByRole("menuitemradio", { name: "Të konfirmuara" }).click()
+  await expect(filters).toHaveText("Burimi / Konfirmimi (2)")
+  await expect(pendingRow).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(filters).toBeFocused()
 
   await page.evaluate(() => {
     window.open = () => {
@@ -232,8 +244,53 @@ test("PX Notes displays and filters Claude provenance in the table and print", a
   const printed = await page.locator("#test-print-output").evaluate((node: HTMLTemplateElement) => node.content.textContent)
   expect(printed).toContain("Nga Claude")
   expect(printed).toContain("KRIJUAR NGA CLAUDE")
+  expect(printed).not.toContain("SHËNIM NË PRITJE")
   expect(printed).not.toContain("KRIJUAR ME DORË")
+  const excelRequest = page.waitForRequest(request => new URL(request.url()).pathname === "/api/exports/ga-notes.xlsx")
+  await page.getByRole("button", { name: "Export Excel" }).click()
+  const params = new URL((await excelRequest).url()).searchParams
+  expect(params.get("from_claude")).toBe("true")
+  expect(params.get("claude_read")).toBe("read")
 })
+
+for (const [path, endpoint] of [["ga-ka-notes", "ga-notes"], ["next-week-plan", "plan-notes"]]) {
+  test(`${path} lists Emails under All Tasks/Notes and puts search with print and export`, async ({ page }) => {
+    await shell(page)
+    await page.route("**/api/marker-comments?*", route => route.fulfill({ json: { items: [] } }))
+    await page.setViewportSize({ width: 1440, height: 1000 })
+    const date = new Date().toISOString()
+    const fixture = { status: "OPEN", note_type: "GA", created_at: date, updated_at: date, attachments: [] }
+    await page.route(new RegExp(`/api/${endpoint}(?:\\?.*)?$`), route => route.fulfill({
+      json: [
+        { ...fixture, id: noteId, content: "EM IT: 08:00 EMAIL FILTER EXAMPLE" },
+        { ...fixture, id: archiveId, content: "MANUAL NOTE EXAMPLE" },
+      ],
+    }))
+    await page.goto(`/${path}`)
+    const email = page.getByRole("row").filter({ hasText: "EMAIL FILTER EXAMPLE" })
+    const manual = page.getByRole("row").filter({ hasText: "MANUAL NOTE EXAMPLE" })
+    await expect(email).toBeVisible()
+    await expect(manual).toBeVisible()
+    const filter = page.getByRole("combobox").filter({ hasText: "All Tasks/Notes" })
+    const search = page.getByRole("textbox", { name: "Search notes" })
+    const print = page.getByRole("button", { name: "Print", exact: true })
+    const excel = page.getByRole("button", { name: "Export Excel", exact: true })
+    const [filterBox, searchBox, printBox, excelBox] = await Promise.all(
+      [filter, search, print, excel].map(control => control.boundingBox()),
+    )
+    expect(searchBox!.y).toBeGreaterThan(filterBox!.y)
+    expect(Math.abs(searchBox!.y - printBox!.y)).toBeLessThan(4)
+    expect(printBox!.x).toBeGreaterThan(searchBox!.x + searchBox!.width)
+    expect(excelBox!.x).toBeGreaterThan(printBox!.x)
+    await filter.click()
+    await page.getByRole("option", { name: "Emails", exact: true }).click()
+    await expect(email).toBeVisible()
+    await expect(manual).toHaveCount(0)
+    await page.getByRole("combobox").filter({ hasText: "Emails" }).click()
+    await page.getByRole("option", { name: "All Tasks/Notes", exact: true }).click()
+    await expect(manual).toBeVisible()
+  })
+}
 
 test("Claude read preview follows the note, task and added point across local views", async ({ page }) => {
   await shell(page, { role: "ADMIN" })
@@ -272,8 +329,8 @@ test("Claude read preview follows the note, task and added point across local vi
   await readCell.getByRole("button", { name: "Lexoje" }).click()
   await expect(readCell.getByText("E lexuar")).toBeVisible()
   await expect(discussion).toHaveAttribute("aria-pressed", "true")
-  await page.getByRole("combobox", { name: "Leximi i shënimeve nga Claude" }).click()
-  await page.getByRole("option", { name: "Të palexuara", exact: true }).click()
+  await page.getByRole("button", { name: /Burimi \/ Konfirmimi/ }).click()
+  await page.getByRole("menuitemradio", { name: "Në pritje", exact: true }).click()
   await expect(note).toHaveCount(0)
 
   await page.goto("/departments/development?view=mine&daily=full&preview=claude")
