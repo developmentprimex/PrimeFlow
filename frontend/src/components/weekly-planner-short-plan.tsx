@@ -907,7 +907,10 @@ export function WeeklyPlannerShortPlan({ week, today, externalMeetings, pxJavNot
     const end = weekDays(week)[4]
     async function loadLeave() {
       try {
-        const response = await apiFetch(`/common-entries/blocks?start=${week}&end=${end}`, { signal: controller.signal })
+        const response = await apiFetch(
+          `/common-entries/blocks?start=${week}&end=${end}&include_company_holidays=true`,
+          { signal: controller.signal },
+        )
         if (!response.ok) throw new Error()
         const blocks = await response.json() as LeaveBlock[]
         if (!controller.signal.aborted) setLeaveBlocks(blocks)

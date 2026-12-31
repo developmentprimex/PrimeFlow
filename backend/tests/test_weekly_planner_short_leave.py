@@ -1,11 +1,41 @@
 from datetime import date
+from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
 
+from app.api.routers.common_entries import list_leave_blocks
+from app.models.enums import CommonCategory, UserRole
 from app.services.weekly_planner_short_plan import Slot, SlotRange, avoid_leave, leave_periods
 
 MON = date(2026, 12, 14)
 TUE = date(2026, 12, 15)
 WED = date(2026, 12, 16)
 FRI = date(2026, 12, 18)
+
+
+class CompanyHolidayTests(IsolatedAsyncioTestCase):
+    async def test_company_holiday_reaches_other_departments_with_local_leave_scope(self):
+        day = date(2027, 1, 4)
+        local_owner, other_owner = uuid4(), uuid4()
+        staff = SimpleNamespace(role=UserRole.STAFF, department_id=uuid4())
+        holiday = SimpleNamespace(
+            id=uuid4(), entry_date=day, category=CommonCategory.px_holiday,
+            title="PX NEW YEAR HOLIDAY", description=None,
+        )
+        db = AsyncMock()
+        db.execute.side_effect = [
+            Mock(scalars=lambda: Mock(all=lambda: [local_owner])),
+            Mock(scalars=lambda: Mock(all=lambda: [])),
+        ]
+        db.scalars.side_effect = [Mock(all=lambda: [holiday]), Mock(all=lambda: [local_owner, other_owner])]
+
+        blocks = await list_leave_blocks(start=day, end=day, db=db, user=staff, include_company_holidays=True)
+
+        self.assertEqual({block.user_id for block in blocks}, {local_owner, other_owner})
+        self.assertTrue(all(block.full_day and block.start_date == block.end_date == day for block in blocks))
+        personal_leave_query = db.execute.await_args_list[1].args[0]
+        self.assertIn([local_owner], personal_leave_query.compile().params.values())
 
 
 def full_days(*days):

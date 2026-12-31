@@ -1708,6 +1708,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   Tabela e Short lexon pushimet nga `/common-entries/blocks`, si Weekly
   Planner. Kontrollo që shenja PV të dalë te personi dhe datat përkatëse,
   në të dyja qelizat për pushimin gjithëditor dhe sipas orarit për AM ose PM.
+  Festat PX janë për gjithë stafin. Short dhe pamja e Weekly Planner për
+  të gjitha departamentet kërkojnë blloqet e festës për të gjithë stafin.
+  Provo një llogari stafi në Development që hap PCM në Short
+  dhe kontrollo AM, PM, Print, Excel dhe PNG. Pushimet individuale
+  vazhdojnë të kufizohen sipas lejeve të llogarisë.
   Qeliza me pushim te Short ndjek pamjen e Weekly Planner: sfond gri,
   etiketa “PV/FEST” dhe shënimi i pushimit. Kur ndryshon pamja te njëra,
   kontrollo edhe tjetrën, printimin e Weekly Planner dhe Snapshots.

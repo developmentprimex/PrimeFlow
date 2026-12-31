@@ -823,6 +823,31 @@ test("M3 opens the Tomorrow table by default and filters task cards by multiple 
   await expect(page.getByText("Genti task", { exact: true })).toBeVisible()
 })
 
+test("Weekly Planner shows company holidays in Graphic Design from All Departments", async ({ page }) => {
+  await fixture(page, "oneH", false, owners[0].email, { role: "MANAGER", department_id: department.id })
+  const day = "2027-01-04"
+  const graphicDesign = { id: "99999999-9999-4999-8999-999999999998", name: "Graphic Design", code: "GDS" }
+  await page.route("**/api/departments", route => route.fulfill({ json: [department, graphicDesign] }))
+  await page.route("**/api/planners/weekly-table?*", route => route.fulfill({ json: {
+    week_start: day, week_end: "2027-01-08", departments: [{
+      department_id: graphicDesign.id, department_name: graphicDesign.name,
+      days: [{ date: day, users: [{
+        user_id: owners[1].id, user_name: owners[1].full_name,
+        am_projects: [], pm_projects: [], am_system_tasks: [], pm_system_tasks: [], am_fast_tasks: [], pm_fast_tasks: [],
+      }] }],
+    }],
+  } }))
+  await page.route("**/api/common-entries/blocks?**", route => {
+    const params = new URL(route.request().url()).searchParams
+    return route.fulfill({ json: params.get("include_company_holidays") === "true" ? [{
+      user_id: owners[1].id, start_date: day, end_date: day, full_day: true, note: "Festë PX · PX NEW YEAR HOLIDAY",
+    }] : [] })
+  })
+  await page.goto("/weekly-planner?week=next")
+  await expect(page.getByText("Graphic Design", { exact: true })).toBeVisible()
+  await expect(page.getByText("Festë PX · PX NEW YEAR HOLIDAY", { exact: true })).toHaveCount(4)
+})
+
 test("Weekly Planner shades only the paused cards and keeps long reasons inside the badge tooltip", async ({ page }) => {
   const { tasks } = await fixture(page)
   const pauseLabel = `[Pauzë] Arsyeja: ${"Pritet përfundimi i platformës dhe konfirmimi nga ekipi. ".repeat(8).trim()}`

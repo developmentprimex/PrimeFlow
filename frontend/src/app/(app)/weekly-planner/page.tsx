@@ -912,6 +912,8 @@ function WeeklyPlanner() {
           blockParams.set("end", payload.week_end)
           if (departmentId && departmentId !== ALL_DEPARTMENTS_VALUE) {
             blockParams.set("department_id", departmentId)
+          } else {
+            blockParams.set("include_company_holidays", "true")
           }
           const blocksRes = await apiFetch(`/common-entries/blocks?${blockParams.toString()}`)
           if (blocksRes.ok) {

@@ -180,6 +180,7 @@ async def list_leave_blocks(
     department_id: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
+    include_company_holidays: bool = False,
 ) -> list[CommonLeaveBlockOut]:
     if type not in {"PV_FEST", "ANNUAL_LEAVE"}:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported block type")
@@ -187,12 +188,13 @@ async def list_leave_blocks(
     if start is None or end is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="start and end are required")
 
+    company_holidays = type == "PV_FEST" and include_company_holidays and department_id is None
     if department_id is not None:
         ensure_department_access(user, department_id)
     elif user.role != UserRole.ADMIN:
         department_id = user.department_id
         if department_id is None:
-            return []
+            return await load_px_holiday_blocks(db, start, end, None) if company_holidays else []
 
     users_in_department: list[uuid.UUID] | None = None
     if department_id is not None:
@@ -202,7 +204,7 @@ async def list_leave_blocks(
             )
         ).scalars().all()
         if not users_in_department:
-            return []
+            return await load_px_holiday_blocks(db, start, end, None) if company_holidays else []
 
     entries_stmt = select(CommonEntry).where(CommonEntry.category == CommonCategory.annual_leave)
     if users_in_department is not None:
@@ -237,7 +239,7 @@ async def list_leave_blocks(
         )
 
     if type == "PV_FEST":
-        blocks.extend(await load_px_holiday_blocks(db, start, end, users_in_department))
+        blocks.extend(await load_px_holiday_blocks(db, start, end, None if company_holidays else users_in_department))
     return blocks
 
 
