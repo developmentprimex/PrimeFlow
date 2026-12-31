@@ -119,9 +119,10 @@ HV_GA_POSTPONED_TITLE = "DET TE SHTYERA TE HV ME GA"
 HV_GA_POSTPONED_NOT_GENERATED = "Nuk ka të dhëna të ruajtura për këtë pikë."
 UNHELD_MEETINGS_TABLE_LABEL = "TAK INT/EXT TE PAMBAJTURA"
 PCM_PROJECTS_TITLE = "PROJEKTET: ATO QE KEMI PUNU DHE SKEMI PUNU"
-PCM_PROJECT_CODES = ("VS", "VL", "MST", "TT")
-PCM_CODES_REQUIRING_PROJECT = {"MST", "TT"}
-PCM_PROJECT_CODE_PATTERN = re.compile(r"(?<![A-Z0-9])(?:VS|VL|MST|TT)(?![A-Z0-9])", re.IGNORECASE)
+PCM_PROJECT_CODES = ("VS", "VL", "TT")
+PCM_PROJECT_CODE_PATTERN = re.compile(
+    rf"(?<![A-Z0-9])(?:{'|'.join(PCM_PROJECT_CODES)})(?![A-Z0-9])", re.IGNORECASE,
+)
 PCM_PROJECT_SUMMARY_PATTERN = re.compile("\n".join(f"{code} - (?:PO|JO)" for code in PCM_PROJECT_CODES))
 NEW_EMAILS_TITLE = "(GA) EMAILS TE REJA?"
 NEW_EMAILS_SNAPSHOT_KEY = "new_email_mailboxes"
@@ -986,7 +987,7 @@ def _pcm_projects_summary(tasks: list[Task], report_day: date) -> str:
         if start and due and start <= report_day <= due:
             codes = {code.upper() for code in PCM_PROJECT_CODE_PATTERN.findall(task.title or "")}
             if task.project_id is None:
-                codes -= PCM_CODES_REQUIRING_PROJECT
+                codes.discard("TT")
             worked.update(codes)
     return "\n".join(f"{code} - {'PO' if code in worked else 'JO'}" for code in PCM_PROJECT_CODES)
 
@@ -1037,8 +1038,11 @@ def normalize_after_break_report_sections(sections: list[dict[str, Any]] | None)
             body = re.sub(r"(?m)^WAITING CONFIRMATION(?=:)", "WFC INT", body)
         if title == SECTION_TITLES[9]:
             body = order_blue_notes_table(body)
-        if title == PCM_PROJECTS_TITLE and not PCM_PROJECT_SUMMARY_PATTERN.fullmatch(body):
-            body = ""
+        if title == PCM_PROJECTS_TITLE:
+            # Preserve the other results in snapshots saved with an MST row.
+            body = re.sub(r"(?m)^MST - (?:PO|JO)\n", "", body)
+            if not PCM_PROJECT_SUMMARY_PATTERN.fullmatch(body):
+                body = ""
         if title in SECTION_TITLES and title not in by_title:
             visible_title = raw_title if section_key or raw_title in SECTION_TITLE_ALIASES else title
             if title == GA_REACTIONS_SECTION_KEY:

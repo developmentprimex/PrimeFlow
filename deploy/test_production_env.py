@@ -19,10 +19,11 @@ class ProductionEnvironmentTest(unittest.TestCase):
         result = module.production_values(
             {"DATABASE_URL": "existing", "JWT_SECRET": "existing", "KNOWLEDGE_STRUCTURE_ROOT": "F:/FILES/80_PX AI KNOWLEDGE"},
             {"GITHUB_SHA": "b" * 40, "PRIMEFLOW_MCP_PASSWORD": "literal$secret", "PRIMEFLOW_API_GATEWAY_PORT": "18081",
-             "FRAGMENTO_PRIMEFLOW_M1_API_KEY": "test-m1-key"},
+             "FRAGMENTO_PRIMEFLOW_M1_API_KEY": "test-m1-key", "FINEX_API_KEY": "test-finex-key"},
             Path("production"))
         self.assertEqual(result["PRIMEFLOW_PASSWORD"], "literal$secret")
         self.assertEqual(result["FRAGMENTO_PRIMEFLOW_M1_API_KEY"], "test-m1-key")
+        self.assertEqual(result["FINEX_API_KEY"], "test-finex-key")
         self.assertEqual(result["APP_BUILD_SHA"], "b" * 40)
         self.assertEqual(result["PRIMEFLOW_API_BASE_URL"], "http://127.0.0.1:18081")
         self.assertEqual(result["FILES_SERVER_STORAGE_ROOT"], r"B:\01_PRIMEX\Files")

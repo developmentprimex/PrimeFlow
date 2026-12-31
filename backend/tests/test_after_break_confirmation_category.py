@@ -191,11 +191,13 @@ class AfterBreakConfirmationCategoryTests(unittest.TestCase):
         day = date(2026, 11, 18)
         tasks = [task("vs/vl/mst: Produkte", date(2026, 11, 17), day),
                  task("TT - Përditësim", day, date(2026, 11, 19)),
-                 task("MST: Nesër", date(2026, 11, 19), date(2026, 11, 20), project_id="project"),
-                 task("MSTUDIO", day, day, project_id="project"), task("MST pa afat", day, None, project_id="project")]
-        self.assertEqual(_pcm_projects_summary(tasks, day), "VS - PO\nVL - PO\nMST - JO\nTT - JO")
+                 task("TT: Nesër", date(2026, 11, 19), date(2026, 11, 20), project_id="project"),
+                 task("TTUDIO", day, day, project_id="project"),
+                 task("TT pa afat", day, None, project_id="project"),
+                 task("MST: Produkte", day, day, project_id="project")]
+        self.assertEqual(_pcm_projects_summary(tasks, day), "VS - PO\nVL - PO\nTT - JO")
         tasks.append(task("MST / TT - Përditësim", day, day, project_id="project"))
-        self.assertEqual(_pcm_projects_summary(tasks, day), "VS - PO\nVL - PO\nMST - PO\nTT - PO")
+        self.assertEqual(_pcm_projects_summary(tasks, day), "VS - PO\nVL - PO\nTT - PO")
 
         sections = normalize_after_break_report_sections([
             {"title": PCM_PROJECTS_TITLE, "section_key": PCM_PROJECTS_TITLE, "body": "(Ploteso manualisht)"},
@@ -203,6 +205,21 @@ class AfterBreakConfirmationCategoryTests(unittest.TestCase):
         projects = [section for section in sections if section["section_key"] == PCM_PROJECTS_TITLE]
         self.assertEqual([section["body"] for section in projects], [""])
         self.assertEqual(section_group_label("after_break", PCM_PROJECTS_TITLE), "AUTO-FILLED FROM PRIMEFLOW")
+
+    def test_m2_saved_pcm_summary_keeps_other_results_when_removing_mst(self) -> None:
+        day = date(2026, 11, 18)
+        for mst_status in ("PO", "JO"):
+            with self.subTest(mst_status=mst_status):
+                sections = normalize_after_break_report_sections([{
+                    "title": PCM_PROJECTS_TITLE,
+                    "section_key": PCM_PROJECTS_TITLE,
+                    "body": f"VS - JO\nVL - PO\nMST - {mst_status}\nTT - JO",
+                }])
+                projects = next(section for section in sections if section["section_key"] == PCM_PROJECTS_TITLE)
+                self.assertEqual(projects["body"], "VS - JO\nVL - PO\nTT - JO")
+                for output in (render_html("M2", day, sections), render_plain_text("M2", day, sections)):
+                    self.assertNotIn("MST -", output)
+                    self.assertIn("TT - JO", output)
 
     def test_m2_ga_reply_is_automatic_without_reimporting_the_manual_question(self) -> None:
         legacy = {"title": f"3. {GA_REPLIES_SECTION_TITLE}", "section_key": "manual:custom:3:ga", "body": "Old manual answer"}
