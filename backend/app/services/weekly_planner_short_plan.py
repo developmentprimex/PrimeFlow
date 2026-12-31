@@ -8,11 +8,12 @@ from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import case, exists, func, or_, select, true, tuple_
+from sqlalchemy import String, case, exists, false, func, or_, select, true, tuple_
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.exc import DBAPIError
 
 from app.config import settings
+from app.models.department import Department
 from app.models.enums import GaNoteStatus, ProjectPhaseStatus
 from app.models.task_daily_progress import TaskDailyProgress
 from app.models.ga_note import GaNote
@@ -32,6 +33,8 @@ from app.services.task_title_rules import title_has_eight_am_indicator
 
 SelectionKind = Literal["px_jav", "px_note", "task"]
 START_DATE_PLANNING_FROM = date(2026, 12, 28)
+DATED_PLAN_EXPANSION_WEEK = date(2027, 1, 4)
+DATED_PLAN_ALL_DEPARTMENTS_FROM = date(2027, 1, 11)
 
 
 class CurrentTask(BaseModel):
@@ -54,6 +57,21 @@ def task_starts_by_week_end(week_start: date | None):
     if cutoff is None:
         return true()
     return or_(Task.start_date.is_(None), Task.start_date < cutoff)
+
+
+async def dated_plan_departments(db, week_start: date | None) -> set[UUID] | None:
+    """Return the applicable department IDs, or None for all departments."""
+    if week_start is None or week_start < START_DATE_PLANNING_FROM:
+        return set()
+    if week_start >= DATED_PLAN_ALL_DEPARTMENTS_FROM:
+        return None
+    code = func.upper(func.trim(Department.code))
+    name = func.lower(func.trim(Department.name))
+    if week_start < DATED_PLAN_EXPANSION_WEEK:
+        eligible = or_(code == "PCM", name.in_(("product content", "project content manager")))
+    else:
+        eligible = (code != "DEV") & (name != "development")
+    return set(await db.scalars(select(Department.id).where(eligible)))
 
 
 def active_tasks_for(user_id: UUID, week_start: date):
@@ -91,6 +109,10 @@ class Assignment(BaseModel):
     is_deadline_important: bool = False
     start_slot: SlotRange | None = None
     deadline_slot: SlotRange | None = None
+    dated_slot: SlotRange | None = None
+    # Visible in Short from the task dates before it has been placed in the plan.
+    date_only: bool = False
+    carry_over: bool = False
     single_day: date | None = Field(default=None, exclude=True)
 
 
@@ -111,7 +133,17 @@ def entry_range(card, entry, week_start):
 
 
 def initial_entry_range(entry: Assignment, week_start: date) -> SlotRange:
-    return entry.start_slot or entry.deadline_slot or SlotRange(day=week_start, period="am")
+    return entry.dated_slot or entry.start_slot or entry.deadline_slot or SlotRange(day=week_start, period="am")
+
+
+def entry_range_without_leave(
+    entry: Assignment, saved: SlotRange | None, leave: set[tuple[date, str]], week_start: date,
+) -> SlotRange | None:
+    return avoid_leave(
+        saved or initial_entry_range(entry, week_start), leave, week_start,
+        fallback=bool(saved or entry.dated_slot is None),
+        keep_fallback_periods=entry.carry_over and saved is None,
+    )
 
 
 LeaveSlots = dict[UUID, set[tuple[date, str]]]
@@ -164,7 +196,10 @@ async def leave_slots_for_week(db, week_start: date) -> LeaveSlots:
     return result
 
 
-def avoid_leave(interval: SlotRange, leave: set[tuple[date, str]], week_start: date) -> SlotRange | None:
+def avoid_leave(
+    interval: SlotRange, leave: set[tuple[date, str]], week_start: date, *,
+    fallback: bool = True, keep_fallback_periods: bool = False,
+) -> SlotRange | None:
     """Drop leave half-days from an interval; if it was only leave, use the nearest free half-day."""
     if not leave:
         return interval
@@ -174,10 +209,18 @@ def avoid_leave(interval: SlotRange, leave: set[tuple[date, str]], week_start: d
     if not covered or len(kept) == len(covered):
         return interval
     if not kept:
-        free = [slot for slot in week if (slot.day, slot.period) not in leave]
+        if not fallback:
+            return None
+        original_periods = {slot.period for slot in covered}
+        free = [slot for slot in week if (slot.day, slot.period) not in leave
+                and (not keep_fallback_periods or slot.period in original_periods)]
         later = [slot for slot in free if (slot.day, slot.period) >= (covered[0].day, covered[0].period)]
         chosen = later[0] if later else (free[-1] if free else None)
-        return SlotRange(day=chosen.day, period=chosen.period) if chosen else None
+        if chosen is None:
+            return None
+        afternoon = Slot(day=chosen.day, period="pm")
+        through = afternoon if keep_fallback_periods and chosen.period == "am" and afternoon in free else None
+        return SlotRange(day=chosen.day, period=chosen.period, through=through)
     first, last = kept[0], kept[-1]
     between = [slot for slot in week if (first.day, first.period) < (slot.day, slot.period) < (last.day, last.period)]
     return SlotRange(day=first.day, period=first.period, through=None if first == last else last,
@@ -317,6 +360,33 @@ def start_slot(task: Task, week_start: date | None) -> SlotRange | None:
     return SlotRange(day=start.date(), period="am" if start.hour < 12 else "pm")
 
 
+def task_period_range(first_day: date, last_day: date, finish_period: str | None) -> SlotRange:
+    first = Slot(day=first_day, period="pm" if finish_period == "PM" else "am")
+    last = Slot(day=last_day, period="am" if finish_period == "AM" else "pm")
+    interval = SlotRange(day=first.day, period=first.period, through=last if first != last else None)
+    if finish_period in ("AM", "PM"):
+        interval.excluded = [
+            slot for slot in workweek_slots(first_day) if slot.period != first.period and interval.includes(slot)
+        ]
+    return interval
+
+
+def dated_task_slot(task: Task, week_start: date | None) -> SlotRange | None:
+    if week_start is None or week_start < START_DATE_PLANNING_FROM:
+        return None
+    if task.system_template_origin_id is not None or task.system_task_slot_id is not None:
+        return None
+    start = task.start_date or task.due_date
+    end = task.due_date or task.start_date
+    if start is None or end is None:
+        return None
+    zone = ZoneInfo(settings.APP_TIMEZONE)
+    due = end.astimezone(zone).date()
+    first = max(week_start, min(start.astimezone(zone).date(), due))
+    last = min(week_start + timedelta(days=4), due)
+    return task_period_range(first, last, task.finish_period) if first <= last else None
+
+
 async def automatic_tasks_for_week(db, week_start):
     saturday = week_start + timedelta(days=5)
     zone = ZoneInfo(settings.APP_TIMEZONE)
@@ -326,17 +396,29 @@ async def automatic_tasks_for_week(db, week_start):
     priority_candidate = (priority_date < datetime.combine(saturday, time.min, zone)) & or_(
         Task.is_deadline_important.is_(True), Task.title.contains("8:00"), Task.title.icontains("EM"),
     )
+    start_day = func.date(func.timezone(settings.APP_TIMEZONE, Task.start_date))
+    due_day = func.date(func.timezone(settings.APP_TIMEZONE, Task.due_date))
+    dated_in_week = (
+        (func.least(start_day, due_day) < saturday) & (func.coalesce(due_day, start_day) >= week_start)
+        if week_start >= START_DATE_PLANNING_FROM else false()
+    )
     rows = await db.execute(select(
         Task.id, Task.plan_note_origin_id, Task.fast_task_group_id, Task.title,
         Task.is_deadline_important, urgent.label("urgent_in_week"), priority_candidate.label("priority_candidate"),
+        dated_in_week.label("dated_in_week"),
     ).where(
         Task.is_active.is_(True), Task.work_staff_filter(), Task.status != "DONE", *manual_task_filters(),
         task_starts_by_week_end(week_start),
-        or_(urgent, priority_candidate),
+        or_(urgent, priority_candidate, dated_in_week),
     ).order_by(Task.created_at, Task.id))
-    return [task for task in rows if task.urgent_in_week or (
-        task.priority_candidate and (task.is_deadline_important or title_has_eight_am_indicator(task.title))
-    )]
+    automatic = []
+    for task in rows:
+        priority = bool(task.urgent_in_week or (
+            task.priority_candidate and (task.is_deadline_important or title_has_eight_am_indicator(task.title))
+        ))
+        if priority or task.dated_in_week:
+            automatic.append((task, priority))
+    return automatic
 
 
 async def automatic_px_jav_owners(db, week_start: date) -> dict[UUID, list[UUID]]:
@@ -452,12 +534,13 @@ async def cards_for_week(db, week_start):
         .where(Selection.week_start == week_start))
     placements = {(row.kind, row.reference_id): Placement.model_validate(row.placement) if row.placement else None for row in rows}
     automatic_ids = defaultdict(set)
-    for task in await automatic_tasks_for_week(db, week_start):
+    dated_ids = defaultdict(set)
+    for task, priority in await automatic_tasks_for_week(db, week_start):
         reference = task_reference(task)
         direct = ("task", task.id)
         if direct in placements or (placements.get(reference) and placements[reference].note_assignee_ids is not None):
             reference = direct
-        automatic_ids[reference].add(task.id)
+        (automatic_ids if priority else dated_ids)[reference].add(task.id)
     card_placements = dict(placements)
     for note_id, owner_ids in (await automatic_px_jav_owners(db, week_start)).items():
         ref = ("px_jav", note_id)
@@ -465,7 +548,7 @@ async def cards_for_week(db, week_start):
         if saved is None or saved.note_assignee_ids is None:
             card_placements[ref] = Placement(note_assignee_ids=owner_ids)
         automatic_ids[ref].add(note_id)
-    cards = await load_cards(db, list(dict.fromkeys([*placements, *automatic_ids])), card_placements, week_start=week_start)
+    cards = await load_cards(db, list(dict.fromkeys([*placements, *automatic_ids, *dated_ids])), card_placements, week_start=week_start)
     slots = workweek_slots(week_start)
     for card in cards:
         ref = (card.kind, card.reference_id)
@@ -480,8 +563,10 @@ async def cards_for_week(db, week_start):
                 continue
             selected = manual and (allowed is None or key in allowed)
             automatic = entry.task_id in automatic_ids.get(ref, ()) and (not card.is_note or entry.user_id is not None)
-            if selected or automatic:
+            dated = entry.user_id is not None and entry.dated_slot is not None and entry.task_id in dated_ids.get(ref, ())
+            if selected or automatic or dated:
                 entry.automatic = not selected
+                entry.date_only = bool(dated and not (selected or automatic or slot_range))
                 visible.append(entry)
         card.assignments = visible
     cards = [card for card in cards if card.assignments]
@@ -514,7 +599,7 @@ async def saved_assignments_by_user_day(
             if card.is_note:
                 continue
             for entry in card.assignments:
-                if entry.user_id not in user_ids or (entry.status == "DONE" and entry.completed_day is None):
+                if entry.date_only or entry.user_id not in user_ids or (entry.status == "DONE" and entry.completed_day is None):
                     continue
                 add_assignment(card, entry, entry_range(card, entry, week_start))
         return {key: list(entries.values()) for key, entries in by_user_day.items()}
@@ -572,6 +657,7 @@ async def confirmation_problem(db, week_start, department_id, cards):
                    if entry.department_id == department_id]
     if not assignments:
         return "Shto të paktën një detyrë para konfirmimit."
+    assignments = [(card, entry) for card, entry in assignments if not entry.date_only]
     owner_ids = {entry.user_id for _, entry in assignments if entry.user_id is not None}
     eligible = set(await db.scalars(select(User.id).where(
         User.id.in_(owner_ids), User.work_staff_filter(), User.is_active.is_(True),
@@ -590,13 +676,21 @@ async def confirmation_problem(db, week_start, department_id, cards):
 async def load_cards(db, references, placements=None, *, week_start=None):
     if not references:
         return []
+    dated_departments = await dated_plan_departments(db, week_start)
     ids = defaultdict(list)
     for kind, reference_id in references:
         ids[kind].append(reference_id)
     groups = defaultdict(list)
+    saved_task_ids = {
+        key.split(":", 1)[0] for placement in (placements or {}).values() if placement
+        for key in placement.overrides
+    }
+    starts_in_time = task_starts_by_week_end(week_start)
+    if saved_task_ids:
+        starts_in_time = or_(starts_in_time, Task.id.cast(String).in_(saved_task_ids))
     task_query = select(Task, Project.title).outerjoin(Project, Project.id == Task.project_id)
     task_query = task_query.where(Task.is_active.is_(True), Task.work_staff_filter(),
-                                 task_starts_by_week_end(week_start),
+                                 starts_in_time,
                                  or_(Task.plan_note_origin_id.in_(ids["px_jav"]),
                                      Task.fast_task_group_id.in_(ids["task"]), Task.id.in_(ids["task"])))
     task_rows = (await db.execute(task_query.order_by(Task.created_at, Task.id))).all()
@@ -712,6 +806,11 @@ async def load_cards(db, references, placements=None, *, week_start=None):
                              if status == "DONE" and task.completed_at is not None else None)
             due_slot = deadline_slot(task, week_start) if week_start is not None else None
             initial_slot = start_slot(task, week_start)
+            dated = dated_task_slot(task, week_start)
+            carry_over = (week_start is not None and week_start >= START_DATE_PLANNING_FROM
+                          and not (dated or initial_slot or due_slot)
+                          and task.system_template_origin_id is None and task.system_task_slot_id is None)
+            carry_slot = task_period_range(week_start, week_start, task.finish_period) if carry_over else None
             single_day = None
             if task.start_date is not None and task.due_date is not None:
                 start_day = task.start_date.astimezone(zone).date()
@@ -721,7 +820,10 @@ async def load_cards(db, references, placements=None, *, week_start=None):
             total, completed = planner_product_counts(task.daily_products, task.internal_notes)
             if total is None:
                 total = origin_totals.get(origins.get(task.id))
-            assignments += [Assignment(user_id=user_id, name=name, department_id=department_id, task_id=task.id, title=task.title,
+            for user_id, name, department_id in owners[task.id] or [(None, None, task.department_id)]:
+                uses_dated_plan = dated_departments is None or department_id in dated_departments
+                assignments.append(Assignment(user_id=user_id, name=name, department_id=department_id,
+                                       task_id=task.id, title=task.title,
                                        from_claude=bool(getattr(task, "from_claude", False)),
                                        due_date=task.due_date, status=status, completed_day=completed_day,
                                        total_products=total, completed_products=completed,
@@ -730,10 +832,10 @@ async def load_cards(db, references, placements=None, *, week_start=None):
                                        urgent=has_urgent_marker(task.one_h_marker), eight_am=title_has_eight_am_indicator(task.title),
                                        one_h_marker=marker, one_h_marker_by_ga=bool(marker and task.one_h_marker_by_ga),
                                        one_h_marker_comment=task.one_h_marker_comment,
-                                       is_deadline_important=task.is_deadline_important, start_slot=initial_slot,
-                                       deadline_slot=due_slot,
-                                       single_day=single_day)
-                            for user_id, name, department_id in owners[task.id] or [(None, None, task.department_id)]]
+                                       is_deadline_important=task.is_deadline_important,
+                                       start_slot=carry_slot if uses_dated_plan and carry_slot else initial_slot,
+                                       deadline_slot=due_slot, dated_slot=dated if uses_dated_plan else None,
+                                       carry_over=uses_dated_plan and carry_over, single_day=single_day))
         cards.append(ShortTask(kind=kind, reference_id=reference_id, task_id=first.id, title=first.title,
             from_claude=any(assignment.from_claude for assignment in assignments),
             project_id=first.project_id, project_title=project_title, department_id=first.department_id, assignments=assignments,

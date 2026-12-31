@@ -26,6 +26,7 @@ import { ChevronDown } from "lucide-react"
 import { useAuth } from "@/lib/auth"
 import { formatDateDMY, formatDateTimeDMY, normalizeDueDateInput, toDateInputValue } from "@/lib/dates"
 import { renderMarkedNoteContent } from "@/lib/note-markup"
+import { TaskTitleStrikeEditor } from "@/components/task-title-strike-editor"
 import { getConfirmerCandidates, isWaitingConfirmation, validateWaitingConfirmation } from "@/lib/task-confirmation"
 import type { ChecklistItem, GaNote, Meeting, Project, ProjectPrompt, Task, TaskPriority, User } from "@/lib/types"
 
@@ -4762,12 +4763,13 @@ export default function DesignProjectPage() {
                     <div key={task.id} className="grid grid-cols-12 gap-4 py-4 text-sm items-center hover:bg-slate-50/70 transition-colors group">
                       <div className="col-span-4 font-medium text-slate-700">
                         {isEditing ? (
-                          <input
-                            type="text"
-                            className="w-full bg-transparent border-0 border-b-2 border-slate-200 focus:border-purple-500 outline-none py-1 text-sm"
+                          <TaskTitleStrikeEditor
+                            enableStrike={false}
+                            rows={1}
+                            className="min-h-9 w-full bg-transparent border-0 border-b-2 border-slate-200 focus:border-purple-500 outline-none py-1 text-sm"
                             value={editingTaskTitles[task.id] ?? task.title}
-                            onChange={(e) =>
-                              setEditingTaskTitles((prev) => ({ ...prev, [task.id]: e.target.value }))
+                            onChange={(title) =>
+                              setEditingTaskTitles((prev) => ({ ...prev, [task.id]: title }))
                             }
                           />
                         ) : (
@@ -5052,12 +5054,13 @@ export default function DesignProjectPage() {
                     <div key={task.id} className="grid grid-cols-12 gap-4 py-4 text-sm items-center hover:bg-slate-50/70 transition-colors group">
                       <div className="col-span-4 font-medium text-slate-700">
                         {isEditing ? (
-                          <input
-                            type="text"
-                            className="w-full bg-transparent border-0 border-b-2 border-slate-200 focus:border-purple-500 outline-none py-1 text-sm"
+                          <TaskTitleStrikeEditor
+                            enableStrike={false}
+                            rows={1}
+                            className="min-h-9 w-full bg-transparent border-0 border-b-2 border-slate-200 focus:border-purple-500 outline-none py-1 text-sm"
                             value={editingTaskTitles[task.id] ?? task.title}
-                            onChange={(e) =>
-                              setEditingTaskTitles((prev) => ({ ...prev, [task.id]: e.target.value }))
+                            onChange={(title) =>
+                              setEditingTaskTitles((prev) => ({ ...prev, [task.id]: title }))
                             }
                           />
                         ) : (

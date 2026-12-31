@@ -28,7 +28,8 @@ import { ChecklistInlineStyleEditor } from "@/components/checklist-inline-style-
 import { useAuth } from "@/lib/auth"
 import { formatDateDMY, formatDateTimeDMY, normalizeDueDateInput, toDateInputValue } from "@/lib/dates"
 import { renderChecklistInlineStyle, stripChecklistInlineStyleTokens } from "@/lib/checklist-inline-style"
-import { renderMarkedNoteContent } from "@/lib/note-markup"
+import { getPlainMarkedText, renderMarkedNoteContent, replaceMarkedNoteText } from "@/lib/note-markup"
+import { TaskTitleStrikeEditor } from "@/components/task-title-strike-editor"
 import { getConfirmerCandidates, isWaitingConfirmation, validateWaitingConfirmation } from "@/lib/task-confirmation"
 import type { ChecklistItem, ChecklistWithItems, GaNote, Meeting, Project, ProjectPrompt, Task, TaskFinishPeriod, TaskPriority, User } from "@/lib/types"
 import { VsWorkflow } from "@/components/projects/vs-workflow"
@@ -5010,13 +5011,15 @@ export default function PcmProjectPage() {
                             )}
                             <span className="text-xs font-semibold text-slate-400 flex-shrink-0">{index + 1}.</span>
                             <div className="flex-1 min-w-0">
-                              <Input
+                              <Textarea
                                 key={`title-${task.id}-${task.updated_at}`}
-                                defaultValue={task.title}
+                                defaultValue={getPlainMarkedText(task.title)}
+                                rows={1}
+                                aria-label="Title"
                                 onBlur={(e) => {
-                                  const nextValue = e.target.value.trim()
-                                  if (!nextValue || nextValue === task.title) return
-                                  void patchTask(task.id, { title: nextValue }, "Failed to update title")
+                                  const value = e.target.value
+                                  if (!value.trim() || value === getPlainMarkedText(task.title)) return
+                                  void patchTask(task.id, { title: replaceMarkedNoteText(task.title, value.trim()) }, "Failed to update title")
                                 }}
                                 className={`h-auto text-sm font-semibold px-0 border-0 bg-transparent focus-visible:ring-1 focus-visible:ring-slate-300 ${!isEditing ? (isLocked ? "text-slate-600" : "text-slate-900 font-bold") : "text-slate-900"
                                   }`}
@@ -6708,11 +6711,12 @@ export default function PcmProjectPage() {
                           <div key={task.id} className="grid grid-cols-12 gap-4 py-4 -mx-6 px-6 text-sm items-center hover:bg-slate-50/70 transition-colors group">
                             <div className="col-span-3 pr-2">
                               {isEditing ? (
-                                <input
-                                  type="text"
+                                <TaskTitleStrikeEditor
                                   value={editingTaskTitle}
-                                  onChange={(e) => setEditingTaskTitle(e.target.value)}
-                                  className="w-full bg-transparent border-0 border-b-2 border-blue-500 outline-none py-1 text-sm"
+                                  onChange={setEditingTaskTitle}
+                                  enableStrike={false}
+                                  rows={1}
+                                  className="min-h-9 w-full bg-transparent border-0 border-b-2 border-blue-500 outline-none py-1 text-sm"
                                   autoFocus
                                 />
                               ) : (
@@ -7705,11 +7709,12 @@ export default function PcmProjectPage() {
                           <div key={task.id} className="grid grid-cols-12 gap-4 py-4 -mx-6 px-6 text-sm items-center hover:bg-slate-50/70 transition-colors group">
                             <div className="col-span-2 pr-2">
                               {isEditing ? (
-                                <input
-                                  type="text"
+                                <TaskTitleStrikeEditor
                                   value={editingTaskTitle}
-                                  onChange={(e) => setEditingTaskTitle(e.target.value)}
-                                  className="w-full bg-transparent border-0 border-b-2 border-blue-500 outline-none py-1 text-sm font-medium"
+                                  onChange={setEditingTaskTitle}
+                                  enableStrike={false}
+                                  rows={1}
+                                  className="min-h-9 w-full bg-transparent border-0 border-b-2 border-blue-500 outline-none py-1 text-sm font-medium"
                                   autoFocus
                                 />
                               ) : (

@@ -5,6 +5,7 @@ import { toast } from "sonner"
 import { MessageCircle } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useMarkerComments } from "@/components/marker-comments-context"
+import { useTeamMarkerCommentStatus } from "@/components/team-marker-comment-progress"
 import { useAuth } from "@/lib/auth"
 import type { Task } from "@/lib/types"
 import { Button } from "@/components/ui/button"
@@ -61,6 +62,12 @@ export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", 
   const savedDiscussion = discussed && (!comment || comment === inboxItem?.comment)
   const displayedComment = savedDiscussion ? "" : comment
   const hasComment = Boolean(displayedComment.trim())
+  const teamStatus = useTeamMarkerCommentStatus(taskId, displayedComment)
+  const commentStatusLabel = teamStatus === "read" ? "Lexuar nga të gjithë" : teamStatus === "unread" ? "Në pritje të leximit" : ""
+  const commentButtonColor = teamStatus === "read"
+    ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+    : teamStatus === "unknown" ? "border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200"
+      : "border-blue-950 bg-[#0055FF] text-white hover:bg-blue-700"
   const wrapperPositionClasses = ["order-last", "ml-auto", "shrink-0"]
     .filter((token) => className?.split(/\s+/).includes(token))
     .join(" ")
@@ -210,12 +217,12 @@ export function TaskOneHMarkerEditor({ taskId, noteId, noteSource = "ga-notes", 
             "z-10 flex shrink-0 items-center justify-center rounded-full p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700",
             !fitCell && (hasComment ? "absolute -right-2 -top-2" : "absolute -right-1 -top-1"),
             hasComment
-              ? "h-6 w-6 border-2 border-blue-950 bg-[#0055FF] text-white shadow-md ring-2 ring-white hover:bg-blue-700"
+              ? cn("h-6 w-6 border-2 shadow-md ring-2 ring-white", commentButtonColor)
               : "h-4 w-4 border border-blue-300 bg-white text-blue-400 shadow-sm hover:bg-blue-50",
             fitCell && hasComment && "h-5 w-5"
           )}
-          title={hasComment ? displayedComment : "Add task comment"}
-          aria-label={hasComment ? "View task comment" : "Add task comment"}
+          title={hasComment ? [commentStatusLabel, displayedComment].filter(Boolean).join(" · ") : "Add task comment"}
+          aria-label={hasComment ? ["View task comment", commentStatusLabel].filter(Boolean).join(" · ") : "Add task comment"}
           onClick={async () => {
             try {
               const savedComment = await currentComment()

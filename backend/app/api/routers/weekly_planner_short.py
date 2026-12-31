@@ -215,15 +215,19 @@ async def place_task(
         raise HTTPException(404, "Detyra aktive nuk u gjet.")
     # A PX JAV forecast note can coexist with the real task created from it.
     kind, reference_id = await plan.task_reference_for_week(db, week_start, task)
-    assignee = await db.scalar(select(User.id).where(
+    assignee_department = await db.scalar(select(User.department_id).where(
         User.id == payload.user_id, User.work_staff_filter(), User.is_active.is_(True),
         User.weekly_planner_hidden.is_(False), User.department_id.is_not(None),
     ))
-    if assignee is None:
+    if assignee_department is None:
         raise HTTPException(422, "Detyra nuk i përket këtij përgjegjësi në Short.")
     key = plan.assignment_key(task_id, payload.user_id)
     slot = plan.SlotRange(day=payload.day, period=payload.period)
-    initial = plan.Placement(assignment_keys=[key], overrides={key: slot})
+    dated_departments = await plan.dated_plan_departments(db, week_start)
+    uses_dated_plan = dated_departments is None or assignee_department in dated_departments
+    dated = plan.dated_task_slot(task, week_start) if uses_dated_plan else None
+    initial_range = plan.update_slot_range(week_start, dated, slot) if payload.append and dated else slot
+    initial = plan.Placement(assignment_keys=[key], overrides={key: initial_range})
     await db.execute(insert(WeeklyPlannerShortSelection).values(
         week_start=week_start, kind=kind, reference_id=reference_id, placement=initial.model_dump(mode="json"),
     ).on_conflict_do_nothing())
@@ -236,7 +240,7 @@ async def place_task(
         placement.assignment_keys = []
     if placement.assignment_keys is not None and key not in placement.assignment_keys:
         placement.assignment_keys.append(key)
-    current = placement.overrides.get(key) or plan.start_slot(task, week_start) or plan.deadline_slot(task, week_start)
+    current = placement.overrides.get(key) or dated or plan.start_slot(task, week_start) or plan.deadline_slot(task, week_start)
     placement.overrides[key] = plan.update_slot_range(week_start, current, slot) if payload.append and current else slot
     row.placement = placement.model_dump(mode="json")
     await db.commit()
@@ -540,18 +544,36 @@ async def move_assignment(
         if row is None:
             raise HTTPException(409, "Plani u ndryshua ndërkohë. Provo përsëri.")
         placement = plan.Placement.model_validate(row.placement or {})
-    current = placement.overrides.get(key) or plan.initial_entry_range(assignment, week_start)
+    saved = placement.overrides.get(key)
+    current = saved or plan.initial_entry_range(assignment, week_start)
     if payload.remove_slot:
         slot = plan.Slot(day=payload.day, period=payload.period)
+        if not current.includes(slot) and payload.user_id and (saved or assignment.dated_slot is None):
+            leave = await plan.leave_slots_for_week(db, week_start)
+            current = plan.entry_range_without_leave(assignment, saved, leave.get(payload.user_id, set()), week_start) or current
         if current.includes(slot):
             current.excluded.append(slot)
             placement.overrides[key] = current
     else:
         target = plan.SlotRange(day=payload.day, period=payload.period, through=payload.through, excluded=payload.excluded)
+        source = payload.source
+        if source and payload.user_id and any(
+            source.includes(slot) and not current.includes(slot) for slot in plan.workweek_slots(week_start)
+        ):
+            # A fully blocked interval appears in the nearest free half-day in Short.
+            # Match that displayed source before treating the edit as stale.
+            leave = await plan.leave_slots_for_week(db, week_start)
+            current = plan.entry_range_without_leave(assignment, saved, leave.get(payload.user_id, set()), week_start) or current
         placement.overrides[key] = (
-            plan.update_slot_range(week_start, current, target, payload.source)
-            if payload.append or payload.source else target
+            plan.update_slot_range(week_start, current, target, source)
+            if payload.append or source else target
         )
+    if assignment.date_only and key in placement.overrides:
+        if placement.automatic_only:
+            placement.automatic_only = False
+            placement.assignment_keys = []
+        if placement.assignment_keys is not None and key not in placement.assignment_keys:
+            placement.assignment_keys.append(key)
     if kind == "px_note" and key in placement.overrides:
         ranges = ([interval for owner in placement.note_assignee_ids or []
                    if (interval := placement.overrides.get(plan.assignment_key(reference_id, owner))) is not None]

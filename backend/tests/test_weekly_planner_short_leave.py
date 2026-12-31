@@ -38,6 +38,19 @@ def test_whole_week_on_leave_has_no_slot():
     assert avoid_leave(SlotRange(day=MON, period="am"), full_days(MON, TUE, WED, date(2026, 12, 17), FRI), MON) is None
 
 
+def test_carried_pm_task_keeps_pm_when_monday_is_on_leave():
+    result = avoid_leave(SlotRange(day=MON, period="pm"), full_days(MON), MON, keep_fallback_periods=True)
+    assert result == SlotRange(day=TUE, period="pm")
+
+
+def test_carried_all_day_task_fills_the_next_available_day():
+    result = avoid_leave(
+        SlotRange(day=MON, period="am", through=Slot(day=MON, period="pm")),
+        full_days(MON), MON, keep_fallback_periods=True,
+    )
+    assert result == SlotRange(day=TUE, period="am", through=Slot(day=TUE, period="pm"))
+
+
 def test_timed_leave_covers_the_half_days_it_touches():
     assert leave_periods(True, None, None) == ("am", "pm")
     assert leave_periods(False, "08:00", "12:00") == ("am",)

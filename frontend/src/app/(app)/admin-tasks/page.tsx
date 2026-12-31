@@ -35,6 +35,7 @@ import { fetchUsersLookupCached } from "@/lib/users-cache"
 import { getConfirmerCandidates, isWaitingConfirmation, validateWaitingConfirmation } from "@/lib/task-confirmation"
 import { weeklyPlanStatusBgClass } from "@/lib/weekly-plan-status"
 import { getPlainMarkedText, renderMarkedNoteContent } from "@/lib/note-markup"
+import { TaskTitleStrikeEditor } from "@/components/task-title-strike-editor"
 import { buildRepeatedTaskFirstDateMap, isRepeatedTaskInstance } from "@/lib/repeated-task-visibility"
 import { internalMeetingLegendTone, isManualInternalMeeting, meetingLegendTone } from "@/lib/meeting-tone"
 import { MeetingBlockBadge } from "@/components/meeting-block-badge"
@@ -8786,7 +8787,7 @@ export default function AdminTasksPage() {
           <div className="space-y-4">
             <div className="space-y-2">
               <Label>Task</Label>
-              <Input value={editTitle} readOnly className="bg-slate-50 text-slate-600" />
+              <Input value={getPlainMarkedText(editTitle)} readOnly className="bg-slate-50 text-slate-600" />
             </div>
             <div className="grid gap-3 md:grid-cols-2">
               <div className="space-y-2">
@@ -9013,7 +9014,8 @@ export default function AdminTasksPage() {
             {fastEditTaskId && <TaskAttachments taskId={fastEditTaskId} />}
             <div className="space-y-2">
               <Label>Title</Label>
-              <Input value={fastEditTitle} onChange={(event) => setFastEditTitle(event.target.value)} />
+              <TaskTitleStrikeEditor value={fastEditTitle} onChange={setFastEditTitle} enableStrike={false}
+                rows={1} className="min-h-9" />
             </div>
             <div className="grid gap-3 md:grid-cols-2">
               <div className="space-y-2">

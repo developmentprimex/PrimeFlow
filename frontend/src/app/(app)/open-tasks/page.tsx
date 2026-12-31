@@ -4,6 +4,7 @@ import { TaskAttachments } from "@/components/task-attachments"
 
 import { EmailTaskMarker } from "@/components/note-email-preview"
 import { getPlainMarkedText } from "@/lib/note-markup"
+import { TaskTitleStrikeEditor } from "@/components/task-title-strike-editor"
 
 import * as React from "react"
 import { TaskPauseBadge, TaskPauseField } from "@/components/task-pause-field"
@@ -941,10 +942,11 @@ export default function OpenTasksPage() {
               ) : null}
               <div className="space-y-2">
                 <Label>Title</Label>
-                <Textarea
+                <TaskTitleStrikeEditor
                   value={taskTitle}
                   disabled={saving || Boolean(selectedTask.ga_note_origin_id || selectedTask.plan_note_origin_id)}
-                  onChange={(event) => setTaskTitle(event.target.value)}
+                  onChange={setTaskTitle}
+                  enableStrike={false}
                   className="min-h-[72px]"
                 />
               </div>

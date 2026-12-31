@@ -99,6 +99,7 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 | Claude → pikat në PX Notes dhe detyrat ekzistuese | `update_ga_note` dhe redaktimi i titullit me `update_task` shënojnë rreshtat e rinj nga sesioni i verifikuar me “Shtuar nga Claude”. `claude_note` vendos të njëjtin prefiks për çdo pikë në rresht më vete. Detyrat e lidhura trashëgojnë pikat nga PX Notes. Historiku i detyrës ruan `source: claude`. Kontrollo PX Notes, Task Details, Common View, Daily Report për Development, Graphic Design, Product Content dhe Finance, 1H dhe M1/M2/M3. Provo një pikë, disa pika, një redaktim manual dhe riprovimin e së njëjtës kërkesë. |
 | ASISTENTI DV → Steps dhe kopjet | `add_task_step` shkruan te `checklist-items`. Kontrollo prefiksin në Steps dhe historikun. Për PX Notes provo rinumërimin gjatë shtimit, konvertimin në detyrë dhe shtimin e personave nga Weekly Planner Short. Përmbledhja `/tasks/by-ga-notes/summary` sjell `claude_task_notes` edhe kur shënimi fillestar është manual. Kontrollo filtrin Burimi, printimin dhe Excel-in pa përsëritur pikat dhe pa ndryshuar statusin Lexuar. |
 | Etiketat portokalli të Claude | `ClaudeSourceBadge` identifikon krijimin e plotë. Për pikat, numri del i pari dhe `ClaudePointBadge` në fund me titullin “Shtuar nga Claude”. `ClaudePointOffset` ruan pozicionet për Strike / Undo. Provo detyrën e palosur dhe të hapur, Steps në Development dhe te projekti dhe formatimin e veçantë në PX Notes. Kontrollo HTML të raporteve, printimin e Common View dhe Weekly Planner, PNG të Short dhe Excel të PX Notes (✳ në fund). |
+| Shenjat në formularët e titullit të detyrës | Short, System Task Instances dhe “Hap detyrën” nga komentet përdorin `TaskEditDialog`. Kontrollo edhe Open Tasks, Waiting Confirmation GA, Admin Tasks, formularët në Projects, krijimin e detyrës nga PX JAV dhe variantet me Strike / Undo në Task Details, Department Views, My View dhe Finance. Provo titullin me disa rreshta, fushën e çaktivizuar për një detyrë nga shënimi dhe ruajtjen e `[[added]]` / `[[done]]` kur ndryshon titulli ose vetëm një fushë tjetër. |
 | Claude → Lexuar dhe kuptuar | `claude_confirmations` ruan konfirmimin personal sipas përdoruesit, detyrës ose PX Note dhe versionit. Vetëm përgjegjësit aktivë të detyrës ose të shënimit të pacaktuar ende në detyrë në Weekly Planner Short marrin kërkesë. Për hapat me përgjegjës kontrollo edhe caktimin e hapit. Pa përgjegjës nuk ka kërkesë. Testo dy përgjegjës, një person jashtë detyrës (edhe admin), ricaktimin dhe shtimin e pikave. Kontrollo Notifications (veprimet masive nuk konfirmojnë), PX Notes, filtrat, printimin, Excel dhe My View në Development, Graphic Design, Product Content e Finance. Statusi i përmbledhur në Common View, Short, M1/M2, M1 PIKAT dhe 1H kërkon konfirmimin e të gjithë përgjegjësve aktualë. Diskutimi mbetet i veçantë. |
 | PX Notes - inicialet e pikave | Kontrollo `getInitials`, `_px_initials` dhe konfirmimin direkt nga rreshti. Provo 1. RA:, RA/EF:, emra me iniciale identike dhe pika pa iniciale. Vetëm prefiksi i pikës përcakton marrësit brenda ekipit të caktuar. Caktimi i drejtpërdrejtë i një hapi ka përparësi. |
 | Konfirmimi në tabelë | Në My View të Development, Graphic Design, Product Content dhe Finance, kontrollo kolonën Lexuar pas titullit, lidhjen me ID të detyrës ose shënimit burimor dhe tikun personal pas rifreskimit. Në PX Notes provo listën e mbyllur “Për konfirmim”, kalimin te rreshti, kthimin te filtrat dhe një detyrë pa shënim. Hapja e pikave nuk konfirmon leximin. Notifications dhe printimi vazhdojnë të përdorin vetëm kërkesat e pakonfirmuara. |
@@ -1750,11 +1751,21 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   mbyllet ose simboli të hiqet. Për shenjat pa datë efektive përdoret data e
   krijimit. Nga java që nis më 28 dhjetor 2026, detyrat me datë nisjeje pas së
   premtes së javës së zgjedhur përjashtohen nga tabela, “Detyrat aktuale”,
-  kërkimi dhe agjenda e Short. Detyrat që Short përfshin sipas rregullave
-  ekzistuese marrin orarin lokal të nisjes si vendosje fillestare kur data bie
-  brenda javës. Intervalet e ruajtura kanë përparësi. Kontrollo zhvendosjen,
-  konfirmimin, parapamjen në Weekly Planner, Print, Excel dhe PNG. Për javën
-  21–25 dhjetor dhe javët më të hershme përdoret sjellja ekzistuese.
+  kërkimi dhe agjenda e Short. Për javën 28 dhjetor 2026–1 janar 2027,
+  rregulli i ri i intervaleve zbatohet vetëm në kolonat e përgjegjësve të
+  Product Content (PCM). Në javën e 4 janarit 2027 zbatohet në të gjitha
+  departamentet përveç Development. Nga java e 11 janarit zbatohet edhe
+  në Development. Aty ku zbatohet rregulli i ri, tabela
+  Plan shfaq edhe detyrat aktive josistemore me data
+  që prekin javën. Për çdo ditë nga nisja deri në afat
+  përdoret AM, PM ose All day i detyrës. Me vetëm një datë përdoret ajo ditë.
+  PV/FEST përjashton gjysmëditën e zënë nga intervali burimor. Vendosjet e
+  ruajtura në Short kanë përparësi. Kartat që hyjnë vetëm nga datat
+  shfaqen në Plan, Print, Excel dhe PNG. Kalojnë në planin që ruhet dhe
+  lexohet nga Weekly Planner pasi të vendosen në Short. Kontrollo ndarjen
+  në dy javë, zhvendosjen dhe konfirmimin pa shtuar pauza te detyrat që
+  shfaqen vetëm nga datat. Për javën 21–25 dhjetor dhe javët më të hershme
+  përdoret sjellja ekzistuese.
   Due date nuk kufizon përfshirjen automatike nga simboli urgjent.
   Kontrollo simbolin e vetëm dhe atë të kombinuar, javët pas afatit, mbylljen,
   heqjen e simbolit, kopjet kur detyra është zgjedhur dhe ruajtjen e vendosjes.
@@ -1768,9 +1779,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   ose me `is_deadline_important` nga java e afatit dhe në javët pasuese derisa
   të mbyllen ose të hiqen të dyja shenjat. Kur mungon afati, përdoret fillimi
   ose data e krijimit. Afatet e fundjavës hyjnë të hënën pasuese. Datat
-  llogariten sipas zonës së aplikacionit. Pa vendosje të ruajtur, në ditën e
-  afatit `08:00` shfaqet në AM dhe `DEADLINE` ndjek periudhën e përfundimit.
-  AM përdoret kur periudha mungon. Detyrat e bartura ose pa afat shfaqen të hënën AM.
+  llogariten sipas zonës së aplikacionit. Aty ku zbatohet rregulli i ri,
+  kartat me data përdorin intervalin e detyrës. Kur një kartë prioritare bartet jashtë
+  intervalit ose nuk ka data, përdoret e hëna me periudhën e detyrës. Kur
+  e hëna është PV/FEST, kontrollo që detyra AM/PM të kalojë në një qelizë
+  të lirë të së njëjtës periudhë dhe All day të marrë të dyja kur janë të lira.
   Kontrollo detyrën me të dyja shenjat, kopjet sipas përgjegjësit, kufijtë e javës,
   dhe zhvendosjen, shtimin ose heqjen e intervalit fillestar.
   X në kalendar heq vetëm vendosjen në qelizën e zgjedhur, edhe kur detyra
@@ -1783,6 +1796,9 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
   shtrin vetëm intervalin e kartës deri në qelizën ku lëshohet. Kontrollo dy
   intervale me një hapësirë bosh ndërmjet, lëvizjen dhe zgjatjen e secilit
   veçmas, lëshimin e përsëritur në të njëjtën qelizë dhe rifreskimin.
+  Kur PV/FEST mbulon gjithë intervalin, Short e shfaq kartën në gjysmëditën
+  e lirë. Provo zgjatjen nga ajo qelizë dhe kontrollo që një qelizë burimi e
+  vjetruar të japë ende gabimin e konfliktit.
   Pas konfirmimit, Weekly Planner merr intervalet e ruajtura në `placement`
   përmes `include_short=true`. Detyrat reale shfaqen te përgjegjësi, data dhe
   AM/PM i ruajtur. Kur një kartë në të njëjtën qelizë ka të njëjtën ID detyre,
@@ -2315,10 +2331,11 @@ Ora e afatit dhe rreshtat pas titullit nuk e caktojnë këtë shenjë.
 - Common View dhe SHTYPI përdorin burim të përbashkët të dhënash, por kanë
   paraqitje të veçanta. Një ndryshim në JSX/CSS të Common View nuk ndryshon
   automatikisht HTML-in, emailin apo bashkëngjitjet e SHTYPI.
-  Ngjyrat BLL dhe COM në Common View kanë stile lokale për pamjen ditore/javore;
-  COM përdor `TaskMarkerComment` edhe në faqe të tjera, ndaj ndryshimet lokale
-  kalojnë përmes klasës `common-marker-comment`. Printimi i ditës së ardhshme
-  nga Common View ka stil të veçantë `.print-marker-comment`.
+  Në Common View dhe Weekly Planner, etiketa COM dhe ikona e komentit lexojnë
+  përparimin e përgjegjësve nga `/marker-comments?scope=all&include_done=true`.
+  Kontrollo dy përgjegjës me vetëm njërin që e ka lexuar, pastaj të dy, dhe
+  ndryshimin e tekstit pas leximit. Pamjet e ruajtura dhe printimi i ditës së
+  ardhshme nga Common View përdorin paraqitjen e tyre.
 - Skeda Nga Mira te Simbolet dhe komentet (`/comments?tab=mira`) lexon propozimet
   e Mira Zhvillim dhe përdor të njëjtën zgjedhje/ruajtje si Mira → Takimet.
   Kontrollo folësin, datën, lidhjen te fragmenti, filtrat e gjendjes,
@@ -3102,6 +3119,12 @@ origjinës. Përmendjet e reja provoji me një mesazh në kanalin e konfiguruar.
   përgjegjësve përmes `task-bundle`. Për detyrat e tjera hap `TaskEditDialog`.
   Pas ruajtjes rifreskohen detyrat dhe Daily Report. Kontrollo një detyrë me
   dy përgjegjës, një detyrë pa shënim dhe printimin pa butonin e ekranit.
+
+- Kur ndryshon titulli në Create Task të PX JAV, `POST /tasks` ruan tekstin
+  burimor dhe krijon kopjet në të njëjtin transaksion, si te PX Notes.
+  Provo ndryshimin vetëm të kryerreshtit, formatimin e pikave, konfliktin
+  me një redaktim të mëvonshëm të shënimit dhe krijimin për dy përgjegjës.
+  Kontrollo titullin në PX JAV, në My View dhe në planifikuesin Short.
 
 - Para ruajtjes së slotit 1H 16:00, API-ja kontrollon nëse përgjegjësi ka një detyrë
   aktive dhe të hapur Bllok PM në të njëjtën datë. Për slotin individual të një

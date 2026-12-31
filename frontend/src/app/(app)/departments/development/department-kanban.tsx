@@ -5377,7 +5377,7 @@ export default function DepartmentKanban() {
       setEditingSystemTaskId(task.id)
       setEditingSystemDateSource(source)
       setEditingSystemDateTarget(source)
-      setEditingSystemDateTitle(task.title || "System task")
+      setEditingSystemDateTitle(getPlainMarkedText(task.title) || "System task")
     },
     []
   )
@@ -6536,7 +6536,7 @@ export default function DepartmentKanban() {
   }, [])
 
   const openInternalMeetingFromFastTask = React.useCallback((task: Task) => {
-    setInternalMeetingTaskTitle(task.title || "")
+    setInternalMeetingTaskTitle(getPlainMarkedText(task.title))
     setInternalMeetingTaskPlatform("")
     setInternalMeetingTaskStartsAt("")
     setInternalMeetingTaskDialogOpen(true)

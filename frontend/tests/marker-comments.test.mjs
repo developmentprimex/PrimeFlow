@@ -12,6 +12,7 @@ let context
 let pathname = "/common"
 let searchParams = ""
 let teamItems = []
+let teamProgress = null
 let myView = false
 const item = {
   id: "receipt", task_id: "task", task_ids: ["task", "copy"], revision: "revision",
@@ -27,7 +28,7 @@ function load(relativePath, mockContextHook = false) {
   const source = readFileSync(new URL(relativePath, import.meta.url), "utf8")
   const loaded = { exports: {} }
   const localRequire = name => {
-    if (name === "react") return { ...React, useContext: () => context, useState: initial => React.useState(Array.isArray(initial) ? teamItems : initial) }
+    if (name === "react") return { ...React, useContext: () => relativePath.endsWith("team-marker-comment-progress.tsx") ? teamProgress : context, useState: initial => React.useState(Array.isArray(initial) ? teamItems : initial) }
     if (name === "next/navigation") return { usePathname: () => pathname, useSearchParams: () => new URLSearchParams(searchParams), useRouter: () => ({ replace: noop }) }
     if (name === "next/link") return { __esModule: true, default: ({ children, scroll: _scroll, ...props }) => React.createElement("a", props, children) }
     if (name === "@/components/marker-comments-context") {
@@ -36,6 +37,7 @@ function load(relativePath, mockContextHook = false) {
     }
     if (name === "@/lib/auth") return { useAuth: () => ({ user: { id: "user" }, apiFetch: noop }) }
     if (name === "@/components/comment-task-edit-dialog") return { CommentTaskEditDialog: component() }
+    if (name === "@/components/team-marker-comment-progress") return load("../src/components/team-marker-comment-progress.tsx")
     if (name === "@/components/mira/comment-inbox") return { MiraCommentInbox: component() }
     if (name === "@/lib/note-markup") return load("../src/lib/note-markup.tsx")
     if (name === "@/lib/task-markers") return load("../src/lib/task-markers.ts")
@@ -177,6 +179,36 @@ test("comments remain available to open after reading and text is escaped", () =
   assert.match(html, /role="button"/)
   assert.match(html, /&lt;script&gt;/)
   assert.doesNotMatch(html, /<script>/)
+})
+
+test("planner comment badges and buttons stay blue until every recipient has read the matching text", () => {
+  setContext([{ ...item, read_at: "2026-10-19T09:00:00Z" }])
+  const render = comment => [
+    renderToStaticMarkup(React.createElement(TaskMarkerComment, { taskId: "task", comment })),
+    renderToStaticMarkup(React.createElement(TaskOneHMarkerEditor, { taskId: "task", markerComment: comment })),
+  ]
+  try {
+    teamProgress = new Map([["task", { ...item, recipient_count: 2, read_count: 1 }]])
+    for (const html of render(item.comment)) {
+      assert.match(html, /bg-\[#0055FF\]/)
+      assert.match(html, /Në pritje të leximit/)
+      assert.doesNotMatch(html, /E RE/)
+    }
+
+    teamProgress.set("task", { ...item, recipient_count: 2, read_count: 2, all_read: true })
+    for (const html of render(item.comment)) {
+      assert.match(html, /bg-emerald-50/)
+      assert.match(html, /Lexuar nga të gjithë/)
+      assert.doesNotMatch(html, /bg-\[#0055FF\]/)
+    }
+
+    for (const html of render("New revision")) {
+      assert.match(html, /bg-slate-100/)
+      assert.doesNotMatch(html, /Lexuar nga të gjithë/)
+    }
+  } finally {
+    teamProgress = null
+  }
 })
 
 test("persistent attention panel appears on Common View and department views", () => {

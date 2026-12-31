@@ -1,6 +1,7 @@
 "use client"
 
 import { renderClaudePoint } from "@/lib/note-markup"
+import { TaskTitleStrikeEditor } from "@/components/task-title-strike-editor"
 import { TaskAttachments } from "@/components/task-attachments"
 import { ProjectActivityControl } from "@/components/project-activity"
 
@@ -3668,7 +3669,8 @@ export default function ProjectPage() {
                   {editingTaskId && <TaskAttachments taskId={editingTaskId} />}
                   <div className="space-y-2">
                     <Label>Title <span className="text-red-500">*</span></Label>
-                    <Input value={editTitle} onChange={(e) => setEditTitle(e.target.value.toUpperCase())} />
+                    <TaskTitleStrikeEditor value={editTitle} onChange={setEditTitle} enableStrike={false}
+                      uppercaseHeading rows={1} className="min-h-9" />
                   </div>
                   <div className="space-y-2">
                     <Label>Description</Label>

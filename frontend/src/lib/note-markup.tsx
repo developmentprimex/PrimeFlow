@@ -241,6 +241,16 @@ export function getPlainMarkedText(content?: string | null) {
   return parseMarkedNoteContent(content).text
 }
 
+export function replaceMarkedNoteText(value: string, next: string) {
+  const { text, doneRanges, addedRanges } = parseMarkedNoteContent(value)
+  if (text === next) return value
+  return serializeMarkedNoteContent(
+    next,
+    adjustTextRangesForTextChange(text, next, doneRanges),
+    adjustTextRangesForTextChange(text, next, addedRanges),
+  )
+}
+
 function titleCommentBlock(text: string) {
   const lines = text.split("\n")
   const heading = lines.findIndex(line => line.trim())

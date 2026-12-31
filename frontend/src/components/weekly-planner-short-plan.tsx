@@ -51,7 +51,9 @@ type ShortTask = {
     completed_day?: string | null
     created_at?: string | null; is_system?: boolean
     urgent?: boolean; automatic?: boolean; eight_am?: boolean; is_deadline_important?: boolean
-    start_slot?: SlotRange | null; deadline_slot?: SlotRange | null
+    start_slot?: SlotRange | null; deadline_slot?: SlotRange | null; dated_slot?: SlotRange | null
+    date_only?: boolean
+    carry_over?: boolean
     one_h_marker?: Task["one_h_marker"]; one_h_marker_by_ga?: boolean; one_h_marker_comment?: string | null
   })[]
   is_bllok: boolean
@@ -113,13 +115,23 @@ function leavePeriods(block: LeaveBlock): readonly Period[] {
 // Nobody gets work on a PV/FEST half-day. The confirmation uses the same rule
 // (backend avoid_leave): leave half-days are dropped, and an interval that was
 // only leave moves to the nearest free half-day of that person.
-function avoidLeave(range: SlotRange, slots: Slot[], onLeave: (slot: Slot) => boolean): SlotRange | null {
+function avoidLeave(
+  range: SlotRange, slots: Slot[], onLeave: (slot: Slot) => boolean,
+  { fallback, keepFallbackPeriods }: { fallback: boolean; keepFallbackPeriods: boolean },
+): SlotRange | null {
   const covered = slots.filter((slot) => slotIsIncluded(range, slot))
   const kept = covered.filter((slot) => !onLeave(slot))
   if (!covered.length || kept.length === covered.length) return range
   if (!kept.length) {
-    const free = slots.filter((slot) => !onLeave(slot))
-    return free.find((slot) => slotKey(slot) >= slotKey(covered[0])) ?? free.at(-1) ?? null
+    if (!fallback) return null
+    const originalPeriods = new Set(covered.map((slot) => slot.period))
+    const free = slots.filter((slot) => !onLeave(slot) && (!keepFallbackPeriods || originalPeriods.has(slot.period)))
+    const chosen = free.find((slot) => slotKey(slot) >= slotKey(covered[0])) ?? free.at(-1)
+    if (!chosen) return null
+    const afternoon = keepFallbackPeriods && chosen.period === "am"
+      ? free.find((slot) => slot.day === chosen.day && slot.period === "pm")
+      : undefined
+    return { ...chosen, through: afternoon ?? null }
   }
   const first = kept[0]
   const last = kept[kept.length - 1]
@@ -146,7 +158,9 @@ function dragDestination(target: DragTarget, slot: Slot, slots: Slot[]): SlotRan
   if ("taskId" in target || target.append || !target.range) return slot
   const source = target.range
   if (target.fill) {
-    const fullDays = source.period === "am" && source.through?.period === "pm" && !source.excluded?.length
+    const fullDays = (source.period === "am" && source.through?.period === "pm" && !source.excluded?.length)
+      || (target.assignment.dated_slot && !target.task.placement?.overrides[assignmentKey(target.assignment)]
+        && slots.some((cell) => cell.period !== source.period && slotIsIncluded(source, cell)))
     if (fullDays) {
       const [firstDay, lastDay] = slot.day < source.day ? [slot.day, source.day] : [source.day, slot.day]
       return rangeBetween({ day: firstDay, period: "am" }, { day: lastDay, period: "pm" }, slots)
@@ -219,17 +233,22 @@ function arrangeWeek(week: string, cards: ShortTask[], roster: UserLookup[], dep
     for (const assignment of task.assignments) {
       const completedDay = assignment.completed_day
       if (completedDay && completedDay < week) continue
-      const planned: SlotRange = task.placement?.overrides[assignmentKey(assignment)] ?? assignment.start_slot
+      const saved = task.placement?.overrides[assignmentKey(assignment)]
+      const planned: SlotRange = saved ?? assignment.dated_slot ?? assignment.start_slot
         ?? assignment.deadline_slot ?? { day: week, period: "am" }
       const owner = assignment.user_id
-      const range = owner ? avoidLeave(planned, slots, (slot) => leaveCells.has(meetingCell(slot.day, slot.period, owner))) : planned
+      const range = owner ? avoidLeave(planned, slots, (slot) => leaveCells.has(meetingCell(slot.day, slot.period, owner)), {
+        fallback: Boolean(saved || !assignment.dated_slot),
+        keepFallbackPeriods: !saved && Boolean(assignment.carry_over),
+      }) : planned
+      if (!range && assignment.dated_slot && !saved) continue
       const ranges = range ? contiguousRanges(slots, range) : []
       if (range && !ranges.length && range.excluded?.length) continue
       const column = assignment.user_id ?? ""
       const department = assignment.user_id ? departmentByUser.get(assignment.user_id) : task.department_id || (task.is_note ? noteSection : null)
       const entry = { task, assignments: [assignment], taskId: assignment.task_id, status: assignment.status }
       if (!department) {
-        unplaced.push(entry)
+        if (!assignment.date_only) unplaced.push(entry)
         continue
       }
       if (!column) addColumn(department, column, "Pa përgjegjës")
@@ -534,10 +553,11 @@ function shortOutputDay(day: string) {
 }
 
 function ShortCard({ entry, products, busy, onRemove, showOwner = false,
-  week, days, moveTarget, onDragStart, onDragEnd, onMove, onEditTask, onNoteType, onAddAssignees, onSourceSaved }: {
+  week, days, moveTarget, onDragStart, onDragEnd, onFillStart, onMove, onEditTask, onNoteType, onAddAssignees, onSourceSaved }: {
   entry: PlacedTask; products?: string; busy: boolean; onRemove?: () => void; showOwner?: boolean
   week: string; days: string[]; moveTarget: MoveTarget | null
   onDragStart: (target: MoveTarget) => void; onDragEnd: () => void
+  onFillStart: (event: React.PointerEvent<HTMLSpanElement>, target: MoveTarget) => void
   onMove: (target: MoveTarget, slot: Slot) => void
   onEditTask: (taskId: string) => void
   onNoteType: (id: string, type: PxJavPlanningBrief["lloji_det"]) => void
@@ -592,6 +612,9 @@ function ShortCard({ entry, products, busy, onRemove, showOwner = false,
           {flags.map(([enabled, label, style]) => enabled && <span key={label}
             className={cn("rounded-full border px-1 text-[10px] font-medium", style)}>{label}</span>)}
           {(task.is_note ? task.from_claude : markerAssignment?.from_claude) && <ClaudeSourceBadge read={task.claude_read ?? undefined} />}
+          {markerAssignment?.date_only && !task.placement?.overrides[assignmentKey(markerAssignment)] &&
+            <span className="rounded bg-black/10 px-1.5 py-0.5"
+              title="Shfaqet sipas datave të detyrës. Vendosja manuale ruhet në planin Short.">Nga datat</span>}
           {products && <span className="whitespace-nowrap rounded bg-black/10 px-1.5 py-0.5 text-xs font-semibold tabular-nums">{products}</span>}
           <TaskOneHMarkerEditor taskId={task.is_note ? undefined : taskId}
             noteId={task.is_note ? task.reference_id : undefined} noteSource={isPxNote ? "ga-notes" : "plan-notes"}
@@ -689,16 +712,10 @@ function ShortCard({ entry, products, busy, onRemove, showOwner = false,
       </ul>}
       {moveTarget?.slot && moveTarget.range &&
         slotKey(moveTarget.slot) === slotKey(moveTarget.range.through ?? moveTarget.range) && (
-        <span draggable={!busy} title="Tërhiq për ta shtrirë në disa qeliza"
-          className="absolute -bottom-px -right-px grid size-5 cursor-crosshair place-items-end p-0.5"
-          onDragStart={(event) => {
-            event.stopPropagation()
-            if (busy) { event.preventDefault(); return }
-            event.dataTransfer.effectAllowed = "copy"
-            event.dataTransfer.setData("text/plain", assignmentKey(moveTarget.assignment))
-            onDragStart({ ...moveTarget, fill: true })
-          }}
-          onDragEnd={(event) => { event.stopPropagation(); onDragEnd() }}>
+        <span title="Tërhiq për ta shtrirë në disa qeliza"
+          className="absolute -bottom-px -right-px grid size-5 touch-none select-none cursor-crosshair place-items-end p-0.5"
+          onPointerDown={(event) => { if (!busy) onFillStart(event, moveTarget) }}
+          onClick={(event) => event.stopPropagation()}>
           <span className={cn("size-2.5 rounded-[1px] border border-white", entry.repeated ? "bg-[#9ca3af]" : "bg-blue-700")} />
         </span>
       )}
@@ -838,11 +855,14 @@ export function WeeklyPlannerShortPlan({ week, today, externalMeetings, pxJavNot
   const [dragged, setDragged] = useState<DragTarget | null>(null)
   const [dragHover, setDragHover] = useState<{ column: string; slot: Slot } | null>(null)
   const dragTarget = useRef<DragTarget | null>(null)
+  const fillListeners = useRef<AbortController | null>(null)
   function markDrag(target: DragTarget | null) {
     dragTarget.current = target
     setDragged(target)
     setDragHover(null)
   }
+
+  useEffect(() => () => fillListeners.current?.abort(), [week])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -1308,7 +1328,7 @@ export function WeeklyPlannerShortPlan({ week, today, externalMeetings, pxJavNot
   const plannedTaskIds = new Set(cards.flatMap((card) => card.assignments
     .filter((entry) => {
       const range = card.placement?.overrides[assignmentKey(entry)]
-      return entry.user_id === pickedOwner?.id && (!range || hasWeekSlot(days, range))
+      return entry.user_id === pickedOwner?.id && (range ? hasWeekSlot(days, range) : !entry.date_only)
     })
     .map((entry) => entry.task_id)))
   const placedPxJavIds = new Set(cards.filter((card) => card.kind === "px_jav" && card.assignments.some((entry) =>
@@ -1321,6 +1341,79 @@ export function WeeklyPlannerShortPlan({ week, today, externalMeetings, pxJavNot
   })).sort((a, b) => Number(b.needsPlacement) - Number(a.needsPlacement) || Number(b.thisWeek) - Number(a.thisWeek)) : []
   const notesToPlace = sidebarNotes.filter((note) => note.needsPlacement).length
   const visibleUnplaced = pickedOwner ? unplaced.filter((entry) => entry.assignments[0].user_id === pickedOwner.id) : unplaced
+  function acceptsDrag(target: DragTarget | null, departmentId: string, ownerId: string, slot: Slot): target is DragTarget {
+    if (!target || departmentReadOnly(departmentId) || !days.includes(slot.day) || pending) return false
+    const destination = dragSlot(target, slot)
+    return Boolean(
+      ("taskId" in target && target.kind === "px_jav" ? ownerId : target.column === `${departmentId}:${ownerId}`) &&
+      ("taskId" in target || !target.slot || slotKey(target.slot) !== slotKey(destination)) &&
+      !leaveCells.has(meetingCell(destination.day, destination.period, ownerId)),
+    )
+  }
+
+  function startFill(event: React.PointerEvent<HTMLSpanElement>, source: MoveTarget) {
+    if (event.button !== 0 || !event.isPrimary || fillListeners.current) return
+    // Pointer capture keeps the handle active while the browser scrolls the page.
+    event.preventDefault()
+    const handle = event.currentTarget
+    const pointer = event.pointerId
+    const target = { ...source, fill: true }
+    let { clientX, clientY } = event
+    const listeners = new AbortController()
+    fillListeners.current = listeners
+    const options = { signal: listeners.signal }
+    listeners.signal.addEventListener("abort", () => {
+      fillListeners.current = null
+      if (handle.hasPointerCapture(pointer)) handle.releasePointerCapture(pointer)
+      markDrag(null)
+    }, { once: true })
+    handle.setPointerCapture(pointer)
+    markDrag(target)
+
+    function destinationAtPointer() {
+      const cell = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>("[data-short-plan-day]")
+      if (!cell || !planRef.current?.contains(cell)) return null
+      const { shortPlanDepartment, shortPlanOwner, shortPlanDay, shortPlanPeriod } = cell.dataset
+      if (!shortPlanDepartment || shortPlanOwner === undefined || !shortPlanDay ||
+          (shortPlanPeriod !== "am" && shortPlanPeriod !== "pm")) return null
+      const slot: Slot = { day: shortPlanDay, period: shortPlanPeriod }
+      return acceptsDrag(target, shortPlanDepartment, shortPlanOwner, slot) ? slot : null
+    }
+
+    function updatePreview() {
+      const slot = destinationAtPointer()
+      setDragHover((current) => {
+        if (!slot) return null
+        return current && slotKey(current.slot) === slotKey(slot) ? current : { column: target.column, slot }
+      })
+    }
+
+    window.addEventListener("pointermove", (moveEvent) => {
+      if (moveEvent.pointerId !== pointer) return
+      clientX = moveEvent.clientX
+      clientY = moveEvent.clientY
+      updatePreview()
+    }, options)
+    window.addEventListener("pointerup", (upEvent) => {
+      if (upEvent.pointerId !== pointer) return
+      clientX = upEvent.clientX
+      clientY = upEvent.clientY
+      const slot = destinationAtPointer()
+      listeners.abort()
+      if (slot) void move(target, dragSlot(target, slot))
+    }, options)
+    for (const type of ["pointercancel", "lostpointercapture"] as const) {
+      window.addEventListener(type, (cancelEvent) => {
+        if (cancelEvent.pointerId === pointer) listeners.abort()
+      }, options)
+    }
+    window.addEventListener("keydown", (keyEvent) => {
+      if (keyEvent.key === "Escape") listeners.abort()
+    }, options)
+    window.addEventListener("blur", () => listeners.abort(), options)
+    window.addEventListener("scroll", updatePreview, { ...options, capture: true })
+  }
+
   const renderTask = (entry: PlacedTask, cell?: { column: string; slot: Slot }) => {
     const assignment = entry.assignments[0]
     const section = cell ? undefined : sections.find((section) => assignment.user_id
@@ -1337,7 +1430,7 @@ export function WeeklyPlannerShortPlan({ week, today, externalMeetings, pxJavNot
     return <ShortCard key={`${selectionKey(entry.task)}:${entry.taskId}:${assignment?.user_id ?? ""}`} entry={entry} showOwner={!cell}
       products={productsForEntry(entry, cell?.slot.day)}
       busy={pending !== null} week={week} days={days} moveTarget={target}
-      onDragStart={markDrag} onDragEnd={() => markDrag(null)}
+      onDragStart={markDrag} onDragEnd={() => markDrag(null)} onFillStart={startFill}
       onMove={(target, slot) => void move(target, slot)}
       onEditTask={(id) => void openTaskEditor(id)} onNoteType={(_, type) => void saveCardOptions(entry, { note_task_type: type })}
       onAddAssignees={!locked && entry.status !== "DONE" ? () => {
@@ -1482,13 +1575,7 @@ export function WeeklyPlannerShortPlan({ week, today, externalMeetings, pxJavNot
                                     id: crypto.randomUUID(), ownerId: id, ownerName: name, startDay: slot.day, startPeriods: [period],
                                     due: { day: "", period }, content: "",
                                   })
-                                  const acceptsDrag = (target: DragTarget | null): target is DragTarget => Boolean(
-                                    target && !locked && isWorkday && !pending &&
-                                    ("taskId" in target && target.kind === "px_jav" ? id : target.column === column) &&
-                                    ("taskId" in target || !target.slot || slotKey(target.slot) !== slotKey(dragSlot(target, slot))) &&
-                                    !leaveCells.has(meetingCell(dragSlot(target, slot).day, dragSlot(target, slot).period, id)),
-                                  )
-                                  const canDrop = acceptsDrag(dragged) && dragSlot(dragged, slot).period === period
+                                  const canDrop = acceptsDrag(dragged, department.id, id, slot) && dragSlot(dragged, slot).period === period
                                   const visualHover = dragged && dragHover?.column === column && dragSlot(dragged, dragHover.slot)
                                   const isHover = visualHover && slotKey(visualHover) === slotKey(slot)
                                   const preview = dragHover?.column === column ? dragPreview : null
@@ -1504,6 +1591,10 @@ export function WeeklyPlannerShortPlan({ week, today, externalMeetings, pxJavNot
                                     isHover && (preview ? "ring-4 ring-blue-600" : "bg-red-100 ring-2 ring-inset ring-red-500 dark:bg-red-950"),
                                   )}
                                     data-short-drag-preview={inPreview ? "range" : undefined}
+                                    data-short-plan-department={department.id}
+                                    data-short-plan-owner={id}
+                                    data-short-plan-day={row.day}
+                                    data-short-plan-period={period}
                                     onClick={id ? (event) => {
                                       if (dragTarget.current || (event.target as Element).closest("a, button, [role='menuitem'], [draggable='true']")) return
                                       if (canCreateNote) openCellNote()
@@ -1511,7 +1602,7 @@ export function WeeklyPlannerShortPlan({ week, today, externalMeetings, pxJavNot
                                     } : undefined}
                                     onDragOver={(event) => {
                                       const target = dragTarget.current
-                                      if (acceptsDrag(target)) {
+                                      if (acceptsDrag(target, department.id, id, slot)) {
                                         event.preventDefault()
                                         setDragHover((current) => current?.column === column && slotKey(current.slot) === slotKey(slot)
                                           ? current : { column, slot })
@@ -1527,7 +1618,7 @@ export function WeeklyPlannerShortPlan({ week, today, externalMeetings, pxJavNot
                                     }}
                                     onDrop={(event) => {
                                       const target = dragTarget.current
-                                      if (!acceptsDrag(target)) return
+                                      if (!acceptsDrag(target, department.id, id, slot)) return
                                       event.preventDefault()
                                       if ("taskId" in target && target.kind === "px_jav") void placePxJavNote(target.taskId, id, slot)
                                       else if ("taskId" in target) void placeCurrentTask(target, slot)

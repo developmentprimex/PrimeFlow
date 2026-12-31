@@ -1085,6 +1085,131 @@ test("Weekly Planner Short shows daily project quantities per owner and falls ba
   await expect(page.getByText("2/2 pcs", { exact: true })).toBeVisible()
 })
 
+test("Weekly Planner Short hides title markup and preserves it when saving", async ({ page }) => {
+  const { tasks, writes } = await fixture(page)
+  const week = "2026-12-21"
+  const heading = "Catalog task"
+  const markup = "\n[[added]]Shtuar nga Claude · Compare orders[[/added]]\n[[done]]Check the list[[/done]]"
+  tasks[0].title = heading + markup
+  await page.route(`**/api/weekly-planner-short/${week}`, route =>
+    route.fulfill({ json: { questions: [], comments: [], points: [], department_confirmations: {} } }))
+  await page.route(`**/api/weekly-planner-short/${week}/plan`, route => route.fulfill({ json: [{
+    kind: "task", reference_id: tasks[0].id, task_id: tasks[0].id, title: tasks[0].title,
+    department_id: department.id,
+    assignments: [{
+      user_id: owners[0].id, name: owners[0].full_name, task_id: tasks[0].id, status: "TODO", due_date: null,
+      deadline_slot: { day: week, period: "am" },
+    }],
+  }] }))
+  await page.goto(`/weekly-planner-short?tab=plan&week=${week}`)
+  const edit = page.getByRole("button", { name: `Ndrysho llojin e detyrës: ${heading}` })
+  await edit.click()
+  const dialog = page.getByRole("dialog", { name: "Edit task" })
+  const title = dialog.getByLabel("Title")
+  const details = "\nShtuar nga Claude · Compare orders\nCheck the list"
+  await expect(title).toHaveValue(heading + details)
+  await title.fill("Updated catalog task" + details)
+  await dialog.getByRole("button", { name: "Save changes" }).click()
+  await expect(dialog).toBeHidden()
+  expect(writes[0]?.body.title).toBe("Updated catalog task" + markup)
+
+  Object.assign(tasks[0], { ga_note_origin_id: taskIds[1] })
+  await edit.click()
+  await expect(title).toBeDisabled()
+  await expect(title).toHaveValue("Updated catalog task" + details)
+})
+
+test("Weekly Planner Short shows dated assignments only in their AM/PM cells and skips PV/FEST", async ({ page }) => {
+  await fixture(page)
+  const week = "2027-01-04"
+  const tuesday = "2027-01-05"
+  const wednesday = "2027-01-06"
+  const thursday = "2027-01-07"
+  const owner = owners[0]
+  const cards = [
+    { title: "Dated AM", range: { day: tuesday, period: "am", through: { day: thursday, period: "am" },
+      excluded: [{ day: tuesday, period: "pm" }, { day: wednesday, period: "pm" }] } },
+    { title: "Dated PM", range: { day: tuesday, period: "pm", through: { day: thursday, period: "pm" },
+      excluded: [{ day: wednesday, period: "am" }, { day: thursday, period: "am" }] } },
+    { title: "Dated all day", range: { day: tuesday, period: "am", through: { day: tuesday, period: "pm" } } },
+    { title: "Only on leave", range: { day: wednesday, period: "am" } },
+  ].map(({ title, range }, index) => {
+    const taskId = `00000000-0000-4000-8000-00000000000${index}`
+    return {
+      kind: "task", reference_id: taskId, task_id: taskId, title, department_id: department.id,
+      assignments: [{ user_id: owner.id, name: owner.full_name, task_id: taskId, status: "TODO", due_date: null,
+        dated_slot: range, date_only: true }],
+    }
+  })
+  await page.route(`**/api/weekly-planner-short/${week}`, route =>
+    route.fulfill({ json: { questions: [], comments: [], points: [], department_confirmations: {} } }))
+  await page.route(`**/api/weekly-planner-short/${week}/plan`, route => route.fulfill({ json: [
+    ...cards, {
+      kind: "task", reference_id: taskIds[0], task_id: taskIds[0], title: "Overdue urgent PM", department_id: department.id,
+      assignments: [{ user_id: owner.id, name: owner.full_name, task_id: taskIds[0], status: "TODO", due_date: null,
+        start_slot: { day: week, period: "pm" }, carry_over: true }],
+    },
+  ] }))
+  await page.route("**/api/common-entries/blocks?**", route => route.fulfill({ json: [week, wednesday].map(day => ({
+    user_id: owner.id, start_date: day, end_date: day, full_day: true,
+  })) }))
+  await page.goto(`/weekly-planner-short?tab=plan&week=${week}`)
+  const shownIn = (day: string, period: string) =>
+    page.locator(`[data-short-plan-day="${day}"][data-short-plan-period="${period}"][data-short-plan-owner="${owner.id}"]`)
+  for (const date of [tuesday, thursday]) {
+    await expect(shownIn(date, "am").getByRole("link", { name: "Dated AM" })).toBeVisible()
+    await expect(shownIn(date, "pm").getByRole("link", { name: "Dated PM" })).toBeVisible()
+    await expect(shownIn(date, "am").getByRole("link", { name: "Dated PM" })).toHaveCount(0)
+    await expect(shownIn(date, "pm").getByRole("link", { name: "Dated AM" })).toHaveCount(0)
+  }
+  await expect(shownIn(tuesday, "am").getByRole("link", { name: "Dated all day" })).toBeVisible()
+  await expect(shownIn(tuesday, "pm").getByRole("link", { name: "Dated all day" })).toBeVisible()
+  await expect(shownIn(wednesday, "am").getByText("PV/FEST")).toBeVisible()
+  await expect(shownIn(wednesday, "pm").getByRole("link")).toHaveCount(0)
+  await expect(page.getByRole("link", { name: "Only on leave" })).toHaveCount(0)
+  await expect(shownIn(tuesday, "pm").getByRole("link", { name: "Overdue urgent PM" })).toBeVisible()
+  await expect(shownIn(tuesday, "am").getByRole("link", { name: "Overdue urgent PM" })).toHaveCount(0)
+})
+
+test("Weekly Planner Short fills an interval while scrolling with the blue handle held", async ({ page }) => {
+  await fixture(page)
+  const week = "2026-12-21"
+  const wednesday = "2026-12-23"
+  const taskId = taskIds[0]
+  const owner = owners[0]
+  const start = { day: week, period: "am" }
+  await page.route(`**/api/weekly-planner-short/${week}`, route =>
+    route.fulfill({ json: { questions: [], comments: [], points: [], department_confirmations: {} } }))
+  await page.route(`**/api/weekly-planner-short/${week}/plan`, route => route.fulfill({ json: [{
+    kind: "task", reference_id: taskId, task_id: taskId, title: "Extend this interval",
+    department_id: department.id,
+    assignments: [{ user_id: owner.id, name: owner.full_name, task_id: taskId, status: "TODO", due_date: null, deadline_slot: start }],
+  }] }))
+  await page.route("**/plan/*/placement", route => route.fulfill({ json: null }))
+  await page.setViewportSize({ width: 1280, height: 640 })
+  await page.goto(`/weekly-planner-short?tab=plan&week=${week}`)
+  const handle = page.getByTitle("Tërhiq për ta shtrirë në disa qeliza")
+  await expect(handle).toBeVisible()
+  await page.addStyleTag({ content: "[data-short-plan-day] { height: 150px; }" })
+  await handle.hover()
+  const destination = page.locator(`[data-short-plan-day="${wednesday}"][data-short-plan-period="am"][data-short-plan-owner="${owner.id}"]`)
+  await expect(destination).not.toBeInViewport()
+  const handleBox = (await handle.boundingBox())!
+  await page.mouse.down()
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2 + 12)
+  await page.mouse.wheel(0, 600)
+  await expect(destination).toBeInViewport()
+  const box = (await destination.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await expect(destination).toHaveAttribute("data-short-drag-preview", "range")
+  const placement = page.waitForRequest(request => request.method() === "PATCH" && request.url().endsWith("/placement"))
+  await page.mouse.up()
+  expect((await placement).postDataJSON()).toMatchObject({
+    ...start, through: { day: wednesday, period: "am" }, task_id: taskId, user_id: owner.id,
+  })
+  await expect(destination).not.toHaveAttribute("data-short-drag-preview", "range")
+})
+
 test("Weekly Planner Short shades later days per owner in the table and outputs", async ({ page }) => {
   await fixture(page)
   const week = "2026-12-21"
@@ -1809,14 +1934,19 @@ async function pxJavCommentFixture(page: Page) {
   return { note, writes }
 }
 
-test("PX JAV keeps the source row when creating a task without a marker in Short", async ({ page }) => {
+test("PX JAV saves an edited task heading to its source and places the task in Short", async ({ page }) => {
   const { note, writes } = await pxJavCommentFixture(page)
+  const originalContent = "Original heading\n[[done]]Keep this step[[/done]]"
+  const expectedContent = "New heading\n[[done]]Keep this step[[/done]]"
+  note.content = originalContent
   Object.assign(note, { planning_brief: { kush_user_ids: [owners[0].id] } })
   const week = "2027-01-04"
   await page.route("**/api/tasks", (route) => {
     if (route.request().method() !== "POST") return route.fallback()
+    const body = route.request().postDataJSON()
+    note.content = body.plan_note_edit.content
     note.is_converted_to_task = true
-    return route.fulfill({ json: { ...route.request().postDataJSON(), id: taskIds[0] } })
+    return route.fulfill({ json: { ...body, title: note.content, id: taskIds[0] } })
   })
   await page.goto("/next-week-plan")
   await page.getByRole("combobox").filter({ hasText: "All Tasks/Notes" }).click()
@@ -1824,6 +1954,9 @@ test("PX JAV keeps the source row when creating a task without a marker in Short
   await page.getByRole("button", { name: "Create Task", exact: true }).click()
 
   const dialog = page.getByRole("dialog", { name: "Create Task from Note" })
+  const title = dialog.getByRole("textbox", { name: "Title", exact: true })
+  await expect(title).toHaveValue("Original heading\nKeep this step")
+  await title.fill("New heading")
   await expect(dialog.getByRole("checkbox", { name: "Përfshije në planin Short" })).toBeChecked()
   await dialog.getByLabel("Java", { exact: true }).fill(week)
   await dialog.getByRole("combobox", { name: "Nga", exact: true }).selectOption("2027-01-05-pm")
@@ -1833,13 +1966,14 @@ test("PX JAV keeps the source row when creating a task without a marker in Short
 
   expect((await creation).postDataJSON()).toMatchObject({
     plan_note_origin_id: note.id,
+    plan_note_edit: { expected_content: originalContent, content: expectedContent },
     one_h_marker: null,
     weekly_planner_short_week: week,
     weekly_planner_short_interval: {
       day: "2027-01-05", period: "pm", through: { day: "2027-01-07", period: "am" },
     },
   })
-  await expect(page.getByRole("row").filter({ hasText: note.content }).getByText("Task Created")).toBeVisible()
+  await expect(page.getByRole("row").filter({ hasText: "New heading" }).getByText("Task Created")).toBeVisible()
   expect(writes).toEqual([])
 })
 

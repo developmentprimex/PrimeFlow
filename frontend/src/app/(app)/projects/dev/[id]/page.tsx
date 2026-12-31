@@ -27,6 +27,7 @@ import { ChevronDown, Eye } from "lucide-react"
 import { useAuth } from "@/lib/auth"
 import { formatDateDMY, formatDateTimeDMY, normalizeDueDateInput, toDateInputValue } from "@/lib/dates"
 import { renderMarkedNoteContent } from "@/lib/note-markup"
+import { TaskTitleStrikeEditor } from "@/components/task-title-strike-editor"
 import type {
   ChecklistItem,
   GaNote,
@@ -2029,10 +2030,13 @@ export default function DevelopmentProjectPage() {
                       {editingTaskId && <TaskAttachments taskId={editingTaskId} />}
                       <div className="space-y-2">
                         <Label className="text-slate-700">Title <span className="text-red-500">*</span></Label>
-                        <Input
+                        <TaskTitleStrikeEditor
                           value={editTitle}
-                          onChange={(e) => setEditTitle(e.target.value.toUpperCase())}
-                          className="border-sky-200 focus:border-sky-400 rounded-xl"
+                          onChange={setEditTitle}
+                          enableStrike={false}
+                          uppercaseHeading
+                          rows={1}
+                          className="min-h-9 border-sky-200 focus:border-sky-400 rounded-xl"
                         />
                       </div>
                       <div className="space-y-2">

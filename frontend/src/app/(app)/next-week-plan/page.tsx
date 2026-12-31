@@ -1,5 +1,7 @@
 "use client"
 
+import { TaskTitleStrikeEditor } from "@/components/task-title-strike-editor"
+
 import { type TaskMarkerValue } from "@/lib/task-markers"
 
 import * as React from "react"
@@ -36,7 +38,7 @@ import { parsePxJavDate, pxJavCommentPlan, pxJavWeekChoice } from "@/lib/px-jav-
 import { taskDateKey as primeFlowDateKey } from "@/lib/task-calendar-date"
 import { defaultShortWeek, monday, shiftDate } from "@/lib/weekly-planner-short-date"
 import { fetchUsersLookupCached } from "@/lib/users-cache"
-import { CLAUDE_POINT_PREFIX, ClaudePointBadge, ClaudePointOffset, hasNewNoteContent, mergeLinkedClaudePoints } from "@/lib/note-markup"
+import { CLAUDE_POINT_PREFIX, ClaudePointBadge, ClaudePointOffset, getPlainMarkedText, hasNewNoteContent, mergeLinkedClaudePoints, replaceMarkedNoteText } from "@/lib/note-markup"
 import { useNewNoteDraft } from "@/lib/use-new-note-draft"
 import type { Department, PlanNote, PlanNoteAttachment, Project, PxJavPlanningBrief, Task, TaskAssignee, TaskFinishPeriod, TaskPriority, UserLookup } from "@/lib/types"
 
@@ -887,15 +889,7 @@ function getInitials(label: string) {
 }
 
 function noteToTaskTitle(content: string) {
-  const cleaned = content
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n")
-    .split("\n")
-    .map((line) => line.trim().replace(/[ \t\f\v]+/g, " "))
-    .filter(Boolean)
-    .join("\n")
-  if (!cleaned) return "Plan note task"
-  return cleaned
+  return content.replace(/\r\n?/g, "\n").trim() || "Plan note task"
 }
 
 function getDueTone(value?: string | null) {
@@ -1066,6 +1060,7 @@ export default function NextWeekPlanPage() {
   const [notesRenderLimit, setNotesRenderLimit] = React.useState(INITIAL_NOTES_RENDER_LIMIT)
   const [showLegend, setShowLegend] = React.useState(false)
   const [taskTitle, setTaskTitle] = React.useState("")
+  const taskTitleSource = React.useRef<{ title: string; content: string } | null>(null)
   const [taskDescription, setTaskDescription] = React.useState("")
   const [taskPriority, setTaskPriority] = React.useState<TaskTypeOption>("NORMAL")
   const [taskFinishPeriod, setTaskFinishPeriod] = React.useState<TaskFinishPeriod | typeof FINISH_PERIOD_NONE_VALUE>(
@@ -2144,6 +2139,7 @@ export default function NextWeekPlanPage() {
       return
     }
     const defaultTitle = noteToTaskTitle(note.content || "")
+    taskTitleSource.current = { title: defaultTitle, content: note.content }
     const brief = note.planning_brief
     const referenceDay = primeFlowDateKey(note.updated_at) ?? primeFlowDateKey(new Date().toISOString())!
     const assignees = brief?.kush_user_ids?.length
@@ -2217,7 +2213,8 @@ export default function NextWeekPlanPage() {
       toast.error("Tasks for non-development project notes must be created manually")
       return
     }
-    if (!taskTitle.trim()) {
+    const visibleTitle = getPlainMarkedText(taskTitle).trim()
+    if (!visibleTitle) {
       toast.error("Task title is required")
       return
     }
@@ -2290,11 +2287,22 @@ export default function NextWeekPlanPage() {
         }
       }
 
+      const source = taskTitleSource.current
+      const title = taskTitle.trim()
+      const noteText = source ? getPlainMarkedText(source.title) : ""
+      const noteEdit = source && title !== source.title
+        ? {
+            expected_content: source.content,
+            content: visibleTitle.includes("\n") ? title : replaceMarkedNoteText(
+              source.title, noteText.replace(/^[^\n]*/, () => visibleTitle),
+            ),
+          }
+        : undefined
       const taskRes = await apiFetch("/tasks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title: taskTitle.trim() || noteToTaskTitle(note.content || ""),
+          title,
           description: taskDescription.trim() || null,
           status: "TODO",
           priority: actualPriority,
@@ -2306,6 +2314,7 @@ export default function NextWeekPlanPage() {
           assigned_to: taskAssigneeIds[0] ?? null,
           assignees: taskAssigneeIds,
           plan_note_origin_id: note.id,
+          plan_note_edit: noteEdit,
           ...(includeInShort ? {
             weekly_planner_short_week: shortWeek,
             weekly_planner_short_interval: {
@@ -2382,6 +2391,7 @@ export default function NextWeekPlanPage() {
         return next
       })
       setTaskDialogNoteId(null)
+      if (noteEdit) void fetchNotes()
       if (includeInShort) {
         toast.success("Detyra u krijua dhe u shtua në planin Short.", {
           action: { label: "Hap planin", onClick: () => window.location.assign(`/weekly-planner-short?week=${shortWeek}#confirmed-week-plan`) },
@@ -4261,9 +4271,10 @@ export default function NextWeekPlanPage() {
               ) : null}
               <div className="space-y-2">
                 <Label>Title</Label>
-                <Textarea
+                <TaskTitleStrikeEditor
                   value={taskTitle}
-                  onChange={(e) => setTaskTitle(e.target.value)}
+                  onChange={setTaskTitle}
+                  enableStrike={false}
                   className="h-24 min-h-24 max-h-24 resize-none overflow-y-auto [overflow-wrap:anywhere]"
                 />
                 <TaskTitleLimitHint title={taskTitle} />

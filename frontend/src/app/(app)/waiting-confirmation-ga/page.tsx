@@ -8,7 +8,7 @@ import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
+import { TaskTitleStrikeEditor } from "@/components/task-title-strike-editor"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -424,10 +424,13 @@ export default function WaitingConfirmationGaPage() {
             {editingTaskId && <TaskAttachments taskId={editingTaskId} />}
             <div className="space-y-2">
               <Label htmlFor="waiting-ga-title">Title</Label>
-              <Input
+              <TaskTitleStrikeEditor
                 id="waiting-ga-title"
                 value={editTitle}
-                onChange={(event) => setEditTitle(event.target.value)}
+                onChange={setEditTitle}
+                enableStrike={false}
+                rows={1}
+                className="min-h-9"
                 placeholder="Task title"
               />
             </div>

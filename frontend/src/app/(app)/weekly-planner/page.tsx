@@ -58,6 +58,7 @@ import { TaskOneHMarker, taskOneHMarkerLabel } from "@/components/task-one-h-mar
 import { TaskOneHMarkerEditor } from "@/components/task-one-h-marker-editor"
 import { updateTaskMarkersInTree, useTaskMarkerUpdates } from "@/lib/task-marker-updates"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
+import { TeamMarkerCommentProgress } from "@/components/team-marker-comment-progress"
 import { WeeklyPlanPerformanceView, type WeeklyPlanPerformanceResponse } from "@/components/weekly-plan-performance-view"
 import type { Department, GaNote, Project, Task, UserLookup } from "@/lib/types"
 import { EmailNoteTitle, emailNoteTitleKind, emailSubjectKind, isEmailNoteText, splitManualEmailNote } from "@/components/note-email-preview"
@@ -405,6 +406,10 @@ function WeeklyPlannerPauseBadge({ reportLabel }: { reportLabel?: string }) {
 }
 
 export default function WeeklyPlannerPage() {
+  return <TeamMarkerCommentProgress><WeeklyPlanner /></TeamMarkerCommentProgress>
+}
+
+function WeeklyPlanner() {
   const { apiFetch, user } = useAuth()
   const confirm = useConfirm()
   const router = useRouter()
@@ -4824,7 +4829,7 @@ export default function WeeklyPlannerPage() {
                             )
                             const repeatedTaskCardClassName = (task: { task_id?: string | null }) =>
                               isRepeatedTaskForDay(task)
-                                ? "[&_.weekly-task-title]:!text-[#9ca3af] [&_span]:!text-[#9ca3af]"
+                                ? "[&_.weekly-task-title]:!text-[#9ca3af] [&_span:not([data-marker-comment])]:!text-[#9ca3af]"
                                 : ""
 
                             const block = getBlockForSlot(userId, dayDate, timeSlot)
@@ -4974,7 +4979,7 @@ export default function WeeklyPlannerPage() {
                                               >
                                                   <PlannerTaskMarker task={task} readOnly={Boolean(previewWeek)} />
                                                   <span className="min-w-0 flex-1">
-                                                    <TaskMarkerComment comment={task.one_h_marker_comment} />
+                                                    <TaskMarkerComment comment={task.one_h_marker_comment} taskId={previewWeek ? undefined : task.task_id} />
                                                     <button
                                                     type="button"
                                                     onClick={() => openTaskTitle(fullTitle, task.task_id)}
@@ -5067,7 +5072,7 @@ export default function WeeklyPlannerPage() {
                                         >
                                             <PlannerTaskMarker task={task} readOnly={Boolean(previewWeek)} />
                                             <span className="min-w-0 flex-1">
-                                              <TaskMarkerComment comment={task.one_h_marker_comment} />
+                                              <TaskMarkerComment comment={task.one_h_marker_comment} taskId={previewWeek ? undefined : task.task_id} />
                                               <button
                                               type="button"
                                               onClick={() => openTaskTitle(fullTitle, task.task_id)}
@@ -5142,7 +5147,7 @@ export default function WeeklyPlannerPage() {
                                         >
                                         <PlannerTaskMarker task={task} readOnly={Boolean(previewWeek)} />
                                         <span className="min-w-0 flex-1">
-                                          <TaskMarkerComment comment={task.one_h_marker_comment} />
+                                          <TaskMarkerComment comment={task.one_h_marker_comment} taskId={previewWeek ? undefined : task.task_id} />
                                           <button
                                           type="button"
                                           onClick={() => openTaskTitle(fullTitle, task.task_id)}

@@ -25,6 +25,7 @@ import { TaskOneHMarkerEditor } from "@/components/task-one-h-marker-editor"
 import { TaskGroupMarkerEditor } from "@/components/task-group-marker-editor"
 import { updateTaskMarkersInTree, useTaskMarkerUpdates } from "@/lib/task-marker-updates"
 import { TaskMarkerComment } from "@/components/task-marker-comment"
+import { TeamMarkerCommentProgress } from "@/components/team-marker-comment-progress"
 import { miraDictationLabel } from "@/lib/mira"
 import { ClaudePointBadge } from "@/lib/note-markup"
 import { ClaudeSourceBadge } from "@/components/claude-source-badge"
@@ -1610,6 +1611,10 @@ const isOneTimeMeeting = (recurrenceType?: string | null) => {
 }
 
 export default function CommonViewPage() {
+  return <TeamMarkerCommentProgress><CommonView /></TeamMarkerCommentProgress>
+}
+
+function CommonView() {
   const [claudePreview, setClaudePreview] = React.useState(false)
   const claudePreviewRead = useClaudePreviewRead()
   React.useEffect(() => {

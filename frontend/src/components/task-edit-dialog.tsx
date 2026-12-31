@@ -344,19 +344,11 @@ export function TaskEditDialog({
             </div>
             <div className="space-y-2 md:col-span-2">
               <Label htmlFor="task-edit-title">Title</Label>
-              {enableTitleStrike ? (
-                <TaskTitleStrikeEditor id="task-edit-title" value={title} onChange={setTitle}
-                  disabled={saving || isNoteOriginTask}
-                  className="h-24 min-h-24 max-h-24 overflow-y-auto resize-none whitespace-pre-wrap [overflow-wrap:anywhere]"
-                />
-              ) : <Textarea
-                id="task-edit-title"
-                value={title}
-                onChange={(event) => setTitle(event.target.value)}
-                rows={2}
+              <TaskTitleStrikeEditor id="task-edit-title" value={title} onChange={setTitle}
+                enableStrike={enableTitleStrike}
                 className="h-24 min-h-24 max-h-24 overflow-y-auto resize-none whitespace-pre-wrap [overflow-wrap:anywhere]"
                 disabled={saving || isNoteOriginTask}
-              />}
+              />
               {isNoteOriginTask && onEditSource && (
                 <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => onEditSource(task)}>
                   Edit in {task.plan_note_origin_id ? "PX JAV" : "PX Notes"}

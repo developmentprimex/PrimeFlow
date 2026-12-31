@@ -2221,6 +2221,7 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
                 select(PlanNote)
                 .where(PlanNote.id == payload.plan_note_origin_id)
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
         if plan_note is None:
@@ -2277,6 +2278,20 @@ async def create_task_in_session(payload: TaskCreate, db: AsyncSession, user, *,
             ).scalars().all()
             dto.alignment_user_ids = list(rows) if rows else None
             return dto
+        if (edit := payload.plan_note_edit) is not None:
+            if plan_note.status == GaNoteStatus.CLOSED or plan_note.content != edit.expected_content:
+                raise HTTPException(status_code=409, detail="Shënimi PX JAV ka ndryshuar. Rihap Create Task dhe provo përsëri.")
+            from app.api.routers.plan_notes import _ensure_note_access, _plan_note_task_title
+            from app.services.task_marker_comment_title import preserve_claude_task_notes, preserve_title_comment_block
+
+            await _ensure_note_access(plan_note, user, db)
+            content = preserve_claude_task_notes(
+                plan_note.content, preserve_title_comment_block(plan_note.content, edit.content.strip()),
+            )
+            title = _plan_note_task_title(content)
+            _validate_eight_am_one_h_slot(title, payload.one_h_report_slot)
+            plan_note.content = content
+            payload.title = title
         plan_note.is_converted_to_task = True
         if _payload_has_field(payload, "one_h_marker"):
             plan_note.one_h_marker = payload.one_h_marker
